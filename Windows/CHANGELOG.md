@@ -1,5 +1,10 @@
 # OpenUsage for Windows
 
+## 0.2.2
+
+- **Claude re-login:** choose Sign In Again from a Claude account's actions menu to refresh its sign-in and retry usage without removing the account.
+- **Mini widget alert bubbles:** low usage alerts now appear as a bubble from the mini widget when it is enabled.
+
 ## 0.2.1
 
 - **Low usage alerts:** notify each time the 5h or weekly window falls to 50%, 40%, 30%, 20% and 10% remaining. The weekly alert also says whether you are on pace to last the week or will run out before it ends.

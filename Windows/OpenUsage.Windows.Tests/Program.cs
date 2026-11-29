@@ -20,6 +20,20 @@ try
     Check(store.State.Accounts[0].Id == c.Id, "Account Reorder");
     store.MoveProvider(ProviderKind.Claude, -1);
     Check(store.State.Accounts[0].Id == b.Id, "Provider Reorder");
+    var claudeIdentity = new Credential("claude-access", "claude-refresh", Extras: new() { ["account_identity"] = "claude-account/organization-one" });
+    var identifiedClaude = b with { Credential = claudeIdentity };
+    store.Replace(identifiedClaude);
+    store.Edit(state => state.Hidden.Add(AccountStore.MetricKey(b.Id, "Weekly")));
+    var duplicateClaude = new Account(Guid.NewGuid(), ProviderKind.Claude, "Other Claude", new Credential(
+        "other-access", Extras: new() { ["account_identity"] = "claude-account/organization-two" }));
+    store.Add(duplicateClaude);
+    Check(!AddAccountForm.IsDuplicateClaudeIdentity(store, identifiedClaude, claudeIdentity), "Claude Re-Login Must Allow The Same Account Identity");
+    Check(AddAccountForm.IsDuplicateClaudeIdentity(store, identifiedClaude, duplicateClaude.Credential), "Claude Re-Login Must Reject Another Existing Account Identity");
+    var refreshedClaude = claudeIdentity with { AccessToken = "claude-new-access", RefreshToken = "claude-new-refresh" };
+    store.Replace(identifiedClaude with { Credential = refreshedClaude });
+    Check(store.State.Accounts.Any(account => account.Id == b.Id && account.Label == b.Label && account.Credential.AccessToken == "claude-new-access"), "Claude Re-Login Must Keep The Existing Account Card");
+    Check(store.State.Hidden.Contains(AccountStore.MetricKey(b.Id, "Weekly")), "Claude Re-Login Must Keep Display Preferences");
+    store.Edit(state => state.Hidden.Remove(AccountStore.MetricKey(b.Id, "Weekly")));
     Check(store.IsPinned(a, new Metric("Session", 10)), "Existing Codex Pin Default");
     Check(!store.IsPinned(a, new Metric("Spark", 10)), "Other Metrics Must Not Be Pinned By Default");
     Check(new[] { 60d, 50, 45, 40, 31, 30, 20, 10, 0 }.Select(MainForm.AlertLevel).SequenceEqual(new[] { 100, 50, 50, 40, 40, 30, 20, 10, 10 }), "Low Usage Alerts Must Fire At 50, 40, 30, 20 And 10 Percent Remaining");

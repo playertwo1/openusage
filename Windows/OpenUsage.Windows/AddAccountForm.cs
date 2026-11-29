@@ -14,18 +14,22 @@ internal sealed class AddAccountForm : Form
     private readonly C.Button signIn;
     private readonly ProviderLogin login;
     private readonly AccountStore store;
+    private readonly Account? reauthenticating;
     private CancellationTokenSource? signingIn;
     private readonly CancellationTokenSource lifetime = new();
+    public Credential? ReauthenticatedCredential { get; private set; }
 
-    public AddAccountForm(AccountStore store, Api api)
+    public AddAccountForm(AccountStore store, Api api, Account? reauthenticating = null)
     {
-        this.store = store; login = new ProviderLogin(api);
-        Text = "Add Account"; AutoScaleMode = AutoScaleMode.Dpi;
+        this.store = store; this.reauthenticating = reauthenticating; login = new ProviderLogin(api);
+        Text = reauthenticating is null ? "Add Account" : "Sign In Again"; AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(430, 470); FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false; MinimizeBox = false; StartPosition = FormStartPosition.CenterParent;
         var content = new C.StackPanel { Margin = new W.Thickness(24) };
-        var heading = DialogSurface.Text("Add An Account", 21); heading.FontWeight = W.FontWeights.SemiBold; content.Children.Add(heading);
-        content.Children.Add(DialogSurface.Text("Connect a provider to bring its usage into your dashboard.", 12, true));
+        var heading = DialogSurface.Text(reauthenticating is null ? "Add An Account" : "Sign In Again To Claude", 21); heading.FontWeight = W.FontWeights.SemiBold; content.Children.Add(heading);
+        content.Children.Add(DialogSurface.Text(reauthenticating is null
+            ? "Connect a provider to bring its usage into your dashboard."
+            : "Refresh this account’s Claude sign-in. Its name and dashboard settings will stay the same.", 12, true));
         content.Children.Add(DialogSurface.Text("Provider", 12));
         provider.SetResourceReference(W.FrameworkElement.StyleProperty, "Choice"); A.SetName(provider, "Provider");
         foreach (var kind in Enum.GetValues<ProviderKind>())
@@ -48,13 +52,30 @@ internal sealed class AddAccountForm : Form
         provider.SelectionChanged += (_, _) =>
         {
             keyBlock.Visibility = Selected.UsesApiKey() ? W.Visibility.Visible : W.Visibility.Collapsed;
-            signIn.Content = Selected.UsesApiKey() ? "Add Account" : "Sign In";
-            status.Text = Selected.UsesApiKey() ? "Your key is encrypted for your Windows account." : "Continue in your browser. OpenUsage reads no credentials from other apps.";
+            signIn.Content = reauthenticating is not null ? "Sign In Again" : Selected.UsesApiKey() ? "Add Account" : "Sign In";
+            status.Text = reauthenticating is not null
+                ? "Complete Claude sign-in in your browser. The existing account will be updated."
+                : Selected.UsesApiKey() ? "Your key is encrypted for your Windows account." : "Continue in your browser. OpenUsage reads no credentials from other apps.";
         };
-        provider.SelectedIndex = 0;
+        provider.SelectedIndex = reauthenticating is null
+            ? 0
+            : Enumerable.Range(0, provider.Items.Count).First(index => ((ProviderKind)((C.ComboBoxItem)provider.Items[index]).Tag) == reauthenticating.Kind);
+        if (reauthenticating is not null)
+        {
+            provider.IsEnabled = false;
+            label.Text = reauthenticating.Label;
+            label.IsEnabled = false;
+        }
         FormClosing += (_, _) => lifetime.Cancel();
     }
     private ProviderKind Selected => (ProviderKind)((C.ComboBoxItem)provider.SelectedItem).Tag;
+    internal static bool IsDuplicateClaudeIdentity(AccountStore store, Account current, Credential replacement)
+    {
+        var identity = replacement.Extras?.GetValueOrDefault("account_identity");
+        return identity is not null && store.State.Accounts.Any(account => account.Id != current.Id
+            && account.Kind == ProviderKind.Claude && account.Credential.Extras?.GetValueOrDefault("account_identity") == identity);
+    }
+
     private async Task SignInAsync()
     {
         if (signingIn is not null) return;
@@ -66,8 +87,18 @@ internal sealed class AddAccountForm : Form
         {
             var result = kind.UsesApiKey() ? new LoginResult(kind.Name() + " Account", new Credential(key.Password.Trim())) : await login.SignInAsync(kind, PromptAsync, signingIn.Token);
             signingIn.Token.ThrowIfCancellationRequested();
-            var name = string.IsNullOrWhiteSpace(label.Text) ? result.Label : label.Text.Trim();
-            store.Add(new Account(Guid.NewGuid(), kind, name, result.Credential)); DialogResult = DialogResult.OK; Close();
+            if (reauthenticating is not null)
+            {
+                if (IsDuplicateClaudeIdentity(store, reauthenticating, result.Credential))
+                    throw new ProviderException("This Claude Account Is Already Added Under Another Card.");
+                ReauthenticatedCredential = result.Credential;
+            }
+            else
+            {
+                var name = string.IsNullOrWhiteSpace(label.Text) ? result.Label : label.Text.Trim();
+                store.Add(new Account(Guid.NewGuid(), kind, name, result.Credential));
+            }
+            DialogResult = DialogResult.OK; Close();
         }
         catch (OperationCanceledException) { if (!IsDisposed) status.Text = "Sign-in cancelled. You can try again."; }
         catch (Exception error) { AppLog.Error("SignIn", error); if (!IsDisposed) status.Text = AppLog.Friendly(error); }

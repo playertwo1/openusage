@@ -15,6 +15,7 @@ public sealed class AccountStatus
 public sealed partial class DashboardView : C.UserControl
 {
     public event Action<Account>? RenameRequested;
+    public event Action<Account>? SignInAgainRequested;
     public event Action<Account>? RemoveRequested;
     public event Action? LayoutChanged;
     public event Action? AddRequested;
@@ -58,6 +59,7 @@ public sealed partial class DashboardView : C.UserControl
     {
         var menu = Menu(); Item(menu, "Rename Account", () => RenameRequested?.Invoke(account));
         Item(menu, "Move Account Up", () => Save(() => store.MoveAccount(account.Id, -1))); Item(menu, "Move Account Down", () => Save(() => store.MoveAccount(account.Id, 1)));
+        if (account.Kind == ProviderKind.Claude) Item(menu, "Sign In Again", () => SignInAgainRequested?.Invoke(account));
         menu.Items.Add(new C.Separator()); Item(menu, "Remove Account", () => RemoveRequested?.Invoke(account)); return menu;
     }
     private C.ContextMenu MetricMenu(Account account, UsageSnapshot snapshot, Metric metric)

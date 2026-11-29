@@ -19,6 +19,7 @@ accounts (Claude, Codex, Cursor, Copilot, Antigravity, Grok, Ollama, OpenCode, O
   20% and 10% remaining. The weekly alert says whether you are on pace to last the week. Toggle it in
   Settings → General → Low Usage Alerts.
 - **Multiple accounts** per provider, in your saved order. Sign-in is always started by you from **Add Account**.
+- **Claude re-login:** choose **Sign In Again** in a Claude account's actions menu to refresh its sign-in while keeping the account and its display settings.
 - Credentials are encrypted with DPAPI and stored in `%LOCALAPPDATA%\OpenUsage.Windows`.
 
 ## Download

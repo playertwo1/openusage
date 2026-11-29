@@ -54,6 +54,7 @@ public sealed class MainForm : Form
         foreach (var view in new[] { dashboard, accounts })
         {
             view.AddRequested += AddAccount;
+            view.SignInAgainRequested += SignInAgain;
             view.RenameRequested += Rename;
             view.RemoveRequested += Remove;
             view.LayoutChanged += () => { shell.RefreshPreferences(); Render(); };
@@ -106,6 +107,44 @@ public sealed class MainForm : Form
         Render();
         _ = RefreshAsync();
     }
+    private async void SignInAgain(Account account)
+    {
+        timer.Stop();
+        secondaryTimer.Stop();
+        var credentialUpdated = false;
+        try
+        {
+            using var dialog = new AddAccountForm(store, api, account);
+            if (dialog.ShowDialog(this) != DialogResult.OK || dialog.ReauthenticatedCredential is not { } credential) return;
+            while (refreshing && !lifetime.IsCancellationRequested)
+                await Task.Delay(100, lifetime.Token);
+            if (lifetime.IsCancellationRequested) return;
+            var latest = store.State.Accounts.FirstOrDefault(saved => saved.Id == account.Id)
+                ?? throw new InvalidOperationException("This Account Has Been Removed.");
+            store.Replace(latest with { Credential = credential });
+            credentialUpdated = true;
+            store.Edit(state => state.RetryAfter.Remove(account.Id));
+            if (statuses.TryGetValue(account.Id, out var state))
+            {
+                state.Error = null;
+                state.RetryAfter = null;
+                state.FetchedAt = null;
+            }
+            Render();
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception error) { AppLog.Error("SignInAgain", error, account.Id); ShowError(error); }
+        finally
+        {
+            if (!refreshing && !lifetime.IsCancellationRequested)
+            {
+                secondaryTimer.Start();
+                timer.Start();
+            }
+        }
+        if (credentialUpdated && !lifetime.IsCancellationRequested && store.State.Accounts.Any(saved => saved.Id == account.Id))
+            await RefreshAsync(force: true, onlyAccountId: account.Id);
+    }
     private void Rename(Account account)
     {
         using var dialog = new Form { Text = "Rename Account", ClientSize = new Size(390, 185), AutoScaleMode = AutoScaleMode.Dpi, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterParent };
@@ -134,7 +173,7 @@ public sealed class MainForm : Form
         catch (Exception error) { AppLog.Error("Remove", error, account.Id); ShowError(error); }
     }
 
-    private async Task RefreshAsync(bool force = false)
+    private async Task RefreshAsync(bool force = false, Guid? onlyAccountId = null)
     {
         if (refreshing || lifetime.IsCancellationRequested) return;
         timer.Stop();
@@ -142,7 +181,7 @@ public sealed class MainForm : Form
         refreshing = true; statusText = "Refreshing usage…"; Render();
         try
         {
-            foreach (var original in store.State.Accounts.ToArray())
+            foreach (var original in store.State.Accounts.Where(account => onlyAccountId is null || account.Id == onlyAccountId).ToArray())
             {
                 if (lifetime.IsCancellationRequested) break;
                 var account = store.State.Accounts.FirstOrDefault(a => a.Id == original.Id);
