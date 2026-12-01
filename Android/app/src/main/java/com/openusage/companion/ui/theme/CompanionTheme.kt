@@ -1,0 +1,116 @@
+package com.openusage.companion.ui.theme
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import java.util.Locale
+
+object CompanionTokens {
+    val Background = Color(0xFF000000)
+    val SurfaceGrouped = Color(0xFF1C1C1E)
+    val Divider = Color(0xFF38383A)
+    val DotTrack = Color(0xFF48484D)
+    val TextPrimary = Color(0xFFF5F5F7)
+    val TextSecondary = Color(0xFFA9A9B0)
+
+    val CodexAccent = Color(0xFF79BAFF)
+    val ClaudeAccent = Color(0xFFFFA889)
+    val AntigravityAccent = Color(0xFFC2A8FD)
+    val NeutralProviderAccent = Color(0xFFD1D1D6)
+
+    val WarningAccent = Color(0xFFFFD274)
+    val ConnectedAccent = Color(0xFF6BDA93)
+    val ActionAccent = Color(0xFF79BAFF)
+    val DestructiveAccent = Color(0xFFFF6961)
+
+    val ScreenHorizontalPadding = 20.dp
+    val GroupCornerRadius = 13.dp
+    val MinTouchTarget = 48.dp
+}
+
+data class ProviderVisual(
+    val id: String,
+    val displayName: String,
+    val accentColor: Color,
+)
+
+fun resolveProviderVisual(providerId: String): ProviderVisual = when (providerId.lowercase(Locale.ROOT)) {
+    "codex" -> ProviderVisual(providerId, "Codex", CompanionTokens.CodexAccent)
+    "claude" -> ProviderVisual(providerId, "Claude", CompanionTokens.ClaudeAccent)
+    "antigravity" -> ProviderVisual(providerId, "Antigravity", CompanionTokens.AntigravityAccent)
+    else -> ProviderVisual(
+        id = providerId,
+        displayName = providerId.replaceFirstChar {
+            if (it.isLowerCase()) it.titlecase(Locale.ROOT) else it.toString()
+        },
+        accentColor = CompanionTokens.NeutralProviderAccent,
+    )
+}
+
+private val CompanionColorScheme = darkColorScheme(
+    primary = CompanionTokens.ActionAccent,
+    onPrimary = CompanionTokens.Background,
+    background = CompanionTokens.Background,
+    onBackground = CompanionTokens.TextPrimary,
+    surface = CompanionTokens.SurfaceGrouped,
+    onSurface = CompanionTokens.TextPrimary,
+    surfaceVariant = CompanionTokens.SurfaceGrouped,
+    onSurfaceVariant = CompanionTokens.TextSecondary,
+    outline = CompanionTokens.Divider,
+    error = CompanionTokens.DestructiveAccent,
+)
+
+private val CompanionTypography = Typography(
+    displaySmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Bold,
+        fontSize = 34.sp,
+        lineHeight = 40.sp,
+    ),
+    titleMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Bold,
+        fontSize = 18.sp,
+        lineHeight = 24.sp,
+    ),
+    bodyLarge = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 16.sp,
+        lineHeight = 22.sp,
+    ),
+    bodyMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Normal,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
+    ),
+    bodySmall = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Normal,
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
+    ),
+    labelMedium = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+    ),
+)
+
+@Composable
+fun CompanionTheme(content: @Composable () -> Unit) {
+    MaterialTheme(
+        colorScheme = CompanionColorScheme,
+        typography = CompanionTypography,
+        content = content,
+    )
+}
