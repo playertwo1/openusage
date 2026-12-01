@@ -56,7 +56,7 @@ Cada linha é uma conta, identificada pelo ID, nunca pelo nome. Veja [snapshot-v
 
 - Antigravity usa `kind = group` em todos os buckets: cada um é um pool de uma família de modelos e uma janela. Assim Gemini e Claude nunca se misturam, e a conta não tem duas métricas `session` competindo.
 - `argon` só aparece em alguns planos (o mapper o descarta se ausente ou desativado). Bucket ausente não vira zero; simplesmente não há linha.
-- Os nomes `gemini-pro`, `gemini-flash` e `claude` do kit original não existem no Windows e foram trocados. `snapshot-stale.json` e `snapshot-invalid.json` ainda usam os nomes antigos (pendência).
+- Os nomes `gemini-pro`, `gemini-flash` e `claude` do kit original não existem no Windows e foram trocados nas três fixtures. `snapshot-stale.json` e `snapshot-invalid.json` derivam da válida com as mesmas mudanças do kit (stale: tudo `stale`, `weekly` do Codex sem `windowId`, `3p-weekly` da `test-anti-3` `unavailable`; invalid: 104% e campo `access_token` proibido).
 
 ## Hipótese de windowId
 - Nenhum mapper recebe um ID de janela da fonte.
@@ -69,6 +69,5 @@ Cada linha é uma conta, identificada pelo ID, nunca pelo nome. Veja [snapshot-v
 - São regras independentes: a ponte não exporta nem reaproveita o estado de alertas do Windows.
 
 ## Pendências para M2
-- Alinhar `snapshot-stale.json` e `snapshot-invalid.json` aos buckets reais.
 - Confirmar a estabilidade do `windowId` com leituras reais de Codex e Antigravity.
 - Decidir onde guardar o ID do Companion e a seleção de contas compartilhadas no `AppState` (campo novo precisa de padrão para arquivos antigos e de entrada em `AccountStore.Validate`).

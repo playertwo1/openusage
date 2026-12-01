@@ -8,19 +8,19 @@
       "label": "Conta 1",
       "limits": [
         {
-          "metricId": "5h",
+          "metricId": "session",
           "kind": "session",
-          "label": "Janela de 5 h",
+          "label": "Session",
           "usedPercent": 68,
           "observedAt": "2026-12-01T12:40:00Z",
           "resetsAt": "2026-12-01T15:10:00Z",
-          "windowId": "w-5h-001",
+          "windowId": "session:20261201T1510Z",
           "status": "stale"
         },
         {
           "metricId": "weekly",
           "kind": "weekly",
-          "label": "Semanal",
+          "label": "Weekly",
           "usedPercent": 34,
           "observedAt": "2026-12-01T12:40:00Z",
           "resetsAt": "2026-12-07T12:00:00Z",
@@ -35,23 +35,33 @@
       "label": "Conta 1",
       "limits": [
         {
-          "metricId": "5h",
+          "metricId": "session",
           "kind": "session",
-          "label": "Janela de 5 h",
+          "label": "Session",
           "usedPercent": 84,
           "observedAt": "2026-12-01T12:40:00Z",
           "resetsAt": "2026-12-01T14:40:00Z",
-          "windowId": "w-5h-001",
+          "windowId": "session:20261201T1440Z",
           "status": "stale"
         },
         {
           "metricId": "weekly",
           "kind": "weekly",
-          "label": "Semanal",
+          "label": "Weekly",
           "usedPercent": 53,
           "observedAt": "2026-12-01T12:40:00Z",
           "resetsAt": "2026-12-04T12:00:00Z",
-          "windowId": "w-weekly-001",
+          "windowId": "weekly:20261204T1200Z",
+          "status": "stale"
+        },
+        {
+          "metricId": "sonnet",
+          "kind": "other",
+          "label": "Sonnet",
+          "usedPercent": 12,
+          "observedAt": "2026-12-01T12:40:00Z",
+          "resetsAt": "2026-12-04T12:00:00Z",
+          "windowId": "sonnet:20261204T1200Z",
           "status": "stale"
         }
       ]
@@ -62,23 +72,23 @@
       "label": "Conta 2",
       "limits": [
         {
-          "metricId": "5h",
+          "metricId": "session",
           "kind": "session",
-          "label": "Janela de 5 h",
+          "label": "Session",
           "usedPercent": 38,
           "observedAt": "2026-12-01T12:40:00Z",
           "resetsAt": "2026-12-01T16:15:00Z",
-          "windowId": "w-5h-001",
+          "windowId": "session:20261201T1615Z",
           "status": "stale"
         },
         {
           "metricId": "weekly",
           "kind": "weekly",
-          "label": "Semanal",
+          "label": "Weekly",
           "usedPercent": 27,
           "observedAt": "2026-12-01T12:40:00Z",
           "resetsAt": "2026-12-04T12:00:00Z",
-          "windowId": "w-weekly-001",
+          "windowId": "weekly:20261204T1200Z",
           "status": "stale"
         }
       ]
@@ -89,33 +99,43 @@
       "label": "Conta 1",
       "limits": [
         {
-          "metricId": "gemini-pro",
+          "metricId": "gemini-5h",
           "kind": "group",
-          "label": "Gemini Pro",
+          "label": "Gemini 5h",
           "usedPercent": 42,
           "observedAt": "2026-12-01T12:40:00Z",
           "resetsAt": "2026-12-01T15:45:00Z",
-          "windowId": "w-gemini-pro-001",
+          "windowId": "gemini-5h:20261201T1545Z",
           "status": "stale"
         },
         {
-          "metricId": "gemini-flash",
+          "metricId": "gemini-weekly",
           "kind": "group",
-          "label": "Gemini Flash",
+          "label": "Gemini",
           "usedPercent": 17,
           "observedAt": "2026-12-01T12:40:00Z",
-          "resetsAt": "2026-12-01T15:45:00Z",
-          "windowId": "w-gemini-flash-001",
+          "resetsAt": "2026-12-06T09:00:00Z",
+          "windowId": "gemini-weekly:20261206T0900Z",
           "status": "stale"
         },
         {
-          "metricId": "claude",
+          "metricId": "3p-5h",
           "kind": "group",
-          "label": "Claude no Antigravity",
+          "label": "Claude 5h",
           "usedPercent": 26,
           "observedAt": "2026-12-01T12:40:00Z",
           "resetsAt": "2026-12-01T16:10:00Z",
-          "windowId": "w-claude-001",
+          "windowId": "3p-5h:20261201T1610Z",
+          "status": "stale"
+        },
+        {
+          "metricId": "3p-weekly",
+          "kind": "group",
+          "label": "Claude Weekly",
+          "usedPercent": 9,
+          "observedAt": "2026-12-01T12:40:00Z",
+          "resetsAt": "2026-12-06T09:00:00Z",
+          "windowId": "3p-weekly:20261206T0900Z",
           "status": "stale"
         }
       ]
@@ -126,33 +146,53 @@
       "label": "Conta 2",
       "limits": [
         {
-          "metricId": "gemini-pro",
+          "metricId": "gemini-5h",
           "kind": "group",
-          "label": "Gemini Pro",
+          "label": "Gemini 5h",
           "usedPercent": 63,
           "observedAt": "2026-12-01T12:40:00Z",
           "resetsAt": "2026-12-01T15:45:00Z",
-          "windowId": "w-gemini-pro-001",
+          "windowId": "gemini-5h:20261201T1545Z",
           "status": "stale"
         },
         {
-          "metricId": "gemini-flash",
+          "metricId": "gemini-weekly",
           "kind": "group",
-          "label": "Gemini Flash",
+          "label": "Gemini",
           "usedPercent": 19,
           "observedAt": "2026-12-01T12:40:00Z",
-          "resetsAt": "2026-12-01T15:45:00Z",
-          "windowId": "w-gemini-flash-001",
+          "resetsAt": "2026-12-06T09:00:00Z",
+          "windowId": "gemini-weekly:20261206T0900Z",
           "status": "stale"
         },
         {
-          "metricId": "claude",
+          "metricId": "argon",
           "kind": "group",
-          "label": "Claude no Antigravity",
+          "label": "Argon",
+          "usedPercent": 5,
+          "observedAt": "2026-12-01T12:40:00Z",
+          "resetsAt": "2026-12-06T09:00:00Z",
+          "windowId": "argon:20261206T0900Z",
+          "status": "stale"
+        },
+        {
+          "metricId": "3p-5h",
+          "kind": "group",
+          "label": "Claude 5h",
           "usedPercent": 77,
           "observedAt": "2026-12-01T12:40:00Z",
           "resetsAt": "2026-12-01T16:10:00Z",
-          "windowId": "w-claude-001",
+          "windowId": "3p-5h:20261201T1610Z",
+          "status": "stale"
+        },
+        {
+          "metricId": "3p-weekly",
+          "kind": "group",
+          "label": "Claude Weekly",
+          "usedPercent": 41,
+          "observedAt": "2026-12-01T12:40:00Z",
+          "resetsAt": "2026-12-06T09:00:00Z",
+          "windowId": "3p-weekly:20261206T0900Z",
           "status": "stale"
         }
       ]
@@ -163,29 +203,39 @@
       "label": "Conta 3",
       "limits": [
         {
-          "metricId": "gemini-pro",
+          "metricId": "gemini-5h",
           "kind": "group",
-          "label": "Gemini Pro",
+          "label": "Gemini 5h",
           "usedPercent": 18,
           "observedAt": "2026-12-01T12:40:00Z",
           "resetsAt": "2026-12-01T15:45:00Z",
-          "windowId": "w-gemini-pro-001",
+          "windowId": "gemini-5h:20261201T1545Z",
           "status": "stale"
         },
         {
-          "metricId": "gemini-flash",
+          "metricId": "gemini-weekly",
           "kind": "group",
-          "label": "Gemini Flash",
+          "label": "Gemini",
           "usedPercent": 29,
           "observedAt": "2026-12-01T12:40:00Z",
-          "resetsAt": "2026-12-01T15:45:00Z",
-          "windowId": "w-gemini-flash-001",
+          "resetsAt": "2026-12-06T09:00:00Z",
+          "windowId": "gemini-weekly:20261206T0900Z",
           "status": "stale"
         },
         {
-          "metricId": "claude",
+          "metricId": "3p-5h",
           "kind": "group",
-          "label": "Claude no Antigravity",
+          "label": "Claude 5h",
+          "usedPercent": 0,
+          "observedAt": "2026-12-01T12:40:00Z",
+          "resetsAt": "2026-12-01T16:10:00Z",
+          "windowId": "3p-5h:20261201T1610Z",
+          "status": "stale"
+        },
+        {
+          "metricId": "3p-weekly",
+          "kind": "group",
+          "label": "Claude Weekly",
           "usedPercent": null,
           "observedAt": null,
           "resetsAt": null,

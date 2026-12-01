@@ -30,10 +30,11 @@ known = {
     "claude": {"session", "weekly", "sonnet"},
     "antigravity": {"gemini-5h", "gemini-weekly", "argon", "3p-5h", "3p-weekly"},
 }
-for account in sample["accounts"]:
-    for limit in account["limits"]:
-        assert limit["metricId"] in known[account["provider"]], (account["accountId"], limit["metricId"])
-        window = limit["windowId"]
-        assert window is None or window.startswith(limit["metricId"] + ":"), (account["accountId"], window)
+for name in ("valid", "stale", "invalid"):
+    for account in read(f"fixtures/snapshot-{name}.json")["accounts"]:
+        for limit in account["limits"]:
+            assert limit["metricId"] in known[account["provider"]], (name, account["accountId"], limit["metricId"])
+            window = limit["windowId"]
+            assert window is None or window.startswith(limit["metricId"] + ":"), (name, account["accountId"], window)
 assert "test-anti-2" in [a["accountId"] for a in sample["accounts"]]
 print("4 fixtures OK; múltiplas contas verificadas")
