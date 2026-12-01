@@ -1,34 +1,31 @@
 # Windows Presentation Direction
 
-Mode: Operate. Build path: code-led, adapting the user's explicitly pinned Mac reference rather
-than inventing a new identity. No generated comp or decorative raster assets are required.
+Mode: Operate. Build path: comp-led, restoring the approved OpenUsage AMOLED concept in
+`.impeccable/mocks/windows-amoled-concept-v4.png` while keeping provider data and native Windows
+behavior authoritative.
 
 ## First Viewport
 
-A 440-logical-pixel tray panel: original OpenUsage mark, restrained refresh/hide controls, a compact
-Overview/Accounts/Settings switch, then grouped provider cards. Each provider uses its original mark;
-each account has its saved name/plan. Usage rows have a label, slender blue meter, value and reset.
-The footer contains refresh state and Add Account. There is no fabricated spend overview.
+A 600-logical-pixel black panel with compact Overview and Accounts tabs, the OpenUsage mark,
+refresh and settings actions, followed by Remaining/Used and All/Favorites controls. Account names
+stay readable above two provider-supplied windows: 5h in violet and Week in emerald. Values and
+reset times align at the right; plan badges appear only when providers return them. The first
+account with a weekly window opens its pace chart by default. The graph shows observed usage,
+ideal pace, a projection, 0/50/100% guides and localized weekday labels. The footer keeps refresh
+status and Add Account visible.
 
-## Interaction
+## Mini Widget
 
-Click a value to switch used/remaining globally; click a reset to switch countdown/date. Quick
-filters select all/favorites. Settings offer system/light/dark, density, cards/list, text size,
-privacy, startup and alerts. Account and metric menus preserve reordering/removal/visibility.
-Do not add tooltips. Keyboard focus must be visible and every icon button must be named.
+The expanded floating panel shows provider marks and names, with labelled 5h and Week rows,
+percentages and bars. Settings expose **Expanded panel** and **Ball only** modes. Both modes can be
+dragged, snapped and positioned per monitor; hover keeps the existing usage flyout available.
 
 ## System And Quality Bar
 
-Use the current Mac's restrained typography, 12px grouped corners, off-white/graphite surfaces and
-blue/orange/red severity language. Native WPF gives crisp text and real controls; preserve existing
-OAuth/network/storage behavior. Both theme variants, compact list, management, settings, empty,
-error/long account names, add-account and sign-in must render without overlap at 400–500 logical
-pixels. Enlarged text scales once and stays scrollable. All values come from provider fixtures in
-review captures; real accounts are never included in shared evidence.
-
-## Verification
-
-`UiChecks` renders the actual WPF views at 144 DPI and exercises settings persistence, used/remaining,
-favorites, navigation, visibility, privacy, text scaling, setup and cancellation. Existing protected
-account files must load without losing credentials. Native Windows code is outside the web-only
-Impeccable detector's scope; finish review must use the supplied captures and native conventions.
+Use pure black surfaces, subtle charcoal dividers, restrained violet for 5h, emerald green for
+Week, and semantic warning colors only for alerts. Keep the original OpenUsage and provider marks.
+Preserve saved provider/account order, sign-in, refresh, tray controls, accessibility names and
+keyboard expansion. Values, reset times, charts and alerts use only provider-supplied data; never
+show estimated spend or invented usage. The panel caps at the monitor work area and scrolls when
+the chart and account list cannot fit. High contrast uses system colors; no transparency, blur,
+gradients or shadows are required for this surface.
