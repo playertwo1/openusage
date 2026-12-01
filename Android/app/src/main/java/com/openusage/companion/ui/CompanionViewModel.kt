@@ -1,0 +1,61 @@
+package com.openusage.companion.ui
+
+import android.content.Context
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import com.openusage.companion.data.CompanionUiState
+import com.openusage.companion.data.FavoriteMetricRef
+import com.openusage.companion.data.SimulatedCompanionRepository
+import com.openusage.companion.data.SimulationScenario
+import kotlinx.coroutines.flow.StateFlow
+
+sealed interface CompanionEvent {
+    data class SelectScenario(val scenario: SimulationScenario) : CompanionEvent
+    data class SubmitPairing(val hostUrl: String, val code: String, val onSuccess: () -> Unit) : CompanionEvent
+    data object DisconnectAndWipe : CompanionEvent
+    data object RetryConnection : CompanionEvent
+    data class SetAlert80(val enabled: Boolean) : CompanionEvent
+    data class SetAlert95(val enabled: Boolean) : CompanionEvent
+    data class SetNotificationPermission(val granted: Boolean) : CompanionEvent
+    data class AddOrReplaceFavorite(val ref: FavoriteMetricRef, val replaceIndex: Int? = null) : CompanionEvent
+    data class RemoveFavorite(val ref: FavoriteMetricRef) : CompanionEvent
+    data class MoveFavorite(val fromIndex: Int, val toIndex: Int) : CompanionEvent
+    data object MissingAccountRedirected : CompanionEvent
+    data object DismissNotice : CompanionEvent
+}
+
+class CompanionViewModel(
+    private val repository: SimulatedCompanionRepository,
+) : ViewModel() {
+    val uiState: StateFlow<CompanionUiState> = repository.state
+
+    fun onEvent(event: CompanionEvent) {
+        when (event) {
+            is CompanionEvent.SelectScenario -> repository.selectScenario(event.scenario)
+            is CompanionEvent.SubmitPairing -> {
+                if (repository.pairWithHost(event.hostUrl, event.code)) {
+                    event.onSuccess()
+                }
+            }
+            CompanionEvent.DisconnectAndWipe -> repository.disconnectAndClearLocalData()
+            CompanionEvent.RetryConnection -> repository.retrySimulatedConnection()
+            is CompanionEvent.SetAlert80 -> repository.updateAlert80(event.enabled)
+            is CompanionEvent.SetAlert95 -> repository.updateAlert95(event.enabled)
+            is CompanionEvent.SetNotificationPermission -> repository.updateNotificationPermission(event.granted)
+            is CompanionEvent.AddOrReplaceFavorite -> repository.addOrReplaceFavorite(event.ref, event.replaceIndex)
+            is CompanionEvent.RemoveFavorite -> repository.removeFavorite(event.ref)
+            is CompanionEvent.MoveFavorite -> repository.moveFavorite(event.fromIndex, event.toIndex)
+            CompanionEvent.MissingAccountRedirected -> repository.notifyMissingAccountRedirect()
+            CompanionEvent.DismissNotice -> repository.clearNotice()
+        }
+    }
+
+    companion object {
+        fun factory(context: Context): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                return CompanionViewModel(SimulatedCompanionRepository.fromContext(context)) as T
+            }
+        }
+    }
+}
