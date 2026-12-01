@@ -4,8 +4,10 @@
 
 ## Platform
 
-Native desktop: macOS (SwiftUI/AppKit) and Windows (C#/.NET, WPF presentation hosted by WinForms).
-This design task concerns Windows. The macOS application's code and release process are separate.
+adaptive
+
+OpenUsage ships native macOS and Windows interfaces. This design task concerns Windows; the macOS
+application's code and release process are separate.
 
 ## Users
 
