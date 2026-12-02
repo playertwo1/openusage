@@ -21,6 +21,12 @@ public sealed class DisplayPreferences
     public bool FavoritesOnly { get; set; }
     public bool HideAccountNames { get; set; }
     public int TextSize { get; set; } = 100;
+    public const int DefaultWarningLeft = 30;
+    public const int DefaultCriticalLeft = 15;
+    public static readonly int[] WarningOptions = [20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70];
+    public static readonly int[] CriticalOptions = [5, 10, 15, 20, 25];
+    public int WarningLeft { get; set; } = DefaultWarningLeft;
+    public int CriticalLeft { get; set; } = DefaultCriticalLeft;
     public bool MiniWidget { get; set; }
     public bool MiniCollapsed { get; set; }
     public bool MiniVertical { get; set; }
@@ -32,7 +38,28 @@ public sealed class DisplayPreferences
     public double MiniY { get; set; } = -1;
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsValid => Enum.IsDefined(Theme) && Enum.IsDefined(Density) && Enum.IsDefined(Layout)
-        && Enum.IsDefined(Usage) && Enum.IsDefined(Reset) && TextSize is 100 or 110 or 125;
+        && Enum.IsDefined(Usage) && Enum.IsDefined(Reset) && TextSize is 100 or 110 or 125
+        && WarningLeft is >= 20 and <= 70 && WarningLeft % 5 == 0
+        && CriticalLeft is >= 5 and <= 25 && CriticalLeft % 5 == 0
+        && CriticalLeft < WarningLeft;
+
+    public void SetWarningLeft(int value)
+    {
+        WarningLeft = SnapStep(value, 20, 70);
+        if (CriticalLeft >= WarningLeft) CriticalLeft = Math.Max(5, WarningLeft - 5);
+    }
+
+    public void SetCriticalLeft(int value)
+    {
+        CriticalLeft = SnapStep(value, 5, 25);
+        if (WarningLeft <= CriticalLeft) WarningLeft = Math.Min(70, CriticalLeft + 5);
+    }
+
+    private static int SnapStep(int value, int min, int max)
+    {
+        var clamped = Math.Clamp(value, min, max);
+        return (clamped - min + 2) / 5 * 5 + min;
+    }
 }
 
 public static class MetricPresentation
@@ -57,6 +84,17 @@ public static class MetricPresentation
             if (current.Id == account.Id) return $"Account {ordinal}";
         }
         return "Account";
+    }
+
+    public static string Severity(double? usedPercent, DisplayPreferences display, WeeklyPace? pace = null)
+    {
+        if (usedPercent is double used)
+        {
+            var remaining = 100 - used;
+            if (remaining <= display.CriticalLeft) return "Danger";
+            if (remaining <= display.WarningLeft) return "Warning";
+        }
+        return pace?.RunsOut == true ? "Warning" : "Foreground";
     }
 
     public static double? Fill(Metric metric, DisplayPreferences display) => metric.Percent is double used

@@ -262,6 +262,15 @@ public static class UiChecks
         resetTimes.SelectedIndex = 1;
         Check(store.State.Display.Reset == ResetDisplay.Exact, "Settings Must Persist Reset Times");
         Check(Descendants(shell).OfType<C.TextBlock>().Any(t => t.Text == "Settings") && !Descendants(shell).OfType<C.TextBlock>().Any(t => t.Text == "Make It Yours"), "Settings Must Use The Short Title");
+        var warningChoice = Descendants(shell).OfType<C.ComboBox>().Single(c => AutomationProperties.GetName(c) == "Priority Warning");
+        var criticalChoice = Descendants(shell).OfType<C.ComboBox>().Single(c => AutomationProperties.GetName(c) == "Priority Critical");
+        criticalChoice.SelectedIndex = 4; // 25%
+        warningChoice.SelectedIndex = 0; // 20% -> pushes Critical to 15%
+        Check(store.State.Display.WarningLeft == 20 && store.State.Display.CriticalLeft == 15, "Priority Limits Must Persist And Push");
+        Check(MetricPresentation.Severity(81, store.State.Display) == "Warning" && MetricPresentation.Severity(86, store.State.Display) == "Danger", "Configured Priority Limits Must Drive Severity");
+        store.Edit(s => { s.Display.SetWarningLeft(DisplayPreferences.DefaultWarningLeft); s.Display.SetCriticalLeft(DisplayPreferences.DefaultCriticalLeft); });
+        shell.RefreshPreferences();
+        Render(shell, 440, 700, null);
         var privacy = Descendants(shell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Hide Account Names");
         privacy.IsChecked = true;
         Check(store.State.Display.HideAccountNames, "Privacy Toggle Must Persist");

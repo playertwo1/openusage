@@ -81,6 +81,15 @@ public static class UsageChecks
         var ambiguous = J(AntigravityFixture);
         ((JsonArray)ambiguous["groups"]![1]!["buckets"]!).Add(J("""{"bucketId":"argon-2","window":"weekly","remainingFraction":0.1}"""));
         Check(!UsageMappers.Antigravity([ambiguous]).Metrics.Any(m => m.Label == "Argon"), "Ambiguous Argon bucket suppressed");
+        var antigravityResets = UsageMappers.Antigravity([J("""
+            {"groups":[{"displayName":"Gemini","buckets":[
+              {"bucketId":"gemini-5h","remainingFraction":0.99965,"resetTime":"2026-12-01T15:00:00Z"},
+              {"bucketId":"gemini-weekly","remainingFraction":1.5,"resetTime":"2026-12-08T15:00:00Z"},
+              {"bucketId":"3p-5h","remainingFraction":-0.5,"resetTime":"2026-12-01T16:00:00Z"}
+            ]}]}
+            """)]);
+        Check(Row(antigravityResets, "Gemini 5h").Value > 0 && Row(antigravityResets, "Gemini 5h").ResetsAt == DateTimeOffset.Parse("2026-12-01T15:00:00Z"), "Antigravity sub-1% usage preserves fraction and reset time");
+        Check(Row(antigravityResets, "Gemini").Value == 0 && Row(antigravityResets, "Claude 5h").Value == 100, "Antigravity clamps out-of-range remaining fractions");
         var copilot = UsageMappers.Copilot(J(CopilotFixture));
         Check(Row(copilot, "Credits").Value == 25 && Row(copilot, "Extra Usage").Value == 3 && !copilot.Metrics.Any(m => m.Label == "Chat"), "Copilot unlimited suppression and overage");
         var personal = UsageMappers.Copilot(J("""{"token_based_billing":true,"quota_snapshots":{"premium_interactions":{"credits_used":12}}}"""));
@@ -171,6 +180,22 @@ public static class UsageChecks
             }
         }
         Check(limitedCalls == 1, "Claude does not send requests inside rate-limit window");
+        var agRequests = new List<string>();
+        using var agApi = new Api(new Handler(request =>
+        {
+            agRequests.Add(request.RequestUri!.Host + request.RequestUri.AbsolutePath);
+            if (request.RequestUri.AbsolutePath.Contains("loadCodeAssist"))
+                return new(HttpStatusCode.OK) { Content = new StringContent("""{"cloudaicompanionProject":"proj-1"}""") };
+            if (request.RequestUri.Host == "daily-cloudcode-pa.googleapis.com")
+                return new(HttpStatusCode.ServiceUnavailable);
+            return new(HttpStatusCode.OK) { Content = new StringContent(AntigravityFixture) };
+        }));
+        var agSnapshot = await new UsageService(agApi).FetchAsync(ProviderKind.Antigravity, new Credential("ag-token"));
+        Check(agSnapshot.Metrics.Count == 5 && agRequests.SequenceEqual([
+            "cloudcode-pa.googleapis.com/v1internal:loadCodeAssist",
+            "daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary",
+            "cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary"
+        ]), "Antigravity queries production for plan and daily-first with production fallback for quotas");
     }
 
     private sealed class Handler(Func<HttpRequestMessage, HttpResponseMessage> reply) : HttpMessageHandler

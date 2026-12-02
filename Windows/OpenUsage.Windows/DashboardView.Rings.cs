@@ -111,7 +111,7 @@ public sealed partial class DashboardView
     private W.UIElement Cell(Metric? metric, WeeklyPace? pace)
     {
         if (metric is null || MetricPresentation.Fill(metric, display) is not double fill) { var none = Text("-", 12, "Muted"); none.HorizontalAlignment = W.HorizontalAlignment.Center; return none; }
-        var used = metric.Percent ?? 0; var alert = display.Usage == UsageDisplay.Used && used >= 85 ? "Danger" : pace?.RunsOut == true ? "Warning" : "Foreground";
+        var alert = MetricPresentation.Severity(metric.Percent, display, pace);
         var cell = Columns(new W.GridLength(1, W.GridUnitType.Star), new W.GridLength(88));
         cell.VerticalAlignment = W.VerticalAlignment.Center;
         var bar = new C.Grid { Height = 4, Margin = new W.Thickness(0, 0, 12, 0), VerticalAlignment = W.VerticalAlignment.Center };

@@ -32,6 +32,34 @@ public sealed partial class ShellView
         Row(displayGroup, "Hide Account Names", "Keep your account labels private", Toggle("Hide Account Names", store.State.Display.HideAccountNames,
             value => EditDisplay(display => display.HideAccountNames = value)));
 
+        var limits = Group(page, "Priority Limits");
+        WpfComboBox? warningChoice = null, criticalChoice = null;
+        var syncingLimits = false;
+        warningChoice = (WpfComboBox)Choice("Priority Warning", DisplayPreferences.WarningOptions, store.State.Display.WarningLeft, value =>
+        {
+            if (syncingLimits) return;
+            EditDisplay(display => display.SetWarningLeft(value));
+            if (criticalChoice is not null)
+            {
+                syncingLimits = true;
+                SelectChoice(criticalChoice, store.State.Display.CriticalLeft);
+                syncingLimits = false;
+            }
+        }, value => $"{value}% left");
+        criticalChoice = (WpfComboBox)Choice("Priority Critical", DisplayPreferences.CriticalOptions, store.State.Display.CriticalLeft, value =>
+        {
+            if (syncingLimits) return;
+            EditDisplay(display => display.SetCriticalLeft(value));
+            if (warningChoice is not null)
+            {
+                syncingLimits = true;
+                SelectChoice(warningChoice, store.State.Display.WarningLeft);
+                syncingLimits = false;
+            }
+        }, value => $"{value}% left");
+        Row(limits, "Warning", "Highlight a limit at this much left or less", warningChoice);
+        Row(limits, "Critical", "Flag a limit as critical at this much left or less", criticalChoice);
+
         var general = Group(page, "General");
         Row(general, "Launch At Sign-In", "Keep OpenUsage in the Windows tray", Toggle("Launch At Windows Sign-In", launchAtLogin, value =>
         {
@@ -155,6 +183,11 @@ public sealed partial class ShellView
         }
         choice.SelectionChanged += (_, _) => { if (choice.SelectedItem is ComboBoxItem { Tag: T value }) changed(value); };
         return choice;
+    }
+    private static void SelectChoice<T>(WpfComboBox choice, T value)
+    {
+        foreach (ComboBoxItem item in choice.Items)
+            if (EqualityComparer<T>.Default.Equals((T)item.Tag, value)) { choice.SelectedItem = item; break; }
     }
     private static WpfCheckBox Toggle(string name, bool selected, Action<bool> changed)
     {

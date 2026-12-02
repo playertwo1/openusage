@@ -6,9 +6,20 @@ using A = System.Windows.Automation;
 namespace OpenUsage.Windows;
 
 // One account of the mini widget: its Session and Weekly windows exactly as the provider reports them.
-public sealed record MiniRow(Account Account, string Short, Metric? Session, Metric? Weekly, WeeklyPace? Pace)
+public sealed record MiniRow(Account Account, string Short, Metric? Session, Metric? Weekly, WeeklyPace? Pace, DisplayPreferences? Display = null)
 {
-    public string Alert => (Session?.Percent >= 85 || Weekly?.Percent >= 85) ? "Danger" : Pace?.RunsOut == true ? "Warning" : "";
+    public string Alert
+    {
+        get
+        {
+            var prefs = Display ?? new DisplayPreferences();
+            var session = MetricPresentation.Severity(Session?.Percent, prefs);
+            var weekly = MetricPresentation.Severity(Weekly?.Percent, prefs, Pace);
+            if (session == "Danger" || weekly == "Danger") return "Danger";
+            if (session == "Warning" || weekly == "Warning") return "Warning";
+            return "";
+        }
+    }
 
     public static List<MiniRow> Build(AccountStore store, IReadOnlyDictionary<Guid, AccountStatus> statuses)
     {
@@ -19,7 +30,7 @@ public sealed record MiniRow(Account Account, string Short, Metric? Session, Met
             var session = MetricPresentation.Window(snapshot.Metrics, false, m => !store.IsHidden(account, m)); var weekly = MetricPresentation.Window(snapshot.Metrics, true, m => !store.IsHidden(account, m));
             if (session is null && weekly is null) continue;
             var pace = weekly is null ? null : WeeklyPace.From(weekly, store.State.History.GetValueOrDefault(account.Id) ?? [], DateTimeOffset.UtcNow);
-            rows.Add(new MiniRow(account, ShortName(account, store.State.Accounts), session, weekly, pace));
+            rows.Add(new MiniRow(account, ShortName(account, store.State.Accounts), session, weekly, pace, store.State.Display));
         }
         return rows;
     }
@@ -214,8 +225,8 @@ public sealed class MiniFlyoutView : C.UserControl
         if (!single) { ring.Children.Add(DashboardView.Track(5, 2.5)); if (MetricPresentation.Fill(row.Weekly!, display) is double inner && inner > 0) ring.Children.Add(DashboardView.Arc(22, 5, 2.5, inner, "Swk")); }
         grid.Children.Add(ring);
         var name = MiniParts.Text(MetricPresentation.AccountName(row.Account, store.State.Accounts, display.HideAccountNames), 12, "Foreground", true); name.Margin = new W.Thickness(8, 0, 4, 0); Put(grid, name, 1);
-        Put(grid, Value(row.Session, display, row.Session?.Percent >= 85 ? "Danger" : "Foreground"), 2);
-        Put(grid, Value(row.Weekly, display, row.Weekly?.Percent >= 85 ? "Danger" : row.Pace?.RunsOut == true ? "Warning" : "Foreground"), 3);
+        Put(grid, Value(row.Session, display, MetricPresentation.Severity(row.Session?.Percent, display)), 2);
+        Put(grid, Value(row.Weekly, display, MetricPresentation.Severity(row.Weekly?.Percent, display, row.Pace)), 3);
         var verdict = MiniParts.Text(row.Pace is null ? (row.Session is not null ? "5h window" : "") : row.Pace.Verdict, 11, row.Pace is null ? "Muted" : row.Pace.RunsOut ? "Warning" : "Success"); verdict.HorizontalAlignment = W.HorizontalAlignment.Right; Put(grid, verdict, 4);
         var host = new C.StackPanel(); host.Children.Add(Rule());
         var button = new C.Button { Content = grid, Padding = new W.Thickness(0), MinHeight = 34, HorizontalContentAlignment = W.HorizontalAlignment.Stretch };

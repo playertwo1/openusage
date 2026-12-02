@@ -66,6 +66,6 @@ public static partial class UsageMappers
     private static Metric AntigravityPercent(string label, JsonNode bucket)
     {
         var remaining = F(bucket, "remainingFraction").Number() ?? throw Json.Invalid();
-        return Percent(label, Math.Round((1 - Math.Clamp(remaining, 0, 1)) * 100, MidpointRounding.AwayFromZero), F(bucket, "resetTime").Date());
+        return Percent(label, Math.Round((1 - Math.Clamp(remaining, 0, 1)) * 100, 4, MidpointRounding.AwayFromZero), F(bucket, "resetTime").Date());
     }
 }
