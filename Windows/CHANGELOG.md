@@ -5,6 +5,7 @@
 - **Priority limits:** configurable Warning (20%–70% left, default 30%) and Critical (5%–25% left, default 15%) levels in Settings with push validation, preserving existing 50/40/30/20/10% notification defaults.
 - **Cursor Extra Usage & unified accounts:** Extra Usage reads spend and remaining from the same personal or team budget (`#1661`), and unified Cursor accounts (`isMerged`) read `GetComplatCreditBalance` and `usage-status` (`#1693`).
 - **Claude reset grants:** read reset grants alongside usage (hourly, or 15m on manual refresh), share in-flight reads, preserve cached grants on errors, and retry connection failures before the first answer (`#1664`, `#1666`).
+- **Android companion bridge (M2):** opt-in loopback-only HTTP bridge (`127.0.0.1:18736`, off by default) for Tailscale Serve with per-account sharing, opaque account IDs, 5-minute pairing codes, Bearer token verification and immediate revocation.
 
 ## 0.2.2
 

@@ -29,12 +29,18 @@ sealed interface CompanionRoute {
 fun CompanionRouteRoot(
     viewModel: CompanionViewModel,
     modifier: Modifier = Modifier,
+    initialRoute: CompanionRoute = CompanionRoute.Cotas,
+    externalAccountId: String? = null,
+    onExternalNavigationHandled: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     CompanionApp(
         uiState = uiState,
         onEvent = viewModel::onEvent,
         modifier = modifier,
+        initialRoute = initialRoute,
+        externalAccountId = externalAccountId,
+        onExternalNavigationHandled = onExternalNavigationHandled,
     )
 }
 
@@ -44,9 +50,23 @@ fun CompanionApp(
     onEvent: (CompanionEvent) -> Unit,
     modifier: Modifier = Modifier,
     initialRoute: CompanionRoute = CompanionRoute.Cotas,
+    externalAccountId: String? = null,
+    onExternalNavigationHandled: () -> Unit = {},
 ) {
     val backStack = remember(initialRoute) { mutableStateListOf(initialRoute) }
     val currentRoute = backStack.lastOrNull() ?: CompanionRoute.Cotas
+
+    LaunchedEffect(externalAccountId) {
+        if (!externalAccountId.isNullOrBlank()) {
+            val target = CompanionRoute.AccountDetail(externalAccountId)
+            if (backStack.lastOrNull() != target) {
+                backStack.clear()
+                backStack.add(CompanionRoute.Cotas)
+                backStack.add(target)
+            }
+            onExternalNavigationHandled()
+        }
+    }
 
     fun popToParent() {
         if (backStack.size > 1) {

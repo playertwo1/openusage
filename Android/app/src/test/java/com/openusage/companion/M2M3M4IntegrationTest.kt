@@ -1,0 +1,219 @@
+package com.openusage.companion
+
+import android.content.Context
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.work.ListenableWorker
+import androidx.work.testing.TestListenableWorkerBuilder
+import com.openusage.companion.data.AlertBand
+import com.openusage.companion.data.AlertDedupKey
+import com.openusage.companion.data.AlertEvaluator
+import com.openusage.companion.data.AlertPreferences
+import com.openusage.companion.data.CompanionSqliteStore
+import com.openusage.companion.data.FavoriteMetricRef
+import com.openusage.companion.data.LiveCompanionRepository
+import com.openusage.companion.data.SimulatedCompanionRepository
+import com.openusage.companion.model.SnapshotParseResult
+import com.openusage.companion.model.SnapshotParser
+import com.openusage.companion.network.CompanionApiClient
+import com.openusage.companion.network.CompanionTransport
+import com.openusage.companion.network.HttpResponseData
+import com.openusage.companion.network.PairResult
+import com.openusage.companion.network.RemoteSnapshotResult
+import com.openusage.companion.network.StrictHttpsTransport
+import com.openusage.companion.security.KeystoreSecretVault
+import com.openusage.companion.ui.CompanionApp
+import com.openusage.companion.ui.CompanionViewModel
+import com.openusage.companion.ui.theme.CompanionTheme
+import com.openusage.companion.widget.CompanionWidgetStateMapper
+import com.openusage.companion.work.CompanionRefreshWorker
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.time.Instant
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class M2M3M4IntegrationTest {
+
+    @get:Rule
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    private val context: Context
+        get() = composeRule.activity.applicationContext
+
+    private fun readAsset(path: String): String =
+        context.assets.open(path).bufferedReader(Charsets.UTF_8).use { it.readText() }
+
+    @Test
+    fun strictApiClientRejectsHttpRedirectsAndOversizedPayloads() {
+        val client = CompanionApiClient(object : CompanionTransport {
+            override fun execute(method: String, url: String, bearerToken: String?, jsonBody: String?): HttpResponseData {
+                if (url.endsWith("/pair")) {
+                    return HttpResponseData(200, """{"token":"abcdefghijklmnopqrstuvwxyz012345"}""")
+                }
+                return HttpResponseData(302, "", redirected = true)
+            }
+        })
+
+        assertNull(client.validateHostUrl("http://pc.tailnet.ts.net"))
+        assertNull(client.validateHostUrl("https://user:pass@pc.tailnet.ts.net"))
+        assertNull(client.validateHostUrl("https://pc.tailnet.ts.net?foo=bar"))
+        assertEquals("https://pc.tailnet.ts.net", client.validateHostUrl("https://pc.tailnet.ts.net/"))
+
+        val paired = client.pair("https://pc.tailnet.ts.net", "123456")
+        assertTrue(paired is PairResult.Success)
+
+        val redirected = client.fetchSnapshot("https://pc.tailnet.ts.net", "token")
+        assertTrue(redirected is RemoteSnapshotResult.Error)
+
+        val oversizedClient = CompanionApiClient(object : CompanionTransport {
+            override fun execute(method: String, url: String, bearerToken: String?, jsonBody: String?): HttpResponseData {
+                throw StrictHttpsTransport.PayloadTooLargeException()
+            }
+        })
+        assertTrue(oversizedClient.fetchSnapshot("https://pc.tailnet.ts.net", "token") is RemoteSnapshotResult.Error)
+    }
+
+    @Test
+    fun sqliteStorePersistsDedupAcrossRestartAndWipesCleanly() {
+        val store = CompanionSqliteStore(context)
+        store.wipeAll()
+        val vault = KeystoreSecretVault(context)
+        vault.saveToken("companion-secret-token-256bit-test")
+        assertEquals("companion-secret-token-256bit-test", vault.readToken())
+
+        val validJson = readAsset("fixtures/snapshot-valid.json")
+        val snap = (SnapshotParser.parse(validJson) as SnapshotParseResult.Success).snapshot
+        val host = "https://pc.tailnet.ts.net"
+        val evaluator1 = AlertEvaluator()
+        val firstAlerts = evaluator1.evaluate(
+            host = host,
+            snapshot = snap,
+            prefs = AlertPreferences(enable80 = true, enable95 = true, notificationsPermissionGranted = true),
+            now = Instant.parse("2026-12-01T12:41:00Z"),
+            connectionOnline = true,
+        )
+        assertEquals(1, firstAlerts.size)
+
+        store.saveConfig(
+            isPaired = true,
+            demoMode = false,
+            hostUrl = host,
+            enable80 = true,
+            enable95 = true,
+            favorites = listOf(FavoriteMetricRef("test-anti-2", "claude")),
+        )
+        store.saveSnapshotAndAlerts(validJson, evaluator1.coveredSnapshot(), firstAlerts)
+
+        // Simulate app restart with fresh SQLite store + fresh AlertEvaluator.
+        val reloaded = CompanionSqliteStore(context).load()
+        assertTrue(reloaded.isPaired)
+        assertFalse(reloaded.demoMode)
+        assertEquals(host, reloaded.hostUrl)
+        assertEquals(1, reloaded.favorites.size)
+        assertEquals(1, reloaded.alertHistory.size)
+
+        val evaluator2 = AlertEvaluator().apply { restoreCovered(reloaded.dedupKeys) }
+        val repeatAlerts = evaluator2.evaluate(
+            host = host,
+            snapshot = snap,
+            prefs = AlertPreferences(enable80 = true, enable95 = true, notificationsPermissionGranted = true),
+            now = Instant.parse("2026-12-01T12:45:00Z"),
+            connectionOnline = true,
+        )
+        assertTrue("Persisted dedup key must prevent duplicate alert after restart", repeatAlerts.isEmpty())
+
+        // Disconnect wipes both SQLite and Keystore token.
+        val live = LiveCompanionRepository(
+            appContext = context,
+            sqliteStore = store,
+            vault = vault,
+            api = CompanionApiClient(),
+            fixtureReader = ::readAsset,
+            ioDispatcher = Dispatchers.Unconfined,
+            mainDispatcher = Dispatchers.Unconfined,
+            scheduleWork = {},
+            cancelWork = {},
+            notifyAlerts = {},
+            updateWidgets = {},
+        )
+        live.disconnectAndClearLocalData()
+        assertNull(vault.readToken())
+        val afterWipe = store.load()
+        assertFalse(afterWipe.isPaired)
+        assertNull(afterWipe.lastSnapshotJson)
+        assertTrue(afterWipe.dedupKeys.isEmpty())
+        assertTrue(afterWipe.favorites.isEmpty())
+    }
+
+    @Test
+    fun widgetMapperHandlesFavoritesStaleAndRemovedAccount() {
+        val validJson = readAsset("fixtures/snapshot-valid.json")
+        val snap = (SnapshotParser.parse(validJson) as SnapshotParseResult.Success).snapshot
+        val entries = CompanionWidgetStateMapper.buildEntries(
+            snapshot = snap,
+            favorites = listOf(
+                FavoriteMetricRef("test-co-1", "5h"),
+                FavoriteMetricRef("test-anti-2", "claude"),
+                FavoriteMetricRef("removed-acc", "5h"),
+            ),
+            now = Instant.parse("2026-12-01T12:41:00Z"),
+        )
+        assertEquals(3, entries.size)
+        assertEquals("Codex", entries[0].providerName)
+        assertFalse(entries[0].isStale)
+        assertEquals("Antigravity", entries[1].providerName)
+        assertFalse(entries[1].isUnavailable)
+        assertEquals("Conta removida", entries[2].providerName)
+        assertTrue(entries[2].isUnavailable)
+
+        val staleEntries = CompanionWidgetStateMapper.buildEntries(
+            snapshot = snap,
+            favorites = listOf(FavoriteMetricRef("test-co-1", "5h")),
+            now = Instant.parse("2026-12-01T14:00:00Z"),
+        )
+        assertTrue(staleEntries[0].isStale)
+    }
+
+    @Test
+    fun workerSkipsSafelyWhenUnpaired() = runBlocking {
+        CompanionSqliteStore(context).wipeAll()
+        val worker = TestListenableWorkerBuilder<CompanionRefreshWorker>(context).build()
+        val result = worker.doWork()
+        assertEquals(ListenableWorker.Result.success(), result)
+    }
+
+    @Test
+    fun externalDeepLinkOpensExactAccountOrRedirectsWhenMissing() {
+        val repo = SimulatedCompanionRepository.fromContext(context)
+        val vm = CompanionViewModel(repo)
+
+        composeRule.setContent {
+            CompanionTheme {
+                val state by vm.uiState.collectAsStateWithLifecycle()
+                CompanionApp(
+                    uiState = state,
+                    onEvent = vm::onEvent,
+                    externalAccountId = "test-anti-2",
+                )
+            }
+        }
+        composeRule.onNodeWithTag("screen-detail-test-anti-2").assertIsDisplayed()
+        composeRule.onNodeWithText("Claude no Antigravity").assertIsDisplayed()
+    }
+}

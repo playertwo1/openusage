@@ -17,6 +17,9 @@ public sealed partial class ShellView : WpfUserControl
     public event Action? AddRequested;
     public event Action? RefreshRequested;
     public event Action? DisplayChanged;
+    public event Action? CompanionChanged;
+    public Func<(string Code, DateTimeOffset ExpiresAt)>? CompanionPairRequested;
+    public Action? CompanionRevokeRequested;
     public event Action? HideRequested;
     public event Action? DragRequested;
     public event Action? ExitRequested;

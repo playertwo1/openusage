@@ -36,6 +36,8 @@ data class ResolvedFavoriteItem(
 data class CompanionUiState(
     val activeScenario: SimulationScenario = SimulationScenario.VALID,
     val isPaired: Boolean = true,
+    val demoMode: Boolean = true,
+    val isRefreshing: Boolean = false,
     val hostUrl: String = DEFAULT_SIMULATED_HOST,
     val connectionOnline: Boolean = true,
     val snapshot: SnapshotV1? = null,
@@ -79,16 +81,16 @@ data class CompanionUiState(
 class SimulatedCompanionRepository(
     private val fixtureReader: (String) -> String,
     initialZoneId: ZoneId = CompanionUiState.DEFAULT_DISPLAY_ZONE,
-) {
+) : CompanionRepository {
     private val alertEvaluator = AlertEvaluator()
     private val _state = MutableStateFlow(CompanionUiState(zoneId = initialZoneId))
-    val state: StateFlow<CompanionUiState> = _state.asStateFlow()
+    override val state: StateFlow<CompanionUiState> = _state.asStateFlow()
 
     init {
         selectScenario(SimulationScenario.VALID)
     }
 
-    fun selectScenario(scenario: SimulationScenario) {
+    override fun selectScenario(scenario: SimulationScenario) {
         val raw = fixtureReader(scenario.assetPath)
         val now = when (scenario) {
             SimulationScenario.VALID -> CompanionUiState.VALID_FIXTURE_NOW
@@ -169,7 +171,7 @@ class SimulatedCompanionRepository(
         }
     }
 
-    fun pairWithHost(rawUrl: String, rawCode: String): Boolean {
+    override fun pairWithHost(rawUrl: String, rawCode: String, onSuccess: () -> Unit): Boolean {
         val trimmedUrl = rawUrl.trim().trimEnd('/')
         val trimmedCode = rawCode.trim()
         val validationError = validatePairingInput(trimmedUrl, trimmedCode)
@@ -198,10 +200,11 @@ class SimulatedCompanionRepository(
             connectionOnline = true,
             allowReplaceOlder = true,
         )
+        onSuccess()
         return true
     }
 
-    fun disconnectAndClearLocalData() {
+    override fun disconnectAndClearLocalData() {
         alertEvaluator.clear()
         _state.update {
             it.copy(
@@ -218,30 +221,34 @@ class SimulatedCompanionRepository(
         }
     }
 
+    override fun retryConnection() = retrySimulatedConnection()
+
+    override fun refreshOnForeground() = Unit
+
     fun retrySimulatedConnection() {
         val current = _state.value
         if (!current.isPaired) return
         selectScenario(SimulationScenario.VALID)
     }
 
-    fun updateAlert80(enabled: Boolean) {
+    override fun updateAlert80(enabled: Boolean) {
         _state.update { it.copy(alertPrefs = it.alertPrefs.copy(enable80 = enabled)) }
         reevaluateCurrentAlerts()
     }
 
-    fun updateAlert95(enabled: Boolean) {
+    override fun updateAlert95(enabled: Boolean) {
         _state.update { it.copy(alertPrefs = it.alertPrefs.copy(enable95 = enabled)) }
         reevaluateCurrentAlerts()
     }
 
-    fun updateNotificationPermission(granted: Boolean) {
+    override fun updateNotificationPermission(granted: Boolean) {
         _state.update {
             it.copy(alertPrefs = it.alertPrefs.copy(notificationsPermissionGranted = granted))
         }
         reevaluateCurrentAlerts()
     }
 
-    fun addOrReplaceFavorite(candidate: FavoriteMetricRef, replaceIndex: Int? = null) {
+    override fun addOrReplaceFavorite(candidate: FavoriteMetricRef, replaceIndex: Int?) {
         _state.update { current ->
             if (current.favorites.contains(candidate)) return@update current
             val updated = when {
@@ -255,13 +262,13 @@ class SimulatedCompanionRepository(
         }
     }
 
-    fun removeFavorite(target: FavoriteMetricRef) {
+    override fun removeFavorite(target: FavoriteMetricRef) {
         _state.update { current ->
             current.copy(favorites = current.favorites.filterNot { it == target })
         }
     }
 
-    fun moveFavorite(fromIndex: Int, toIndex: Int) {
+    override fun moveFavorite(fromIndex: Int, toIndex: Int) {
         _state.update { current ->
             if (fromIndex !in current.favorites.indices || toIndex !in current.favorites.indices) {
                 return@update current
@@ -273,13 +280,13 @@ class SimulatedCompanionRepository(
         }
     }
 
-    fun notifyMissingAccountRedirect() {
+    override fun notifyMissingAccountRedirect() {
         _state.update {
             it.copy(transientNotice = "A conta selecionada não está mais compartilhada.")
         }
     }
 
-    fun clearNotice() {
+    override fun clearNotice() {
         _state.update { it.copy(transientNotice = null) }
     }
 
@@ -301,30 +308,6 @@ class SimulatedCompanionRepository(
                 )
             }
         }
-    }
-
-    private fun preventTemporalRetraction(previous: SnapshotV1?, incoming: SnapshotV1): SnapshotV1 {
-        if (previous == null) return incoming
-        val previousLimits = HashMap<Pair<String, String>, LimitSnapshot>()
-        for (acc in previous.accounts) {
-            for (lim in acc.limits) {
-                previousLimits[acc.accountId to lim.metricId] = lim
-            }
-        }
-        val mergedAccounts = incoming.accounts.map { acc ->
-            val mergedLimits = acc.limits.map { incLim ->
-                val prevLim = previousLimits[acc.accountId to incLim.metricId]
-                val prevObs = prevLim?.observedAt
-                val incObs = incLim.observedAt
-                if (prevObs != null && incObs != null && incObs.isBefore(prevObs)) {
-                    prevLim
-                } else {
-                    incLim
-                }
-            }
-            acc.copy(limits = mergedLimits)
-        }
-        return incoming.copy(accounts = mergedAccounts)
     }
 
     private fun validatePairingInput(url: String, code: String): String? {

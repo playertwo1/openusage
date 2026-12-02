@@ -94,7 +94,11 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        text = if (uiState.isPaired) "Host pareado (simulado)" else "Não conectado",
+                        text = when {
+                            uiState.isPaired && uiState.demoMode -> "Host pareado (simulado)"
+                            uiState.isPaired -> "Host pareado via Tailscale"
+                            else -> "Não conectado"
+                        },
                         style = MaterialTheme.typography.bodyLarge,
                         color = CompanionTokens.TextPrimary,
                     )
@@ -151,7 +155,7 @@ fun SettingsScreen(
                     if (index > 0) {
                         GroupItemDivider()
                     }
-                    val selected = uiState.isPaired && uiState.activeScenario == scenario
+                    val selected = uiState.isPaired && uiState.demoMode && uiState.activeScenario == scenario
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

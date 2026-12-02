@@ -1,0 +1,46 @@
+package com.openusage.companion.data
+
+import com.openusage.companion.model.LimitSnapshot
+import com.openusage.companion.model.SnapshotV1
+import kotlinx.coroutines.flow.StateFlow
+
+interface CompanionRepository {
+    val state: StateFlow<CompanionUiState>
+    fun selectScenario(scenario: SimulationScenario)
+    fun pairWithHost(rawUrl: String, rawCode: String, onSuccess: () -> Unit = {}): Boolean
+    fun disconnectAndClearLocalData()
+    fun retryConnection()
+    fun refreshOnForeground()
+    fun updateAlert80(enabled: Boolean)
+    fun updateAlert95(enabled: Boolean)
+    fun updateNotificationPermission(granted: Boolean)
+    fun addOrReplaceFavorite(candidate: FavoriteMetricRef, replaceIndex: Int? = null)
+    fun removeFavorite(target: FavoriteMetricRef)
+    fun moveFavorite(fromIndex: Int, toIndex: Int)
+    fun notifyMissingAccountRedirect()
+    fun clearNotice()
+}
+
+internal fun preventTemporalRetraction(previous: SnapshotV1?, incoming: SnapshotV1): SnapshotV1 {
+    if (previous == null) return incoming
+    val previousLimits = HashMap<Pair<String, String>, LimitSnapshot>()
+    for (acc in previous.accounts) {
+        for (lim in acc.limits) {
+            previousLimits[acc.accountId to lim.metricId] = lim
+        }
+    }
+    val mergedAccounts = incoming.accounts.map { acc ->
+        val mergedLimits = acc.limits.map { incLim ->
+            val prevLim = previousLimits[acc.accountId to incLim.metricId]
+            val prevObs = prevLim?.observedAt
+            val incObs = incLim.observedAt
+            if (prevObs != null && incObs != null && incObs.isBefore(prevObs)) {
+                prevLim
+            } else {
+                incLim
+            }
+        }
+        acc.copy(limits = mergedLimits)
+    }
+    return incoming.copy(accounts = mergedAccounts)
+}

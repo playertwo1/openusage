@@ -1,6 +1,6 @@
-# OpenUsage Companion · Android (M0/M1)
+# OpenUsage Companion · Android (M0–M4)
 
-Protótipo navegável Kotlin + Jetpack Compose do companion Android para o OpenUsage Windows. Opera exclusivamente com fixtures sintéticas locais (`snapshot-valid.json`, `snapshot-stale.json`, `snapshot-empty.json`) — sem rede, sem Tailscale ativo, sem contas reais e sem credenciais de provedores.
+App Kotlin + Jetpack Compose do companion Android para o OpenUsage Windows. Suporta conexão privada via Tailscale Serve HTTPS (M2), persistência SQLite + Keystore + `WorkManager` + notificações locais 80%/95% (M3), widget Glance 4 × 2 (M4) e cenários simulados offline (M1) com `fixtures/snapshot-*.json`.
 
 ## Base M0 e mapeamento Windows → Contrato V1
 
@@ -17,19 +17,14 @@ Protótipo navegável Kotlin + Jetpack Compose do companion Android para o OpenU
 ## Como compilar e testar
 
 ```powershell
-.\Android\gradlew.bat -p Android testDebugUnitTest assembleDebug lintDebug
+.\Android\gradlew.bat -p Android testDebugUnitTest lintDebug assembleDebug assembleRelease
 ```
 
 Capturas geradas automaticamente pelos testes Robolectric + Roborazzi ficam em `Android/app/screenshots/` (incluindo viewport Galaxy S25 `412×915dp` e tela compacta `320dp` com fonte a `2.0×`).
 
-## Pendências para M2 (e marcos seguintes)
+## Estado atual (M2–M5)
 
-- **M2 · Ponte privada no Windows e cliente HTTPS:**
-  - Expor listener HTTP opt-in somente em `127.0.0.1` dentro do processo `OpenUsage.Windows` (`POST /companion/v1/pair` e `GET /companion/v1/snapshot`), nascendo desligado por padrão.
-  - Emitir código de pareamento descartável (5 min, limite de 5 tentativas, comparação em tempo constante) e credencial Bearer aleatória de >= 256 bits, com revogação imediata ao desligar ou revogar no PC.
-  - Armazenar a credencial de pareamento no Android ancorada no `Android Keystore` e substituir o repositório simulado em memória por cliente HTTPS estrito (TLS do sistema, sem fallback HTTP, sem redirecionamento, limite de 256 KiB).
-  - Validar acesso ponta a ponta com `Tailscale Serve` e política da tailnet em ambiente autorizado.
-- **M3 · Persistência local e segundo plano:**
-  - Persistir último snapshot válido, preferências e chaves de deduplicação `(host, accountId, metricId, windowId, faixa)` em Room/DataStore e agendar `WorkManager` periódico (>= 15 min) com `NotificationManager` real.
-- **M4 · Widget Glance 4 × 2:**
-  - Implementar widget `GlanceAppWidget` lendo o mesmo cache local e a lista ordenada de até 3 favoritos, abrindo `Cotas` pelo cabeçalho e `AccountDetail(accountId)` pela linha.
+- **M2 (Ponte privada e cliente HTTPS):** implementado em `Windows/OpenUsage.Windows/CompanionBridge.cs` (`127.0.0.1:18736`, opt-in, pareamento com código de 5 min e limite de tentativas, token Bearer SHA-256) e `KeystoreSecretVault` + `CompanionApiClient` (`StrictHttpsTransport` com TLS do sistema, sem redirecionamentos e limite de 256 KiB).
+- **M3 (Persistência e alertas):** `CompanionSqliteStore` persiste último snapshot, favoritos, histórico e chaves de deduplicação `(host, accountId, metricId, windowId, faixa)`; `CompanionRefreshWorker` agenda atualização periódica via `WorkManager` (15 min) e `CompanionNotificationHelper` emite alertas 80%/95% com deep link direto para a conta.
+- **M4 (Widget 4 × 2):** `CompanionGlanceWidget` lê apenas o cache SQLite local, exibe até 3 favoritos ordenados com indicação de cache desatualizado e abre a conta correspondente ao toque.
+- **M5 (Piloto físico):** pendente apenas validação manual em aparelho físico com Tailscale Serve na tailnet do usuário (`docs/android-companion/docs/PILOTO.md`).

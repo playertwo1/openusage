@@ -3,9 +3,10 @@ package com.openusage.companion.ui
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import com.openusage.companion.data.CompanionRepository
 import com.openusage.companion.data.CompanionUiState
 import com.openusage.companion.data.FavoriteMetricRef
-import com.openusage.companion.data.SimulatedCompanionRepository
+import com.openusage.companion.data.LiveCompanionRepository
 import com.openusage.companion.data.SimulationScenario
 import kotlinx.coroutines.flow.StateFlow
 
@@ -14,6 +15,7 @@ sealed interface CompanionEvent {
     data class SubmitPairing(val hostUrl: String, val code: String, val onSuccess: () -> Unit) : CompanionEvent
     data object DisconnectAndWipe : CompanionEvent
     data object RetryConnection : CompanionEvent
+    data object RefreshOnForeground : CompanionEvent
     data class SetAlert80(val enabled: Boolean) : CompanionEvent
     data class SetAlert95(val enabled: Boolean) : CompanionEvent
     data class SetNotificationPermission(val granted: Boolean) : CompanionEvent
@@ -25,20 +27,17 @@ sealed interface CompanionEvent {
 }
 
 class CompanionViewModel(
-    private val repository: SimulatedCompanionRepository,
+    private val repository: CompanionRepository,
 ) : ViewModel() {
     val uiState: StateFlow<CompanionUiState> = repository.state
 
     fun onEvent(event: CompanionEvent) {
         when (event) {
             is CompanionEvent.SelectScenario -> repository.selectScenario(event.scenario)
-            is CompanionEvent.SubmitPairing -> {
-                if (repository.pairWithHost(event.hostUrl, event.code)) {
-                    event.onSuccess()
-                }
-            }
+            is CompanionEvent.SubmitPairing -> repository.pairWithHost(event.hostUrl, event.code, event.onSuccess)
             CompanionEvent.DisconnectAndWipe -> repository.disconnectAndClearLocalData()
-            CompanionEvent.RetryConnection -> repository.retrySimulatedConnection()
+            CompanionEvent.RetryConnection -> repository.retryConnection()
+            CompanionEvent.RefreshOnForeground -> repository.refreshOnForeground()
             is CompanionEvent.SetAlert80 -> repository.updateAlert80(event.enabled)
             is CompanionEvent.SetAlert95 -> repository.updateAlert95(event.enabled)
             is CompanionEvent.SetNotificationPermission -> repository.updateNotificationPermission(event.granted)
@@ -54,7 +53,7 @@ class CompanionViewModel(
         fun factory(context: Context): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                return CompanionViewModel(SimulatedCompanionRepository.fromContext(context)) as T
+                return CompanionViewModel(LiveCompanionRepository.fromContext(context)) as T
             }
         }
     }

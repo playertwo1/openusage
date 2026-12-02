@@ -1,0 +1,144 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json.Nodes;
+
+namespace OpenUsage.Windows;
+
+public static class CompanionChecks
+{
+    private static void Check(bool condition, string message) { if (!condition) throw new Exception("Companion: " + message); }
+
+    private static int FreePort()
+    {
+        using var probe = new TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        return ((IPEndPoint)probe.LocalEndpoint).Port;
+    }
+
+    public static void Run(string rootDir) => RunAsync(rootDir).GetAwaiter().GetResult();
+
+    private static async Task RunAsync(string rootDir)
+    {
+        var dir = Path.Combine(rootDir, "companion-m2");
+        Directory.CreateDirectory(dir);
+        var store = new AccountStore(dir);
+        Check(!store.State.Companion.Enabled && store.State.Companion.Port == CompanionSettings.DefaultPort, "Companion must start disabled by default");
+
+        var now = DateTimeOffset.Parse("2026-12-01T12:41:00Z");
+        var statuses = new Dictionary<Guid, AccountStatus>();
+        using var bridge = new CompanionBridgeServer(store, () => statuses, () => now);
+        bridge.Sync();
+        Check(!bridge.IsListening, "Bridge must not open a socket without opt-in");
+
+        var port = FreePort();
+        store.Edit(s => { s.Companion.Enabled = true; s.Companion.Port = port; });
+        bridge.Sync();
+        Check(bridge.IsListening && bridge.ListeningPort == port, "Bridge must bind loopback when opted in");
+
+        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+        {
+            BaseAddress = new Uri($"http://127.0.0.1:{port}")
+        };
+
+        // Unknown route & method checks
+        var notFound = await http.GetAsync("/unknown");
+        Check(notFound.StatusCode == HttpStatusCode.NotFound, "Unknown route must return 404");
+        var wrongMethod = await http.GetAsync("/companion/v1/pair");
+        Check(wrongMethod.StatusCode == HttpStatusCode.MethodNotAllowed, "GET /pair must return 405");
+        var unauth = await http.GetAsync("/companion/v1/snapshot");
+        Check(unauth.StatusCode == HttpStatusCode.Unauthorized, "Snapshot without token must return 401");
+
+        // Pairing lockout after 5 failures
+        var (firstCode, _) = bridge.StartPairing();
+        for (var i = 0; i < 4; i++)
+        {
+            var bad = await http.PostAsync("/companion/v1/pair", new StringContent("""{"code":"000000"}""", Encoding.UTF8, "application/json"));
+            Check(bad.StatusCode == HttpStatusCode.Unauthorized, "Invalid code returns 401");
+        }
+        var locked = await http.PostAsync("/companion/v1/pair", new StringContent("""{"code":"000000"}""", Encoding.UTF8, "application/json"));
+        Check(locked.StatusCode == HttpStatusCode.TooManyRequests, "Fifth failure returns 429 lockout");
+        var afterLock = await http.PostAsync("/companion/v1/pair", new StringContent($"{{\"code\":\"{firstCode}\"}}", Encoding.UTF8, "application/json"));
+        Check(afterLock.StatusCode == HttpStatusCode.TooManyRequests, "Locked-out pairing rejects even the original code");
+
+        // Expired code check
+        var (expiredCode, _) = bridge.StartPairing();
+        now = now.AddMinutes(6);
+        var expiredResp = await http.PostAsync("/companion/v1/pair", new StringContent($"{{\"code\":\"{expiredCode}\"}}", Encoding.UTF8, "application/json"));
+        Check(expiredResp.StatusCode == HttpStatusCode.Unauthorized, "Expired code must be rejected");
+        now = now.AddMinutes(-6);
+
+        // Valid pairing & one-time reuse rejection
+        var (code, _) = bridge.StartPairing();
+        var pairResp = await http.PostAsync("/companion/v1/pair", new StringContent($"{{\"code\":\"{code}\"}}", Encoding.UTF8, "application/json"));
+        Check(pairResp.StatusCode == HttpStatusCode.OK && pairResp.Headers.CacheControl?.NoStore == true, "Valid code pairs with no-store");
+        var pairJson = JsonNode.Parse(await pairResp.Content.ReadAsStringAsync())!;
+        var bearer = pairJson["token"]!.GetValue<string>();
+        Check(bearer.Length >= 32, "Paired token must have >= 256 bits entropy");
+        var reuseResp = await http.PostAsync("/companion/v1/pair", new StringContent($"{{\"code\":\"{code}\"}}", Encoding.UTF8, "application/json"));
+        Check(reuseResp.StatusCode == HttpStatusCode.Unauthorized, "Pairing code cannot be reused");
+
+        // 503 before initial pass
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+        var warming = await http.GetAsync("/companion/v1/snapshot");
+        Check(warming.StatusCode == HttpStatusCode.ServiceUnavailable, "Before initial pass snapshot returns 503");
+
+        bridge.MarkInitialPassDone();
+        var emptyResp = await http.GetAsync("/companion/v1/snapshot");
+        Check(emptyResp.StatusCode == HttpStatusCode.OK, "Empty shared accounts returns 200");
+        var emptyJson = JsonNode.Parse(await emptyResp.Content.ReadAsStringAsync())!;
+        Check(emptyJson["accounts"]!.AsArray().Count == 0, "Empty shared accounts list is empty");
+
+        // Add 1 Codex + 2 Claude + 3 Antigravity (including sensitive labels/secrets to verify zero leakage)
+        var codex = new Account(Guid.NewGuid(), ProviderKind.Codex, "rafael@example.com", new Credential("secret-codex-token"));
+        var claude1 = new Account(Guid.NewGuid(), ProviderKind.Claude, "claude-one@secret.test", new Credential("secret-claude-1"));
+        var claude2 = new Account(Guid.NewGuid(), ProviderKind.Claude, "claude-two@secret.test", new Credential("secret-claude-2"));
+        var anti1 = new Account(Guid.NewGuid(), ProviderKind.Antigravity, "anti-one@secret.test", new Credential("secret-anti-1"));
+        var anti2 = new Account(Guid.NewGuid(), ProviderKind.Antigravity, "anti-two@secret.test", new Credential("secret-anti-2"));
+        var anti3 = new Account(Guid.NewGuid(), ProviderKind.Antigravity, "anti-three@secret.test", new Credential("secret-anti-3"));
+        foreach (var acc in new[] { codex, claude1, claude2, anti1, anti2, anti3 })
+        {
+            store.Add(acc);
+            store.SetCompanionShared(acc.Id, true);
+        }
+        store.Edit(s => s.Hidden.Add(AccountStore.MetricKey(claude1.Id, "Sonnet")));
+
+        var observed = now.AddMinutes(-1);
+        statuses[codex.Id] = new AccountStatus { FetchedAt = observed, Snapshot = new("Pro 200", [new("Session", 68, ResetsAt: now.AddHours(2)), new("Weekly", 34, ResetsAt: now.AddDays(5)), new("Extra Usage", 50, Unit: "credits")]) };
+        statuses[claude1.Id] = new AccountStatus { FetchedAt = observed, Snapshot = new("Max 5x", [new("Session", 84, ResetsAt: now.AddHours(2)), new("Weekly", 53, ResetsAt: now.AddDays(3)), new("Sonnet", 12, ResetsAt: now.AddDays(3)), new("Limit Resets", 2, Unit: "resets")]) };
+        statuses[claude2.Id] = new AccountStatus { FetchedAt = observed, Snapshot = new("Max", [new("Session", 38, ResetsAt: now.AddHours(3))]) };
+        statuses[anti1.Id] = new AccountStatus { FetchedAt = observed, Snapshot = new("Google AI Pro", [new("Gemini 5h", 42, ResetsAt: now.AddHours(2)), new("Gemini", 17, ResetsAt: now.AddDays(4))]) };
+        statuses[anti2.Id] = new AccountStatus { FetchedAt = observed, Snapshot = new("Google AI Ultra", [new("Gemini 5h", 63, ResetsAt: now.AddHours(2)), new("Argon", 5, ResetsAt: now.AddDays(4)), new("Claude 5h", 77, ResetsAt: now.AddHours(2))]) };
+        statuses[anti3.Id] = new AccountStatus { FetchedAt = null, Snapshot = new("Google AI Pro", [new("Gemini 5h", 18, ResetsAt: now.AddHours(2))]) }; // FetchedAt == null -> unavailable!
+
+        var snapResp = await http.GetAsync("/companion/v1/snapshot");
+        Check(snapResp.StatusCode == HttpStatusCode.OK, "Snapshot with shared accounts returns 200");
+        var snapRaw = await snapResp.Content.ReadAsStringAsync();
+        Check(!snapRaw.Contains("secret-") && !snapRaw.Contains("@") && !snapRaw.Contains("Pro 200") && !snapRaw.Contains("Max 5x"), "Snapshot must never leak credentials, emails, labels, or plans");
+
+        var snapJson = JsonNode.Parse(snapRaw)!;
+        var accountsArr = snapJson["accounts"]!.AsArray();
+        Check(accountsArr.Count == 6, "All 6 shared accounts exported");
+        Check(accountsArr[0]!["label"]!.GetValue<string>() == "Conta 1" && accountsArr[1]!["label"]!.GetValue<string>() == "Conta 1" && accountsArr[2]!["label"]!.GetValue<string>() == "Conta 2", "Neutral labels per provider");
+        Check(accountsArr[0]!["limits"]!.AsArray().All(l => l!["metricId"]!.GetValue<string>() is "session" or "weekly"), "Unbounded credit metrics excluded");
+        Check(!accountsArr[1]!["limits"]!.AsArray().Any(l => l!["metricId"]!.GetValue<string>() == "sonnet"), "Hidden metric excluded");
+        Check(accountsArr[4]!["limits"]!.AsArray().All(l => l!["kind"]!.GetValue<string>() == "group") && accountsArr[4]!["limits"]!.AsArray().Any(l => l!["metricId"]!.GetValue<string>() == "argon"), "Antigravity uses group kind and includes Argon");
+        var anti3Lim = accountsArr[5]!["limits"]!.AsArray()[0]!;
+        Check(anti3Lim["status"]!.GetValue<string>() == "unavailable" && anti3Lim["usedPercent"] is null && anti3Lim["observedAt"] is null, "Null FetchedAt exports as unavailable");
+
+        // Removing an account cleans up SharedAccounts and AccountIds
+        store.Remove(anti3.Id);
+        Check(!store.State.Companion.SharedAccounts.Contains(anti3.Id) && !store.State.Companion.AccountIds.ContainsKey(anti3.Id), "Account removal cleans up companion IDs");
+
+        // Revocation returns 401 immediately
+        store.Edit(s => s.Companion.PairedDevices.Clear());
+        var revokedResp = await http.GetAsync("/companion/v1/snapshot");
+        Check(revokedResp.StatusCode == HttpStatusCode.Unauthorized, "Revoked token immediately returns 401");
+
+        // Turning off stops listener
+        store.Edit(s => s.Companion.Enabled = false);
+        bridge.Sync();
+        Check(!bridge.IsListening, "Disabling companion closes the loopback listener");
+    }
+}

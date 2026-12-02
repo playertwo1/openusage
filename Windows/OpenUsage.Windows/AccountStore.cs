@@ -14,6 +14,7 @@ public sealed class AppState
     public bool Notifications { get; set; }
     public DisplayPreferences Display { get; set; } = new();
     public Dictionary<Guid, List<WeekSample>> History { get; set; } = [];
+    public CompanionSettings Companion { get; set; } = new();
 }
 
 public sealed record WeekSample(DateTimeOffset At, double Percent);
@@ -45,6 +46,7 @@ public sealed class AccountStore
     {
         if (state.Schema != 1 || state.Accounts is null || state.Pins is null || state.Hidden is null || state.MetricOrder is null || state.RetryAfter is null
             || state.History is null || state.Display is null || !state.Display.IsValid
+            || state.Companion is null || !state.Companion.IsValid
             || state.Accounts.Select(a => a.Id).Distinct().Count() != state.Accounts.Count
             || state.Accounts.Any(a => a.Id == Guid.Empty || !Enum.IsDefined(a.Kind) || string.IsNullOrWhiteSpace(a.Label)
                 || a.Credential is null || !ValidSecret(a.Credential.AccessToken)))
@@ -105,6 +107,8 @@ public sealed class AccountStore
         state.MetricOrder.Remove(id);
         state.RetryAfter.Remove(id);
         state.History.Remove(id);
+        state.Companion.SharedAccounts.Remove(id);
+        state.Companion.AccountIds.Remove(id);
     });
     public void MoveAccount(Guid id, int direction) => Edit(state =>
     {
@@ -138,6 +142,20 @@ public sealed class AccountStore
         var saved = State.MetricOrder.GetValueOrDefault(account.Id) ?? [];
         return snapshot.Metrics.OrderBy(m => { var index = saved.IndexOf(m.Label); return index < 0 ? int.MaxValue : index; });
     }
+    public void SetCompanionShared(Guid id, bool shared) => Edit(state =>
+    {
+        if (shared)
+        {
+            state.Companion.SharedAccounts.Add(id);
+            if (!state.Companion.AccountIds.TryGetValue(id, out var opaque) || string.IsNullOrWhiteSpace(opaque))
+                state.Companion.AccountIds[id] = "acc-" + Guid.NewGuid().ToString("N")[..12];
+        }
+        else
+        {
+            state.Companion.SharedAccounts.Remove(id);
+        }
+    });
+
     public void MoveMetric(Account account, UsageSnapshot snapshot, string label, int direction) => Edit(state =>
     {
         var labels = Ordered(account, snapshot).Select(m => m.Label).ToList();

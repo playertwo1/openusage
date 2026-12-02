@@ -1,5 +1,9 @@
 package com.openusage.companion.ui.alerts
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -45,6 +49,11 @@ fun AlertsScreen(
     modifier: Modifier = Modifier,
 ) {
     val safePadding = WindowInsets.safeDrawing.asPaddingValues()
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        onEvent(CompanionEvent.SetNotificationPermission(granted))
+    }
 
     LazyColumn(
         modifier = modifier
@@ -88,12 +97,18 @@ fun AlertsScreen(
                 AlertSwitchRow(
                     title = "Permissão de notificações",
                     subtitle = if (uiState.alertPrefs.notificationsPermissionGranted) {
-                        "Permitida neste aparelho (simulado)"
+                        if (uiState.demoMode) "Permitida neste aparelho (simulado)" else "Permitida neste aparelho"
                     } else {
                         "Negada · consulta manual continua ativa"
                     },
                     checked = uiState.alertPrefs.notificationsPermissionGranted,
-                    onCheckedChange = { onEvent(CompanionEvent.SetNotificationPermission(it)) },
+                    onCheckedChange = { wantEnable ->
+                        if (!uiState.demoMode && wantEnable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            onEvent(CompanionEvent.SetNotificationPermission(wantEnable))
+                        }
+                    },
                     testTag = "switch-alert-permission",
                 )
                 GroupItemDivider()

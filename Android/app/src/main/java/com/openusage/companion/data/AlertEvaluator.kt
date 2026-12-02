@@ -49,6 +49,11 @@ class AlertEvaluator(private val maxRetainedKeys: Int = 256) {
 
     fun coveredSnapshot(): Set<AlertDedupKey> = coveredKeys.toSet()
 
+    fun restoreCovered(keys: Collection<AlertDedupKey>) {
+        coveredKeys.clear()
+        coveredKeys.addAll(keys.take(maxRetainedKeys))
+    }
+
     fun clear() {
         coveredKeys.clear()
     }

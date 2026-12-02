@@ -378,11 +378,26 @@ private fun ConnectionStatusSection(
             )
         }
         if (latestObservedText != null) {
-            Text(
-                text = "Lido às $latestObservedText",
-                style = MaterialTheme.typography.labelMedium,
-                color = CompanionTokens.TextSecondary,
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Lido às $latestObservedText",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = CompanionTokens.TextSecondary,
+                )
+                if (!uiState.demoMode) {
+                    Text(
+                        text = if (uiState.isRefreshing) "Atualizando…" else "Atualizar",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = CompanionTokens.ActionAccent,
+                        modifier = Modifier
+                            .clickable(enabled = !uiState.isRefreshing, role = Role.Button, onClick = onRetry)
+                            .testTag("btn-refresh-now"),
+                    )
+                }
+            }
         }
     }
 }

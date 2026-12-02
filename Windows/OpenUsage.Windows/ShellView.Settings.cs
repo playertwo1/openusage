@@ -101,6 +101,60 @@ public sealed partial class ShellView
         Row(general, "Lock Position", null, Toggle("Mini Widget Lock Position", store.State.Display.MiniLocked,
             value => EditDisplay(display => display.MiniLocked = value)));
 
+        var companionGroup = Group(page, "Android Companion");
+        TextBlock? pairCodeText = null;
+        Row(companionGroup, "Local Tailscale Bridge", $"Loopback HTTP on 127.0.0.1:{store.State.Companion.Port} (off by default)", Toggle("Local Tailscale Bridge", store.State.Companion.Enabled, value =>
+        {
+            try
+            {
+                store.Edit(state =>
+                {
+                    state.Companion.Enabled = value;
+                    if (!value) state.Companion.PairedDevices.Clear();
+                });
+                CompanionChanged?.Invoke();
+                Navigate("Settings");
+            }
+            catch (Exception error)
+            {
+                AppLog.Error("CompanionToggle", error);
+                System.Windows.MessageBox.Show(AppLog.Friendly(error), "OpenUsage", MessageBoxButton.OK, MessageBoxImage.Error);
+                Navigate("Settings");
+            }
+        }));
+        if (store.State.Companion.Enabled)
+        {
+            foreach (var account in store.State.Accounts)
+            {
+                var shared = store.State.Companion.SharedAccounts.Contains(account.Id);
+                Row(companionGroup, $"Share {account.Kind.Name()}", account.Label, Toggle($"Share {account.Label}", shared, value =>
+                {
+                    try { store.SetCompanionShared(account.Id, value); }
+                    catch (Exception error) { AppLog.Error("CompanionShare", error); }
+                }));
+            }
+            var pairActions = new WrapPanel { Orientation = WpfOrientation.Horizontal };
+            var generate = Button("Generate Code", "QuietButton", () =>
+            {
+                if (CompanionPairRequested is null || pairCodeText is null) return;
+                var (code, expires) = CompanionPairRequested();
+                pairCodeText.Text = $"Code: {code} (expires {expires.ToLocalTime():HH:mm})";
+            });
+            pairActions.Children.Add(generate);
+            var revoke = Button($"Revoke ({store.State.Companion.PairedDevices.Count})", "QuietButton", () =>
+            {
+                CompanionRevokeRequested?.Invoke();
+                Navigate("Settings");
+            });
+            revoke.Margin = new Thickness(6, 0, 0, 0);
+            pairActions.Children.Add(revoke);
+            Row(companionGroup, "Pair Android", "5-minute one-time code for Tailscale Serve", pairActions);
+            pairCodeText = Text("Press Generate Code when ready to pair.", 11);
+            pairCodeText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            pairCodeText.Margin = new Thickness(0, 4, 0, 8);
+            companionGroup.Children.Add(pairCodeText);
+        }
+
         var privacy = Text("Accounts stay on this computer. Credentials are protected by your Windows account.", 11);
         privacy.TextWrapping = TextWrapping.Wrap;
         privacy.SetResourceReference(TextBlock.ForegroundProperty, "Muted");

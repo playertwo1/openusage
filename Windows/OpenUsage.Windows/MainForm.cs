@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+
 namespace OpenUsage.Windows;
 
 public sealed class MainForm : Form
@@ -6,8 +8,9 @@ public sealed class MainForm : Form
     private readonly Api api;
     private readonly UsageService usage;
     private readonly ProviderLogin login;
-    private readonly Dictionary<Guid, AccountStatus> statuses = [];
+    private readonly ConcurrentDictionary<Guid, AccountStatus> statuses = [];
     private readonly UsageAlertTracker alertTracker = new();
+    private readonly CompanionBridgeServer companionBridge;
     private readonly Dictionary<Guid, CancellationTokenSource> activeRequests = [];
     private readonly ShellView shell;
     private DashboardView dashboard => shell.Dashboard;
@@ -28,6 +31,9 @@ public sealed class MainForm : Form
     {
         this.store = store; this.api = api; this.background = background;
         usage = new UsageService(api); login = new ProviderLogin(api);
+        companionBridge = new CompanionBridgeServer(store, () => statuses.ToDictionary(
+            kv => kv.Key,
+            kv => new AccountStatus { Snapshot = kv.Value.Snapshot, FetchedAt = kv.Value.FetchedAt, Error = kv.Value.Error, RetryAfter = kv.Value.RetryAfter }));
         Text = "OpenUsage";
         AutoScaleMode = AutoScaleMode.Dpi;
         FormBorderStyle = FormBorderStyle.None;
@@ -44,6 +50,14 @@ public sealed class MainForm : Form
         shell.HideRequested += Hide;
         shell.ExitRequested += () => { exiting = true; Close(); };
         shell.DisplayChanged += () => { ApplyAppearance(); Render(); };
+        shell.CompanionChanged += SyncCompanion;
+        shell.CompanionPairRequested = () => companionBridge.StartPairing();
+        shell.CompanionRevokeRequested = () =>
+        {
+            store.Edit(state => state.Companion.PairedDevices.Clear());
+            companionBridge.Sync();
+        };
+        SyncCompanion();
         shell.OpenDataRequested += () => { try { WindowsIntegration.OpenDataFolder(); } catch (Exception error) { ShowError(error); } };
         shell.LaunchAtLoginChanged += value => WindowsIntegration.LaunchAtLogin = value;
         shell.DragRequested += () => { WindowsIntegration.ReleaseCapture(); WindowsIntegration.SendMessage(Handle, 0x00A1, 2, 0); };
@@ -167,7 +181,7 @@ public sealed class MainForm : Form
         {
             store.Remove(account.Id);
             if (activeRequests.TryGetValue(account.Id, out var active)) active.Cancel();
-            statuses.Remove(account.Id);
+            statuses.TryRemove(account.Id, out _);
             Render();
         }
         catch (Exception error) { AppLog.Error("Remove", error, account.Id); ShowError(error); }
@@ -241,6 +255,7 @@ public sealed class MainForm : Form
         }
         finally
         {
+            companionBridge.MarkInitialPassDone();
             refreshing = false;
             if (!IsDisposed && !lifetime.IsCancellationRequested)
             {
@@ -384,11 +399,25 @@ public sealed class MainForm : Form
             else if (top) m.Result = 12; else if (bottom) m.Result = 15;
         }
     }
+    private void SyncCompanion()
+    {
+        try { companionBridge.Sync(); }
+        catch (Exception error)
+        {
+            AppLog.Error("CompanionBridge", error);
+            if (store.State.Companion.Enabled)
+            {
+                try { store.Edit(s => s.Companion.Enabled = false); } catch { }
+                ShowError(error);
+            }
+        }
+    }
     private void ShowError(Exception error) => MessageBox.Show(this, AppLog.Friendly(error), "OpenUsage", MessageBoxButtons.OK, MessageBoxIcon.Error);
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
+            companionBridge.Dispose();
             lifetime.Cancel(); timer.Stop(); timer.Dispose(); secondaryTimer.Stop(); secondaryTimer.Dispose();
             if (hotkeyRegistered) WindowsIntegration.UnregisterHotKey(Handle, 1);
             mini?.Dispose();
