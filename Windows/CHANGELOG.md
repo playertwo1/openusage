@@ -1,6 +1,6 @@
 # OpenUsage for Windows
 
-## Unreleased
+## 0.2.3
 
 - **Priority limits:** configurable Warning (20%–70% left, default 30%) and Critical (5%–25% left, default 15%) levels in Settings with push validation, preserving existing 50/40/30/20/10% notification defaults.
 - **Cursor Extra Usage & unified accounts:** Extra Usage reads spend and remaining from the same personal or team budget (`#1661`), and unified Cursor accounts (`isMerged`) read `GetComplatCreditBalance` and `usage-status` (`#1693`).
