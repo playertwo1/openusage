@@ -26,8 +26,8 @@ android {
         applicationId = "com.openusage.companion"
         minSdk = 29
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.3"
+        versionCode = 3
+        versionName = "0.2.4"
     }
 
     val releaseStoreFile = signingProp("storeFile", "OPENUSAGE_ANDROID_STORE_FILE")?.let { rootProject.file(it) }
@@ -118,6 +118,11 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.work.runtime.ktx)
+    implementation(libs.androidx.camera.core)
+    implementation(libs.androidx.camera.camera2)
+    implementation(libs.androidx.camera.lifecycle)
+    implementation(libs.androidx.camera.view)
+    implementation(libs.zxing.core)
     implementation(libs.androidx.glance.appwidget)
 
     debugImplementation(libs.androidx.compose.ui.tooling)

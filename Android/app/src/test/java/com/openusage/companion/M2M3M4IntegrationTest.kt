@@ -24,6 +24,8 @@ import com.openusage.companion.network.CompanionApiClient
 import com.openusage.companion.network.CompanionTransport
 import com.openusage.companion.network.HttpResponseData
 import com.openusage.companion.network.PairResult
+import com.openusage.companion.network.PairingQrParser
+import com.openusage.companion.network.PairingQrPayload
 import com.openusage.companion.network.RemoteSnapshotResult
 import com.openusage.companion.network.StrictHttpsTransport
 import com.openusage.companion.security.KeystoreSecretVault
@@ -74,6 +76,20 @@ class M2M3M4IntegrationTest {
         assertNull(client.validateHostUrl("https://user:pass@pc.tailnet.ts.net"))
         assertNull(client.validateHostUrl("https://pc.tailnet.ts.net?foo=bar"))
         assertEquals("https://pc.tailnet.ts.net", client.validateHostUrl("https://pc.tailnet.ts.net/"))
+        assertEquals("https://bookfael.tail0d87d.ts.net:8444", client.validateHostUrl("bookfael.tail0d87d.ts.net:8444/"))
+
+        val parsedUriQr = PairingQrParser.parse(
+            "openusage://pair?host=https%3A%2F%2Fbookfael.tail0d87d.ts.net%3A8444&code=849201",
+            client::validateHostUrl,
+        )
+        assertEquals(PairingQrPayload("https://bookfael.tail0d87d.ts.net:8444", "849201"), parsedUriQr)
+        val parsedJsonQr = PairingQrParser.parse(
+            """{"host":"bookfael.tail0d87d.ts.net:8444","code":"849201"}""",
+            client::validateHostUrl,
+        )
+        assertEquals(PairingQrPayload("https://bookfael.tail0d87d.ts.net:8444", "849201"), parsedJsonQr)
+        assertNull(PairingQrParser.parse("openusage://pair?host=http%3A%2F%2Fevil.local&code=849201", client::validateHostUrl))
+        assertNull(PairingQrParser.parse("openusage://pair?host=https%3A%2F%2Fpc.ts.net&code=12", client::validateHostUrl))
 
         val paired = client.pair("https://pc.tailnet.ts.net", "123456")
         assertTrue(paired is PairResult.Success)
@@ -215,5 +231,26 @@ class M2M3M4IntegrationTest {
         }
         composeRule.onNodeWithTag("screen-detail-test-anti-2").assertIsDisplayed()
         composeRule.onNodeWithText("Claude no Antigravity").assertIsDisplayed()
+    }
+
+    @Test
+    fun pairingDeepLinkPrefillsHostAndShowsScanButton() {
+        val repo = SimulatedCompanionRepository.fromContext(context)
+        val vm = CompanionViewModel(repo)
+
+        composeRule.setContent {
+            CompanionTheme {
+                val state by vm.uiState.collectAsStateWithLifecycle()
+                CompanionApp(
+                    uiState = state,
+                    onEvent = vm::onEvent,
+                    externalPairing = PairingQrPayload("https://bookfael.tail0d87d.ts.net:8444", "654321"),
+                )
+            }
+        }
+        composeRule.onNodeWithTag("screen-pairing").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-scan-qr").assertIsDisplayed()
+        composeRule.onNodeWithText("https://bookfael.tail0d87d.ts.net:8444").assertIsDisplayed()
+        composeRule.onNodeWithText("654321").assertIsDisplayed()
     }
 }

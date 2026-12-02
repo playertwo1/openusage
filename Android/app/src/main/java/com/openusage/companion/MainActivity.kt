@@ -11,6 +11,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.openusage.companion.network.CompanionApiClient
+import com.openusage.companion.network.PairingQrParser
+import com.openusage.companion.network.PairingQrPayload
 import com.openusage.companion.notifications.CompanionNotificationHelper
 import com.openusage.companion.ui.CompanionEvent
 import com.openusage.companion.ui.CompanionRoute
@@ -20,7 +23,15 @@ import com.openusage.companion.ui.theme.CompanionTheme
 
 class MainActivity : ComponentActivity() {
     private var requestedAccountId by mutableStateOf<String?>(null)
+    private var requestedPairing by mutableStateOf<PairingQrPayload?>(null)
     private var attachedViewModel: CompanionViewModel? = null
+    private val hostValidator by lazy { CompanionApiClient() }
+
+    private fun handleIntent(intent: Intent?) {
+        requestedAccountId = intent?.getStringExtra(CompanionNotificationHelper.EXTRA_ACCOUNT_ID)
+        val rawUri = intent?.dataString
+        requestedPairing = rawUri?.let { PairingQrParser.parse(it, hostValidator::validateHostUrl) }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
@@ -28,7 +39,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
-        requestedAccountId = intent?.getStringExtra(CompanionNotificationHelper.EXTRA_ACCOUNT_ID)
+        handleIntent(intent)
         setContent {
             CompanionTheme {
                 val viewModel: CompanionViewModel = viewModel(
@@ -37,12 +48,17 @@ class MainActivity : ComponentActivity() {
                 attachedViewModel = viewModel
                 CompanionRouteRoot(
                     viewModel = viewModel,
-                    initialRoute = requestedAccountId
-                        ?.takeIf { it.isNotBlank() }
-                        ?.let { CompanionRoute.AccountDetail(it) }
-                        ?: CompanionRoute.Cotas,
+                    initialRoute = when {
+                        requestedPairing != null -> CompanionRoute.Pairing
+                        !requestedAccountId.isNullOrBlank() -> CompanionRoute.AccountDetail(requestedAccountId!!)
+                        else -> CompanionRoute.Cotas
+                    },
                     externalAccountId = requestedAccountId,
-                    onExternalNavigationHandled = { requestedAccountId = null },
+                    externalPairing = requestedPairing,
+                    onExternalNavigationHandled = {
+                        requestedAccountId = null
+                        requestedPairing = null
+                    },
                 )
             }
         }
@@ -51,7 +67,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        requestedAccountId = intent.getStringExtra(CompanionNotificationHelper.EXTRA_ACCOUNT_ID)
+        handleIntent(intent)
     }
 
     override fun onStart() {

@@ -6,6 +6,7 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.net.URLDecoder
 import javax.net.ssl.HttpsURLConnection
 
 data class HttpResponseData(
@@ -119,16 +120,67 @@ sealed interface RemoteSnapshotResult {
     data class Error(val message: String) : RemoteSnapshotResult
 }
 
+data class PairingQrPayload(
+    val hostUrl: String,
+    val code: String,
+)
+
+object PairingQrParser {
+    fun parse(rawText: String, validateHost: (String) -> String?): PairingQrPayload? {
+        val text = rawText.trim()
+        if (text.isEmpty() || text.length > 1024) return null
+
+        val (rawHost, rawCode) = when {
+            text.startsWith("openusage://", ignoreCase = true) -> parseUriPayload(text)
+            text.startsWith("{") -> parseJsonPayload(text)
+            else -> null
+        } ?: return null
+
+        val host = validateHost(rawHost) ?: return null
+        val code = rawCode.trim()
+        if (!isValidPairingCode(code)) return null
+        return PairingQrPayload(hostUrl = host, code = code)
+    }
+
+    fun isValidPairingCode(code: String): Boolean =
+        code.length in 4..32 && code.all { it.isLetterOrDigit() || it == '-' }
+
+    private fun parseUriPayload(rawUri: String): Pair<String, String>? {
+        val uri = runCatching { URI(rawUri) }.getOrNull() ?: return null
+        if (!uri.scheme.equals("openusage", ignoreCase = true) || !uri.host.equals("pair", ignoreCase = true)) {
+            return null
+        }
+        val params = uri.rawQuery.orEmpty().split('&').mapNotNull { part ->
+            val eq = part.indexOf('=')
+            if (eq <= 0) null
+            else URLDecoder.decode(part.substring(0, eq), "UTF-8") to URLDecoder.decode(part.substring(eq + 1), "UTF-8")
+        }.toMap()
+        val host = params["host"] ?: return null
+        val code = params["code"] ?: return null
+        return host to code
+    }
+
+    private fun parseJsonPayload(rawJson: String): Pair<String, String>? {
+        val obj = runCatching { JSONObject(rawJson) }.getOrNull() ?: return null
+        val host = obj.optString("host", "")
+        val code = obj.optString("code", "")
+        if (host.isBlank() || code.isBlank()) return null
+        return host to code
+    }
+}
+
 class CompanionApiClient(
     private val transport: CompanionTransport = StrictHttpsTransport(),
 ) {
     fun validateHostUrl(rawUrl: String): String? {
         val trimmed = rawUrl.trim().trimEnd('/')
-        val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
+        if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return null
+        val normalized = if (trimmed.contains("://")) trimmed else "https://$trimmed"
+        val uri = runCatching { URI(normalized) }.getOrNull() ?: return null
         if (!uri.scheme.equals("https", ignoreCase = true)) return null
         if (uri.host.isNullOrBlank() || !uri.userInfo.isNullOrBlank()) return null
         if (!uri.rawQuery.isNullOrBlank() || !uri.rawFragment.isNullOrBlank()) return null
-        return trimmed
+        return normalized
     }
 
     fun pair(hostUrl: String, code: String): PairResult {

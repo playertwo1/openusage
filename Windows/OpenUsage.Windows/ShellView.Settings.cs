@@ -1,8 +1,12 @@
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Media;
+using WpfBrushes = System.Windows.Media.Brushes;
 using WpfCheckBox = System.Windows.Controls.CheckBox;
 using WpfComboBox = System.Windows.Controls.ComboBox;
+using WpfHorizontalAlignment = System.Windows.HorizontalAlignment;
+using WpfImage = System.Windows.Controls.Image;
 using WpfOrientation = System.Windows.Controls.Orientation;
 
 namespace OpenUsage.Windows;
@@ -133,26 +137,151 @@ public sealed partial class ShellView
                     catch (Exception error) { AppLog.Error("CompanionShare", error); }
                 }));
             }
+
+            string? discoveredServeUrl = null;
+            var serveHint = Text("Checking Tailscale Serve…", 11);
+            serveHint.TextWrapping = TextWrapping.Wrap;
+            serveHint.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            serveHint.Margin = new Thickness(0, 2, 0, 8);
+
+            var serveActions = new WrapPanel { Orientation = WpfOrientation.Horizontal };
+            var copyServeButton = Button("Copy URL", "QuietButton", () =>
+            {
+                if (discoveredServeUrl is null) return;
+                try { System.Windows.Clipboard.SetText(discoveredServeUrl); }
+                catch (Exception error) { AppLog.Error("CompanionCopyUrl", error); }
+            });
+            copyServeButton.IsEnabled = false;
+            serveActions.Children.Add(copyServeButton);
+
+            var exposeServeButton = Button("Enable HTTPS", "QuietButton", () => { });
+            exposeServeButton.Margin = new Thickness(6, 0, 0, 0);
+            exposeServeButton.Visibility = Visibility.Collapsed;
+            serveActions.Children.Add(exposeServeButton);
+
+            Row(companionGroup, "Tailscale HTTPS", "Private tailnet URL for Android", serveActions);
+            companionGroup.Children.Add(serveHint);
+
+            var qrImage = new WpfImage
+            {
+                Width = 152,
+                Height = 152,
+                Stretch = Stretch.Uniform,
+                SnapsToDevicePixels = true,
+            };
+            RenderOptions.SetBitmapScalingMode(qrImage, BitmapScalingMode.NearestNeighbor);
+            var qrCard = new Border
+            {
+                Background = WpfBrushes.White,
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(8),
+                HorizontalAlignment = WpfHorizontalAlignment.Center,
+                Margin = new Thickness(0, 4, 0, 10),
+                Visibility = Visibility.Collapsed,
+                Child = qrImage,
+            };
+
+            void ShowPairingQr(string? url, string code, string? serveError = null)
+            {
+                if (string.IsNullOrWhiteSpace(url))
+                {
+                    qrCard.Visibility = Visibility.Collapsed;
+                    qrImage.Source = null;
+                    if (!string.IsNullOrWhiteSpace(serveError))
+                    {
+                        serveHint.Text = $"{serveError} Run: tailscale serve --bg --https=8444 http://127.0.0.1:{store.State.Companion.Port}";
+                    }
+                    ContentChanged?.Invoke();
+                    return;
+                }
+
+                var payload = TailscaleBridgeHelper.BuildPairingPayload(url, code);
+                qrImage.Source = QrCodeEncoder.Encode(payload).ToBitmapSource(modulePixels: 4, quietModules: 2);
+                qrCard.Visibility = Visibility.Visible;
+                ContentChanged?.Invoke();
+            }
+
+            void UpdateServeUi(string? url, string? error = null)
+            {
+                discoveredServeUrl = url;
+                if (!string.IsNullOrWhiteSpace(url))
+                {
+                    serveHint.Text = url;
+                    copyServeButton.IsEnabled = true;
+                    exposeServeButton.Visibility = Visibility.Collapsed;
+                }
+                else
+                {
+                    serveHint.Text = string.IsNullOrWhiteSpace(error)
+                        ? $"Not exposed yet. Click Enable HTTPS or run tailscale serve --bg --https=8444 http://127.0.0.1:{store.State.Companion.Port}"
+                        : error;
+                    copyServeButton.IsEnabled = false;
+                    exposeServeButton.Visibility = Visibility.Visible;
+                }
+                ContentChanged?.Invoke();
+            }
+
+            var port = store.State.Companion.Port;
+            exposeServeButton.Click += (_, _) =>
+            {
+                exposeServeButton.IsEnabled = false;
+                serveHint.Text = "Configuring Tailscale Serve…";
+                _ = Task.Run(() => TailscaleBridgeHelper.EnsureServeHttpsUrl(port)).ContinueWith(t =>
+                {
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        exposeServeButton.IsEnabled = true;
+                        var result = t.Result;
+                        UpdateServeUi(result.Url, result.Error);
+                    });
+                });
+            };
+
+            _ = Task.Run(() => TailscaleBridgeHelper.FindServeHttpsUrl(port)).ContinueWith(t =>
+            {
+                Dispatcher.BeginInvoke(() => UpdateServeUi(t.Result));
+            });
+
             var pairActions = new WrapPanel { Orientation = WpfOrientation.Horizontal };
             var generate = Button("Generate Code", "QuietButton", () =>
             {
                 if (CompanionPairRequested is null || pairCodeText is null) return;
                 var (code, expires) = CompanionPairRequested();
-                pairCodeText.Text = $"Code: {code} (expires {expires.ToLocalTime():HH:mm})";
+                pairCodeText.Text = $"Code: {code} (expires {expires.ToLocalTime():HH:mm}) — scan QR or enter code";
+                if (!string.IsNullOrWhiteSpace(discoveredServeUrl))
+                {
+                    ShowPairingQr(discoveredServeUrl, code);
+                    return;
+                }
+
+                pairCodeText.Text = $"Code: {code} (expires {expires.ToLocalTime():HH:mm}) — preparing QR…";
+                _ = Task.Run(() => TailscaleBridgeHelper.EnsureServeHttpsUrl(port)).ContinueWith(t =>
+                {
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        var result = t.Result;
+                        UpdateServeUi(result.Url, result.Error);
+                        pairCodeText.Text = $"Code: {code} (expires {expires.ToLocalTime():HH:mm})";
+                        ShowPairingQr(result.Url, code, result.Error);
+                    });
+                });
             });
             pairActions.Children.Add(generate);
             var revoke = Button($"Revoke ({store.State.Companion.PairedDevices.Count})", "QuietButton", () =>
             {
+                qrCard.Visibility = Visibility.Collapsed;
+                qrImage.Source = null;
                 CompanionRevokeRequested?.Invoke();
                 Navigate("Settings");
             });
             revoke.Margin = new Thickness(6, 0, 0, 0);
             pairActions.Children.Add(revoke);
-            Row(companionGroup, "Pair Android", "5-minute one-time code for Tailscale Serve", pairActions);
-            pairCodeText = Text("Press Generate Code when ready to pair.", 11);
+            Row(companionGroup, "Pair Android", "5-minute one-time code & QR for Tailscale Serve", pairActions);
+            pairCodeText = Text("Press Generate Code to show pairing code & QR.", 11);
             pairCodeText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-            pairCodeText.Margin = new Thickness(0, 4, 0, 8);
+            pairCodeText.Margin = new Thickness(0, 4, 0, 6);
             companionGroup.Children.Add(pairCodeText);
+            companionGroup.Children.Add(qrCard);
         }
 
         var privacy = Text("Accounts stay on this computer. Credentials are protected by your Windows account.", 11);

@@ -64,7 +64,7 @@ percentages or bounded limits; balances and other unbounded values retain their 
 **Accounts** groups accounts by provider. Each account is one list with a row per metric: favorite star, name, bar, value, reset and a Show switch. Right-click a row for move and hide actions.
 
 **Settings** saves theme (system, light or dark), text size (100%, 110%,
-125%), usage and reset format, favorites filtering, account-name privacy, **Priority Limits** (Warning 20%–70% left, default 30%; Critical 5%–25% left, default 15%), **Android Companion** (opt-in loopback bridge on `127.0.0.1:18736` with per-account sharing, 5-minute pairing codes and device revocation) and mini widget style. Privacy hides labels in Overview,
+125%), usage and reset format, favorites filtering, account-name privacy, **Priority Limits** (Warning 20%–70% left, default 30%; Critical 5%–25% left, default 15%), **Android Companion** (opt-in loopback bridge on `127.0.0.1:18736` with per-account sharing, Tailscale Serve HTTPS URL detection/setup, 5-minute pairing codes with ephemeral QR code and device revocation) and mini widget style. Privacy hides labels in Overview,
 tray favorites, the tray summary and notification titles. Accounts still shows them for management.
 The focusable provider action button supports keyboard reordering. The window can be moved by its header and resized at its
 edges. The header mark hides it in the tray. Existing account files load with display defaults;

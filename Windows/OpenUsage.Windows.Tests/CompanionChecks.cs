@@ -140,5 +140,33 @@ public static class CompanionChecks
         store.Edit(s => s.Companion.Enabled = false);
         bridge.Sync();
         Check(!bridge.IsListening, "Disabling companion closes the loopback listener");
+
+        // Tailscale Serve discovery + pairing payload checks
+        var serveSample = """
+        {
+          "TCP": { "443": { "HTTPS": true }, "8444": { "HTTPS": true }, "9000": { "HTTPS": false } },
+          "Web": {
+            "bookfael.tail0d87d.ts.net:443": { "Handlers": { "/": { "Proxy": "http://127.0.0.1:8085" } } },
+            "bookfael.tail0d87d.ts.net:8444": { "Handlers": { "/": { "Proxy": "http://127.0.0.1:18736" } } },
+            "bookfael.tail0d87d.ts.net:9000": { "Handlers": { "/": { "Proxy": "http://127.0.0.1:18736" } } }
+          }
+        }
+        """;
+        Check(TailscaleBridgeHelper.ParseServeHttpsUrlFromJson(serveSample, 18736) == "https://bookfael.tail0d87d.ts.net:8444", "Discovers exact HTTPS Serve route");
+        Check(TailscaleBridgeHelper.ParseServeHttpsUrlFromJson(serveSample, 8085) == "https://bookfael.tail0d87d.ts.net", "Omits :443 on default HTTPS port");
+        Check(TailscaleBridgeHelper.ChooseFreeHttpsPort(serveSample) == 18736, "Skips already-used 8444 when choosing free port");
+
+        var payload = TailscaleBridgeHelper.BuildPairingPayload("https://bookfael.tail0d87d.ts.net:8444/", "849201");
+        Check(payload == "openusage://pair?host=https%3A%2F%2Fbookfael.tail0d87d.ts.net%3A8444&code=849201", "Pairing URI escapes host and code cleanly");
+
+        // QR encoder structural checks (finder patterns, timing patterns, dark module, quiet-zone bitmap)
+        var qr = QrCodeEncoder.Encode(payload);
+        Check(qr.Size >= 29 && (qr.Size - 17) % 4 == 0, "QR matrix has valid ISO size");
+        Check(qr[0, 0] && !qr[1, 1] && qr[3, 3] && qr[qr.Size - 7, 0] && qr[0, qr.Size - 7], "QR finder patterns intact");
+        Check(qr[8, 6] && !qr[9, 6] && qr[6, 8] && !qr[6, 9], "QR timing patterns intact");
+        var version = (qr.Size - 17) / 4;
+        Check(qr[8, 4 * version + 9], "QR dark module present");
+        var bitmap = qr.ToBitmapSource(modulePixels: 4, quietModules: 2);
+        Check(bitmap.PixelWidth == (qr.Size + 4) * 4 && bitmap.PixelHeight == bitmap.PixelWidth && bitmap.IsFrozen, "In-memory QR bitmap rendered cleanly");
     }
 }

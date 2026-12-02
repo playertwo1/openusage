@@ -1,5 +1,9 @@
 # OpenUsage for Windows
 
+## 0.2.4
+
+- **QR Code & Tailscale Serve discovery:** Settings automatically detects the active Tailscale Serve HTTPS URL (or lets you enable it on a free port), adds one-click URL copy, and renders an in-memory ephemeral pairing QR Code alongside the 5-minute 6-digit code.
+
 ## 0.2.3
 
 - **Priority limits:** configurable Warning (20%–70% left, default 30%) and Critical (5%–25% left, default 15%) levels in Settings with push validation, preserving existing 50/40/30/20/10% notification defaults.

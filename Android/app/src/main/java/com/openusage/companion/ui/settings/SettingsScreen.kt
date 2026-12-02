@@ -1,5 +1,10 @@
 package com.openusage.companion.ui.settings
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,22 +22,29 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.openusage.companion.data.CompanionUiState
 import com.openusage.companion.data.SimulationScenario
+import com.openusage.companion.network.CompanionApiClient
+import com.openusage.companion.network.PairingQrParser
 import com.openusage.companion.ui.CompanionEvent
 import com.openusage.companion.ui.components.GroupItemDivider
 import com.openusage.companion.ui.components.GroupedCard
@@ -115,7 +127,7 @@ fun SettingsScreen(
                 GroupItemDivider()
                 SettingsNavRow(
                     title = "Conectar ao PC",
-                    subtitle = "Endereço HTTPS da tailnet e código descartável",
+                    subtitle = "QR Code ou endereço Tailscale e código descartável",
                     onClick = onOpenPairing,
                     testTag = "nav-pairing",
                 )
@@ -211,12 +223,70 @@ fun PairingScreen(
     onPairedSuccess: () -> Unit,
     onEvent: (CompanionEvent) -> Unit,
     modifier: Modifier = Modifier,
+    prefilledHost: String? = null,
+    prefilledCode: String? = null,
+    onPrefillConsumed: () -> Unit = {},
 ) {
+    val context = LocalContext.current
     val safePadding = WindowInsets.safeDrawing.asPaddingValues()
+    val urlValidator = remember { CompanionApiClient() }
     var hostInput by rememberSaveable {
-        mutableStateOf(uiState.hostUrl.ifBlank { CompanionUiState.DEFAULT_SIMULATED_HOST })
+        mutableStateOf(prefilledHost ?: uiState.hostUrl)
     }
-    var codeInput by rememberSaveable { mutableStateOf("849201") }
+    var codeInput by rememberSaveable { mutableStateOf(prefilledCode.orEmpty()) }
+    var showScanner by rememberSaveable { mutableStateOf(false) }
+    var scannerError by rememberSaveable { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(prefilledHost, prefilledCode) {
+        if (!prefilledHost.isNullOrBlank() || !prefilledCode.isNullOrBlank()) {
+            if (!prefilledHost.isNullOrBlank()) hostInput = prefilledHost
+            if (!prefilledCode.isNullOrBlank()) codeInput = prefilledCode
+            onPrefillConsumed()
+        }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            scannerError = null
+            showScanner = true
+        } else {
+            scannerError = "Permissão de câmera negada. Você pode digitar o endereço e o código manualmente."
+        }
+    }
+
+    if (showScanner) {
+        QrScannerOverlay(
+            errorMessage = scannerError,
+            onQrDecoded = { rawQr ->
+                val parsed = PairingQrParser.parse(rawQr, urlValidator::validateHostUrl)
+                if (parsed == null) {
+                    scannerError = "QR inválido. Escaneie o QR exibido em Settings no OpenUsage Windows."
+                    false
+                } else {
+                    hostInput = parsed.hostUrl
+                    codeInput = parsed.code
+                    scannerError = null
+                    showScanner = false
+                    onEvent(
+                        CompanionEvent.SubmitPairing(
+                            hostUrl = parsed.hostUrl,
+                            code = parsed.code,
+                            onSuccess = onPairedSuccess,
+                        ),
+                    )
+                    true
+                }
+            },
+            onClose = {
+                scannerError = null
+                showScanner = false
+            },
+            modifier = modifier,
+        )
+        return
+    }
 
     LazyColumn(
         modifier = modifier
@@ -240,7 +310,7 @@ fun PairingScreen(
                     color = CompanionTokens.TextPrimary,
                 )
                 Text(
-                    text = "Acesse seu OpenUsage pela rede Tailscale.",
+                    text = "Escaneie o QR Code no OpenUsage Windows ou informe seu MagicDNS.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = CompanionTokens.TextSecondary,
                 )
@@ -253,11 +323,45 @@ fun PairingScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    OutlinedButton(
+                        onClick = {
+                            val hasCamera = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.CAMERA,
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (hasCamera) {
+                                scannerError = null
+                                showScanner = true
+                            } else {
+                                permissionLauncher.launch(Manifest.permission.CAMERA)
+                            }
+                        },
+                        border = BorderStroke(1.dp, CompanionTokens.ActionAccent),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = CompanionTokens.ActionAccent,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                            .testTag("btn-scan-qr"),
+                    ) {
+                        Text(
+                            text = "Escanear QR Code",
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                    }
+                    if (scannerError != null) {
+                        Text(
+                            text = scannerError!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CompanionTokens.WarningAccent,
+                        )
+                    }
                     OutlinedTextField(
                         value = hostInput,
                         onValueChange = { hostInput = it },
-                        label = { Text("Endereço do Windows") },
-                        placeholder = { Text("https://seu-pc.sua-rede.ts.net") },
+                        label = { Text("Endereço Tailscale do PC") },
+                        placeholder = { Text("seu-pc.sua-rede.ts.net:8444") },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -311,17 +415,17 @@ fun PairingScreen(
         item(key = "steps") {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "1. Abra OpenUsage no Windows.",
+                    text = "1. Abra OpenUsage no Windows e ative o Android Companion.",
                     style = MaterialTheme.typography.bodySmall,
                     color = CompanionTokens.TextSecondary,
                 )
                 Text(
-                    text = "2. Em Ajustes, ative o compartilhamento.",
+                    text = "2. Clique em Generate Code para exibir o código e o QR.",
                     style = MaterialTheme.typography.bodySmall,
                     color = CompanionTokens.TextSecondary,
                 )
                 Text(
-                    text = "3. Gere o código e conecte seu Galaxy ao Tailscale.",
+                    text = "3. Com o Tailscale ativo no Galaxy, toque em Escanear QR Code.",
                     style = MaterialTheme.typography.bodySmall,
                     color = CompanionTokens.TextSecondary,
                 )

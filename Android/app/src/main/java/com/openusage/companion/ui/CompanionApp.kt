@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.openusage.companion.data.CompanionUiState
+import com.openusage.companion.network.PairingQrPayload
 import com.openusage.companion.ui.alerts.AlertsScreen
 import com.openusage.companion.ui.cotas.CotasScreen
 import com.openusage.companion.ui.detail.AccountDetailScreen
@@ -31,6 +32,7 @@ fun CompanionRouteRoot(
     modifier: Modifier = Modifier,
     initialRoute: CompanionRoute = CompanionRoute.Cotas,
     externalAccountId: String? = null,
+    externalPairing: PairingQrPayload? = null,
     onExternalNavigationHandled: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -40,6 +42,7 @@ fun CompanionRouteRoot(
         modifier = modifier,
         initialRoute = initialRoute,
         externalAccountId = externalAccountId,
+        externalPairing = externalPairing,
         onExternalNavigationHandled = onExternalNavigationHandled,
     )
 }
@@ -51,13 +54,21 @@ fun CompanionApp(
     modifier: Modifier = Modifier,
     initialRoute: CompanionRoute = CompanionRoute.Cotas,
     externalAccountId: String? = null,
+    externalPairing: PairingQrPayload? = null,
     onExternalNavigationHandled: () -> Unit = {},
 ) {
     val backStack = remember(initialRoute) { mutableStateListOf(initialRoute) }
     val currentRoute = backStack.lastOrNull() ?: CompanionRoute.Cotas
 
-    LaunchedEffect(externalAccountId) {
-        if (!externalAccountId.isNullOrBlank()) {
+    LaunchedEffect(externalAccountId, externalPairing) {
+        if (externalPairing != null) {
+            if (backStack.lastOrNull() != CompanionRoute.Pairing) {
+                backStack.clear()
+                backStack.add(CompanionRoute.Cotas)
+                backStack.add(CompanionRoute.Settings)
+                backStack.add(CompanionRoute.Pairing)
+            }
+        } else if (!externalAccountId.isNullOrBlank()) {
             val target = CompanionRoute.AccountDetail(externalAccountId)
             if (backStack.lastOrNull() != target) {
                 backStack.clear()
@@ -148,6 +159,9 @@ fun CompanionApp(
                     backStack.add(CompanionRoute.Cotas)
                 },
                 onEvent = onEvent,
+                prefilledHost = externalPairing?.hostUrl,
+                prefilledCode = externalPairing?.code,
+                onPrefillConsumed = onExternalNavigationHandled,
                 modifier = modifier,
             )
         }

@@ -24,7 +24,7 @@ Capturas geradas automaticamente pelos testes Robolectric + Roborazzi ficam em `
 
 ## Estado atual (M2–M5)
 
-- **M2 (Ponte privada e cliente HTTPS):** implementado em `Windows/OpenUsage.Windows/CompanionBridge.cs` (`127.0.0.1:18736`, opt-in, pareamento com código de 5 min e limite de tentativas, token Bearer SHA-256) e `KeystoreSecretVault` + `CompanionApiClient` (`StrictHttpsTransport` com TLS do sistema, sem redirecionamentos e limite de 256 KiB).
+- **M2 (Ponte privada e cliente HTTPS):** implementado em `Windows/OpenUsage.Windows/CompanionBridge.cs` (`127.0.0.1:18736`, opt-in, pareamento com código de 5 min e limite de tentativas, token Bearer SHA-256), `TailscaleBridgeHelper` + `QrCodeEncoder` (detecção/exposição Tailscale Serve e QR Code efêmero em memória `openusage://pair`) e `KeystoreSecretVault` + `CompanionApiClient` (`StrictHttpsTransport` com TLS do sistema, sem redirecionamentos, limite de 256 KiB, normalização de MagicDNS e scanner QR CameraX + ZXing / deep link).
 - **M3 (Persistência e alertas):** `CompanionSqliteStore` persiste último snapshot, favoritos, histórico e chaves de deduplicação `(host, accountId, metricId, windowId, faixa)`; `CompanionRefreshWorker` agenda atualização periódica via `WorkManager` (15 min) e `CompanionNotificationHelper` emite alertas 80%/95% com deep link direto para a conta.
 - **M4 (Widget 4 × 2):** `CompanionGlanceWidget` lê apenas o cache SQLite local, exibe até 3 favoritos ordenados com indicação de cache desatualizado e abre a conta correspondente ao toque.
 - **M5 (Piloto físico):** pendente apenas validação manual em aparelho físico com Tailscale Serve na tailnet do usuário (`docs/android-companion/docs/PILOTO.md`).
