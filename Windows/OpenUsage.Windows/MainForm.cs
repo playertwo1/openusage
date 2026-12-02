@@ -215,13 +215,13 @@ public sealed class MainForm : Form
                         }
                     }
                     UsageSnapshot snapshot;
-                    try { snapshot = await usage.FetchAsync(account.Kind, credential, timeout.Token); }
+                    try { snapshot = await usage.FetchAsync(account.Kind, credential, timeout.Token, force); }
                     catch (ProviderException error) when (error.StatusCode == 401 && credential.RefreshToken is not null)
                     {
                         var latest = store.State.Accounts.FirstOrDefault(a => a.Id == account.Id);
                         if (latest is null) continue;
                         credential = await RenewAsync(latest, timeout.Token);
-                        snapshot = await usage.FetchAsync(account.Kind, credential, timeout.Token);
+                        snapshot = await usage.FetchAsync(account.Kind, credential, timeout.Token, force);
                     }
                     if (!store.State.Accounts.Any(a => a.Id == account.Id)) continue;
                     state.Snapshot = snapshot; state.FetchedAt = DateTimeOffset.UtcNow; state.Error = renewalWarning; state.RetryAfter = null;

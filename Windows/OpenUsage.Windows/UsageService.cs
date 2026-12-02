@@ -5,24 +5,35 @@ using System.Text.Json.Nodes;
 
 namespace OpenUsage.Windows;
 
-public sealed class UsageService(Api api)
+public sealed class UsageService(Api api, Func<DateTimeOffset>? clock = null)
 {
+    private sealed class GrantsEntry
+    {
+        public DateTimeOffset? AskedAt;
+        public JsonNode? Body;
+        public bool HasAnswered;
+        public Task<JsonNode?>? InFlight;
+        public readonly object Gate = new();
+    }
+
     private readonly ConcurrentDictionary<string, (DateTimeOffset At, JsonNode? Body)> secondary = new();
     private readonly ConcurrentDictionary<string, JsonNode> claudeUsage = new();
     private readonly ConcurrentDictionary<string, DateTimeOffset> claudeBackoff = new();
+    private readonly ConcurrentDictionary<string, GrantsEntry> claudeGrants = new();
+    private DateTimeOffset Now() => clock?.Invoke() ?? DateTimeOffset.UtcNow;
     private static readonly Dictionary<string, string> ClaudeHeaders = new()
     {
         ["anthropic-beta"] = "oauth-2025-04-20", ["User-Agent"] = "claude-cli/2.1.294 (external, cli)"
     };
     private static readonly Dictionary<string, string> ConnectHeaders = new() { ["Connect-Protocol-Version"] = "1" };
 
-    public async Task<UsageSnapshot> FetchAsync(ProviderKind kind, Credential credential, CancellationToken ct = default)
+    public async Task<UsageSnapshot> FetchAsync(ProviderKind kind, Credential credential, CancellationToken ct = default, bool force = false)
     {
         var token = credential.AccessToken;
         if (string.IsNullOrWhiteSpace(token)) throw new ProviderException("Sign In To This Account Again.");
         return kind switch
         {
-            ProviderKind.Claude => await Claude(credential, ct),
+            ProviderKind.Claude => await Claude(credential, force, ct),
             ProviderKind.Codex => await Codex(credential, ct),
             ProviderKind.Cursor => await Cursor(token, ct),
             ProviderKind.Antigravity => await Antigravity(token, ct),
@@ -43,26 +54,81 @@ public sealed class UsageService(Api api)
         };
     }
 
-    private async Task<UsageSnapshot> Claude(Credential credential, CancellationToken ct)
+    private async Task<UsageSnapshot> Claude(Credential credential, bool force, CancellationToken ct)
     {
         var token = credential.AccessToken;
         var usage = await ClaudeRequest(credential, () => api.GetAsync("https://api.anthropic.com/api/oauth/usage", token, ClaudeHeaders, ct));
         claudeUsage[ClaudeKey(credential)] = usage;
         secondary.TryGetValue(CacheKey(ProviderKind.Claude, token, "profile"), out var profile);
-        secondary.TryGetValue(CacheKey(ProviderKind.Claude, token, "resets"), out var grants);
-        return UsageMappers.Claude(usage, profile.Body, grants.Body);
+        var grants = await ReadClaudeGrantsAsync(credential, force, ct);
+        return UsageMappers.Claude(usage, profile.Body, grants, Now());
     }
 
-    // The caller runs this halfway between usage passes; a grants read in the same burst triggers 429.
+    // The caller runs this halfway between usage passes; reset grants are read after usage in FetchAsync.
     public async Task<UsageSnapshot?> RefreshSecondaryAsync(ProviderKind kind, Credential credential, CancellationToken ct = default)
     {
         if (kind != ProviderKind.Claude || !claudeUsage.TryGetValue(ClaudeKey(credential), out var usage)) return null;
         var token = credential.AccessToken;
         var profile = await Hourly(kind, token, "profile", () => ClaudeRequest(credential,
             () => api.GetAsync("https://api.anthropic.com/api/oauth/profile", token, ClaudeHeaders, ct)), ct, true);
-        var grants = await Hourly(kind, token, "resets", () => ClaudeRequest(credential,
-            () => api.GetAsync("https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1", token, ClaudeHeaders, ct)), ct, true);
-        return UsageMappers.Claude(usage, profile, grants);
+        claudeGrants.TryGetValue(ClaudeKey(credential), out var grants);
+        return UsageMappers.Claude(usage, profile, grants?.Body, Now());
+    }
+
+    private Task<JsonNode?> ReadClaudeGrantsAsync(Credential credential, bool force, CancellationToken ct)
+    {
+        var entry = claudeGrants.GetOrAdd(ClaudeKey(credential), _ => new GrantsEntry());
+        var maxAge = force ? TimeSpan.FromMinutes(15) : TimeSpan.FromHours(1);
+        TaskCompletionSource<JsonNode?> tcs;
+        lock (entry.Gate)
+        {
+            if (entry.AskedAt is DateTimeOffset asked && Now() - asked < maxAge) return Task.FromResult(entry.Body);
+            if (entry.InFlight is not null) return entry.InFlight;
+            tcs = new TaskCompletionSource<JsonNode?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            entry.InFlight = tcs.Task;
+        }
+        _ = RunClaudeGrantsAsync(entry, tcs, credential, ct);
+        return tcs.Task;
+    }
+
+    private async Task RunClaudeGrantsAsync(GrantsEntry entry, TaskCompletionSource<JsonNode?> tcs, Credential credential, CancellationToken ct)
+    {
+        try
+        {
+            var body = await ClaudeRequest(credential, () => api.GetAsync("https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1", credential.AccessToken, ClaudeHeaders, ct));
+            lock (entry.Gate)
+            {
+                entry.Body = body;
+                entry.HasAnswered = true;
+                entry.AskedAt = Now();
+                entry.InFlight = null;
+            }
+            tcs.TrySetResult(body);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            lock (entry.Gate) { entry.InFlight = null; }
+            tcs.TrySetCanceled(ct);
+        }
+        catch (Exception ex) when (ex is ProviderException or HttpRequestException or TaskCanceledException)
+        {
+            var isConnectionError = ex is HttpRequestException or TaskCanceledException;
+            JsonNode? kept;
+            lock (entry.Gate)
+            {
+                var retryNextPass = !entry.HasAnswered && isConnectionError;
+                AppLog.Error("Claude resets" + (retryNextPass ? " retrying on next pass" : ""), ex);
+                if (!retryNextPass) entry.AskedAt = Now();
+                kept = entry.Body;
+                entry.InFlight = null;
+            }
+            tcs.TrySetResult(kept);
+        }
+        catch (Exception ex)
+        {
+            lock (entry.Gate) { entry.InFlight = null; }
+            tcs.TrySetException(ex);
+        }
     }
 
     private static string ClaudeKey(Credential credential) => credential.Extras?.GetValueOrDefault("account_identity")
@@ -71,12 +137,12 @@ public sealed class UsageService(Api api)
     private async Task<JsonNode> ClaudeRequest(Credential credential, Func<Task<JsonNode>> request)
     {
         var key = ClaudeKey(credential);
-        if (claudeBackoff.TryGetValue(key, out var until) && until > DateTimeOffset.UtcNow)
+        if (claudeBackoff.TryGetValue(key, out var until) && until > Now())
             throw new ProviderException("Claude Is Rate Limiting This Account. Waiting Before Trying Again.", 429, until);
         try { return await request(); }
         catch (ProviderException error) when (error.StatusCode == 429)
         {
-            until = DateTimeOffset.UtcNow.AddHours(1);
+            until = Now().AddHours(1);
             claudeBackoff[key] = until;
             throw new ProviderException(error.Message, 429, until);
         }
@@ -121,18 +187,32 @@ public sealed class UsageService(Api api)
         if (usage is not JsonObject) throw Json.Invalid();
         if (usage["planUsage"] is { } rawPlan && rawPlan is not JsonObject) throw Json.Invalid();
         var plan = await Hourly(ProviderKind.Cursor, token, "plan", () => Connect("GetPlanInfo"), ct);
-        var credits = await Hourly(ProviderKind.Cursor, token, "credits", () => Connect("GetCreditGrantsBalance"), ct);
-        JsonNode? summary = null, requests = null, stripe = null;
-        if (CursorSession(token) is { } session)
+        var isMerged = (plan as JsonObject)?["isMerged"].Bool() == true;
+        JsonNode? summary = null, requests = null, credits = null, stripe = null, grokBot = null, complatCredits = null, usageStatus = null;
+        var session = CursorSession(token);
+        var sessionHeaders = session is { } s
+            ? new Dictionary<string, string> { ["Cookie"] = "WorkosCursorSessionToken=" + s.Session }
+            : null;
+        if (sessionHeaders is not null)
         {
-            var headers = new Dictionary<string, string> { ["Cookie"] = "WorkosCursorSessionToken=" + session.Session };
-            summary = await Optional("Cursor Summary", () => api.GetAsync("https://cursor.com/api/usage-summary", headers: headers, ct: ct), ct);
-            if (usage["planUsage"]?["limit"].Number() is null && usage["planUsage"]?["totalPercentUsed"].Number() is null)
-                requests = await Optional("Cursor Requests", () => api.GetAsync("https://cursor.com/api/usage?user=" + Uri.EscapeDataString(session.User), headers: headers, ct: ct), ct);
-            stripe = await Hourly(ProviderKind.Cursor, token, "stripe", () => api.GetAsync("https://cursor.com/api/auth/stripe", headers: headers, ct: ct), ct);
+            summary = await Optional("Cursor Summary", () => api.GetAsync("https://cursor.com/api/usage-summary", headers: sessionHeaders, ct: ct), ct);
+            if (!isMerged && usage["planUsage"]?["limit"].Number() is null && usage["planUsage"]?["totalPercentUsed"].Number() is null)
+                requests = await Optional("Cursor Requests", () => api.GetAsync("https://cursor.com/api/usage?user=" + Uri.EscapeDataString(session!.Value.User), headers: sessionHeaders, ct: ct), ct);
         }
-        var grokBot = await Optional("Cursor Grok Bot", () => Connect("GetSandUsageStatus"), ct);
-        return UsageMappers.Cursor(usage, plan, credits, stripe, summary, requests, grokBot);
+        if (isMerged)
+        {
+            complatCredits = await Optional("Cursor Credit Balance", () => Connect("GetComplatCreditBalance"), ct);
+            if (sessionHeaders is not null)
+                usageStatus = await Optional("Cursor Usage Status", () => api.GetAsync("https://cursor.com/api/dashboard/v2/usage-status?scope=user", headers: sessionHeaders, ct: ct), ct);
+        }
+        else
+        {
+            credits = await Hourly(ProviderKind.Cursor, token, "credits", () => Connect("GetCreditGrantsBalance"), ct);
+            if (sessionHeaders is not null)
+                stripe = await Hourly(ProviderKind.Cursor, token, "stripe", () => api.GetAsync("https://cursor.com/api/auth/stripe", headers: sessionHeaders, ct: ct), ct);
+            grokBot = await Optional("Cursor Grok Bot", () => Connect("GetSandUsageStatus"), ct);
+        }
+        return UsageMappers.Cursor(usage, plan, credits, stripe, summary, requests, grokBot, isMerged, complatCredits, usageStatus);
     }
 
     public static (string User, string Session)? CursorSession(string token)
@@ -196,11 +276,13 @@ public sealed class UsageService(Api api)
 
     private async Task<JsonNode?> Hourly(ProviderKind kind, string token, string name, Func<Task<JsonNode>> request, CancellationToken ct, bool propagateRateLimit = false)
     {
+        var now = Now();
         var key = CacheKey(kind, token, name);
-        if (secondary.TryGetValue(key, out var entry) && DateTimeOffset.UtcNow - entry.At < TimeSpan.FromHours(1)) return entry.Body;
+        if (secondary.TryGetValue(key, out var entry) && now - entry.At < TimeSpan.FromHours(1)) return entry.Body;
         var body = await Optional(kind + " " + name, request, ct, propagateRateLimit);
-        secondary[key] = (DateTimeOffset.UtcNow, body);
-        return body;
+        var kept = body ?? entry.Body;
+        secondary[key] = (now, kept);
+        return kept;
     }
 
     private static async Task<JsonNode?> Optional(string operation, Func<Task<JsonNode>> request, CancellationToken ct, bool propagateRateLimit = false)

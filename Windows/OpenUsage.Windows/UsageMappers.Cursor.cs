@@ -5,12 +5,14 @@ namespace OpenUsage.Windows;
 public static partial class UsageMappers
 {
     public static UsageSnapshot Cursor(JsonNode usage, JsonNode? planInfo = null, JsonNode? credits = null,
-        JsonNode? stripe = null, JsonNode? summary = null, JsonNode? requests = null, JsonNode? grokBot = null)
+        JsonNode? stripe = null, JsonNode? summary = null, JsonNode? requests = null, JsonNode? grokBot = null,
+        bool isMerged = false, JsonNode? complatCredits = null, JsonNode? usageStatus = null)
     {
         Object(usage);
         if (F(usage, "enabled").Bool() == false) throw new ProviderException("No Active Cursor Subscription.");
+        var unified = isMerged || F(planInfo, "isMerged").Bool() == true;
         var planName = F(F(planInfo, "planInfo"), "planName").Text()?.Trim();
-        var membership = F(summary, "membershipType").Text()?.Trim().ToLowerInvariant();
+        var membership = (F(summary, "membershipType").Text() ?? F(stripe, "membershipType").Text())?.Trim().ToLowerInvariant();
         if (membership is "enterprise" or "team" && (string.IsNullOrEmpty(planName) || planName.Equals("pro", StringComparison.OrdinalIgnoreCase) || planName.Equals("pro plan", StringComparison.OrdinalIgnoreCase))) planName = membership;
         var plan = F(usage, "planUsage");
         var limit = F(plan, "limit").Number();
@@ -36,18 +38,54 @@ public static partial class UsageMappers
             else if (isTeam && limit is double teamLimit)
                 rows.Add(new("Total Usage", Math.Max(0, spent / 100), Math.Max(0, teamLimit / 100), "usd", reset));
             else rows.Add(Percent("Total Usage", totalPercent ?? (limit > 0 ? spent / limit.Value * 100 : 0), reset));
+            if (unified)
+            {
+                AppendAdditionalUsage(usageStatus, rows);
+                AppendUnifiedCredits(complatCredits, rows);
+                return Result(Title(planName), OrderCursorRows(rows));
+            }
             if (auto is double a) rows.Add(Percent("Cursor Models", a, reset));
             if (api is double b) rows.Add(Percent("Other Models", b, reset));
             if (spendLimit is JsonObject)
             {
-                var spendCap = F(spendLimit, "individualLimit").Number() ?? F(spendLimit, "pooledLimit").Number() ?? 0;
-                var remaining = F(spendLimit, "individualRemaining").Number() ?? F(spendLimit, "pooledRemaining").Number() ?? 0;
-                var reported = new[] { F(spendLimit, "individualUsed").Number(), F(spendLimit, "pooledUsed").Number(), F(spendLimit, "totalSpend").Number() };
-                var inferred = Math.Max(0, spendCap - remaining);
-                var spend = reported.FirstOrDefault(x => x > 0) ?? (inferred > 0 ? inferred : reported.FirstOrDefault() ?? 0);
+                var pooledLimit = F(spendLimit, "pooledLimit").Number() ?? 0;
+                var isTeamByShape = F(spendLimit, "limitType").Text()?.Equals("team", StringComparison.OrdinalIgnoreCase) == true || pooledLimit > 0;
+                var hasTeamSpend = isTeamByShape || (F(spendLimit, "pooledUsed").Number() ?? 0) > 0;
+                var individualLimit = F(spendLimit, "individualLimit").Number();
+                double spendCap;
+                string[] spentKeys;
+                string? remainingKey;
+                if (individualLimit is double indLimit)
+                {
+                    spendCap = indLimit;
+                    spentKeys = hasTeamSpend ? ["individualUsed"] : ["individualUsed", "totalSpend"];
+                    remainingKey = "individualRemaining";
+                }
+                else if (pooledLimit > 0)
+                {
+                    spendCap = pooledLimit;
+                    spentKeys = ["pooledUsed"];
+                    remainingKey = "pooledRemaining";
+                }
+                else
+                {
+                    spendCap = 0;
+                    spentKeys = ["individualUsed", "pooledUsed", "totalSpend"];
+                    remainingKey = null;
+                }
+                var reported = spentKeys.Select(k => F(spendLimit, k).Number()).OfType<double>().ToArray();
+                var remaining = remainingKey is null ? null : F(spendLimit, remainingKey).Number();
+                var positive = reported.FirstOrDefault(x => x > 0);
+                var inferred = remaining.HasValue ? Math.Max(0, spendCap - remaining.Value) : 0;
+                var spend = positive > 0 ? positive : (inferred > 0 ? inferred : (reported.Length > 0 ? reported[0] : 0));
                 if (spendCap > 0 || spend > 0) rows.Add(new("Extra Usage", Math.Max(0, spend / 100), spendCap > 0 ? spendCap / 100 : null, "usd"));
             }
             if (!rows.Any(r => r.Label == "Extra Usage")) CursorOnDemand(summary, rows, F(summary, "billingCycleEnd").Date());
+        }
+        if (unified)
+        {
+            AppendUnifiedCredits(complatCredits, rows);
+            return Result(Title(planName), OrderCursorRows(rows));
         }
         if (grokBot is JsonObject && F(grokBot, "usesPooledEnterpriseAllowance").Bool() != true &&
             F(grokBot, "hasNonZeroIncludedLimit").Bool() != false && F(grokBot, "includedLimitZero").Bool() != true &&
@@ -59,9 +97,36 @@ public static partial class UsageMappers
         var stripeBalance = Math.Max(0, -(F(stripe, "customerBalance").Number() ?? 0));
         var totalCredit = Math.Max(0, grantTotal) + stripeBalance;
         if (totalCredit > 0) rows.Add(new("Credits", Math.Max(0, totalCredit - grantUsed) / 100, Unit: "usd"));
+        return Result(Title(planName), OrderCursorRows(rows));
+    }
+
+    private static List<Metric> OrderCursorRows(List<Metric> rows)
+    {
         var order = new[] { "Total Usage", "Cursor Models", "Other Models", "Extra Usage", "Grok Bot", "Requests", "Credits" };
-        rows = rows.OrderBy(r => Array.IndexOf(order, r.Label)).ToList();
-        return Result(Title(planName), rows);
+        return rows.OrderBy(r => Array.IndexOf(order, r.Label)).ToList();
+    }
+
+    private static void AppendUnifiedCredits(JsonNode? balance, List<Metric> rows)
+    {
+        if (balance is not JsonObject) return;
+        var remainingCents = Math.Max(0, F(balance, "usdRemainingCents").Number() ?? 0);
+        rows.Add(new("Credits", remainingCents / 100, Unit: "usd"));
+    }
+
+    private static void AppendAdditionalUsage(JsonNode? status, List<Metric> rows)
+    {
+        if (status is not JsonObject) return;
+        var availability = F(status, "availability").Text() ?? "available";
+        if (availability != "available") return;
+        if (F(status, "monthlyUsage") is not JsonObject monthly) return;
+        if (F(monthly, "additionalUsageOff").Bool() == true) return;
+        var limitCents = F(monthly, "limitCents").Number();
+        if (limitCents == 0) return;
+        var used = Math.Max(0, F(monthly, "usedCents").Number() ?? 0) / 100;
+        if (limitCents is > 0)
+            rows.Add(new("Extra Usage", used, limitCents.Value / 100, "usd", F(monthly, "resetsAt").Date()));
+        else
+            rows.Add(new("Extra Usage", used, Unit: "usd"));
     }
 
     private static void CursorFallback(JsonNode? summary, JsonNode? requests, List<Metric> rows)

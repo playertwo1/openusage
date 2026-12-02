@@ -75,6 +75,32 @@ public static class UsageChecks
         Check(fallback.Plan == "Enterprise" && Row(fallback, "Extra Usage").Value == 123.45 && Row(fallback, "Extra Usage").Limit == 2000, "Cursor enterprise on-demand summary");
         var requests = UsageMappers.Cursor(J("{}"), requests: J("""{"gpt-4":{"maxRequestUsage":500,"numRequests":25}}"""));
         Check(Row(requests, "Requests").Value == 25 && Row(requests, "Requests").Limit == 500 && Row(requests, "Requests").Unit == "requests", "Cursor request-based fallback");
+        var personalCap = UsageMappers.Cursor(J("""
+            {"enabled":true,"planUsage":{"totalPercentUsed":10},
+             "spendLimitUsage":{"individualLimit":10000,"individualUsed":0,"individualRemaining":10000,
+              "pooledLimit":50000,"pooledUsed":12000,"pooledRemaining":38000,"totalSpend":12000,"limitType":"user"}}
+            """));
+        Check(Row(personalCap, "Extra Usage").Value == 0 && Row(personalCap, "Extra Usage").Limit == 100, "Cursor personal cap ignores team pool spend");
+        var teamPool = UsageMappers.Cursor(J("""
+            {"enabled":true,"planUsage":{"totalPercentUsed":10},
+             "spendLimitUsage":{"pooledLimit":50000,"pooledUsed":12000,"pooledRemaining":38000,"individualUsed":3400,"limitType":"team"}}
+            """));
+        Check(Row(teamPool, "Extra Usage").Value == 120 && Row(teamPool, "Extra Usage").Limit == 500, "Cursor pool cap reads pooled spend");
+        var inferredSame = UsageMappers.Cursor(J("""
+            {"enabled":true,"planUsage":{"totalPercentUsed":10},
+             "spendLimitUsage":{"individualLimit":10000,"individualRemaining":7500,"pooledUsed":12000,"totalSpend":12000}}
+            """));
+        Check(Row(inferredSame, "Extra Usage").Value == 25 && Row(inferredSame, "Extra Usage").Limit == 100, "Cursor falls back to same-budget limit minus remaining");
+        var ownTotal = UsageMappers.Cursor(J("""
+            {"enabled":true,"planUsage":{"totalPercentUsed":10},
+             "spendLimitUsage":{"individualLimit":5000,"individualUsed":0,"individualRemaining":4500,"totalSpend":1200}}
+            """));
+        Check(Row(ownTotal, "Extra Usage").Value == 12 && Row(ownTotal, "Extra Usage").Limit == 50, "Cursor personal-only cap keeps totalSpend");
+        var missingRemaining = UsageMappers.Cursor(J("""
+            {"enabled":true,"planUsage":{"totalPercentUsed":10},
+             "spendLimitUsage":{"individualLimit":10000,"pooledUsed":12000}}
+            """));
+        Check(Row(missingRemaining, "Extra Usage").Value == 0 && Row(missingRemaining, "Extra Usage").Limit == 100, "Cursor missing remaining does not treat whole cap as spent");
         var antigravity = UsageMappers.Antigravity([J(AntigravityFixture)]);
         Check(antigravity.Metrics.Select(m => m.Label).SequenceEqual(new[] { "Gemini 5h", "Gemini", "Argon", "Claude 5h", "Claude Weekly" }), "Antigravity order including Argon");
         Check(Row(antigravity, "Gemini 5h").Value == 20 && Row(antigravity, "Argon").Value == 10 && UsageMappers.CompleteAntigravity(J(AntigravityFixture)), "Antigravity remaining fraction");
@@ -196,10 +222,170 @@ public static class UsageChecks
             "daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary",
             "cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary"
         ]), "Antigravity queries production for plan and daily-first with production fallback for quotas");
+        await CursorUnifiedChecks();
+        await ClaudeResetGrantsChecks();
+    }
+
+    private static async Task CursorUnifiedChecks()
+    {
+        var sessionToken = "e30." + Convert.ToBase64String(Encoding.UTF8.GetBytes("""{"sub":"auth0|user_fake"}""")).TrimEnd('=').Replace('+', '-').Replace('/', '_') + ".sig";
+        const string weeklyUsage = """
+            {"billingCycleEnd":"1795333076119","billingCycleStart":"1794728276119","enabled":true,
+             "planUsage":{"autoPercentUsed":0.1083,"totalPercentUsed":0.1083},
+             "spendLimitUsage":{"limitType":"user"}}
+            """;
+        const string mergedPlan = """
+            {"isMerged":true,"planInfo":{"billingCycleEnd":"1797320277830","includedUsagePeriod":"INCLUDED_USAGE_PERIOD_WEEKLY","planName":"Ultra"}}
+            """;
+        const string sand = """{"hasNonZeroIncludedLimit":true,"usagePercent":0.1083}""";
+        const string complat = """{"usdRemainingCents":"581149"}""";
+        static string UsageStatus(string monthly) => ("""
+            {"availability":"available","monthlyUsage":{__MONTHLY__,"periodStart":"2026-11-01T00:00:00.000Z","resetsAt":"2026-12-01T00:00:00.000Z"}}
+            """).Replace("__MONTHLY__", monthly);
+
+        async Task<(UsageSnapshot Snapshot, List<string> Paths)> Run(string plan, string status, string complatBody)
+        {
+            var paths = new List<string>();
+            using var api = new Api(new Handler(request =>
+            {
+                var path = request.RequestUri!.AbsolutePath;
+                paths.Add(path);
+                var body = path switch
+                {
+                    "/aiserver.v1.DashboardService/GetCurrentPeriodUsage" => weeklyUsage,
+                    "/aiserver.v1.DashboardService/GetPlanInfo" => plan,
+                    "/aiserver.v1.DashboardService/GetCreditGrantsBalance" => "{}",
+                    "/api/auth/stripe" => """{"customerBalance":0}""",
+                    "/aiserver.v1.DashboardService/GetSandUsageStatus" => sand,
+                    "/api/usage-summary" => """{"membershipType":"unified_ultra"}""",
+                    "/aiserver.v1.DashboardService/GetComplatCreditBalance" => complatBody,
+                    "/api/dashboard/v2/usage-status" => status,
+                    _ => "{}"
+                };
+                return new(HttpStatusCode.OK) { Content = new StringContent(body) };
+            }));
+            var snapshot = await new UsageService(api).FetchAsync(ProviderKind.Cursor, new Credential(sessionToken));
+            return (snapshot, paths);
+        }
+
+        var (unified, unifiedPaths) = await Run(mergedPlan, UsageStatus("\"additionalUsageOff\":false,\"limitCents\":null,\"usedCents\":0"), complat);
+        Check(unified.Metrics.Select(m => m.Label).SequenceEqual(["Total Usage", "Extra Usage", "Credits"]), "Unified Cursor rows exclude Cursor Models, Other Models and Grok Bot");
+        Check(Math.Abs(Row(unified, "Total Usage").Value - 0.1083) < 0.0001 && Row(unified, "Credits").Value == 5811.49 && Row(unified, "Extra Usage").Value == 0 && Row(unified, "Extra Usage").Limit is null, "Unified Cursor credits and uncapped additional usage");
+        Check(unifiedPaths.Contains("/aiserver.v1.DashboardService/GetComplatCreditBalance") && unifiedPaths.Contains("/api/dashboard/v2/usage-status"), "Unified Cursor queries complat balance and usage-status");
+        Check(!unifiedPaths.Contains("/aiserver.v1.DashboardService/GetCreditGrantsBalance") && !unifiedPaths.Contains("/api/auth/stripe") && !unifiedPaths.Contains("/aiserver.v1.DashboardService/GetSandUsageStatus"), "Unified Cursor skips grants, stripe and grok bot");
+
+        var (capped, _) = await Run(mergedPlan, UsageStatus("\"additionalUsageOff\":false,\"limitCents\":10000,\"usedCents\":2500"), complat);
+        Check(Row(capped, "Extra Usage").Value == 25 && Row(capped, "Extra Usage").Limit == 100 && Row(capped, "Extra Usage").ResetsAt == DateTimeOffset.Parse("2026-12-01T00:00:00.000Z"), "Unified Cursor capped additional usage");
+
+        foreach (var hiddenMonthly in new[] { "\"additionalUsageOff\":true,\"limitCents\":null,\"usedCents\":0", "\"limitCents\":0,\"usedCents\":0" })
+        {
+            var (off, _) = await Run(mergedPlan, UsageStatus(hiddenMonthly), complat);
+            Check(!off.Metrics.Any(m => m.Label == "Extra Usage") && off.Metrics.Any(m => m.Label == "Credits"), "Unified Cursor hides disabled or zero-limit additional usage");
+        }
+
+        var (zeroComplat, _) = await Run(mergedPlan, UsageStatus("\"additionalUsageOff\":false,\"limitCents\":null,\"usedCents\":0"), "{}");
+        Check(Row(zeroComplat, "Credits").Value == 0, "Unified Cursor shows $0 Credits when field is omitted");
+
+        foreach (var regularPlan in new[] { """{"planInfo":{"planName":"Ultra"}}""", """{"isMerged":false,"planInfo":{"planName":"Ultra"}}""" })
+        {
+            var (regular, regularPaths) = await Run(regularPlan, UsageStatus("\"additionalUsageOff\":false,\"limitCents\":null,\"usedCents\":0"), complat);
+            Check(regular.Metrics.Any(m => m.Label == "Cursor Models") && regular.Metrics.Any(m => m.Label == "Grok Bot"), "Non-unified Cursor preserves model and Grok Bot rows");
+            Check(!regularPaths.Contains("/aiserver.v1.DashboardService/GetComplatCreditBalance") && !regularPaths.Contains("/api/dashboard/v2/usage-status"), "Non-unified Cursor never calls unified endpoints");
+        }
+    }
+
+    private static async Task ClaudeResetGrantsChecks()
+    {
+        var now = DateTimeOffset.Parse("2026-12-01T12:00:00Z");
+        const string grantsTwo = """{"cedar_ember":{"eligible":true,"grants":[{"id":"w","resets_left":2,"ends_at":"2099-01-01T00:00:00Z"}]}}""";
+        const string grantsOne = """{"cedar_ember":{"eligible":true,"grants":[{"id":"w","resets_left":1,"ends_at":"2099-01-01T00:00:00Z"}]}}""";
+        const string profileJson = """{"organization":{"organization_type":"claude_max","rate_limit_tier":"default_claude_max_5x"}}""";
+
+        var offline = true;
+        var calls = new List<string>();
+        using var retryApi = new Api(new Handler(request =>
+        {
+            var pq = request.RequestUri!.PathAndQuery;
+            calls.Add(pq);
+            if (pq.Contains("cedar_ember"))
+            {
+                if (offline) throw new HttpRequestException("offline");
+                return new(HttpStatusCode.OK) { Content = new StringContent(grantsTwo) };
+            }
+            if (pq == "/api/oauth/profile") return new(HttpStatusCode.OK) { Content = new StringContent(profileJson) };
+            return new(HttpStatusCode.OK) { Content = new StringContent(ClaudeFixture) };
+        }));
+        var cred = new Credential("claude-grants-token");
+        var service = new UsageService(retryApi, () => now);
+        var first = await service.FetchAsync(ProviderKind.Claude, cred);
+        Check(!first.Metrics.Any(m => m.Label == "Limit Resets") && !calls.Contains("/api/oauth/profile"), "First offline grants read keeps usage usable and profile stays out of FetchAsync");
+        offline = false;
+        now = now.AddMinutes(5);
+        var second = await service.FetchAsync(ProviderKind.Claude, cred);
+        Check(Row(second, "Limit Resets").Value == 2, "Connection failure before first grants answer retries on the very next pass");
+        now = now.AddMinutes(10);
+        var third = await service.FetchAsync(ProviderKind.Claude, cred);
+        Check(calls.Count(c => c.Contains("cedar_ember")) == 2 && Row(third, "Limit Resets").Value == 2, "Subsequent FetchAsync within an hour reuses cached grants");
+        var secondary = await service.RefreshSecondaryAsync(ProviderKind.Claude, cred);
+        Check(secondary is not null && secondary.Plan == "Max 5x" && Row(secondary, "Limit Resets").Value == 2 && calls.Count(c => c.Contains("cedar_ember")) == 2, "RefreshSecondaryAsync reads only profile and preserves Limit Resets");
+
+        now = now.AddMinutes(20); // > 15m forced threshold, < 1h normal
+        var forced = await service.FetchAsync(ProviderKind.Claude, cred, force: true);
+        Check(calls.Count(c => c.Contains("cedar_ember")) == 3 && Row(forced, "Limit Resets").Value == 2, "Forced refresh rereads grants after 15 minutes");
+
+        // Failure after a good answer preserves Limit Resets and respects the hourly wait.
+        var failAfterAnswer = true;
+        var postAnswerCalls = new List<string>();
+        using var preserveApi = new Api(new Handler(request =>
+        {
+            var pq = request.RequestUri!.PathAndQuery;
+            postAnswerCalls.Add(pq);
+            if (pq.Contains("cedar_ember"))
+                return failAfterAnswer ? new(HttpStatusCode.InternalServerError) : new(HttpStatusCode.OK) { Content = new StringContent(grantsOne) };
+            return new(HttpStatusCode.OK) { Content = new StringContent(ClaudeFixture) };
+        }));
+        var preserveClock = DateTimeOffset.Parse("2026-12-01T14:00:00Z");
+        var preserveSvc = new UsageService(preserveApi, () => preserveClock);
+        failAfterAnswer = false;
+        var initial = await preserveSvc.FetchAsync(ProviderKind.Claude, new Credential("preserve-token"));
+        Check(Row(initial, "Limit Resets").Value == 1, "Initial grants answer recorded");
+        failAfterAnswer = true;
+        preserveClock = preserveClock.AddHours(1).AddMinutes(1);
+        var afterFailure = await preserveSvc.FetchAsync(ProviderKind.Claude, new Credential("preserve-token"));
+        Check(Row(afterFailure, "Limit Resets").Value == 1 && postAnswerCalls.Count(c => c.Contains("cedar_ember")) == 2, "Failed grants read after prior answer preserves Limit Resets");
+        preserveClock = preserveClock.AddMinutes(5);
+        _ = await preserveSvc.FetchAsync(ProviderKind.Claude, new Credential("preserve-token"));
+        Check(postAnswerCalls.Count(c => c.Contains("cedar_ember")) == 2, "Failed HTTP grants read waits one hour before retrying");
+
+        // Concurrent callers for the same Claude login share one in-flight grants request.
+        var concurrentGrantsCalls = 0;
+        var gate = new TaskCompletionSource();
+        using var concurrentApi = new Api(new AsyncHandler(async (request, _) =>
+        {
+            if (request.RequestUri!.PathAndQuery.Contains("cedar_ember"))
+            {
+                Interlocked.Increment(ref concurrentGrantsCalls);
+                await gate.Task;
+                return new(HttpStatusCode.OK) { Content = new StringContent(grantsTwo) };
+            }
+            return new(HttpStatusCode.OK) { Content = new StringContent(ClaudeFixture) };
+        }));
+        var concurrentSvc = new UsageService(concurrentApi);
+        var sharedCred = new Credential("shared-token", Extras: new() { ["account_identity"] = "shared-claude-id" });
+        var t1 = concurrentSvc.FetchAsync(ProviderKind.Claude, sharedCred);
+        var t2 = concurrentSvc.FetchAsync(ProviderKind.Claude, sharedCred);
+        gate.SetResult();
+        var results = await Task.WhenAll(t1, t2);
+        Check(concurrentGrantsCalls == 1 && results.All(r => Row(r, "Limit Resets").Value == 2), "Concurrent Claude callers share a single in-flight grants read");
     }
 
     private sealed class Handler(Func<HttpRequestMessage, HttpResponseMessage> reply) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => Task.FromResult(reply(request));
+    }
+
+    private sealed class AsyncHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> reply) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => reply(request, cancellationToken);
     }
 }

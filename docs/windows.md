@@ -72,8 +72,7 @@ credentials and account/metric ordering are preserved.
 
 Usage refreshes every five minutes; **Refresh** starts a manual pass. Overlapping passes are skipped.
 Antigravity quota summaries are fetched on every pass; its plan/project lookup is cached for one hour.
-Claude's hourly profile and reset-grant reads run 150 seconds after a usage pass to avoid requesting
-them in the same burst. HTTP 429 waits survive app restarts: one hour for Claude and five minutes
+Claude's reset grants are read right after usage when due (at most once an hour, or after 15 minutes on manual refresh, retrying on the next pass if a connection error occurs before the first answer), while its hourly profile read runs 150 seconds after a usage pass. HTTP 429 waits survive app restarts: one hour for Claude and five minutes
 for other providers. Manual refresh respects those waits. Errors appear under the affected account.
 Last successful values stay visible, marked out of date after five minutes. Removing an account
 cancels its active refresh and discards late responses.

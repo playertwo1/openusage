@@ -1,5 +1,11 @@
 # OpenUsage for Windows
 
+## Unreleased
+
+- **Priority limits:** configurable Warning (20%–70% left, default 30%) and Critical (5%–25% left, default 15%) levels in Settings with push validation, preserving existing 50/40/30/20/10% notification defaults.
+- **Cursor Extra Usage & unified accounts:** Extra Usage reads spend and remaining from the same personal or team budget (`#1661`), and unified Cursor accounts (`isMerged`) read `GetComplatCreditBalance` and `usage-status` (`#1693`).
+- **Claude reset grants:** read reset grants alongside usage (hourly, or 15m on manual refresh), share in-flight reads, preserve cached grants on errors, and retry connection failures before the first answer (`#1664`, `#1666`).
+
 ## 0.2.2
 
 - **Claude re-login:** choose Sign In Again from a Claude account's actions menu to refresh its sign-in and retry usage without removing the account.
