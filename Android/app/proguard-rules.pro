@@ -1,0 +1,4 @@
+-keep class com.openusage.companion.work.CompanionRefreshWorker { *; }
+-keep class com.openusage.companion.widget.CompanionGlanceWidgetReceiver { *; }
+-keep class com.openusage.companion.widget.CompanionGlanceWidget { *; }
+-dontwarn org.robolectric.**
