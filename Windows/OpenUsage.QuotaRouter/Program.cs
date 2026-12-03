@@ -86,6 +86,23 @@ try
             }
             return 0;
         }
+        case "on":
+        case "off":
+        {
+            var config = RouterConfig.Load(configPath);
+            config.Enabled = command == "on";
+            config.Save(configPath);
+            Console.WriteLine(config.Enabled ? "Roteador ligado: agentes do T3 voltam a escolher subagente pela cota." : "Roteador desligado: agentes delegam normalmente.");
+            return 0;
+        }
+        case "status":
+        {
+            var config = RouterConfig.Load(configPath);
+            Console.WriteLine($"Roteador: {(config.Enabled ? "ligado" : "desligado")}");
+            Console.WriteLine($"Pareado: {(CredentialStore.Read() is null ? "não" : $"sim ({config.PairedDeviceId})")}");
+            Console.WriteLine($"Contas mapeadas: {config.Accounts.Count}; erros de mapa: {config.Validate().Count}");
+            return 0;
+        }
         case "unpair":
         {
             var removed = CredentialStore.Delete();
@@ -95,7 +112,7 @@ try
             return 0;
         }
         default:
-            Console.WriteLine("Uso: OpenUsage.QuotaRouter mcp | suggest | pair | unpair  (veja README-quota-router.md)");
+            Console.WriteLine("Uso: OpenUsage.QuotaRouter mcp | suggest | accounts | on | off | status | pair | unpair  (veja README-quota-router.md)");
             return command == "help" ? 0 : 1;
     }
 }
@@ -121,5 +138,7 @@ SuggestService BuildService()
         var token = CredentialStore.Read() ?? throw new RouterException("not_paired", "Roteador não pareado. Rode: OpenUsage.QuotaRouter pair.");
         using var client = new BridgeClient(baseUrl);
         return Snapshot.Parse(await client.GetSnapshotJsonAsync(token, ct));
-    }, () => DateTimeOffset.UtcNow, "bridge");
+    }, () => DateTimeOffset.UtcNow, "bridge",
+    // Re-read the switch on every call so on/off takes effect without restarting the MCP server.
+    () => { try { return RouterConfig.Load(configPath).Enabled; } catch (RouterException) { return true; } });
 }

@@ -6,14 +6,16 @@ using System.Text.Json.Nodes;
 namespace OpenUsage.QuotaRouter;
 
 /// <summary>Where snapshots come from: the live bridge (token in Credential Manager) or a fixture file for tests.</summary>
-public sealed class SuggestService(RouterConfig config, Func<CancellationToken, Task<Snapshot>> snapshotSource, Func<DateTimeOffset> clock, string sourceName)
+public sealed class SuggestService(RouterConfig config, Func<CancellationToken, Task<Snapshot>> snapshotSource, Func<DateTimeOffset> clock, string sourceName, Func<bool>? isEnabled = null)
 {
+    public const string OffReason = "Roteador de cota desligado pelo usuário (OpenUsage.QuotaRouter off). Delegue como faria normalmente, sem consultar cota.";
+
     public async Task<JsonObject> SuggestAsync(SuggestRequest request, CancellationToken ct)
     {
+        if (!(isEnabled?.Invoke() ?? config.Enabled)) return NoRecommendation("router_off", OffReason);
         Snapshot snapshot;
         try { snapshot = await snapshotSource(ct); }
-        catch (RouterException ex) { return NoRecommendation(ex.Code, ex.Message + " Preserve a escolha manual."); }
-        var result = Recommender.Suggest(request, config, snapshot, clock());
+        catch (RouterException ex) { return NoRecommendation(ex.Code, ex.Message + " Preserve a escolha manual."); }        var result = Recommender.Suggest(request, config, snapshot, clock());
         return ToJson(result, sourceName, clock());
     }
 

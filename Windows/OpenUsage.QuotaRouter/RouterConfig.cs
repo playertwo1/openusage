@@ -14,6 +14,8 @@ public sealed record MapEntry(
 
 public sealed partial class RouterConfig
 {
+    /// <summary>User switch (on/off). Off: the tool answers router_off and agents delegate as usual.</summary>
+    [JsonPropertyName("enabled")] public bool Enabled { get; set; } = true;
     [JsonPropertyName("bridgeUrl")] public string BridgeUrl { get; set; } = "http://127.0.0.1:18736";
     [JsonPropertyName("maxAgeMinutes")] public double MaxAgeMinutes { get; set; } = 10;
     [JsonPropertyName("reservePercent")] public double ReservePercent { get; set; } = 10;

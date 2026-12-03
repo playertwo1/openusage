@@ -47,9 +47,19 @@ Uso pelo agente-orquestrador: chamar `orchestrator_capabilities`, depois `quota_
 `availableInstances` = o array `providers`. Uma instrução de prompt ou skill para consultar a ferramenta
 **orienta** o agente; não garante a consulta. Não há roteamento automático global.
 
-## Desligar e revogar
+## Ligar e desligar quando quiser
 
-- Desligar: remova o servidor do projeto no T3 (ou desative-o).
+Três níveis, do mais leve ao mais forte:
+
+| O quê | Como | Efeito |
+|---|---|---|
+| Pausar a escolha pela cota | `OpenUsage.QuotaRouter.exe off` (volta com `on`; veja com `status`) | Vale na próxima chamada, sem reiniciar o T3. A ferramenta responde `router_off` e os agentes delegam normalmente. |
+| Desvincular do T3 | T3 → Settings → MCP servers → desativar `openusage-quota-router`, ou peça a um agente do T3: "desative o MCP openusage-quota-router" (`t3_mcp_server_update` com `enabled: false`) | Sessões novas não veem a ferramenta. Religar: `enabled: true`. |
+| Vincular de novo do zero | Peça a um agente do T3: "registre o MCP openusage-quota-router: comando `%LOCALAPPDATA%\OpenUsage.QuotaRouter\bin\OpenUsage.QuotaRouter.exe`, argumento `mcp`" | Recria o registro no ambiente. |
+
+## Desligar de vez e revogar
+
+- Desligar: desative ou remova o servidor no T3 (tabela acima).
 - Revogar: `OpenUsage.QuotaRouter.exe unpair` apaga o token local; revogue também o dispositivo
   (ID em `pairedDeviceId`) no OpenUsage, Settings → Android Companion. Desligar a ponte no app corta todo acesso.
 

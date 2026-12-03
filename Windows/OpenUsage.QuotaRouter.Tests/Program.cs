@@ -263,6 +263,14 @@ await Test("Ponte fora do ar vira 'sem recomendação' com motivo", async () =>
     Check(o["recommendation"] is null && o["noRecommendation"]!["code"]!.GetValue<string>() == "bridge_unavailable", o.ToJsonString());
 });
 
+await Test("Interruptor off responde router_off sem ler a ponte", async () =>
+{
+    var read = false;
+    var svc = new SuggestService(Cfg(), _ => { read = true; return Task.FromResult(Snapshot.Parse(fixtureSnapshot)); }, () => now, "fixture", () => false);
+    var o = await svc.SuggestAsync(new SuggestRequest("claude", "claude-opus-5-5", "short"), default);
+    Check(o["noRecommendation"]!["code"]!.GetValue<string>() == "router_off" && !read, o.ToJsonString());
+});
+
 // ---- Contract against the shipped CompanionBridgeServer ----
 await Test("Contrato real: pareamento dedicado → snapshot → recomendação → revogação 401", async () =>
 {
