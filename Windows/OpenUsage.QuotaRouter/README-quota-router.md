@@ -42,6 +42,19 @@ dotnet build Windows/OpenUsage.QuotaRouter -c Release
    argumento `mcp`. Fallback sem T3: `OpenUsage.QuotaRouter.exe suggest --provider claude --model claude-sonnet-5-5 --profile short`.
 5. Orientação aos agentes: um bloco `openusage-quota-router` em `~/.claude/CLAUDE.md`, `~/.gemini/GEMINI.md`
    e `~/.codex/AGENTS.md` manda consultar a ferramenta antes de `delegate_task`. É orientação, não trava.
+6. Skill `subagente-por-cota` (passo a passo para o agente): está em `skills/subagente-por-cota/SKILL.md`.
+   Instale para todos os agentes copiando para `~/.agents/skills/subagente-por-cota` e criando junções em
+   `~/.claude/skills`, `~/.codex/skills`, `~/.gemini/skills` e `~/.gemini/antigravity/skills`:
+
+   ```powershell
+   $src = "$HOME\.agents\skills\subagente-por-cota"
+   New-Item -ItemType Directory -Force $src | Out-Null
+   Copy-Item Windows\OpenUsage.QuotaRouter\skills\subagente-por-cota\SKILL.md $src
+   foreach ($d in "$HOME\.claude\skills","$HOME\.codex\skills","$HOME\.gemini\skills","$HOME\.gemini\antigravity\skills") {
+     $t = Join-Path $d 'subagente-por-cota'
+     if (-not (Test-Path $t)) { New-Item -ItemType Junction -Path $t -Target $src | Out-Null }
+   }
+   ```
 
 Uso pelo agente-orquestrador: chamar `orchestrator_capabilities`, depois `quota_suggest_target` com
 `availableInstances` = o array `providers`. Uma instrução de prompt ou skill para consultar a ferramenta
