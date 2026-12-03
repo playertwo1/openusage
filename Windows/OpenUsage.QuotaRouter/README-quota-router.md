@@ -34,8 +34,14 @@ dotnet build Windows/OpenUsage.QuotaRouter -c Release
    no OpenUsage, Settings → Android Companion → gerar código; no terminal **deste notebook**:
    `OpenUsage.QuotaRouter.exe pair`. O token vai para o Credential Manager do Windows
    (`openusage:quota-router`), nunca para arquivo, log ou Git.
-3. Registre no T3 só no projeto desejado (escopo de projeto), comando
-   `...\OpenUsage.QuotaRouter.exe mcp`. Fallback sem T3: `OpenUsage.QuotaRouter.exe suggest --provider claude --model claude-sonnet-5-5 --profile short`.
+   Sem console interativo: `pair --code-file F` (o arquivo é lido uma vez; apague-o depois).
+3. `OpenUsage.QuotaRouter.exe accounts` lista IDs opacos, provedor e % livre de cada janela (sem rótulos,
+   e-mails ou tokens), para você conferir com o app e preencher o mapa.
+4. Publique em local estável (`dotnet publish -c Release -o %LOCALAPPDATA%\OpenUsage.QuotaRouter\bin`) e registre
+   no T3 como servidor MCP do ambiente (todos os agentes) ou de um projeto: comando `...\OpenUsage.QuotaRouter.exe`,
+   argumento `mcp`. Fallback sem T3: `OpenUsage.QuotaRouter.exe suggest --provider claude --model claude-sonnet-5-5 --profile short`.
+5. Orientação aos agentes: um bloco `openusage-quota-router` em `~/.claude/CLAUDE.md`, `~/.gemini/GEMINI.md`
+   e `~/.codex/AGENTS.md` manda consultar a ferramenta antes de `delegate_task`. É orientação, não trava.
 
 Uso pelo agente-orquestrador: chamar `orchestrator_capabilities`, depois `quota_suggest_target` com
 `availableInstances` = o array `providers`. Uma instrução de prompt ou skill para consultar a ferramenta

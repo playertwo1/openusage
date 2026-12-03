@@ -53,14 +53,37 @@ try
         {
             var config = File.Exists(configPath) ? RouterConfig.Load(configPath) : new RouterConfig();
             using var client = new BridgeClient(BridgeClient.RequireLoopback(config.BridgeUrl));
-            Console.Write("No OpenUsage deste notebook: Settings → Android Companion → gerar código de pareamento.\nDigite o código aqui (não cole em chat): ");
-            var code = Console.ReadLine()?.Trim();
+            string? code;
+            if (Opt("--code-file") is string codeFile)
+            {
+                code = File.ReadAllText(codeFile).Trim(); // one-time code, valid 5 min; file is read once and never logged
+            }
+            else
+            {
+                Console.Write("No OpenUsage deste notebook: Settings → Android Companion → gerar código de pareamento.\nDigite o código aqui (não cole em chat): ");
+                code = Console.ReadLine()?.Trim();
+            }
             if (string.IsNullOrEmpty(code)) { Console.Error.WriteLine("Nenhum código digitado."); return 1; }
             var (token, deviceId) = await client.PairAsync(code);
             CredentialStore.Write(token);
             config.PairedDeviceId = deviceId;
             config.Save(configPath);
             Console.WriteLine($"Pareado como dispositivo {deviceId}. Token guardado no Credential Manager ({CredentialStore.Target}).");
+            return 0;
+        }
+        case "accounts":
+        {
+            // For the manual mapping step: opaque IDs, provider and window percentages only (no labels, e-mails or tokens).
+            var config = File.Exists(configPath) ? RouterConfig.Load(configPath) : new RouterConfig();
+            var token = CredentialStore.Read() ?? throw new RouterException("not_paired", "Roteador não pareado. Rode: OpenUsage.QuotaRouter pair.");
+            using var client = new BridgeClient(BridgeClient.RequireLoopback(config.BridgeUrl));
+            var snap = Snapshot.Parse(await client.GetSnapshotJsonAsync(token));
+            foreach (var a in snap.Accounts)
+            {
+                var mapped = config.Accounts.FirstOrDefault(e => e.AccountId == a.AccountId);
+                var limits = string.Join("  ", a.Limits.Select(l => $"{l.MetricId}={(l.UsedPercent is double u ? $"{100 - u:0.#}% livre" : "?")}({l.Status}{(l.ObservedAt is DateTimeOffset o ? $", {(DateTimeOffset.UtcNow - o).TotalMinutes:0} min" : "")})"));
+                Console.WriteLine($"{a.AccountId}  {a.Provider,-11}  {(mapped is null ? "(sem mapa)" : $"→ {mapped.ProviderInstanceId}")}\n    {limits}");
+            }
             return 0;
         }
         case "unpair":
