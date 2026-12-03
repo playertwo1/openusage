@@ -1,0 +1,183 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace OpenUsage.QuotaRouter;
+
+/// <summary>Where snapshots come from: the live bridge (token in Credential Manager) or a fixture file for tests.</summary>
+public sealed class SuggestService(RouterConfig config, Func<CancellationToken, Task<Snapshot>> snapshotSource, Func<DateTimeOffset> clock, string sourceName)
+{
+    public async Task<JsonObject> SuggestAsync(SuggestRequest request, CancellationToken ct)
+    {
+        Snapshot snapshot;
+        try { snapshot = await snapshotSource(ct); }
+        catch (RouterException ex) { return NoRecommendation(ex.Code, ex.Message + " Preserve a escolha manual."); }
+        var result = Recommender.Suggest(request, config, snapshot, clock());
+        return ToJson(result, sourceName, clock());
+    }
+
+    private JsonObject NoRecommendation(string code, string reason) => new()
+    {
+        ["recommendation"] = null,
+        ["noRecommendation"] = new JsonObject { ["code"] = code, ["reason"] = reason },
+        ["source"] = sourceName,
+        ["delegated"] = false,
+        ["costNote"] = Recommender.CostNote
+    };
+
+    public static JsonObject ToJson(SuggestResult r, string source, DateTimeOffset now)
+    {
+        static string Iso(DateTimeOffset d) => d.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss'Z'", CultureInfo.InvariantCulture);
+        JsonObject Cand(Candidate c) => new()
+        {
+            ["alias"] = c.Alias,
+            ["providerInstanceId"] = c.ProviderInstanceId,
+            ["remaining5hPercent"] = c.Remaining5h,
+            ["remainingWeeklyPercent"] = c.RemainingWeekly,
+            ["score"] = c.Score,
+            ["observedAt"] = Iso(c.ObservedAt)
+        };
+        var o = new JsonObject
+        {
+            ["recommendation"] = r.Recommendation is null ? null : Cand(r.Recommendation),
+            ["model"] = r.Recommendation is null ? null : r.Model,
+            ["quotaGroup"] = r.QuotaGroup,
+            ["metrics"] = r.Metric5h is null ? null : new JsonObject { ["fiveHour"] = r.Metric5h, ["weekly"] = r.MetricWeekly },
+            ["reason"] = r.Reason,
+            ["alternatives"] = new JsonArray(r.Alternatives.Select(c => (JsonNode)Cand(c)).ToArray()),
+            ["rejected"] = new JsonArray(r.Rejected.Select(x => (JsonNode)new JsonObject
+            { ["alias"] = x.Alias, ["providerInstanceId"] = x.ProviderInstanceId, ["reason"] = x.Reason }).ToArray()),
+            ["catalogVerified"] = r.CatalogVerified,
+            ["evaluatedAt"] = Iso(now),
+            ["source"] = source,
+            ["delegated"] = false,
+            ["costNote"] = Recommender.CostNote
+        };
+        if (r.NoRecommendationCode is not null)
+            o["noRecommendation"] = new JsonObject { ["code"] = r.NoRecommendationCode, ["reason"] = r.Reason };
+        return o;
+    }
+}
+
+/// <summary>Minimal MCP server over stdio (newline-delimited JSON-RPC 2.0). Exposes one read-only tool.</summary>
+public sealed class McpServer(SuggestService service)
+{
+    public const string ToolName = "quota_suggest_target";
+    private const string FallbackProtocol = "2025-06-18";
+
+    public async Task RunAsync(TextReader input, TextWriter output, CancellationToken ct = default)
+    {
+        string? line;
+        while ((line = await input.ReadLineAsync(ct)) is not null)
+        {
+            if (string.IsNullOrWhiteSpace(line)) continue;
+            var reply = await HandleAsync(line, ct);
+            if (reply is null) continue;
+            await output.WriteLineAsync(reply.ToJsonString());
+            await output.FlushAsync(ct);
+        }
+    }
+
+    public async Task<JsonObject?> HandleAsync(string line, CancellationToken ct)
+    {
+        JsonObject msg;
+        try { msg = JsonNode.Parse(line) as JsonObject ?? throw new JsonException(); }
+        catch (JsonException) { return Error(null, -32700, "Parse error"); }
+
+        var id = msg["id"]?.DeepClone();
+        var method = msg["method"]?.GetValue<string>();
+        if (id is null) return null; // notification (e.g. notifications/initialized)
+
+        switch (method)
+        {
+            case "initialize":
+                var requested = msg["params"]?["protocolVersion"]?.GetValue<string>() ?? FallbackProtocol;
+                return Result(id, new JsonObject
+                {
+                    ["protocolVersion"] = requested,
+                    ["capabilities"] = new JsonObject { ["tools"] = new JsonObject { ["listChanged"] = false } },
+                    ["serverInfo"] = new JsonObject { ["name"] = "openusage-quota-router", ["version"] = "0.1.0" },
+                    ["instructions"] = "Antes de delegar_task a Claude ou Antigravity, chame quota_suggest_target com provider, model, profile e o array 'providers' de orchestrator_capabilities em availableInstances. Ela só sugere; nunca delega nem recebe o prompt da tarefa."
+                });
+            case "ping":
+                return Result(id, new JsonObject());
+            case "tools/list":
+                return Result(id, new JsonObject { ["tools"] = new JsonArray(ToolDefinition()) });
+            case "tools/call":
+                var p = msg["params"] as JsonObject;
+                if (p?["name"]?.GetValue<string>() != ToolName) return Error(id, -32602, "Unknown tool");
+                JsonObject payload;
+                bool isError = false;
+                try { payload = await service.SuggestAsync(ParseRequest(p["arguments"] as JsonObject ?? []), ct); }
+                catch (RouterException ex)
+                {
+                    isError = true;
+                    payload = new JsonObject { ["recommendation"] = null, ["noRecommendation"] = new JsonObject { ["code"] = ex.Code, ["reason"] = ex.Message } };
+                }
+                return Result(id, new JsonObject
+                {
+                    ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = payload.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) }),
+                    ["structuredContent"] = payload,
+                    ["isError"] = isError
+                });
+            default:
+                return Error(id, -32601, "Method not found");
+        }
+    }
+
+    public static SuggestRequest ParseRequest(JsonObject a)
+    {
+        static string Req(JsonObject a, string k) =>
+            a[k]?.GetValueKind() == JsonValueKind.String && a[k]!.GetValue<string>() is { Length: > 0 } s
+                ? s : throw new RouterException("argument_missing", $"Argumento obrigatório ausente: {k}.");
+        static string? Opt(JsonObject a, string k) => a[k]?.GetValueKind() == JsonValueKind.String ? a[k]!.GetValue<string>() : null;
+
+        List<CatalogInstance>? catalog = null;
+        if (a["availableInstances"] is JsonArray arr)
+        {
+            catalog = [];
+            foreach (var n in arr.OfType<JsonObject>())
+            {
+                var instanceId = Opt(n, "providerInstanceId");
+                if (string.IsNullOrEmpty(instanceId)) continue;
+                var models = (n["models"] as JsonArray ?? []).Select(m => m?.GetValueKind() == JsonValueKind.String
+                    ? m.GetValue<string>() : m?["id"]?.GetValue<string>()).OfType<string>().ToList();
+                var canRun = n["canRunChildTask"]?.GetValueKind() is not JsonValueKind.False;
+                catalog.Add(new CatalogInstance(instanceId, Opt(n, "driverKind") ?? "", models, canRun));
+            }
+        }
+        return new SuggestRequest(Req(a, "provider"), Req(a, "model"), Req(a, "profile"), Opt(a, "quotaGroup"), Opt(a, "environment") ?? "local", catalog);
+    }
+
+    private static JsonObject ToolDefinition() => new()
+    {
+        ["name"] = ToolName,
+        ["title"] = "Sugerir instância do T3 pela cota (OpenUsage)",
+        ["description"] = "Somente leitura. Diz qual instância Claude ou Antigravity do T3 tem mais margem nas janelas de 5h e semanal, segundo o OpenUsage local. Não delega, não recebe o prompt da tarefa. Passe em availableInstances o array 'providers' de orchestrator_capabilities para validar instância e modelo. Se não houver recomendação, escolha manualmente.",
+        ["annotations"] = new JsonObject { ["readOnlyHint"] = true, ["openWorldHint"] = false },
+        ["inputSchema"] = new JsonObject
+        {
+            ["type"] = "object",
+            ["properties"] = new JsonObject
+            {
+                ["provider"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("claude", "antigravity"), ["description"] = "claude = Claude Code nativo; antigravity = Antigravity. Não se trocam entre si." },
+                ["model"] = new JsonObject { ["type"] = "string", ["description"] = "Modelo pedido, como no catálogo do T3 (ex.: claude-sonnet-5-5, gemini-4-neon)." },
+                ["profile"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("short", "long"), ["description"] = "short pesa a janela de 5h; long pesa a semanal." },
+                ["quotaGroup"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("claude", "gemini", "3p"), ["description"] = "Opcional; deve coincidir com o modelo." },
+                ["environment"] = new JsonObject { ["type"] = "string", ["description"] = "Ambiente do T3 no mapa (padrão: local)." },
+                ["availableInstances"] = new JsonObject
+                {
+                    ["type"] = "array",
+                    ["description"] = "O array 'providers' de orchestrator_capabilities (providerInstanceId, driverKind, models, canRunChildTask).",
+                    ["items"] = new JsonObject { ["type"] = "object" }
+                }
+            },
+            ["required"] = new JsonArray("provider", "model", "profile")
+        }
+    };
+
+    private static JsonObject Result(JsonNode id, JsonObject result) => new() { ["jsonrpc"] = "2.0", ["id"] = id, ["result"] = result };
+    private static JsonObject Error(JsonNode? id, int code, string message) =>
+        new() { ["jsonrpc"] = "2.0", ["id"] = id, ["error"] = new JsonObject { ["code"] = code, ["message"] = message } };
+}

@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-03T12:00:00Z",
+  "accounts": [
+    { "accountId": "acc_fx_c1", "provider": "claude", "label": "Conta 1", "limits": [
+      { "metricId": "session", "kind": "session", "label": "Session", "usedPercent": 10, "observedAt": "2026-12-03T11:57:00Z", "resetsAt": "2026-12-03T14:00:00Z", "windowId": null, "status": "current" },
+      { "metricId": "weekly", "kind": "weekly", "label": "Weekly", "usedPercent": 96, "observedAt": "2026-12-03T11:57:00Z", "resetsAt": "2026-12-06T09:00:00Z", "windowId": null, "status": "current" } ] },
+    { "accountId": "acc_fx_c2", "provider": "claude", "label": "Conta 2", "limits": [
+      { "metricId": "session", "kind": "session", "label": "Session", "usedPercent": 40, "observedAt": "2026-12-03T11:57:00Z", "resetsAt": "2026-12-03T15:00:00Z", "windowId": null, "status": "current" },
+      { "metricId": "weekly", "kind": "weekly", "label": "Weekly", "usedPercent": 30, "observedAt": "2026-12-03T11:57:00Z", "resetsAt": "2026-12-08T09:00:00Z", "windowId": null, "status": "current" } ] },
+    { "accountId": "acc_fx_a1", "provider": "antigravity", "label": "Conta 1", "limits": [
+      { "metricId": "gemini-5h", "kind": "group", "label": "Gemini 5h", "usedPercent": 20, "observedAt": "2026-12-03T11:58:00Z", "resetsAt": "2026-12-03T14:00:00Z", "windowId": null, "status": "current" },
+      { "metricId": "gemini-weekly", "kind": "group", "label": "Gemini", "usedPercent": 50, "observedAt": "2026-12-03T11:58:00Z", "resetsAt": "2026-12-07T00:00:00Z", "windowId": null, "status": "current" },
+      { "metricId": "argon", "kind": "group", "label": "Argon", "usedPercent": 1, "observedAt": "2026-12-03T11:58:00Z", "resetsAt": "2026-12-07T00:00:00Z", "windowId": null, "status": "current" } ] },
+    { "accountId": "acc_fx_a2", "provider": "antigravity", "label": "Conta 2", "limits": [
+      { "metricId": "gemini-5h", "kind": "group", "label": "Gemini 5h", "usedPercent": 55, "observedAt": "2026-12-03T11:58:00Z", "resetsAt": "2026-12-03T14:00:00Z", "windowId": null, "status": "current" },
+      { "metricId": "gemini-weekly", "kind": "group", "label": "Gemini", "usedPercent": 10, "observedAt": "2026-12-03T11:58:00Z", "resetsAt": "2026-12-07T00:00:00Z", "windowId": null, "status": "current" },
+      { "metricId": "3p-5h", "kind": "group", "label": "Claude 5h", "usedPercent": 30, "observedAt": "2026-12-03T11:58:00Z", "resetsAt": "2026-12-03T14:00:00Z", "windowId": null, "status": "current" },
+      { "metricId": "3p-weekly", "kind": "group", "label": "Claude Weekly", "usedPercent": 25, "observedAt": "2026-12-03T11:58:00Z", "resetsAt": "2026-12-07T00:00:00Z", "windowId": null, "status": "current" } ] },
+    { "accountId": "acc_fx_a3", "provider": "antigravity", "label": "Conta 3", "limits": [
+      { "metricId": "gemini-5h", "kind": "group", "label": "Gemini 5h", "usedPercent": 5, "observedAt": "2026-12-03T11:30:00Z", "resetsAt": "2026-12-03T14:00:00Z", "windowId": null, "status": "current" },
+      { "metricId": "gemini-weekly", "kind": "group", "label": "Gemini", "usedPercent": 5, "observedAt": "2026-12-03T11:30:00Z", "resetsAt": "2026-12-07T00:00:00Z", "windowId": null, "status": "current" } ] }
+  ]
+}

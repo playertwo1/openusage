@@ -1,0 +1,59 @@
+# OpenUsage Quota Router (MVP, modo sugestão)
+
+MCP local por `stdio` que lê a ponte do OpenUsage Windows (`127.0.0.1:18736`) e sugere **qual instância do T3**
+(Claude Code ou Antigravity) tem mais margem nas janelas de 5h e semanal. Ferramenta única, somente leitura:
+`quota_suggest_target`. **Não delega, não recebe o prompt da tarefa e não troca conta de sessão nenhuma.**
+
+## Regra de escolha
+
+1. **Aptidão primeiro:** só contas do provedor pedido (`claude` = Claude Code nativo, `antigravity` = Antigravity),
+   mapeadas manualmente, com a instância presente no catálogo do T3 (`orchestrator_capabilities`), com o mesmo
+   `driverKind` e o modelo habilitado. Claude nativo e Claude via Antigravity não se substituem.
+2. **Par de janelas por modelo:** Claude → `session` + `weekly`; Antigravity `gemini-*` → `gemini-5h` + `gemini-weekly`;
+   Antigravity `claude-*`/`gpt-*` → `3p-5h` + `3p-weekly`. Orquestradores/Argon não têm janela validada: sem recomendação.
+   Uma cota nunca substitui outra.
+3. **Leitura válida:** `status=current`, percentual presente, `observedAt` com no máximo `maxAgeMinutes` (padrão 10)
+   de idade real da métrica (não do `generatedAt`), e nenhuma renovação (`resetsAt`) passada sem leitura nova.
+   Ausência é desconhecido, nunca 0% ou 100%.
+4. **Reserva:** `reservePercent` (padrão 10) restantes nas **duas** janelas.
+5. **Pontuação:** curta `2×5h + semanal`; longa `5h + 2×semanal`. Desempate: semanal, 5h, `providerInstanceId`.
+
+Porcentagem restante não estima o custo da tarefa; é só a margem da janela.
+
+## Setup
+
+```powershell
+dotnet build Windows/OpenUsage.QuotaRouter -c Release
+```
+
+1. Copie `router.example.json` para `%LOCALAPPDATA%\OpenUsage.QuotaRouter\router.json` e preencha o mapa
+   `accountId` (ID opaco do snapshot) → `providerInstanceId` (do T3), com `provider` e `environment`.
+   Não deduza pelo rótulo “Conta N”, e-mail ou ordem: confira no app quais contas estão compartilhadas.
+   Duplicatas (mesma conta, mesma instância, mesmo alias) bloqueiam qualquer recomendação.
+2. Pareamento dedicado (não reaproveita o token do celular):
+   no OpenUsage, Settings → Android Companion → gerar código; no terminal **deste notebook**:
+   `OpenUsage.QuotaRouter.exe pair`. O token vai para o Credential Manager do Windows
+   (`openusage:quota-router`), nunca para arquivo, log ou Git.
+3. Registre no T3 só no projeto desejado (escopo de projeto), comando
+   `...\OpenUsage.QuotaRouter.exe mcp`. Fallback sem T3: `OpenUsage.QuotaRouter.exe suggest --provider claude --model claude-sonnet-5-5 --profile short`.
+
+Uso pelo agente-orquestrador: chamar `orchestrator_capabilities`, depois `quota_suggest_target` com
+`availableInstances` = o array `providers`. Uma instrução de prompt ou skill para consultar a ferramenta
+**orienta** o agente; não garante a consulta. Não há roteamento automático global.
+
+## Desligar e revogar
+
+- Desligar: remova o servidor do projeto no T3 (ou desative-o).
+- Revogar: `OpenUsage.QuotaRouter.exe unpair` apaga o token local; revogue também o dispositivo
+  (ID em `pairedDeviceId`) no OpenUsage, Settings → Android Companion. Desligar a ponte no app corta todo acesso.
+
+## Testes
+
+`dotnet run --project Windows/OpenUsage.QuotaRouter.Tests` — 19 cenários sintéticos (2 Claude + 3 Antigravity),
+incluindo contrato com o `CompanionBridgeServer` real (pareamento, snapshot, revogação 401), e o MCP pelo executável.
+Testes de modo fixture: `mcp --snapshot-file F --now ISO` (`--now` só vale com fixture).
+
+## Fora do MVP
+
+Delegação automática, alteração do T3 upstream, proxy de autenticação, troca de conta em sessão existente,
+painel novo, Codex. A janela `sonnet` do Claude ainda não é usada como trava (não validada).

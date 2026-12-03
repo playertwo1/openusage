@@ -1,0 +1,12 @@
+{
+  "bridgeUrl": "http://127.0.0.1:18736",
+  "maxAgeMinutes": 10,
+  "reservePercent": 10,
+  "accounts": [
+    { "alias": "claude-1", "accountId": "acc_fx_c1", "provider": "claude",      "providerInstanceId": "claudeAgent_x1",  "environment": "local" },
+    { "alias": "claude-2", "accountId": "acc_fx_c2", "provider": "claude",      "providerInstanceId": "claudeAgent_x2",  "environment": "local" },
+    { "alias": "agy-1",    "accountId": "acc_fx_a1", "provider": "antigravity", "providerInstanceId": "antigravity_y1", "environment": "local" },
+    { "alias": "agy-2",    "accountId": "acc_fx_a2", "provider": "antigravity", "providerInstanceId": "antigravity_y2", "environment": "local" },
+    { "alias": "agy-3",    "accountId": "acc_fx_a3", "provider": "antigravity", "providerInstanceId": "antigravity_y3", "environment": "local" }
+  ]
+}
