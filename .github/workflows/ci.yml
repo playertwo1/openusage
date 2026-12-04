@@ -4,6 +4,12 @@ on:
   # The Swift edition ships from `main`. The frozen Tauri edition is preserved on `tauri-legacy`.
   push:
     branches: [main]
+    # The separate Windows workflow verifies these paths. Keep pull_request
+    # unfiltered so the existing Build and Test check remains available.
+    paths-ignore:
+      - 'Windows/**'
+      - 'script/windows.ps1'
+      - '.github/workflows/windows.yml'
   pull_request:
     branches: [main]
 
