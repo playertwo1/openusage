@@ -47,6 +47,7 @@ public static class Recommender
     {
         "claude" => "claudeAgent",
         "antigravity" => "antigravity",
+        "codex" => "codex",
         _ => "?"
     };
 
@@ -61,6 +62,7 @@ public static class Recommender
             "antigravity" when m.StartsWith("gemini-pro-orchestrator") => null, // Argon/orchestrator windows are not validated.
             "antigravity" when m.StartsWith("gemini-") => ("gemini", "gemini-5h", "gemini-weekly"),
             "antigravity" when m.StartsWith("claude-") || m.StartsWith("gpt-") => ("3p", "3p-5h", "3p-weekly"),
+            "codex" when m.StartsWith("gpt-") => ("codex", "session", "weekly"),
             _ => null
         };
         if (natural is null)
@@ -84,7 +86,7 @@ public static class Recommender
             new(null, null, g?.Item1, g?.Item2, g?.Item3, reason, [], rejected ?? [], req.Catalog is not null, code);
 
         if (!RouterConfig.SupportedProviders.Contains(provider))
-            return None("provider_unsupported", $"Provedor '{req.Provider}' fora do MVP (claude, antigravity).");
+            return None("provider_unsupported", $"Provedor '{req.Provider}' fora do MVP (claude, antigravity, codex).");
         if (profile is not ("short" or "long"))
             return None("profile_invalid", "Perfil deve ser 'short' ou 'long'.");
 

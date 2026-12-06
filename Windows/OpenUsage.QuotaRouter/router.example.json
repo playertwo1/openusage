@@ -7,6 +7,7 @@
     { "alias": "claude-2", "accountId": "<ID opaco>",                     "provider": "claude",      "providerInstanceId": "<providerInstanceId>",        "environment": "local" },
     { "alias": "agy-1",    "accountId": "<ID opaco>",                     "provider": "antigravity", "providerInstanceId": "<providerInstanceId>",        "environment": "local" },
     { "alias": "agy-2",    "accountId": "<ID opaco>",                     "provider": "antigravity", "providerInstanceId": "<providerInstanceId>",        "environment": "local" },
-    { "alias": "agy-3",    "accountId": "<ID opaco>",                     "provider": "antigravity", "providerInstanceId": "<providerInstanceId>",        "environment": "local" }
+    { "alias": "agy-3",    "accountId": "<ID opaco>",                     "provider": "antigravity", "providerInstanceId": "<providerInstanceId>",        "environment": "local" },
+    { "alias": "codex",    "accountId": "<ID opaco>",                     "provider": "codex",       "providerInstanceId": "codex",                      "environment": "local" }
   ]
 }

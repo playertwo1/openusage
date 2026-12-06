@@ -92,6 +92,25 @@ await Test("Claude nativo nunca vira Antigravity (aptidão antes da cota)", asyn
     await Task.CompletedTask;
 });
 
+await Test("Codex: usa session/weekly da conta Codex e nunca outro provedor", async () =>
+{
+    var cfg = Cfg();
+    cfg.Accounts.Add(new MapEntry("codex-1", "acc_fx_x1", "codex", "codex", "local"));
+    var snap = Snap(("acc_fx_c2", "claude", [Lim("session", 0), Lim("weekly", 0)]),
+                    ("acc_fx_x1", "codex", [Lim("session", 31), Lim("weekly", 49)]));
+    var catalog = fullCatalog.Append(Inst("codex", "codex", "gpt-6-luna", "gpt-6.2-sol")).ToList();
+    var r = Run("codex", "gpt-6-luna", "long", snap, cfg, catalog);
+    Check(r.Recommendation?.ProviderInstanceId == "codex", r.Reason);
+    Check(r.QuotaGroup == "codex" && r.Metric5h == "session" && r.MetricWeekly == "weekly", "grupo codex esperado");
+    Check(r.Recommendation!.Score == 69 + 2 * 51, "pontuação fora da fórmula");
+    Check(r.Alternatives.Count == 0, "Claude não pode aparecer como alternativa de Codex");
+    var gemini = Run("codex", "gemini-4-neon", "short", snap, cfg, catalog);
+    Check(gemini.NoRecommendationCode == "quota_group_unknown", "modelo não-GPT no Codex deve recusar");
+    var low = Snap(("acc_fx_x1", "codex", [Lim("session", 95), Lim("weekly", 10)]));
+    Check(Run("codex", "gpt-6-luna", "short", low, cfg, catalog).NoRecommendationCode == "no_candidates", "Codex abaixo da reserva deve recusar");
+    await Task.CompletedTask;
+});
+
 await Test("Métrica ausente/oculta e percentual nulo não viram 0% nem 100%", async () =>
 {
     var cfg = Cfg();
@@ -146,7 +165,7 @@ await Test("Mapa: invertido, duplicado, instância inexistente, provedor diverge
     Check(Why(Run("claude", "claude-opus-5-5", "short", catalog: wrongDriver), "claude-2").Contains("divergente"), "driver divergente");
 
     var badProvider = Cfg();
-    badProvider.Accounts[0] = badProvider.Accounts[0] with { Provider = "codex" };
+    badProvider.Accounts[0] = badProvider.Accounts[0] with { Provider = "grok" };
     Check(Run("claude", "claude-opus-5-5", "short", cfg: badProvider).NoRecommendationCode == "map_invalid", "provedor fora do MVP");
     await Task.CompletedTask;
 });

@@ -100,7 +100,7 @@ public sealed class McpServer(SuggestService service)
                     ["protocolVersion"] = requested,
                     ["capabilities"] = new JsonObject { ["tools"] = new JsonObject { ["listChanged"] = false } },
                     ["serverInfo"] = new JsonObject { ["name"] = "openusage-quota-router", ["version"] = "0.1.0" },
-                    ["instructions"] = "Antes de delegar_task a Claude ou Antigravity, chame quota_suggest_target com provider, model, profile e o array 'providers' de orchestrator_capabilities em availableInstances. Ela só sugere; nunca delega nem recebe o prompt da tarefa."
+                    ["instructions"] = "Antes de delegar_task a Claude, Antigravity ou Codex, chame quota_suggest_target com provider, model, profile e o array 'providers' de orchestrator_capabilities em availableInstances. Ela só sugere; nunca delega nem recebe o prompt da tarefa."
                 });
             case "ping":
                 return Result(id, new JsonObject());
@@ -156,17 +156,17 @@ public sealed class McpServer(SuggestService service)
     {
         ["name"] = ToolName,
         ["title"] = "Sugerir instância do T3 pela cota (OpenUsage)",
-        ["description"] = "Somente leitura. Diz qual instância Claude ou Antigravity do T3 tem mais margem nas janelas de 5h e semanal, segundo o OpenUsage local. Não delega, não recebe o prompt da tarefa. Passe em availableInstances o array 'providers' de orchestrator_capabilities para validar instância e modelo. Se não houver recomendação, escolha manualmente.",
+        ["description"] = "Somente leitura. Diz qual instância Claude, Antigravity ou Codex do T3 tem mais margem nas janelas de 5h e semanal, segundo o OpenUsage local. Não delega, não recebe o prompt da tarefa. Passe em availableInstances o array 'providers' de orchestrator_capabilities para validar instância e modelo. Se não houver recomendação, escolha manualmente.",
         ["annotations"] = new JsonObject { ["readOnlyHint"] = true, ["openWorldHint"] = false },
         ["inputSchema"] = new JsonObject
         {
             ["type"] = "object",
             ["properties"] = new JsonObject
             {
-                ["provider"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("claude", "antigravity"), ["description"] = "claude = Claude Code nativo; antigravity = Antigravity. Não se trocam entre si." },
-                ["model"] = new JsonObject { ["type"] = "string", ["description"] = "Modelo pedido, como no catálogo do T3 (ex.: claude-sonnet-5-5, gemini-4-neon)." },
+                ["provider"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("claude", "antigravity", "codex"), ["description"] = "claude = Claude Code nativo; antigravity = Antigravity; codex = Codex. Não se trocam entre si." },
+                ["model"] = new JsonObject { ["type"] = "string", ["description"] = "Modelo pedido, como no catálogo do T3 (ex.: claude-sonnet-5-5, gemini-4-neon, gpt-6-luna)." },
                 ["profile"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("short", "long"), ["description"] = "short pesa a janela de 5h; long pesa a semanal." },
-                ["quotaGroup"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("claude", "gemini", "3p"), ["description"] = "Opcional; deve coincidir com o modelo." },
+                ["quotaGroup"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("claude", "gemini", "3p", "codex"), ["description"] = "Opcional; deve coincidir com o modelo." },
                 ["environment"] = new JsonObject { ["type"] = "string", ["description"] = "Ambiente do T3 no mapa (padrão: local)." },
                 ["availableInstances"] = new JsonObject
                 {

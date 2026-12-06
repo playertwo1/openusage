@@ -1,16 +1,16 @@
 # OpenUsage Quota Router (MVP, modo sugestão)
 
 MCP local por `stdio` que lê a ponte do OpenUsage Windows (`127.0.0.1:18736`) e sugere **qual instância do T3**
-(Claude Code ou Antigravity) tem mais margem nas janelas de 5h e semanal. Ferramenta única, somente leitura:
+(Claude Code, Antigravity ou Codex) tem mais margem nas janelas de 5h e semanal. Ferramenta única, somente leitura:
 `quota_suggest_target`. **Não delega, não recebe o prompt da tarefa e não troca conta de sessão nenhuma.**
 
 ## Regra de escolha
 
-1. **Aptidão primeiro:** só contas do provedor pedido (`claude` = Claude Code nativo, `antigravity` = Antigravity),
+1. **Aptidão primeiro:** só contas do provedor pedido (`claude` = Claude Code nativo, `antigravity` = Antigravity, `codex` = Codex),
    mapeadas manualmente, com a instância presente no catálogo do T3 (`orchestrator_capabilities`), com o mesmo
-   `driverKind` e o modelo habilitado. Claude nativo e Claude via Antigravity não se substituem.
+   `driverKind` e o modelo habilitado. Claude nativo e Claude via Antigravity não se substituem, nem GPT do Codex e GPT via Antigravity.
 2. **Par de janelas por modelo:** Claude → `session` + `weekly`; Antigravity `gemini-*` → `gemini-5h` + `gemini-weekly`;
-   Antigravity `claude-*`/`gpt-*` → `3p-5h` + `3p-weekly`. Orquestradores/Argon não têm janela validada: sem recomendação.
+   Antigravity `claude-*`/`gpt-*` → `3p-5h` + `3p-weekly`; Codex `gpt-*` → `session` + `weekly` da conta Codex. Orquestradores/Argon não têm janela validada: sem recomendação.
    Uma cota nunca substitui outra.
 3. **Leitura válida:** `status=current`, percentual presente, `observedAt` com no máximo `maxAgeMinutes` (padrão 10)
    de idade real da métrica (não do `generatedAt`), e nenhuma renovação (`resetsAt`) passada sem leitura nova.
@@ -78,11 +78,11 @@ Três níveis, do mais leve ao mais forte:
 
 ## Testes
 
-`dotnet run --project Windows/OpenUsage.QuotaRouter.Tests` — 19 cenários sintéticos (2 Claude + 3 Antigravity),
+`dotnet run --project Windows/OpenUsage.QuotaRouter.Tests` — 21 cenários sintéticos (2 Claude + 3 Antigravity + Codex),
 incluindo contrato com o `CompanionBridgeServer` real (pareamento, snapshot, revogação 401), e o MCP pelo executável.
 Testes de modo fixture: `mcp --snapshot-file F --now ISO` (`--now` só vale com fixture).
 
 ## Fora do MVP
 
 Delegação automática, alteração do T3 upstream, proxy de autenticação, troca de conta em sessão existente,
-painel novo, Codex. A janela `sonnet` do Claude ainda não é usada como trava (não validada).
+painel novo. A janela `sonnet` do Claude ainda não é usada como trava (não validada).
