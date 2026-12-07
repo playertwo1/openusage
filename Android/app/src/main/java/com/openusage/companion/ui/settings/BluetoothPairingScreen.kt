@@ -1,0 +1,253 @@
+package com.openusage.companion.ui.settings
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import com.openusage.companion.data.CompanionUiState
+import com.openusage.companion.ui.CompanionEvent
+import com.openusage.companion.ui.components.GroupItemDivider
+import com.openusage.companion.ui.components.GroupedCard
+import com.openusage.companion.ui.components.TopBackAction
+import com.openusage.companion.ui.theme.CompanionTokens
+
+@Composable
+fun BluetoothPairingScreen(
+    uiState: CompanionUiState,
+    onBackToSettings: () -> Unit,
+    onPairedSuccess: () -> Unit,
+    onEvent: (CompanionEvent) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val safePadding = WindowInsets.safeDrawing.asPaddingValues()
+    var selectedAddress by rememberSaveable { mutableStateOf(uiState.bluetoothDeviceAddress) }
+    var selectedName by rememberSaveable { mutableStateOf(uiState.bluetoothHostLabel) }
+    var codeInput by rememberSaveable { mutableStateOf("") }
+    var permissionMessage by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val requiredPermissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+    } else {
+        emptyArray()
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) { grants ->
+        val allGranted = requiredPermissions.all { perm -> grants[perm] == true }
+        if (allGranted) {
+            permissionMessage = null
+            onEvent(CompanionEvent.ScanBluetoothHosts)
+        } else {
+            permissionMessage = "Permissão de dispositivos próximos recusada. O Tailscale continua funcionando normalmente."
+        }
+    }
+
+    fun requestScanWithPermissions() {
+        val missing = requiredPermissions.any { perm ->
+            ContextCompat.checkSelfPermission(context, perm) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing) {
+            permissionLauncher.launch(requiredPermissions)
+        } else {
+            permissionMessage = null
+            onEvent(CompanionEvent.ScanBluetoothHosts)
+        }
+    }
+
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .background(CompanionTokens.Background)
+            .testTag("screen-bluetooth-pairing"),
+        contentPadding = PaddingValues(
+            start = CompanionTokens.ScreenHorizontalPadding,
+            end = CompanionTokens.ScreenHorizontalPadding,
+            top = safePadding.calculateTopPadding() + 4.dp,
+            bottom = safePadding.calculateBottomPadding() + 28.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        item(key = "header") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                TopBackAction(parentLabel = "Ajustes", onBack = onBackToSettings)
+                Text(
+                    text = "Adicionar por Bluetooth",
+                    style = MaterialTheme.typography.displaySmall,
+                    color = CompanionTokens.TextPrimary,
+                )
+                Text(
+                    text = "Conecte ao mesmo notebook Windows por Bluetooth autenticado e cifrado, sem precisar de Wi-Fi.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = CompanionTokens.TextSecondary,
+                )
+            }
+        }
+
+        item(key = "scan-card") {
+            GroupedCard {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = ::requestScanWithPermissions,
+                        enabled = !uiState.isScanningBluetooth,
+                        border = BorderStroke(1.dp, CompanionTokens.ActionAccent),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = CompanionTokens.ActionAccent),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                            .testTag("btn-scan-bluetooth"),
+                    ) {
+                        Text(
+                            text = if (uiState.isScanningBluetooth) "Buscando notebooks…" else "Buscar notebooks próximos",
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                    }
+
+                    if (permissionMessage != null) {
+                        Text(
+                            text = permissionMessage!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CompanionTokens.WarningAccent,
+                        )
+                    }
+
+                    uiState.discoveredBluetoothHosts.forEachIndexed { index, host ->
+                        if (index > 0) GroupItemDivider()
+                        val selected = selectedAddress == host.address
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 52.dp)
+                                .clickable(role = Role.RadioButton) {
+                                    selectedAddress = host.address
+                                    selectedName = host.displayName
+                                }
+                                .padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = host.displayName,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = CompanionTokens.TextPrimary,
+                                )
+                                Text(
+                                    text = "Confirme o código e o Host ID no OpenUsage Windows",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = CompanionTokens.TextSecondary,
+                                )
+                            }
+                            RadioButton(selected = selected, onClick = null)
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = codeInput,
+                        onValueChange = { codeInput = it },
+                        label = { Text("Código Bluetooth do Windows") },
+                        placeholder = { Text("Digite o código de 6 dígitos") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("input-ble-pair-code"),
+                    )
+
+                    if (uiState.bluetoothError != null) {
+                        Text(
+                            text = uiState.bluetoothError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CompanionTokens.WarningAccent,
+                        )
+                    }
+
+                    Button(
+                        onClick = {
+                            onEvent(
+                                CompanionEvent.SubmitBluetoothPairing(
+                                    deviceAddress = selectedAddress,
+                                    hostLabel = selectedName,
+                                    code = codeInput,
+                                    onSuccess = onPairedSuccess,
+                                ),
+                            )
+                        },
+                        enabled = !uiState.isRefreshing && selectedAddress.isNotBlank() && codeInput.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = CompanionTokens.ActionAccent,
+                            contentColor = CompanionTokens.Background,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                            .testTag("btn-submit-ble-pair"),
+                    ) {
+                        Text(
+                            text = "Confirmar e parear",
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                    }
+                }
+            }
+        }
+
+        item(key = "steps") {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "1. No OpenUsage Windows, ative Compartilhar por Bluetooth.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = CompanionTokens.TextSecondary,
+                )
+                Text(
+                    text = "2. Clique em Generate Bluetooth Code para abrir a janela de 5 minutos.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = CompanionTokens.TextSecondary,
+                )
+                Text(
+                    text = "3. Confirme o Host ID nos dois aparelhos. Segredos nunca entram em anúncios ou logs.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = CompanionTokens.TextSecondary,
+                )
+            }
+        }
+    }
+}

@@ -85,8 +85,8 @@ class NavigationAndAccountIsolationTest {
         // Open Alertas from header bell button.
         composeRule.onNodeWithTag("btn-open-alerts").performClick()
         composeRule.onNodeWithTag("screen-alerts").assertIsDisplayed()
-        composeRule.onNodeWithText("80% usado").assertIsDisplayed()
-        composeRule.onNodeWithText("95% usado").assertIsDisplayed()
+        composeRule.onNodeWithText("Alertas de cota restante").assertIsDisplayed()
+        composeRule.onNodeWithText("50% restante").assertIsDisplayed()
 
         // Tap emitted alert for Claude Conta 1 (test-cl-1 -> 84%) and verify exact account opens.
         composeRule.onNodeWithTag("alert-history-test-cl-1-5h").performScrollTo().performClick()

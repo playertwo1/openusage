@@ -7,6 +7,7 @@ import com.openusage.companion.model.LimitSnapshot
 import com.openusage.companion.model.SnapshotParseResult
 import com.openusage.companion.model.SnapshotParser
 import com.openusage.companion.model.SnapshotV1
+import com.openusage.companion.network.DiscoveredBluetoothHost
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,10 +40,18 @@ data class CompanionUiState(
     val demoMode: Boolean = true,
     val isRefreshing: Boolean = false,
     val hostUrl: String = DEFAULT_SIMULATED_HOST,
+    val hostId: String = "",
+    val bluetoothDeviceAddress: String = "",
+    val bluetoothHostLabel: String = "",
+    val transportMode: TransportMode = TransportMode.AUTO,
+    val activeChannel: ActiveChannel = ActiveChannel.TAILSCALE,
     val connectionOnline: Boolean = true,
     val snapshot: SnapshotV1? = null,
     val schemaWarning: String? = null,
     val pairingError: String? = null,
+    val bluetoothError: String? = null,
+    val isScanningBluetooth: Boolean = false,
+    val discoveredBluetoothHosts: List<DiscoveredBluetoothHost> = emptyList(),
     val transientNotice: String? = null,
     val alertPrefs: AlertPreferences = AlertPreferences(),
     val alertHistory: List<LocalAlertRecord> = emptyList(),
@@ -51,6 +60,14 @@ data class CompanionUiState(
     val zoneId: ZoneId = DEFAULT_DISPLAY_ZONE,
     val ttl: Duration = DEFAULT_SNAPSHOT_TTL,
 ) {
+    val isBluetoothPaired: Boolean
+        get() = bluetoothDeviceAddress.isNotBlank()
+
+    val isTailscalePaired: Boolean
+        get() = hostUrl.isNotBlank()
+
+    val canonicalHostKey: String
+        get() = hostId.ifBlank { hostUrl }
     fun findAccount(accountId: String): AccountSnapshot? =
         snapshot?.accounts?.firstOrNull { it.accountId == accountId }
 
@@ -106,6 +123,7 @@ class SimulatedCompanionRepository(
                 activeScenario = scenario,
                 isPaired = true,
                 hostUrl = it.hostUrl.ifBlank { CompanionUiState.DEFAULT_SIMULATED_HOST },
+                activeChannel = if (online) ActiveChannel.TAILSCALE else ActiveChannel.LAST_READING,
                 connectionOnline = online,
                 schemaWarning = null,
                 pairingError = null,
@@ -204,16 +222,26 @@ class SimulatedCompanionRepository(
         return true
     }
 
+    override fun setTransportMode(mode: TransportMode) {
+        _state.update { it.copy(transportMode = mode) }
+    }
+
     override fun disconnectAndClearLocalData() {
         alertEvaluator.clear()
         _state.update {
             it.copy(
                 isPaired = false,
                 hostUrl = "",
+                hostId = "",
+                bluetoothDeviceAddress = "",
+                bluetoothHostLabel = "",
+                activeChannel = ActiveChannel.LAST_READING,
                 connectionOnline = false,
                 snapshot = null,
                 schemaWarning = null,
                 pairingError = null,
+                bluetoothError = null,
+                discoveredBluetoothHosts = emptyList(),
                 alertHistory = emptyList(),
                 favorites = emptyList(),
                 transientNotice = "Dados locais e favoritos removidos.",
@@ -231,13 +259,31 @@ class SimulatedCompanionRepository(
         selectScenario(SimulationScenario.VALID)
     }
 
-    override fun updateAlert80(enabled: Boolean) {
-        _state.update { it.copy(alertPrefs = it.alertPrefs.copy(enable80 = enabled)) }
+    override fun updateAlertsEnabled(enabled: Boolean) {
+        _state.update { it.copy(alertPrefs = it.alertPrefs.copy(alertsEnabled = enabled)) }
         reevaluateCurrentAlerts()
     }
 
-    override fun updateAlert95(enabled: Boolean) {
-        _state.update { it.copy(alertPrefs = it.alertPrefs.copy(enable95 = enabled)) }
+    override fun updateAlertWindow(window: AlertWindow, enabled: Boolean) {
+        _state.update { prev ->
+            val updated = when (window) {
+                AlertWindow.FIVE_HOURS -> prev.alertPrefs.copy(enable5hWindow = enabled)
+                AlertWindow.WEEKLY -> prev.alertPrefs.copy(enableWeeklyWindow = enabled)
+            }
+            prev.copy(alertPrefs = updated)
+        }
+        reevaluateCurrentAlerts()
+    }
+
+    override fun updateAlertBand(band: AlertBand, enabled: Boolean) {
+        _state.update { prev ->
+            val updatedBands = if (enabled) {
+                prev.alertPrefs.enabledRemainingBands + band
+            } else {
+                prev.alertPrefs.enabledRemainingBands - band
+            }
+            prev.copy(alertPrefs = prev.alertPrefs.copy(enabledRemainingBands = updatedBands))
+        }
         reevaluateCurrentAlerts()
     }
 

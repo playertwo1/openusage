@@ -8,10 +8,7 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import com.openusage.companion.data.AlertEvaluator
-import com.openusage.companion.data.AlertPreferences
 import com.openusage.companion.data.CompanionSqliteStore
-import com.openusage.companion.data.preventTemporalRetraction
 import com.openusage.companion.model.SnapshotParseResult
 import com.openusage.companion.model.SnapshotParser
 import com.openusage.companion.network.CompanionApiClient
@@ -24,8 +21,8 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Periodic 15-minute WorkManager job (minimum Android interval). Reads /companion/v1/snapshot
- * over Tailscale HTTPS, preserves last valid cache on errors, evaluates local 80/95 alerts,
- * and updates the Glance widget.
+ * over Tailscale HTTPS, preserves last valid cache on errors, evaluates local remaining-quota
+ * alerts atomically with foreground/manual refreshes, and updates the Glance widget.
  */
 class CompanionRefreshWorker(
     appContext: Context,
@@ -54,32 +51,16 @@ class CompanionRefreshWorker(
             return Result.success()
         }
 
-        val previous = persisted.lastSnapshotJson
-            ?.let { SnapshotParser.parse(it) as? SnapshotParseResult.Success }
-            ?.snapshot
-        val merged = preventTemporalRetraction(previous, parsed.snapshot)
         val now = Instant.now()
-        val evaluator = AlertEvaluator().apply { restoreCovered(persisted.dedupKeys) }
-        val prefs = AlertPreferences(
-            enable80 = persisted.enable80,
-            enable95 = persisted.enable95,
-            notificationsPermissionGranted = CompanionNotificationHelper.hasPermission(applicationContext),
-        )
-        val newAlerts = evaluator.evaluate(
-            host = persisted.hostUrl,
-            snapshot = merged,
-            prefs = prefs,
+        val commit = store.evaluateAndCommitSnapshot(
+            host = persisted.hostId.ifBlank { persisted.hostUrl },
+            snapshotJson = remote.rawJson,
+            incomingSnapshot = parsed.snapshot,
             now = now,
             connectionOnline = true,
+            notificationsPermissionGranted = CompanionNotificationHelper.hasPermission(applicationContext),
         )
-
-        store.saveSnapshotAndAlerts(
-            snapshotJson = remote.rawJson,
-            dedupKeys = evaluator.coveredSnapshot(),
-            newAlerts = newAlerts,
-            nowMs = now.toEpochMilli(),
-        )
-        CompanionNotificationHelper.postAlerts(applicationContext, newAlerts)
+        CompanionNotificationHelper.postAlerts(applicationContext, commit.newAlerts, now = now)
         CompanionGlanceWidget.updateAll(applicationContext)
         return Result.success()
     }

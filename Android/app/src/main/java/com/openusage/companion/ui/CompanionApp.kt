@@ -13,6 +13,7 @@ import com.openusage.companion.network.PairingQrPayload
 import com.openusage.companion.ui.alerts.AlertsScreen
 import com.openusage.companion.ui.cotas.CotasScreen
 import com.openusage.companion.ui.detail.AccountDetailScreen
+import com.openusage.companion.ui.settings.BluetoothPairingScreen
 import com.openusage.companion.ui.settings.FavoritesScreen
 import com.openusage.companion.ui.settings.PairingScreen
 import com.openusage.companion.ui.settings.SettingsScreen
@@ -23,6 +24,7 @@ sealed interface CompanionRoute {
     data object Alerts : CompanionRoute
     data object Settings : CompanionRoute
     data object Pairing : CompanionRoute
+    data object BluetoothPairing : CompanionRoute
     data object Favorites : CompanionRoute
 }
 
@@ -144,7 +146,22 @@ fun CompanionApp(
                 uiState = uiState,
                 onBackToCotas = ::popToParent,
                 onOpenPairing = { navigateTo(CompanionRoute.Pairing) },
+                onOpenBluetoothPairing = { navigateTo(CompanionRoute.BluetoothPairing) },
                 onOpenFavorites = { navigateTo(CompanionRoute.Favorites) },
+                onOpenAlerts = { navigateTo(CompanionRoute.Alerts) },
+                onEvent = onEvent,
+                modifier = modifier,
+            )
+        }
+
+        CompanionRoute.BluetoothPairing -> {
+            BluetoothPairingScreen(
+                uiState = uiState,
+                onBackToSettings = ::popToParent,
+                onPairedSuccess = {
+                    backStack.clear()
+                    backStack.add(CompanionRoute.Cotas)
+                },
                 onEvent = onEvent,
                 modifier = modifier,
             )

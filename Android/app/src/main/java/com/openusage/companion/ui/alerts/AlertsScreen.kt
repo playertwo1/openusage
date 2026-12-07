@@ -30,9 +30,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.openusage.companion.data.AlertBand
+import com.openusage.companion.data.AlertWindow
 import com.openusage.companion.data.CompanionUiState
 import com.openusage.companion.data.LocalAlertRecord
-import com.openusage.companion.model.SnapshotFormatting
+import com.openusage.companion.notifications.CompanionNotificationHelper
 import com.openusage.companion.ui.CompanionEvent
 import com.openusage.companion.ui.components.GroupItemDivider
 import com.openusage.companion.ui.components.GroupedCard
@@ -113,26 +115,44 @@ fun AlertsScreen(
                 )
                 GroupItemDivider()
                 AlertSwitchRow(
-                    title = "80% usado",
-                    subtitle = "Aviso antecipado",
-                    checked = uiState.alertPrefs.enable80,
-                    onCheckedChange = { onEvent(CompanionEvent.SetAlert80(it)) },
-                    testTag = "switch-alert-80",
+                    title = "Alertas de cota restante",
+                    subtitle = "Avisar ao atingir os marcos configurados",
+                    checked = uiState.alertPrefs.alertsEnabled,
+                    onCheckedChange = { onEvent(CompanionEvent.SetAlertsEnabled(it)) },
+                    testTag = "switch-alerts-enabled",
                 )
                 GroupItemDivider()
                 AlertSwitchRow(
-                    title = "95% usado",
-                    subtitle = "Cota quase no fim",
-                    checked = uiState.alertPrefs.enable95,
-                    onCheckedChange = { onEvent(CompanionEvent.SetAlert95(it)) },
-                    testTag = "switch-alert-95",
+                    title = "Janela de 5 h",
+                    subtitle = "Cotas de sessão e grupos de 5 h",
+                    checked = uiState.alertPrefs.enable5hWindow,
+                    onCheckedChange = { onEvent(CompanionEvent.SetAlertWindow(AlertWindow.FIVE_HOURS, it)) },
+                    testTag = "switch-window-5h",
                 )
+                GroupItemDivider()
+                AlertSwitchRow(
+                    title = "Janela semanal",
+                    subtitle = "Cotas semanais e grupos semanais",
+                    checked = uiState.alertPrefs.enableWeeklyWindow,
+                    onCheckedChange = { onEvent(CompanionEvent.SetAlertWindow(AlertWindow.WEEKLY, it)) },
+                    testTag = "switch-window-weekly",
+                )
+                AlertBand.entries.forEach { band ->
+                    GroupItemDivider()
+                    AlertSwitchRow(
+                        title = band.label,
+                        subtitle = "Equivale a ${100 - band.remainingPercent}% usado",
+                        checked = band in uiState.alertPrefs.enabledRemainingBands,
+                        onCheckedChange = { onEvent(CompanionEvent.SetAlertBand(band, it)) },
+                        testTag = "switch-band-${band.remainingPercent}",
+                    )
+                }
             }
         }
 
         item(key = "dedup-rule") {
             Text(
-                text = "Uma vez por faixa, por conta e janela. Leituras desatualizadas ou indisponíveis não geram aviso.",
+                text = "Uma vez por faixa, por conta, métrica e ciclo. Leituras desatualizadas, indisponíveis ou fora de ordem não geram aviso.",
                 style = MaterialTheme.typography.bodySmall,
                 color = CompanionTokens.TextSecondary,
             )
@@ -150,9 +170,18 @@ fun AlertsScreen(
             if (!uiState.alertPrefs.notificationsPermissionGranted) {
                 GroupedCard {
                     Text(
-                        text = "Ative a permissão de notificações para emitir avisos locais de 80% e 95%.",
+                        text = "Ative a permissão de notificações para emitir avisos locais de cota restante.",
                         style = MaterialTheme.typography.bodySmall,
                         color = CompanionTokens.WarningAccent,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
+            } else if (!uiState.alertPrefs.alertsEnabled) {
+                GroupedCard {
+                    Text(
+                        text = "Alertas locais desativados nas preferências.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CompanionTokens.TextSecondary,
                         modifier = Modifier.padding(16.dp),
                     )
                 }
@@ -235,11 +264,7 @@ private fun AlertHistoryRow(
     uiState: CompanionUiState,
     onClick: () -> Unit,
 ) {
-    val providerVisual = resolveProviderVisual(record.provider)
-    val percentText = SnapshotFormatting.formatPercentExact(record.usedPercent)
-    val resetSuffix = record.resetsAt?.let {
-        " · renova ${SnapshotFormatting.formatResetInline(it, uiState.now, uiState.zoneId)}"
-    }.orEmpty()
+    val copy = CompanionNotificationHelper.formatNotificationCopy(record, uiState.now, uiState.zoneId)
 
     Row(
         modifier = Modifier
@@ -258,12 +283,12 @@ private fun AlertHistoryRow(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
-                text = "${providerVisual.displayName} · ${record.accountLabel} chegou a $percentText",
+                text = copy.title,
                 style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
                 color = CompanionTokens.TextPrimary,
             )
             Text(
-                text = "${record.metricLabel}$resetSuffix",
+                text = copy.body,
                 style = MaterialTheme.typography.bodySmall,
                 color = CompanionTokens.TextSecondary,
             )

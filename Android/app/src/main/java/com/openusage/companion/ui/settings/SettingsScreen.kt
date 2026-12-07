@@ -25,6 +25,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -43,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.openusage.companion.data.CompanionUiState
 import com.openusage.companion.data.SimulationScenario
+import com.openusage.companion.data.TransportMode
 import com.openusage.companion.network.CompanionApiClient
 import com.openusage.companion.network.PairingQrParser
 import com.openusage.companion.ui.CompanionEvent
@@ -56,7 +59,9 @@ fun SettingsScreen(
     uiState: CompanionUiState,
     onBackToCotas: () -> Unit,
     onOpenPairing: () -> Unit,
+    onOpenBluetoothPairing: () -> Unit,
     onOpenFavorites: () -> Unit,
+    onOpenAlerts: () -> Unit = {},
     onEvent: (CompanionEvent) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -84,7 +89,7 @@ fun SettingsScreen(
                     color = CompanionTokens.TextPrimary,
                 )
                 Text(
-                    text = "Conexão privada via Tailscale e preferências locais.",
+                    text = "Conexão privada via Bluetooth ou Tailscale e preferências locais.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = CompanionTokens.TextSecondary,
                 )
@@ -93,7 +98,7 @@ fun SettingsScreen(
 
         item(key = "conn-title") {
             Text(
-                text = "Conexão Tailscale",
+                text = "Conexão com o PC",
                 style = MaterialTheme.typography.titleMedium,
                 color = CompanionTokens.TextPrimary,
             )
@@ -108,17 +113,21 @@ fun SettingsScreen(
                     Text(
                         text = when {
                             uiState.isPaired && uiState.demoMode -> "Host pareado (simulado)"
-                            uiState.isPaired -> "Host pareado via Tailscale"
+                            uiState.isBluetoothPaired && uiState.isTailscalePaired -> "Bluetooth e Tailscale pareados"
+                            uiState.isBluetoothPaired -> "Host pareado via Bluetooth"
+                            uiState.isTailscalePaired -> "Host pareado via Tailscale"
                             else -> "Não conectado"
                         },
                         style = MaterialTheme.typography.bodyLarge,
                         color = CompanionTokens.TextPrimary,
                     )
                     Text(
-                        text = if (uiState.isPaired) {
-                            uiState.hostUrl
-                        } else {
-                            "Nenhum PC pareado neste celular."
+                        text = when {
+                            uiState.hostUrl.isNotBlank() && uiState.hostId.isNotBlank() ->
+                                "${uiState.hostUrl} · ${uiState.hostId}"
+                            uiState.hostUrl.isNotBlank() -> uiState.hostUrl
+                            uiState.hostId.isNotBlank() -> "${uiState.bluetoothHostLabel.ifBlank { "Notebook" }} · ${uiState.hostId}"
+                            else -> "Nenhum PC pareado neste celular."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = CompanionTokens.TextSecondary,
@@ -126,11 +135,59 @@ fun SettingsScreen(
                 }
                 GroupItemDivider()
                 SettingsNavRow(
-                    title = "Conectar ao PC",
+                    title = "Conectar ao PC (Tailscale)",
                     subtitle = "QR Code ou endereço Tailscale e código descartável",
                     onClick = onOpenPairing,
                     testTag = "nav-pairing",
                 )
+                GroupItemDivider()
+                SettingsNavRow(
+                    title = "Adicionar por Bluetooth",
+                    subtitle = if (uiState.isBluetoothPaired) {
+                        "Pareado: ${uiState.bluetoothHostLabel.ifBlank { "Notebook Windows" }}"
+                    } else {
+                        "Conectar perto do notebook sem Wi-Fi ou internet"
+                    },
+                    onClick = onOpenBluetoothPairing,
+                    testTag = "nav-bluetooth-pairing",
+                )
+            }
+        }
+
+        item(key = "transport-title") {
+            Text(
+                text = "Canal de conexão",
+                style = MaterialTheme.typography.titleMedium,
+                color = CompanionTokens.TextPrimary,
+            )
+        }
+
+        item(key = "transport-card") {
+            GroupedCard {
+                TransportMode.entries.forEachIndexed { index, mode ->
+                    if (index > 0) GroupItemDivider()
+                    val selected = uiState.transportMode == mode
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 52.dp)
+                            .clickable(role = Role.RadioButton) {
+                                onEvent(CompanionEvent.SetTransportMode(mode))
+                            }
+                            .testTag("transport-${mode.name}")
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = mode.label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = CompanionTokens.TextPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        RadioButton(selected = selected, onClick = null)
+                    }
+                }
             }
         }
 
@@ -149,6 +206,75 @@ fun SettingsScreen(
                     subtitle = "${uiState.favorites.size} de ${CompanionUiState.MAX_FAVORITES} selecionados",
                     onClick = onOpenFavorites,
                     testTag = "nav-favorites",
+                )
+            }
+        }
+
+        item(key = "alerts-title") {
+            Text(
+                text = "Alertas de cota",
+                style = MaterialTheme.typography.titleMedium,
+                color = CompanionTokens.TextPrimary,
+            )
+        }
+
+        item(key = "alerts-card") {
+            GroupedCard {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 60.dp)
+                        .clickable(role = Role.Switch) {
+                            onEvent(CompanionEvent.SetAlertsEnabled(!uiState.alertPrefs.alertsEnabled))
+                        }
+                        .testTag("settings-switch-alerts-enabled")
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Alertas de cota restante",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = CompanionTokens.TextPrimary,
+                        )
+                        Text(
+                            text = if (uiState.alertPrefs.alertsEnabled) {
+                                "Ativados para janelas e faixas selecionadas"
+                            } else {
+                                "Desativados neste aparelho"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CompanionTokens.TextSecondary,
+                        )
+                    }
+                    Switch(
+                        checked = uiState.alertPrefs.alertsEnabled,
+                        onCheckedChange = null,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = CompanionTokens.TextPrimary,
+                            checkedTrackColor = CompanionTokens.ConnectedAccent,
+                        ),
+                    )
+                }
+                GroupItemDivider()
+                val bandSummary = if (uiState.alertPrefs.enabledRemainingBands.isEmpty()) {
+                    "Nenhuma faixa selecionada"
+                } else {
+                    uiState.alertPrefs.enabledRemainingBands
+                        .sortedByDescending { it.remainingPercent }
+                        .joinToString(", ") { "${it.remainingPercent}%" }
+                }
+                SettingsNavRow(
+                    title = "Janelas e faixas de alerta",
+                    subtitle = "Restantes: $bandSummary",
+                    onClick = onOpenAlerts,
+                    testTag = "nav-settings-alerts",
                 )
             }
         }
