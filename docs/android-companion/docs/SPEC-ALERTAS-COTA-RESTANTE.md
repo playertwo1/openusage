@@ -1,0 +1,19 @@
+# OpenUsage Android: alertas da cota restante, como no Windows
+
+## Pedido
+Enviar notificação nativa no Android quando restarem **50%, 40%, 30%, 20% ou 10%** da cota da janela de **5 horas** ou **semanal**, separadamente para cada conta compartilhada. São percentuais **restantes**, equivalentes a 50%, 60%, 70%, 80% e 90% usados. Exemplo: “Claude · Conta 2: restam 30% da cota de 5 h”. A mensagem usa a leitura real e informa renovação apenas se conhecida.
+
+## Base
+`Windows/OpenUsage.Windows/UsageAlertTracker.cs` já modela as mesmas faixas e as janelas 5h/semanal. Android hoje usa 80%/95% usados em `Android/app/src/main/java/com/openusage/companion/data/AlertEvaluator.kt`, `notifications/CompanionNotificationHelper.kt`, `work/CompanionRefreshWorker.kt` e preferências/cobertura em `CompanionSqliteStore.kt`. Reusar um avaliador comum para atualização manual e em segundo plano e manter o formato de snapshot. Bluetooth (PR #6) é independente; quando implementado deve alimentar o mesmo avaliador.
+
+## Regras
+- Usar `remaining = 100 - usedPercent` a partir do valor verificado, sem arredondar para decidir a faixa. Identificar o tipo da janela de forma canônica pelos dados existentes; não inferir “5 h” ou “semanal” de nome aproximado. Se não houver janela, valor verificável ou ID de ciclo, não avisar. Não emitir usando cache desatualizado, conta oculta, dado indisponível ou leitura fora de ordem.
+- Ao cruzar várias faixas entre leituras, avisar só a mais crítica atingida: 63% → 18% manda alerta da faixa de 20%, com texto “restam 18%”. Não emitir quatro notificações de uma vez. Na primeira leitura válida já abaixo de uma faixa, avisar a mais crítica e considerar as anteriores cobertas, como no PC.
+- Separar estado por identidade autenticada do notebook, conta, métrica e ciclo de renovação; persistir e deduplicar após reinício e alternância Tailscale/Bluetooth. Uma janela não silencia a outra nem outras contas. Recalcular a partir de renovação confirmada, respeitando regra de recuperação real do Windows; não reativar faixas por leitura atrasada, porcentagem oscilante/erro de arredondamento ou troca de transporte.
+- Ativar os cinco marcos para ambas as janelas quando o canal de alertas estiver habilitado; permitir desligar alertas ou selecionar janelas/faixas. Preservar preferência geral desativada. Migrar dedupe e preferências sem rajada: 80% usado equivale ao marco de 20% restante; o 95% usado deixa de ser padrão, e não deve gerar alerta paralelo inesperado. Para migração, testar configuração antiga com 80% desabilitado e respeitar essa escolha no marco equivalente. Conferir outros alertas não relacionados antes de alterar armazenamento.
+- Notificação deve abrir a conta certa, trazer faixa/janela e usar o rótulo de conta já autorizado; na tela bloqueada, ocultar o corpo por padrão. Manter entrega local, sem push externo. Em segundo plano o alerta chega na próxima leitura válida, não necessariamente no instante do cruzamento; WorkManager atual trabalha com intervalo de 15 min sujeito ao Android. Indicar estado/idade da conexão sem prometer atualização BLE em segundo plano enquanto #6 não tiver esse suporte.
+
+## Aceite
+- Fixture com duas contas Claude e três Antigravity, 5h e semanal independentes. Testar igualdade nas cinco faixas, saltos 63% → 18% → 9%, primeiro snapshot baixo, recuperação, renovação, duplicatas, migração de 80/95, reinício e troca de transporte; nenhum alerta com snapshot vencido ou janela indefinida.
+- Testes Kotlin para avaliador, SQLite, integração worker e texto PT-BR; no S25 verificar permissões, dois alertas distintos para duas janelas, toque na conta certa, tela bloqueada, atraso real com app em segundo plano e continuidade por Tailscale. Registrar teste físico como `NOT_RUN` até execução.
+- Somente especificação nesta PR; não instala APK nem altera notificações atuais.
