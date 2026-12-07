@@ -106,6 +106,7 @@ try
     LoginChecks.Run();
     UsageChecks.Run();
     CompanionChecks.Run(directory);
+    BluetoothCompanionChecks.Run(directory);
     var uiDirectory = Path.Combine(directory, "ui");
     Directory.CreateDirectory(uiDirectory);
     UiChecks.Run(uiDirectory, args.Length == 2 && args[0] == "--render" ? args[1] : null);

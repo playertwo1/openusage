@@ -20,6 +20,10 @@ public sealed partial class ShellView : WpfUserControl
     public event Action? CompanionChanged;
     public Func<(string Code, DateTimeOffset ExpiresAt)>? CompanionPairRequested;
     public Action? CompanionRevokeRequested;
+    public Action<string>? CompanionRevokeDeviceRequested;
+    public event Action? BluetoothCompanionChanged;
+    public Func<(string Code, DateTimeOffset ExpiresAt)>? BluetoothPairRequested;
+    public Func<Task<BluetoothAvailability>>? BluetoothAvailabilityRequested;
     public event Action? HideRequested;
     public event Action? DragRequested;
     public event Action? ExitRequested;
