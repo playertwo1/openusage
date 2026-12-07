@@ -25,6 +25,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -59,6 +61,7 @@ fun SettingsScreen(
     onOpenPairing: () -> Unit,
     onOpenBluetoothPairing: () -> Unit,
     onOpenFavorites: () -> Unit,
+    onOpenAlerts: () -> Unit = {},
     onEvent: (CompanionEvent) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -203,6 +206,75 @@ fun SettingsScreen(
                     subtitle = "${uiState.favorites.size} de ${CompanionUiState.MAX_FAVORITES} selecionados",
                     onClick = onOpenFavorites,
                     testTag = "nav-favorites",
+                )
+            }
+        }
+
+        item(key = "alerts-title") {
+            Text(
+                text = "Alertas de cota",
+                style = MaterialTheme.typography.titleMedium,
+                color = CompanionTokens.TextPrimary,
+            )
+        }
+
+        item(key = "alerts-card") {
+            GroupedCard {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 60.dp)
+                        .clickable(role = Role.Switch) {
+                            onEvent(CompanionEvent.SetAlertsEnabled(!uiState.alertPrefs.alertsEnabled))
+                        }
+                        .testTag("settings-switch-alerts-enabled")
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Alertas de cota restante",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = CompanionTokens.TextPrimary,
+                        )
+                        Text(
+                            text = if (uiState.alertPrefs.alertsEnabled) {
+                                "Ativados para janelas e faixas selecionadas"
+                            } else {
+                                "Desativados neste aparelho"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CompanionTokens.TextSecondary,
+                        )
+                    }
+                    Switch(
+                        checked = uiState.alertPrefs.alertsEnabled,
+                        onCheckedChange = null,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = CompanionTokens.TextPrimary,
+                            checkedTrackColor = CompanionTokens.ConnectedAccent,
+                        ),
+                    )
+                }
+                GroupItemDivider()
+                val bandSummary = if (uiState.alertPrefs.enabledRemainingBands.isEmpty()) {
+                    "Nenhuma faixa selecionada"
+                } else {
+                    uiState.alertPrefs.enabledRemainingBands
+                        .sortedByDescending { it.remainingPercent }
+                        .joinToString(", ") { "${it.remainingPercent}%" }
+                }
+                SettingsNavRow(
+                    title = "Janelas e faixas de alerta",
+                    subtitle = "Restantes: $bandSummary",
+                    onClick = onOpenAlerts,
+                    testTag = "nav-settings-alerts",
                 )
             }
         }

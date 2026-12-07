@@ -10,8 +10,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.work.ListenableWorker
 import androidx.work.testing.TestListenableWorkerBuilder
-import com.openusage.companion.data.AlertBand
-import com.openusage.companion.data.AlertDedupKey
 import com.openusage.companion.data.AlertEvaluator
 import com.openusage.companion.data.AlertPreferences
 import com.openusage.companion.data.CompanionSqliteStore
@@ -116,25 +114,21 @@ class M2M3M4IntegrationTest {
         val validJson = readAsset("fixtures/snapshot-valid.json")
         val snap = (SnapshotParser.parse(validJson) as SnapshotParseResult.Success).snapshot
         val host = "https://pc.tailnet.ts.net"
-        val evaluator1 = AlertEvaluator()
-        val firstAlerts = evaluator1.evaluate(
-            host = host,
-            snapshot = snap,
-            prefs = AlertPreferences(enable80 = true, enable95 = true, notificationsPermissionGranted = true),
-            now = Instant.parse("2026-12-01T12:41:00Z"),
-            connectionOnline = true,
-        )
-        assertEquals(1, firstAlerts.size)
-
         store.saveConfig(
             isPaired = true,
             demoMode = false,
             hostUrl = host,
-            enable80 = true,
-            enable95 = true,
             favorites = listOf(FavoriteMetricRef("test-anti-2", "claude")),
         )
-        store.saveSnapshotAndAlerts(validJson, evaluator1.coveredSnapshot(), firstAlerts)
+        val commit1 = store.evaluateAndCommitSnapshot(
+            host = host,
+            snapshotJson = validJson,
+            incomingSnapshot = snap,
+            now = Instant.parse("2026-12-01T12:41:00Z"),
+            connectionOnline = true,
+            notificationsPermissionGranted = true,
+        )
+        assertEquals(3, commit1.newAlerts.size)
 
         // Simulate app restart with fresh SQLite store + fresh AlertEvaluator.
         val reloaded = CompanionSqliteStore(context).load()
@@ -142,13 +136,13 @@ class M2M3M4IntegrationTest {
         assertFalse(reloaded.demoMode)
         assertEquals(host, reloaded.hostUrl)
         assertEquals(1, reloaded.favorites.size)
-        assertEquals(1, reloaded.alertHistory.size)
+        assertEquals(3, reloaded.alertHistory.size)
 
-        val evaluator2 = AlertEvaluator().apply { restoreCovered(reloaded.dedupKeys) }
+        val evaluator2 = AlertEvaluator().apply { restoreStates(reloaded.windowStates) }
         val repeatAlerts = evaluator2.evaluate(
             host = host,
             snapshot = snap,
-            prefs = AlertPreferences(enable80 = true, enable95 = true, notificationsPermissionGranted = true),
+            prefs = AlertPreferences(notificationsPermissionGranted = true),
             now = Instant.parse("2026-12-01T12:45:00Z"),
             connectionOnline = true,
         )
@@ -173,7 +167,7 @@ class M2M3M4IntegrationTest {
         val afterWipe = store.load()
         assertFalse(afterWipe.isPaired)
         assertNull(afterWipe.lastSnapshotJson)
-        assertTrue(afterWipe.dedupKeys.isEmpty())
+        assertTrue(afterWipe.windowStates.isEmpty())
         assertTrue(afterWipe.favorites.isEmpty())
     }
 
