@@ -16,13 +16,13 @@ internal static class AppLog
         catch (Exception loggingError) when (loggingError is IOException or UnauthorizedAccessException)
         { System.Diagnostics.Trace.WriteLine($"OpenUsage Could Not Write Its Error Log ({loggingError.GetType().Name})."); }
     }
-    public static string Friendly(Exception error) => error switch
+    public static string Friendly(Exception error, DisplayPreferences? display = null) => error switch
     {
         ProviderException => error.Message,
-        HttpRequestException => "Could Not Reach The Provider. Check Your Internet Connection And Try Again.",
-        OperationCanceledException => "The Request Timed Out Or Was Cancelled. Try Again.",
-        IOException or UnauthorizedAccessException => "Could Not Save Your Accounts. Check Disk Space And Folder Permissions.",
-        System.Security.Cryptography.CryptographicException => "Windows Could Not Unlock This App's Credentials. Use The Windows Account That Added Them.",
-        _ => "The Operation Failed. See The App's Error Log For The Error Type."
+        HttpRequestException => AppStrings.Get("Error.HttpRequest", display),
+        OperationCanceledException => AppStrings.Get("Error.Timeout", display),
+        IOException or UnauthorizedAccessException => AppStrings.Get("Error.Storage", display),
+        System.Security.Cryptography.CryptographicException => AppStrings.Get("Error.Crypto", display),
+        _ => AppStrings.Get("Error.Generic", display)
     };
 }

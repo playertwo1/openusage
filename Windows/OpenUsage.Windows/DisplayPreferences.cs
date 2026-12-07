@@ -7,6 +7,7 @@ public enum ViewDensity { Comfortable, Compact }
 public enum DashboardLayout { Cards, List }
 public enum UsageDisplay { Used, Remaining }
 public enum ResetDisplay { Countdown, Exact }
+public enum AppLanguage { Auto, PtBr, En }
 [Flags]
 public enum MiniDockEdges { None = 0, Left = 1, Top = 2, Right = 4, Bottom = 8 }
 
@@ -18,6 +19,7 @@ public sealed class DisplayPreferences
     public DashboardLayout Layout { get; set; } = DashboardLayout.Cards;
     public UsageDisplay Usage { get; set; } = UsageDisplay.Remaining;
     public ResetDisplay Reset { get; set; } = ResetDisplay.Countdown;
+    public AppLanguage Language { get; set; } = AppLanguage.Auto;
     public bool FavoritesOnly { get; set; }
     public bool HideAccountNames { get; set; }
     public int TextSize { get; set; } = 100;
@@ -38,7 +40,7 @@ public sealed class DisplayPreferences
     public double MiniY { get; set; } = -1;
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsValid => Enum.IsDefined(Theme) && Enum.IsDefined(Density) && Enum.IsDefined(Layout)
-        && Enum.IsDefined(Usage) && Enum.IsDefined(Reset) && TextSize is 100 or 110 or 125
+        && Enum.IsDefined(Usage) && Enum.IsDefined(Reset) && Enum.IsDefined(Language) && TextSize is 100 or 110 or 125
         && WarningLeft is >= 20 and <= 70 && WarningLeft % 5 == 0
         && CriticalLeft is >= 5 and <= 25 && CriticalLeft % 5 == 0
         && CriticalLeft < WarningLeft;
@@ -74,16 +76,16 @@ public static class MetricPresentation
         var list = metrics?.Where(m => m.Text is null && m.Percent is not null && (usable?.Invoke(m) ?? true)).ToList();
         return (weekly ? WeeklyLabels : SessionLabels).Select(label => list?.FirstOrDefault(m => m.Label == label)).FirstOrDefault(m => m is not null);
     }
-    public static string AccountName(Account account, IReadOnlyList<Account> accounts, bool hide)
+    public static string AccountName(Account account, IReadOnlyList<Account> accounts, bool hide, DisplayPreferences? display = null)
     {
         if (!hide) return account.Label;
         var ordinal = 0;
         foreach (var current in accounts.Where(a => a.Kind == account.Kind))
         {
             ordinal++;
-            if (current.Id == account.Id) return $"Account {ordinal}";
+            if (current.Id == account.Id) return AppStrings.Format("Metric.AccountOrdinal", display, ordinal);
         }
-        return "Account";
+        return AppStrings.Get("Metric.AccountSingle", display);
     }
 
     public static string Severity(double? usedPercent, DisplayPreferences display, WeeklyPace? pace = null)
@@ -103,15 +105,20 @@ public static class MetricPresentation
     public static string Value(Metric metric, DisplayPreferences display)
     {
         if (metric.Text is not null) return metric.Text;
+        var culture = AppStrings.CultureFor(display);
         if (metric.Unit == "percent")
         {
             var value = Math.Clamp(metric.Value, 0, 100);
-            return display.Usage == UsageDisplay.Remaining ? $"{100 - value:0.#}% left" : $"{value:0.#}% used";
+            return display.Usage == UsageDisplay.Remaining
+                ? AppStrings.Format("Metric.PercentLeft", display, (100 - value).ToString("0.#", culture))
+                : AppStrings.Format("Metric.PercentUsed", display, value.ToString("0.#", culture));
         }
         if (display.Usage == UsageDisplay.Remaining && metric.Limit is double limit)
         {
             var remaining = Math.Max(0, limit - metric.Value);
-            return metric.Unit == "usd" ? $"${remaining:0.00} left" : $"{remaining:0.##} {metric.Unit} left";
+            return metric.Unit == "usd"
+                ? AppStrings.Format("Metric.UsdLeft", display, remaining.ToString("0.00", culture))
+                : AppStrings.Format("Metric.UnitLeft", display, remaining.ToString("0.##", culture), metric.Unit);
         }
         return metric.Display;
     }
@@ -119,10 +126,11 @@ public static class MetricPresentation
     public static string Reset(DateTimeOffset? reset, DisplayPreferences display, DateTimeOffset now)
     {
         if (reset is null) return "";
-        if (display.Reset == ResetDisplay.Exact) return reset.Value.ToLocalTime().ToString("ddd, dd MMM · HH:mm", CultureInfo.CurrentCulture);
+        if (display.Reset == ResetDisplay.Exact) return reset.Value.ToLocalTime().ToString("ddd, dd MMM · HH:mm", AppStrings.CultureFor(display));
         var time = reset.Value - now;
-        if (time <= TimeSpan.Zero) return "Reset due";
-        return time.TotalDays >= 1 ? $"Resets in {(int)time.TotalDays}d {time.Hours}h"
-            : time.TotalHours >= 1 ? $"Resets in {(int)time.TotalHours}h {time.Minutes}m" : $"Resets in {Math.Max(1, time.Minutes)}m";
+        if (time <= TimeSpan.Zero) return AppStrings.Get("Metric.ResetDue", display);
+        return time.TotalDays >= 1 ? AppStrings.Format("Metric.ResetsInDaysHours", display, (int)time.TotalDays, time.Hours)
+            : time.TotalHours >= 1 ? AppStrings.Format("Metric.ResetsInHoursMinutes", display, (int)time.TotalHours, time.Minutes)
+            : AppStrings.Format("Metric.ResetsInMinutes", display, Math.Max(1, time.Minutes));
     }
 }

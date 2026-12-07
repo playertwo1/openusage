@@ -48,24 +48,34 @@ public sealed partial class DashboardView : C.UserControl
     private C.Button Favorite(Account account, UsageSnapshot snapshot, Metric metric)
     {
         var pinned = store.IsPinned(account, metric);
-        var button = IconButton(pinned ? "StarFilled" : "Star", (pinned ? "Unstar " : "Star ") + metric.Label, () => Save(() =>
+        var a11y = AppStrings.Format(pinned ? "Dashboard.UnstarMetric" : "Dashboard.StarMetric", display, metric.Label);
+        var button = IconButton(pinned ? "StarFilled" : "Star", a11y, () => Save(() =>
         {
-            if (!pinned && snapshot.Metrics.Count(m => store.IsPinned(account, m)) >= 2) throw new ProviderException("You Can Star Up To Two Metrics Per Account. Unstar One First.");
+            if (!pinned && snapshot.Metrics.Count(m => store.IsPinned(account, m)) >= 2)
+                throw new ProviderException(AppStrings.Get("Dashboard.MaxStarsError", display));
             store.Edit(state => state.Pins[AccountStore.MetricKey(account.Id, metric.Label)] = !pinned);
         }));
         button.SetResourceReference(ForegroundProperty, pinned ? "Accent" : "Muted"); return button;
     }
     private C.ContextMenu AccountMenu(Account account)
     {
-        var menu = Menu(); Item(menu, "Rename Account", () => RenameRequested?.Invoke(account));
-        Item(menu, "Move Account Up", () => Save(() => store.MoveAccount(account.Id, -1))); Item(menu, "Move Account Down", () => Save(() => store.MoveAccount(account.Id, 1)));
-        if (account.Kind == ProviderKind.Claude) Item(menu, "Sign In Again", () => SignInAgainRequested?.Invoke(account));
-        menu.Items.Add(new C.Separator()); Item(menu, "Remove Account", () => RemoveRequested?.Invoke(account)); return menu;
+        var menu = Menu();
+        Item(menu, AppStrings.Get("Dashboard.Menu.RenameAccount", display), () => RenameRequested?.Invoke(account));
+        Item(menu, AppStrings.Get("Dashboard.Menu.MoveAccountUp", display), () => Save(() => store.MoveAccount(account.Id, -1)));
+        Item(menu, AppStrings.Get("Dashboard.Menu.MoveAccountDown", display), () => Save(() => store.MoveAccount(account.Id, 1)));
+        if (account.Kind == ProviderKind.Claude) Item(menu, AppStrings.Get("Dashboard.Menu.SignInAgain", display), () => SignInAgainRequested?.Invoke(account));
+        menu.Items.Add(new C.Separator());
+        Item(menu, AppStrings.Get("Dashboard.Menu.RemoveAccount", display), () => RemoveRequested?.Invoke(account));
+        return menu;
     }
     private C.ContextMenu MetricMenu(Account account, UsageSnapshot snapshot, Metric metric)
     {
-        var menu = Menu(); Item(menu, "Move Metric Up", () => Save(() => store.MoveMetric(account, snapshot, metric.Label, -1))); Item(menu, "Move Metric Down", () => Save(() => store.MoveMetric(account, snapshot, metric.Label, 1)));
-        Item(menu, store.IsHidden(account, metric) ? "Show Metric" : "Hide Metric", () => SetVisible(account, metric, store.IsHidden(account, metric))); return menu;
+        var menu = Menu();
+        Item(menu, AppStrings.Get("Dashboard.Menu.MoveMetricUp", display), () => Save(() => store.MoveMetric(account, snapshot, metric.Label, -1)));
+        Item(menu, AppStrings.Get("Dashboard.Menu.MoveMetricDown", display), () => Save(() => store.MoveMetric(account, snapshot, metric.Label, 1)));
+        Item(menu, AppStrings.Get(store.IsHidden(account, metric) ? "Dashboard.Menu.ShowMetric" : "Dashboard.Menu.HideMetric", display),
+            () => SetVisible(account, metric, store.IsHidden(account, metric)));
+        return menu;
     }
     private C.ContextMenu Menu()
     {
@@ -79,9 +89,9 @@ public sealed partial class DashboardView : C.UserControl
         var logos = new C.StackPanel { Orientation = C.Orientation.Horizontal, HorizontalAlignment = W.HorizontalAlignment.Center, Margin = new W.Thickness(0, 0, 0, 20) };
         foreach (var kind in new[] { ProviderKind.Claude, ProviderKind.Codex, ProviderKind.Cursor }) { var icon = PresentationTheme.ProviderIcon(kind, 30); icon.Margin = new W.Thickness(10, 0, 10, 0); logos.Children.Add(icon); }
         empty.Children.Add(logos);
-        var title = Text(first ? "Your AI Limits, Together" : "No Favorites To Show", 18, "Foreground", true); title.TextAlignment = W.TextAlignment.Center; empty.Children.Add(title);
-        var detail = Text(first ? "Connect your accounts to see limits, balances and reset times in one quiet place." : "Star a metric or switch back to All to see your usage.", 12, "Muted"); detail.TextWrapping = W.TextWrapping.Wrap; detail.TextAlignment = W.TextAlignment.Center; detail.Margin = new W.Thickness(5, 10, 5, 20); empty.Children.Add(detail);
-        if (first) { var add = new C.Button { Content = "Add Account", HorizontalAlignment = W.HorizontalAlignment.Center }; add.SetResourceReference(StyleProperty, "PrimaryButton"); add.Click += (_, _) => AddRequested?.Invoke(); empty.Children.Add(add); }
+        var title = Text(AppStrings.Get(first ? "Dashboard.Empty.TitleFirst" : "Dashboard.Empty.TitleFavorites", display), 18, "Foreground", true); title.TextAlignment = W.TextAlignment.Center; empty.Children.Add(title);
+        var detail = Text(AppStrings.Get(first ? "Dashboard.Empty.DetailFirst" : "Dashboard.Empty.DetailFavorites", display), 12, "Muted"); detail.TextWrapping = W.TextWrapping.Wrap; detail.TextAlignment = W.TextAlignment.Center; detail.Margin = new W.Thickness(5, 10, 5, 20); empty.Children.Add(detail);
+        if (first) { var add = new C.Button { Content = AppStrings.Get("Footer.AddAccount", display), HorizontalAlignment = W.HorizontalAlignment.Center }; add.SetResourceReference(StyleProperty, "PrimaryButton"); add.Click += (_, _) => AddRequested?.Invoke(); empty.Children.Add(add); }
         groups.Children.Add(empty);
     }
     private static C.TextBlock Text(string value, double size, string brush, bool bold = false)
@@ -104,6 +114,6 @@ public sealed partial class DashboardView : C.UserControl
     private void Save(Action change)
     {
         try { change(); LayoutChanged?.Invoke(); }
-        catch (Exception error) { AppLog.Error("SaveLayout", error); W.MessageBox.Show(AppLog.Friendly(error), "OpenUsage", W.MessageBoxButton.OK, W.MessageBoxImage.Error); LayoutChanged?.Invoke(); }
+        catch (Exception error) { AppLog.Error("SaveLayout", error); W.MessageBox.Show(AppLog.Friendly(error, display), "OpenUsage", W.MessageBoxButton.OK, W.MessageBoxImage.Error); LayoutChanged?.Invoke(); }
     }
 }

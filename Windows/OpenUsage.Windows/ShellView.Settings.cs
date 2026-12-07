@@ -15,73 +15,87 @@ public sealed partial class ShellView
 {
     private FrameworkElement SettingsPage()
     {
+        var display = store.State.Display;
+        var culture = AppStrings.CultureFor(display);
+        string S(string key) => AppStrings.Get(key, display);
+        string F(string key, params object[] args) => AppStrings.Format(key, display, args);
+
         var page = new StackPanel { Margin = new Thickness(20, 18, 20, 12) };
-        var heading = Text("Settings", 15, FontWeights.SemiBold);
+        var heading = Text(S("Settings.Title"), 15, FontWeights.SemiBold);
         heading.Margin = new Thickness(0, 0, 0, 12); page.Children.Add(heading);
 
-        var appearance = Group(page, "Appearance");
-        Row(appearance, "Soft Transparency", "A subtle see-through window; turn off for solid black", Toggle("Soft Transparency", store.State.Display.SoftTransparency,
-            value => EditDisplay(display => display.SoftTransparency = value)));
-        Row(appearance, "Theme", "Follow Windows or choose your own", ThemeChoice());
-        Row(appearance, "Text Size", "Keep the numbers easy to read", Choice("Text Size", new[] { 100, 110, 125 }, store.State.Display.TextSize,
-            value => EditDisplay(display => display.TextSize = value), value => $"{value}%"));
+        var appearance = Group(page, S("Settings.Group.Appearance"));
+        Row(appearance, S("Settings.SoftTransparency"), S("Settings.SoftTransparency.Hint"), Toggle(S("Settings.SoftTransparency"), display.SoftTransparency,
+            value => EditDisplay(d => d.SoftTransparency = value)));
+        Row(appearance, S("Settings.Theme"), S("Settings.Theme.Hint"), ThemeChoice(display));
+        Row(appearance, S("Settings.TextSize"), S("Settings.TextSize.Hint"), Choice(S("Settings.TextSize"), new[] { 100, 110, 125 }, display.TextSize,
+            value => EditDisplay(d => d.TextSize = value), value => $"{value}%"));
 
-        var displayGroup = Group(page, "Usage Display");
-        Row(displayGroup, "Show Usage As", null, Choice("Show Usage As", Enum.GetValues<UsageDisplay>(), store.State.Display.Usage,
-            value => EditDisplay(display => display.Usage = value)));
-        Row(displayGroup, "Reset Times", null, Choice("Reset Times", Enum.GetValues<ResetDisplay>(), store.State.Display.Reset,
-            value => EditDisplay(display => display.Reset = value), value => value == ResetDisplay.Countdown ? "Countdown" : "Date & Time"));
-        Row(displayGroup, "Favorites Only", "Show only starred metrics in Overview", Toggle("Favorites Only", store.State.Display.FavoritesOnly,
-            value => EditDisplay(display => display.FavoritesOnly = value)));
-        Row(displayGroup, "Hide Account Names", "Keep your account labels private", Toggle("Hide Account Names", store.State.Display.HideAccountNames,
-            value => EditDisplay(display => display.HideAccountNames = value)));
+        var displayGroup = Group(page, S("Settings.Group.UsageDisplay"));
+        Row(displayGroup, S("Settings.ShowUsageAs"), null, Choice(S("Settings.ShowUsageAs"), Enum.GetValues<UsageDisplay>(), display.Usage,
+            value => EditDisplay(d => d.Usage = value),
+            value => value == UsageDisplay.Used ? S("Settings.Usage.Used") : S("Settings.Usage.Remaining")));
+        Row(displayGroup, S("Settings.ResetTimes"), null, Choice(S("Settings.ResetTimes"), Enum.GetValues<ResetDisplay>(), display.Reset,
+            value => EditDisplay(d => d.Reset = value),
+            value => value == ResetDisplay.Countdown ? S("Settings.Reset.Countdown") : S("Settings.Reset.Exact")));
+        Row(displayGroup, S("Settings.FavoritesOnly"), S("Settings.FavoritesOnly.Hint"), Toggle(S("Settings.FavoritesOnly"), display.FavoritesOnly,
+            value => EditDisplay(d => d.FavoritesOnly = value)));
+        Row(displayGroup, S("Settings.HideAccountNames"), S("Settings.HideAccountNames.Hint"), Toggle(S("Settings.HideAccountNames"), display.HideAccountNames,
+            value => EditDisplay(d => d.HideAccountNames = value)));
 
-        var limits = Group(page, "Priority Limits");
+        var limits = Group(page, S("Settings.Group.PriorityLimits"));
         WpfComboBox? warningChoice = null, criticalChoice = null;
         var syncingLimits = false;
-        warningChoice = (WpfComboBox)Choice("Priority Warning", DisplayPreferences.WarningOptions, store.State.Display.WarningLeft, value =>
+        warningChoice = (WpfComboBox)Choice(S("Settings.Warning"), DisplayPreferences.WarningOptions, display.WarningLeft, value =>
         {
             if (syncingLimits) return;
-            EditDisplay(display => display.SetWarningLeft(value));
+            EditDisplay(d => d.SetWarningLeft(value));
             if (criticalChoice is not null)
             {
                 syncingLimits = true;
                 SelectChoice(criticalChoice, store.State.Display.CriticalLeft);
                 syncingLimits = false;
             }
-        }, value => $"{value}% left");
-        criticalChoice = (WpfComboBox)Choice("Priority Critical", DisplayPreferences.CriticalOptions, store.State.Display.CriticalLeft, value =>
+        }, value => F("Settings.PercentLeftOption", value));
+        criticalChoice = (WpfComboBox)Choice(S("Settings.Critical"), DisplayPreferences.CriticalOptions, display.CriticalLeft, value =>
         {
             if (syncingLimits) return;
-            EditDisplay(display => display.SetCriticalLeft(value));
+            EditDisplay(d => d.SetCriticalLeft(value));
             if (warningChoice is not null)
             {
                 syncingLimits = true;
                 SelectChoice(warningChoice, store.State.Display.WarningLeft);
                 syncingLimits = false;
             }
-        }, value => $"{value}% left");
-        Row(limits, "Warning", "Highlight a limit at this much left or less", warningChoice);
-        Row(limits, "Critical", "Flag a limit as critical at this much left or less", criticalChoice);
+        }, value => F("Settings.PercentLeftOption", value));
+        Row(limits, S("Settings.Warning"), S("Settings.Warning.Hint"), warningChoice);
+        Row(limits, S("Settings.Critical"), S("Settings.Critical.Hint"), criticalChoice);
 
-        var general = Group(page, "General");
-        Row(general, "Launch At Sign-In", "Keep OpenUsage in the Windows tray", Toggle("Launch At Windows Sign-In", launchAtLogin, value =>
+        var general = Group(page, S("Settings.Group.General"));
+        Row(general, S("Settings.LaunchAtSignIn"), S("Settings.LaunchAtSignIn.Hint"), Toggle(S("Settings.LaunchAtSignIn"), launchAtLogin, value =>
         {
             try { LaunchAtLoginChanged?.Invoke(value); launchAtLogin = value; }
             catch (Exception error)
             {
                 AppLog.Error("LaunchAtLogin", error);
-                System.Windows.MessageBox.Show(AppLog.Friendly(error), "OpenUsage", MessageBoxButton.OK, MessageBoxImage.Error);
+                System.Windows.MessageBox.Show(AppLog.Friendly(error, store.State.Display), "OpenUsage", MessageBoxButton.OK, MessageBoxImage.Error);
                 Navigate("Settings");
             }
         }));
-        Row(general, "Low Usage Alerts", "Notify at 50%, 40%, 30%, 20% and 10% left in the 5h and weekly windows", Toggle("Low Usage Alerts", store.State.Notifications, value =>
+        Row(general, S("Settings.Language"), S("Settings.Language.Hint"), Choice(S("Settings.Language"), Enum.GetValues<AppLanguage>(), display.Language,
+            value =>
+            {
+                if (value == store.State.Display.Language) return;
+                EditDisplay(d => d.Language = value);
+                Navigate("Settings");
+            }, AppStrings.LanguageOptionLabel));
+        Row(general, S("Settings.LowUsageAlerts"), S("Settings.LowUsageAlerts.Hint"), Toggle(S("Settings.LowUsageAlerts"), store.State.Notifications, value =>
         {
             try { store.Edit(state => state.Notifications = value); }
             catch (Exception error)
             {
                 AppLog.Error("Notifications", error);
-                System.Windows.MessageBox.Show(AppLog.Friendly(error), "OpenUsage", MessageBoxButton.OK, MessageBoxImage.Error);
+                System.Windows.MessageBox.Show(AppLog.Friendly(error, store.State.Display), "OpenUsage", MessageBoxButton.OK, MessageBoxImage.Error);
                 Navigate("Settings");
             }
         }));
@@ -91,23 +105,23 @@ public sealed partial class ShellView
             var cap = new Border { CornerRadius = new CornerRadius(4), Padding = new Thickness(6, 1, 6, 1), Margin = new Thickness(shortcut.Children.Count == 0 ? 0 : 4, 0, 0, 0), BorderThickness = new Thickness(0, 0, 0, 1), Child = Text(key, 11, FontWeights.Medium) };
             cap.SetResourceReference(Border.BackgroundProperty, "Track"); cap.SetResourceReference(Border.BorderBrushProperty, "Border"); shortcut.Children.Add(cap);
         }
-        AutomationProperties.SetName(shortcut, "Global Shortcut Ctrl Alt U");
-        Row(general, "Global Shortcut", "Open or hide the panel from anywhere", shortcut);
+        AutomationProperties.SetName(shortcut, S("Settings.GlobalShortcut.A11y"));
+        Row(general, S("Settings.GlobalShortcut"), S("Settings.GlobalShortcut.Hint"), shortcut);
 
-        Row(general, "Mini Widget", "Show a floating usage panel you can place anywhere", Toggle("Mini Widget", store.State.Display.MiniWidget,
-            value => EditDisplay(display => display.MiniWidget = value)));
-        Row(general, "Mini Widget Style", "Choose the expanded panel or provider icons", Choice("Mini Widget Style", new[] { false, true }, store.State.Display.MiniCollapsed,
-            value => EditDisplay(display => display.MiniCollapsed = value), value => value ? "Provider icons" : "Expanded panel"));
-        Row(general, "Orientation", null, Choice("Mini Widget Orientation", new[] { false, true }, store.State.Display.MiniVertical,
-            value => EditDisplay(display => display.MiniVertical = value), value => value ? "Vertical" : "Horizontal"));
-        Row(general, "Always On Top", null, Toggle("Mini Widget Always On Top", store.State.Display.MiniOnTop,
-            value => EditDisplay(display => display.MiniOnTop = value)));
-        Row(general, "Lock Position", null, Toggle("Mini Widget Lock Position", store.State.Display.MiniLocked,
-            value => EditDisplay(display => display.MiniLocked = value)));
+        Row(general, S("Settings.MiniWidget"), S("Settings.MiniWidget.Hint"), Toggle(S("Settings.MiniWidget"), display.MiniWidget,
+            value => EditDisplay(d => d.MiniWidget = value)));
+        Row(general, S("Settings.MiniWidgetStyle"), S("Settings.MiniWidgetStyle.Hint"), Choice(S("Settings.MiniWidgetStyle"), new[] { false, true }, display.MiniCollapsed,
+            value => EditDisplay(d => d.MiniCollapsed = value), value => value ? S("Settings.MiniWidgetStyle.Icons") : S("Settings.MiniWidgetStyle.Expanded")));
+        Row(general, S("Settings.Orientation"), null, Choice(S("Settings.Orientation"), new[] { false, true }, display.MiniVertical,
+            value => EditDisplay(d => d.MiniVertical = value), value => value ? S("Settings.Orientation.Vertical") : S("Settings.Orientation.Horizontal")));
+        Row(general, S("Settings.AlwaysOnTop"), null, Toggle(S("Settings.AlwaysOnTop"), display.MiniOnTop,
+            value => EditDisplay(d => d.MiniOnTop = value)));
+        Row(general, S("Settings.LockPosition"), null, Toggle(S("Settings.LockPosition"), display.MiniLocked,
+            value => EditDisplay(d => d.MiniLocked = value)));
 
-        var companionGroup = Group(page, "Android Companion");
+        var companionGroup = Group(page, S("Settings.Group.AndroidCompanion"));
         TextBlock? pairCodeText = null;
-        Row(companionGroup, "Local Tailscale Bridge", $"Loopback HTTP on 127.0.0.1:{store.State.Companion.Port} (off by default)", Toggle("Local Tailscale Bridge", store.State.Companion.Enabled, value =>
+        Row(companionGroup, S("Settings.Companion.LocalBridge"), F("Settings.Companion.LocalBridge.Hint", store.State.Companion.Port), Toggle(S("Settings.Companion.LocalBridge"), store.State.Companion.Enabled, value =>
         {
             try
             {
@@ -123,15 +137,15 @@ public sealed partial class ShellView
             catch (Exception error)
             {
                 AppLog.Error("CompanionToggle", error);
-                System.Windows.MessageBox.Show(AppLog.Friendly(error), "OpenUsage", MessageBoxButton.OK, MessageBoxImage.Error);
+                System.Windows.MessageBox.Show(AppLog.Friendly(error, store.State.Display), "OpenUsage", MessageBoxButton.OK, MessageBoxImage.Error);
                 Navigate("Settings");
             }
         }));
 
-        var bluetoothHint = Text("Read-only GATT peripheral over encrypted Bluetooth LE (off by default)", 11);
+        var bluetoothHint = Text(S("Settings.Companion.Bluetooth.Hint"), 11);
         bluetoothHint.TextWrapping = TextWrapping.Wrap;
         bluetoothHint.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-        var bluetoothToggle = Toggle("Compartilhar por Bluetooth", store.State.Companion.BluetoothEnabled, value =>
+        var bluetoothToggle = Toggle(S("Settings.Companion.Bluetooth"), store.State.Companion.BluetoothEnabled, value =>
         {
             try
             {
@@ -146,11 +160,11 @@ public sealed partial class ShellView
             catch (Exception error)
             {
                 AppLog.Error("BluetoothCompanionToggle", error);
-                System.Windows.MessageBox.Show(AppLog.Friendly(error), "OpenUsage", MessageBoxButton.OK, MessageBoxImage.Error);
+                System.Windows.MessageBox.Show(AppLog.Friendly(error, store.State.Display), "OpenUsage", MessageBoxButton.OK, MessageBoxImage.Error);
                 Navigate("Settings");
             }
         });
-        Row(companionGroup, "Compartilhar por Bluetooth", "Read-only GATT peripheral over encrypted Bluetooth LE (off by default)", bluetoothToggle);
+        Row(companionGroup, S("Settings.Companion.Bluetooth"), S("Settings.Companion.Bluetooth.Hint"), bluetoothToggle);
         bluetoothHint.Visibility = Visibility.Collapsed;
         bluetoothHint.Margin = new Thickness(0, 2, 0, 6);
         companionGroup.Children.Add(bluetoothHint);
@@ -165,7 +179,9 @@ public sealed partial class ShellView
                     if (!availability.IsSupported)
                     {
                         bluetoothToggle.IsEnabled = false;
-                        bluetoothHint.Text = availability.Message ?? BluetoothCompanionServer.UnavailableMessage;
+                        bluetoothHint.Text = availability.Message is null || availability.Message == BluetoothCompanionServer.UnavailableMessage
+                            ? S("Settings.Companion.BluetoothUnavailable")
+                            : availability.Message;
                         bluetoothHint.Visibility = Visibility.Visible;
                         ContentChanged?.Invoke();
                     }
@@ -178,7 +194,7 @@ public sealed partial class ShellView
             foreach (var account in store.State.Accounts)
             {
                 var shared = store.State.Companion.SharedAccounts.Contains(account.Id);
-                Row(companionGroup, $"Share {account.Kind.Name()}", account.Label, Toggle($"Share {account.Label}", shared, value =>
+                Row(companionGroup, F("Settings.Companion.ShareProvider", account.Kind.Name()), account.Label, Toggle(F("Settings.Companion.ShareAccountA11y", account.Label), shared, value =>
                 {
                     try { store.SetCompanionShared(account.Id, value); }
                     catch (Exception error) { AppLog.Error("CompanionShare", error); }
@@ -190,16 +206,16 @@ public sealed partial class ShellView
         {
             TextBlock? bleCodeText = null;
             var bleActions = new WrapPanel { Orientation = WpfOrientation.Horizontal };
-            bleActions.Children.Add(Button("Generate Bluetooth Code", "QuietButton", () =>
+            bleActions.Children.Add(Button(S("Settings.Companion.GenerateBluetoothCode"), "QuietButton", () =>
             {
                 if (BluetoothPairRequested is null || bleCodeText is null) return;
                 var (code, expires) = BluetoothPairRequested();
                 var hostId = store.State.Companion.HostId;
-                bleCodeText.Text = $"Bluetooth Code: {code} (expires {expires.ToLocalTime():HH:mm}) · Host: {hostId}";
+                bleCodeText.Text = F("Settings.Companion.BluetoothCodeActive", code, expires.ToLocalTime().ToString("HH:mm", culture), hostId);
                 ContentChanged?.Invoke();
             }));
-            Row(companionGroup, "Pair via Bluetooth", $"Host ID: {store.State.Companion.HostId} · 5-minute one-time code", bleActions);
-            bleCodeText = Text("Press Generate Bluetooth Code, then tap Adicionar por Bluetooth on Android.", 11);
+            Row(companionGroup, S("Settings.Companion.PairViaBluetooth"), F("Settings.Companion.PairViaBluetooth.Hint", store.State.Companion.HostId), bleActions);
+            bleCodeText = Text(S("Settings.Companion.BluetoothInstruction"), 11);
             bleCodeText.TextWrapping = TextWrapping.Wrap;
             bleCodeText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
             bleCodeText.Margin = new Thickness(0, 4, 0, 6);
@@ -210,13 +226,13 @@ public sealed partial class ShellView
         {
 
             string? discoveredServeUrl = null;
-            var serveHint = Text("Checking Tailscale Serve…", 11);
+            var serveHint = Text(S("Settings.Companion.CheckingServe"), 11);
             serveHint.TextWrapping = TextWrapping.Wrap;
             serveHint.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
             serveHint.Margin = new Thickness(0, 2, 0, 8);
 
             var serveActions = new WrapPanel { Orientation = WpfOrientation.Horizontal };
-            var copyServeButton = Button("Copy URL", "QuietButton", () =>
+            var copyServeButton = Button(S("Settings.Companion.CopyUrl"), "QuietButton", () =>
             {
                 if (discoveredServeUrl is null) return;
                 try { System.Windows.Clipboard.SetText(discoveredServeUrl); }
@@ -225,12 +241,12 @@ public sealed partial class ShellView
             copyServeButton.IsEnabled = false;
             serveActions.Children.Add(copyServeButton);
 
-            var exposeServeButton = Button("Enable HTTPS", "QuietButton", () => { });
+            var exposeServeButton = Button(S("Settings.Companion.EnableHttps"), "QuietButton", () => { });
             exposeServeButton.Margin = new Thickness(6, 0, 0, 0);
             exposeServeButton.Visibility = Visibility.Collapsed;
             serveActions.Children.Add(exposeServeButton);
 
-            Row(companionGroup, "Tailscale HTTPS", "Private tailnet URL for Android", serveActions);
+            Row(companionGroup, S("Settings.Companion.TailscaleHttps"), S("Settings.Companion.TailscaleHttps.Hint"), serveActions);
             companionGroup.Children.Add(serveHint);
 
             var qrImage = new WpfImage
@@ -260,7 +276,7 @@ public sealed partial class ShellView
                     qrImage.Source = null;
                     if (!string.IsNullOrWhiteSpace(serveError))
                     {
-                        serveHint.Text = $"{serveError} Run: tailscale serve --bg --https=8444 http://127.0.0.1:{store.State.Companion.Port}";
+                        serveHint.Text = F("Settings.Companion.ServeRunHint", serveError, store.State.Companion.Port);
                     }
                     ContentChanged?.Invoke();
                     return;
@@ -284,7 +300,7 @@ public sealed partial class ShellView
                 else
                 {
                     serveHint.Text = string.IsNullOrWhiteSpace(error)
-                        ? $"Not exposed yet. Click Enable HTTPS or run tailscale serve --bg --https=8444 http://127.0.0.1:{store.State.Companion.Port}"
+                        ? F("Settings.Companion.NotExposedHint", store.State.Companion.Port)
                         : error;
                     copyServeButton.IsEnabled = false;
                     exposeServeButton.Visibility = Visibility.Visible;
@@ -296,7 +312,7 @@ public sealed partial class ShellView
             exposeServeButton.Click += (_, _) =>
             {
                 exposeServeButton.IsEnabled = false;
-                serveHint.Text = "Configuring Tailscale Serve…";
+                serveHint.Text = S("Settings.Companion.ConfiguringServe");
                 _ = Task.Run(() => TailscaleBridgeHelper.EnsureServeHttpsUrl(port)).ContinueWith(t =>
                 {
                     Dispatcher.BeginInvoke(() =>
@@ -314,31 +330,32 @@ public sealed partial class ShellView
             });
 
             var pairActions = new WrapPanel { Orientation = WpfOrientation.Horizontal };
-            var generate = Button("Generate Code", "QuietButton", () =>
+            var generate = Button(S("Settings.Companion.GenerateCode"), "QuietButton", () =>
             {
                 if (CompanionPairRequested is null || pairCodeText is null) return;
                 var (code, expires) = CompanionPairRequested();
-                pairCodeText.Text = $"Code: {code} (expires {expires.ToLocalTime():HH:mm}) — scan QR or enter code";
+                var expiresTime = expires.ToLocalTime().ToString("HH:mm", culture);
+                pairCodeText.Text = F("Settings.Companion.CodeWithQr", code, expiresTime);
                 if (!string.IsNullOrWhiteSpace(discoveredServeUrl))
                 {
                     ShowPairingQr(discoveredServeUrl, code);
                     return;
                 }
 
-                pairCodeText.Text = $"Code: {code} (expires {expires.ToLocalTime():HH:mm}) — preparing QR…";
+                pairCodeText.Text = F("Settings.Companion.CodePreparingQr", code, expiresTime);
                 _ = Task.Run(() => TailscaleBridgeHelper.EnsureServeHttpsUrl(port)).ContinueWith(t =>
                 {
                     Dispatcher.BeginInvoke(() =>
                     {
                         var result = t.Result;
                         UpdateServeUi(result.Url, result.Error);
-                        pairCodeText.Text = $"Code: {code} (expires {expires.ToLocalTime():HH:mm})";
+                        pairCodeText.Text = F("Settings.Companion.CodeOnly", code, expiresTime);
                         ShowPairingQr(result.Url, code, result.Error);
                     });
                 });
             });
             pairActions.Children.Add(generate);
-            var revoke = Button($"Revoke ({store.State.Companion.PairedDevices.Count})", "QuietButton", () =>
+            var revoke = Button(F("Settings.Companion.RevokeCount", store.State.Companion.PairedDevices.Count), "QuietButton", () =>
             {
                 qrCard.Visibility = Visibility.Collapsed;
                 qrImage.Source = null;
@@ -347,8 +364,9 @@ public sealed partial class ShellView
             });
             revoke.Margin = new Thickness(6, 0, 0, 0);
             pairActions.Children.Add(revoke);
-            Row(companionGroup, "Pair Android", "5-minute one-time code & QR for Tailscale Serve", pairActions);
-            pairCodeText = Text("Press Generate Code to show pairing code & QR.", 11);
+            Row(companionGroup, S("Settings.Companion.PairAndroid"), S("Settings.Companion.PairAndroid.Hint"), pairActions);
+            pairCodeText = Text(S("Settings.Companion.PairInstruction"), 11);
+            pairCodeText.TextWrapping = TextWrapping.Wrap;
             pairCodeText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
             pairCodeText.Margin = new Thickness(0, 4, 0, 6);
             companionGroup.Children.Add(pairCodeText);
@@ -360,9 +378,11 @@ public sealed partial class ShellView
             foreach (var device in store.State.Companion.PairedDevices.ToList())
             {
                 var label = string.IsNullOrWhiteSpace(device.Label) ? device.Id : $"{device.Label} ({device.Id})";
-                var channelLabel = string.Equals(device.Channel, "bluetooth", StringComparison.OrdinalIgnoreCase) ? "Bluetooth" : "Tailscale HTTPS";
+                var channelLabel = string.Equals(device.Channel, "bluetooth", StringComparison.OrdinalIgnoreCase)
+                    ? S("Settings.Companion.Channel.Bluetooth")
+                    : S("Settings.Companion.Channel.TailscaleHttps");
                 var deviceId = device.Id;
-                Row(companionGroup, label, $"{channelLabel} · Paired {device.PairedAt.ToLocalTime():dd/MM HH:mm}", Button("Revoke", "QuietButton", () =>
+                Row(companionGroup, label, F("Settings.Companion.PairedAt", channelLabel, device.PairedAt.ToLocalTime().ToString("dd/MM HH:mm", culture)), Button(S("Settings.Companion.Revoke"), "QuietButton", () =>
                 {
                     CompanionRevokeDeviceRequested?.Invoke(deviceId);
                     Navigate("Settings");
@@ -370,30 +390,31 @@ public sealed partial class ShellView
             }
         }
 
-        var privacy = Text("Accounts stay on this computer. Credentials are protected by your Windows account.", 11);
+        var privacy = Text(S("Settings.Privacy"), 11);
         privacy.TextWrapping = TextWrapping.Wrap;
         privacy.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
         privacy.Margin = new Thickness(0, 8, 0, 14); page.Children.Add(privacy);
         var actions = new WrapPanel { Orientation = WpfOrientation.Horizontal };
-        actions.Children.Add(Button("Open Data Folder", "QuietButton", () => OpenDataRequested?.Invoke()));
-        var exit = Button("Exit OpenUsage", "QuietButton", () => ExitRequested?.Invoke());
+        actions.Children.Add(Button(S("Settings.OpenDataFolder"), "QuietButton", () => OpenDataRequested?.Invoke()));
+        var exit = Button(S("Settings.ExitApp"), "QuietButton", () => ExitRequested?.Invoke());
         exit.Margin = new Thickness(6, 0, 0, 0); actions.Children.Add(exit);
         page.Children.Add(actions);
         return new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     }
 
-    private FrameworkElement ThemeChoice()
+    private FrameworkElement ThemeChoice(DisplayPreferences display)
     {
         var panel = new StackPanel { Orientation = WpfOrientation.Horizontal };
         foreach (var theme in Enum.GetValues<ColorTheme>())
         {
-            var button = Button(theme.ToString(), "SegmentButton", () =>
+            var label = AppStrings.Get($"Settings.Theme.{theme}", display);
+            var button = Button(label, "SegmentButton", () =>
             {
-                EditDisplay(display => display.Theme = theme);
+                EditDisplay(d => d.Theme = theme);
                 foreach (System.Windows.Controls.Button child in panel.Children) child.Tag = Equals(child.DataContext, theme) ? "selected" : null;
             });
             button.DataContext = theme;
-            button.Tag = store.State.Display.Theme == theme ? "selected" : null;
+            button.Tag = display.Theme == theme ? "selected" : null;
             button.FontSize = 11;
             button.Padding = new Thickness(10, 3, 10, 3);
             panel.Children.Add(button);
@@ -424,7 +445,7 @@ public sealed partial class ShellView
         var grid = new Grid { MinHeight = 44 };
         grid.ColumnDefinitions.Add(new ColumnDefinition());
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var labels = new StackPanel { Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
+        var labels = new StackPanel { Margin = new Thickness(0, 6, 12, 6), VerticalAlignment = VerticalAlignment.Center };
         labels.Children.Add(Text(label, 12, FontWeights.Medium));
         if (hint is not null)
         {

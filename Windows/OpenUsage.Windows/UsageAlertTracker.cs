@@ -44,10 +44,13 @@ public sealed class UsageAlertTracker
             var previous = hasPrevious && !resetChanged ? prior.Level : 100;
             notified[key] = (level, metric.ResetsAt ?? (resetChanged ? null : prior.ResetAt));
             if (!store.State.Notifications || store.IsHidden(account, metric) || level >= previous) continue;
-            var text = $"{metric.Label}: {100 - used:0}% left";
+            var windowLabel = AppStrings.MetricWindowLabel(metric.Label, display);
+            var text = AppStrings.Format("Alert.BodyBase", display, windowLabel, $"{100 - used:0}");
             if (weekly && WeeklyPace.From(metric, store.State.History.GetValueOrDefault(account.Id) ?? [], now) is { } pace)
-                text += pace.RunsOut ? $" · At this pace it runs out {pace.Verdict["Runs out ".Length..]}, before the week ends" : " · On pace to last the week";
-            var title = $"{account.Kind.Name()} · {MetricPresentation.AccountName(account, store.State.Accounts, display.HideAccountNames)}";
+                text += pace.RunsOut
+                    ? AppStrings.Format("Alert.RunsOutSuffix", display, pace.RunOutDay(display))
+                    : AppStrings.Get("Alert.OnPaceSuffix", display);
+            var title = $"{account.Kind.Name()} · {MetricPresentation.AccountName(account, store.State.Accounts, display.HideAccountNames, display)}";
             alerts.Add(new UsageAlert(title, text, level <= display.CriticalLeft));
         }
         return alerts;

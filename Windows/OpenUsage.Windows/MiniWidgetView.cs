@@ -88,25 +88,25 @@ public sealed class MiniWidgetView : C.UserControl
             iconPill.MouseLeftButtonDown += (_, _) => PressStarted?.Invoke();
             iconPill.MouseEnter += (_, _) => HoverStarted?.Invoke();
             iconPill.KeyDown += (_, e) => { if (e.Key is W.Input.Key.Enter or W.Input.Key.Space) { CollapseRequested?.Invoke(); e.Handled = true; } };
-            A.AutomationProperties.SetName(iconPill, providers.Length == 0 ? "Expand Mini Widget"
-                : $"Expand Mini Widget. Providers: {string.Join(", ", providers.Select(kind => kind.Name()))}");
+            A.AutomationProperties.SetName(iconPill, providers.Length == 0 ? AppStrings.Get("Mini.ExpandA11y", display)
+                : AppStrings.Format("Mini.ExpandWithProvidersA11y", display, string.Join(", ", providers.Select(kind => kind.Name()))));
             Content = iconPill; return;
         }
         var vertical = display.MiniVertical;
         var panel = new C.StackPanel { Orientation = vertical ? C.Orientation.Vertical : C.Orientation.Horizontal };
         var grip = new C.Button { Content = PresentationTheme.Icon("Minus", 12), Width = 18, Height = 24, MinHeight = 0, Padding = new W.Thickness(0) };
         grip.SetResourceReference(StyleProperty, "IconButton");
-        A.AutomationProperties.SetName(grip, "Collapse Mini Widget");
+        A.AutomationProperties.SetName(grip, AppStrings.Get("Mini.CollapseA11y", display));
         grip.Click += (_, _) => CollapseRequested?.Invoke();
         grip.Margin = vertical ? new W.Thickness(0, 0, 0, 3) : new W.Thickness(0, 0, 5, 0); panel.Children.Add(grip);
         foreach (var row in rows) panel.Children.Add(Cell(row, display, vertical));
-        if (rows.Count == 0) panel.Children.Add(MiniParts.Text("No usage yet", 11, "Muted"));
+        if (rows.Count == 0) panel.Children.Add(MiniParts.Text(AppStrings.Get("Mini.NoUsageYet", display), 11, "Muted"));
         var pill = new C.Border { CornerRadius = new W.CornerRadius(14), BorderThickness = new W.Thickness(1), Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0, 0, 0)), Cursor = W.Input.Cursors.Arrow,
             Padding = new W.Thickness(8, 5, 8, 5), Child = panel };
         pill.SetResourceReference(C.Border.BorderBrushProperty, "Border");
         pill.MouseLeftButtonDown += (_, e) => { if (e.ChangedButton == W.Input.MouseButton.Left) PressStarted?.Invoke(); };
         pill.MouseEnter += (_, _) => HoverStarted?.Invoke();
-        Content = pill; A.AutomationProperties.SetName(pill, "OpenUsage Mini Widget");
+        Content = pill; A.AutomationProperties.SetName(pill, AppStrings.Get("Mini.WidgetA11y", display));
     }
 
     internal static bool VerticalFor(DisplayPreferences display, MiniDockEdges dockedEdges)
@@ -134,15 +134,15 @@ public sealed class MiniWidgetView : C.UserControl
 
     private static W.UIElement Cell(MiniRow row, DisplayPreferences display, bool vertical)
     {
-        var cell = new C.Grid { Width = 134, Margin = vertical ? new W.Thickness(0, 0, 0, 5) : new W.Thickness(0, 0, 7, 0) };
+        var cell = new C.Grid { Width = 140, Margin = vertical ? new W.Thickness(0, 0, 0, 5) : new W.Thickness(0, 0, 7, 0) };
         var stack = new C.StackPanel();
         var ordinal = new string(row.Short.Where(char.IsDigit).ToArray());
         var heading = new C.StackPanel { Orientation = C.Orientation.Horizontal };
         var icon = PresentationTheme.ProviderIcon(row.Account.Kind, 14); icon.Margin = new W.Thickness(0, 0, 5, 0); heading.Children.Add(icon);
         heading.Children.Add(MiniParts.Text(row.Account.Kind.Name() + (ordinal.Length == 0 ? "" : " " + ordinal), 10, "Foreground", true));
         stack.Children.Add(heading);
-        stack.Children.Add(Window(row.Session, display, "5h", "S5h"));
-        stack.Children.Add(Window(row.Weekly, display, "Week", "Swk"));
+        stack.Children.Add(Window(row.Session, display, AppStrings.Get("Metric.Window.5hShort", display), "S5h"));
+        stack.Children.Add(Window(row.Weekly, display, AppStrings.Get("Metric.Window.WeekShort", display), "Swk"));
         cell.Children.Add(stack);
         A.AutomationProperties.SetName(cell, $"{row.Account.Kind.Name()}: " + string.Join(", ", new[] { row.Session, row.Weekly }.OfType<Metric>().Select(m => $"{m.Label} {MetricPresentation.Value(m, display)}")));
         return cell;
@@ -151,7 +151,7 @@ public sealed class MiniWidgetView : C.UserControl
     private static W.UIElement Window(Metric? metric, DisplayPreferences display, string caption, string tone)
     {
         var row = new C.Grid { Margin = new W.Thickness(0, 3, 0, 0) };
-        row.ColumnDefinitions.Add(new() { Width = new W.GridLength(27) });
+        row.ColumnDefinitions.Add(new() { Width = new W.GridLength(37) });
         row.ColumnDefinitions.Add(new() { Width = new W.GridLength(1, W.GridUnitType.Star) });
         row.ColumnDefinitions.Add(new() { Width = new W.GridLength(34) });
         var fill = metric is null ? null : MetricPresentation.Fill(metric, display);
@@ -190,7 +190,10 @@ public sealed class MiniFlyoutView : C.UserControl
         var head = new C.Grid { Margin = new W.Thickness(14, 4, 14, 8) };
         head.Children.Add(MiniParts.Text("OpenUsage", 12, "Foreground", true));
         var legend = new C.StackPanel { Orientation = C.Orientation.Horizontal, HorizontalAlignment = W.HorizontalAlignment.Right };
-        legend.Children.Add(Dot("S5h")); legend.Children.Add(MiniParts.Text("5h", 10, "Muted")); legend.Children.Add(Dot("Swk")); legend.Children.Add(MiniParts.Text("Week" + (updated is DateTimeOffset at ? $" · Updated {at.ToLocalTime():HH:mm}" : ""), 10, "Muted"));
+        var weekText = updated is DateTimeOffset at
+            ? AppStrings.Format("Mini.Flyout.WeekUpdated", display, at.ToLocalTime().ToString("HH:mm", AppStrings.CultureFor(display)))
+            : AppStrings.Get("Metric.Window.Week", display);
+        legend.Children.Add(Dot("S5h")); legend.Children.Add(MiniParts.Text(AppStrings.Get("Metric.Window.5hShort", display), 10, "Muted")); legend.Children.Add(Dot("Swk")); legend.Children.Add(MiniParts.Text(weekText, 10, "Muted"));
         head.Children.Add(legend); panel.Children.Add(head);
         foreach (var row in rows) panel.Children.Add(Row(store, row, display, () =>
         {
@@ -199,13 +202,13 @@ public sealed class MiniFlyoutView : C.UserControl
         }));
         var foot = new C.Grid { Margin = new W.Thickness(14, 8, 14, 2) };
         foot.Children.Add(MiniParts.Text(status, 10, "Muted"));
-        var open = MiniParts.Text("Open OpenUsage ↗", 10, "Accent"); open.HorizontalAlignment = W.HorizontalAlignment.Right; open.Cursor = W.Input.Cursors.Hand;
+        var open = MiniParts.Text(AppStrings.Get("Mini.Flyout.OpenApp", display), 10, "Accent"); open.HorizontalAlignment = W.HorizontalAlignment.Right; open.Cursor = W.Input.Cursors.Hand;
         open.MouseLeftButtonUp += (_, _) => OpenRequested?.Invoke(); foot.Children.Add(open);
         panel.Children.Add(Rule()); panel.Children.Add(foot);
         var surface = new C.Border { CornerRadius = new W.CornerRadius(8), BorderThickness = new W.Thickness(1), Child = panel, Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0, 0, 0)) };
         surface.SetResourceReference(C.Border.BorderBrushProperty, "Border");
         Content = new C.ScrollViewer { Content = surface, VerticalScrollBarVisibility = C.ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = C.ScrollBarVisibility.Disabled };
-        A.AutomationProperties.SetName(surface, "OpenUsage Usage Flyout");
+        A.AutomationProperties.SetName(surface, AppStrings.Get("Mini.Flyout.A11y", display));
     }
 
     private static W.UIElement Dot(string tone)
@@ -224,26 +227,26 @@ public sealed class MiniFlyoutView : C.UserControl
         if (first is not null && MetricPresentation.Fill(first, display) is double outer && outer > 0) ring.Children.Add(DashboardView.Arc(22, 9, 2.5, outer, MetricPresentation.BaseTone(first.Label)));
         if (!single) { ring.Children.Add(DashboardView.Track(5, 2.5)); if (MetricPresentation.Fill(row.Weekly!, display) is double inner && inner > 0) ring.Children.Add(DashboardView.Arc(22, 5, 2.5, inner, "Swk")); }
         grid.Children.Add(ring);
-        var name = MiniParts.Text(MetricPresentation.AccountName(row.Account, store.State.Accounts, display.HideAccountNames), 12, "Foreground", true); name.Margin = new W.Thickness(8, 0, 4, 0); Put(grid, name, 1);
+        var name = MiniParts.Text(MetricPresentation.AccountName(row.Account, store.State.Accounts, display.HideAccountNames, display), 12, "Foreground", true); name.Margin = new W.Thickness(8, 0, 4, 0); Put(grid, name, 1);
         Put(grid, Value(row.Session, display, MetricPresentation.Severity(row.Session?.Percent, display)), 2);
         Put(grid, Value(row.Weekly, display, MetricPresentation.Severity(row.Weekly?.Percent, display, row.Pace)), 3);
-        var verdict = MiniParts.Text(row.Pace is null ? (row.Session is not null ? "5h window" : "") : row.Pace.Verdict, 11, row.Pace is null ? "Muted" : row.Pace.RunsOut ? "Warning" : "Success"); verdict.HorizontalAlignment = W.HorizontalAlignment.Right; Put(grid, verdict, 4);
+        var verdict = MiniParts.Text(row.Pace is null ? (row.Session is not null ? AppStrings.Get("Metric.Window.5hLabel", display) : "") : row.Pace.FormatVerdict(display), 11, row.Pace is null ? "Muted" : row.Pace.RunsOut ? "Warning" : "Success"); verdict.HorizontalAlignment = W.HorizontalAlignment.Right; Put(grid, verdict, 4);
         var host = new C.StackPanel(); host.Children.Add(Rule());
         var button = new C.Button { Content = grid, Padding = new W.Thickness(0), MinHeight = 34, HorizontalContentAlignment = W.HorizontalAlignment.Stretch };
         button.SetResourceReference(StyleProperty, "QuietButton");
-        A.AutomationProperties.SetName(button, $"Weekly Chart {row.Account.Id}");
-        A.AutomationProperties.SetItemStatus(button, expanded == row.Account.Id ? "Expanded" : "Collapsed");
+        A.AutomationProperties.SetName(button, AppStrings.Format("Mini.Flyout.WeeklyChartA11y", display, row.Account.Id));
+        A.AutomationProperties.SetItemStatus(button, AppStrings.Get(expanded == row.Account.Id ? "Mini.Flyout.Expanded" : "Mini.Flyout.Collapsed", display));
         button.Click += (_, _) => toggle(); host.Children.Add(button);
         if (expanded == row.Account.Id)
         {
             var details = new C.StackPanel { Margin = new W.Thickness(18, 8, 18, 12) };
-            details.Children.Add(MiniParts.Text("Weekly Pace", 12, "Foreground", true));
+            details.Children.Add(MiniParts.Text(AppStrings.Get("Dashboard.WeeklyPace", display), 12, "Foreground", true));
             if (row.Pace is WeeklyPace pace)
             {
-                details.Children.Add(new C.Viewbox { Child = DashboardView.Chart(pace), Margin = new W.Thickness(0, 10, 0, 8) });
-                details.Children.Add(MiniParts.Text($"{pace.Used:0}% used · Projected {pace.Projection:0}%", 11, "Muted"));
+                details.Children.Add(new C.Viewbox { Child = DashboardView.Chart(pace, display), Margin = new W.Thickness(0, 10, 0, 8) });
+                details.Children.Add(MiniParts.Text(AppStrings.Format("Mini.Flyout.Projected", display, $"{pace.Used:0}", $"{pace.Projection:0}"), 11, "Muted"));
             }
-            else details.Children.Add(MiniParts.Text("No weekly window with a reset time is available.", 11, "Muted"));
+            else details.Children.Add(MiniParts.Text(AppStrings.Get("Mini.Flyout.NoWeeklyReset", display), 11, "Muted"));
             host.Children.Add(details);
         }
         A.AutomationProperties.SetName(host, $"{row.Account.Kind.Name()} {row.Short}");

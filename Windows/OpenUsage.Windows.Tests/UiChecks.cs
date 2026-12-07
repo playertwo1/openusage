@@ -71,7 +71,7 @@ public static class UiChecks
     private static void CheckUi(string directory, string? renderPath)
     {
         var toggleStore = new AccountStore(directory);
-        toggleStore.Edit(s => { s.Display.MiniCollapsed = true; s.Display.MiniLocked = true; });
+        toggleStore.Edit(s => { s.Display.MiniCollapsed = true; s.Display.MiniLocked = true; s.Display.Language = AppLanguage.En; });
         using (var widget = new MiniWidgetForm(toggleStore))
         {
             widget.PreferenceChanged += change => { toggleStore.Edit(s => change(s.Display)); widget.Render(new Dictionary<Guid, AccountStatus>(), "Fixture"); };
@@ -95,8 +95,10 @@ public static class UiChecks
             Check(toggleStore.State.Display.MiniCollapsed && widget.Width > widget.Height,
                 "Minus Button Must Immediately Restore The Icon Pill Size");
         }
+        var closeStore = new AccountStore(Path.Combine(directory, "close"));
+        closeStore.Edit(s => s.Display.Language = AppLanguage.En);
         using (var api = new Api())
-        using (var form = new MainForm(new AccountStore(Path.Combine(directory, "close")), api))
+        using (var form = new MainForm(closeStore, api))
         {
             form.Show();
             var host = form.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single();
@@ -157,7 +159,7 @@ public static class UiChecks
         var codex = new Account(Guid.NewGuid(), ProviderKind.Codex, "Personal", new Credential("fixture-only"));
         var claude = new Account(Guid.NewGuid(), ProviderKind.Claude, "Work", new Credential("fixture-only-claude"));
         store.Add(codex); store.Add(claude);
-        store.Edit(s => { s.Display.Theme = ColorTheme.Light; s.Display.Usage = UsageDisplay.Used; });
+        store.Edit(s => { s.Display.Theme = ColorTheme.Light; s.Display.Usage = UsageDisplay.Used; s.Display.Language = AppLanguage.En; });
         var now = DateTimeOffset.UtcNow;
         var snapshot = new UsageSnapshot("Pro", [new("Session", 23, ResetsAt: now.AddHours(3)), new("Weekly", 64, ResetsAt: now.AddDays(4)), new("Extra Usage", 100, Unit: "credits")]);
         var statuses = new Dictionary<Guid, AccountStatus>
@@ -236,10 +238,10 @@ public static class UiChecks
         Check(!Descendants(flyout).OfType<C.Canvas>().Any(c => AutomationProperties.GetName(c).StartsWith("Weekly pace chart:")) && Descendants(flyout).OfType<C.TextBlock>().Any(t => t.Text.StartsWith("No weekly window with")), "A Second Account Must Replace The Open Chart And Explain Missing Reset Data");
         var balance = new Metric("Balance", 12, Unit: "usd");
         Check(MetricPresentation.Value(balance, store.State.Display) == balance.Display, "Balance Must Not Be Reversed Or Estimated");
-        Check(MetricPresentation.Value(new("Cost", 12, 20, "usd"), store.State.Display) == $"${8d:0.00} left", "Bounded Usage Can Show Remaining");
+        Check(MetricPresentation.Value(new("Cost", 12, 20, "usd"), store.State.Display) == "$8.00 left", "Bounded Usage Can Show Remaining");
         Check(MetricPresentation.Fill(new("Session", 23), store.State.Display) == 77, "Bar Must Match Remaining Value");
-        Check(MetricPresentation.Reset(now.AddMinutes(30), new(), now) == "Resets in 30m", "Reset Countdown");
-        Check(MetricPresentation.Reset(now.AddMinutes(-1), new(), now) == "Reset due", "Expired Reset Label");
+        Check(MetricPresentation.Reset(now.AddMinutes(30), new() { Language = AppLanguage.En }, now) == "Resets in 30m", "Reset Countdown");
+        Check(MetricPresentation.Reset(now.AddMinutes(-1), new() { Language = AppLanguage.En }, now) == "Reset due", "Expired Reset Label");
         Check(Descendants(pill).OfType<C.TextBlock>().Any(t => t.Text == "5h") && Descendants(pill).OfType<C.TextBlock>().Any(t => t.Text == "Week"), "Expanded Mini Must Label Its Usage Windows");
         Check(!Descendants(pill).OfType<System.Windows.Shapes.Ellipse>().Any(), "Mini Must Not Draw Alert Dots");
         var collapsed = false;
@@ -262,8 +264,8 @@ public static class UiChecks
         resetTimes.SelectedIndex = 1;
         Check(store.State.Display.Reset == ResetDisplay.Exact, "Settings Must Persist Reset Times");
         Check(Descendants(shell).OfType<C.TextBlock>().Any(t => t.Text == "Settings") && !Descendants(shell).OfType<C.TextBlock>().Any(t => t.Text == "Make It Yours"), "Settings Must Use The Short Title");
-        var warningChoice = Descendants(shell).OfType<C.ComboBox>().Single(c => AutomationProperties.GetName(c) == "Priority Warning");
-        var criticalChoice = Descendants(shell).OfType<C.ComboBox>().Single(c => AutomationProperties.GetName(c) == "Priority Critical");
+        var warningChoice = Descendants(shell).OfType<C.ComboBox>().Single(c => AutomationProperties.GetName(c) == "Warning");
+        var criticalChoice = Descendants(shell).OfType<C.ComboBox>().Single(c => AutomationProperties.GetName(c) == "Critical");
         criticalChoice.SelectedIndex = 4; // 25%
         warningChoice.SelectedIndex = 0; // 20% -> pushes Critical to 15%
         Check(store.State.Display.WarningLeft == 20 && store.State.Display.CriticalLeft == 15, "Priority Limits Must Persist And Push");
@@ -276,8 +278,8 @@ public static class UiChecks
         Check(store.State.Display.HideAccountNames, "Privacy Toggle Must Persist");
         shell.Navigate("Overview"); shell.Navigate("Accounts"); shell.Navigate("Overview");
         Check(!Descendants(shell.Dashboard).OfType<C.TextBlock>().Any(t => t.Text == "Personal"), "Privacy Must Hide Dashboard Account Names");
-        Check(MetricPresentation.AccountName(codex, store.State.Accounts, true) == "Account 1", "Overview, Tray And Notifications Must Share Anonymous Labels");
-        Check(MetricPresentation.AccountName(codex, store.State.Accounts, false) == "Personal", "Account Label Must Remain Available In Management");
+        Check(MetricPresentation.AccountName(codex, store.State.Accounts, true, store.State.Display) == "Account 1", "Overview, Tray And Notifications Must Share Anonymous Labels");
+        Check(MetricPresentation.AccountName(codex, store.State.Accounts, false, store.State.Display) == "Personal", "Account Label Must Remain Available In Management");
         shell.Navigate("Accounts"); Render(shell, 440, 700, null);
         var providerActions = Descendants(shell.Accounts).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "ChatGPT Provider Actions");
         Check(providerActions.Focusable && providerActions.IsTabStop && providerActions.FocusVisualStyle is not null, "Provider Reordering Must Be Keyboard Reachable With Visible Focus");

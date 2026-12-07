@@ -21,7 +21,7 @@ public sealed class MainForm : Form
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 5 * 60 * 1000 };
     private readonly System.Windows.Forms.Timer secondaryTimer = new() { Interval = 150 * 1000 };
     private readonly CancellationTokenSource lifetime = new();
-    private string statusText = "Refreshes every five minutes";
+    private string statusText;
     private bool refreshing;
     private bool exiting;
     private bool hotkeyRegistered;
@@ -31,6 +31,7 @@ public sealed class MainForm : Form
     public MainForm(AccountStore store, Api api, bool background = false)
     {
         this.store = store; this.api = api; this.background = background;
+        statusText = AppStrings.Get("Status.RefreshesEveryFiveMinutes", store.State.Display);
         usage = new UsageService(api); login = new ProviderLogin(api);
         Func<IReadOnlyDictionary<Guid, AccountStatus>> statusSnapshot = () => statuses.ToDictionary(
             kv => kv.Key,
@@ -52,7 +53,7 @@ public sealed class MainForm : Form
         shell.RefreshRequested += () => _ = RefreshAsync(force: true);
         shell.HideRequested += Hide;
         shell.ExitRequested += () => { exiting = true; Close(); };
-        shell.DisplayChanged += () => { ApplyAppearance(); Render(); };
+        shell.DisplayChanged += () => { statusText = IdleStatusText(); ApplyAppearance(); Render(); };
         shell.CompanionChanged += SyncCompanion;
         shell.CompanionPairRequested = () => companionBridge.StartPairing();
         shell.CompanionRevokeRequested = () =>
@@ -147,7 +148,7 @@ public sealed class MainForm : Form
                 await Task.Delay(100, lifetime.Token);
             if (lifetime.IsCancellationRequested) return;
             var latest = store.State.Accounts.FirstOrDefault(saved => saved.Id == account.Id)
-                ?? throw new InvalidOperationException("This Account Has Been Removed.");
+                ?? throw new ProviderException(AppStrings.Get("Main.AccountRemovedError", store.State.Display));
             store.Replace(latest with { Credential = credential });
             credentialUpdated = true;
             store.Edit(state => state.RetryAfter.Remove(account.Id));
@@ -174,22 +175,24 @@ public sealed class MainForm : Form
     }
     private void Rename(Account account)
     {
-        using var dialog = new Form { Text = "Rename Account", ClientSize = new Size(390, 185), AutoScaleMode = AutoScaleMode.Dpi, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterParent };
+        var display = store.State.Display;
+        using var dialog = new Form { Text = AppStrings.Get("Main.Rename.Title", display), ClientSize = new Size(390, 185), AutoScaleMode = AutoScaleMode.Dpi, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterParent };
         var content = new System.Windows.Controls.StackPanel { Margin = new System.Windows.Thickness(24) };
-        content.Children.Add(DialogSurface.Text("Account Name", 13));
+        content.Children.Add(DialogSurface.Text(AppStrings.Get("Main.Rename.Label", display), 13));
         var input = new System.Windows.Controls.TextBox { Text = account.Label, MaxLength = 100, Margin = new System.Windows.Thickness(0, 0, 0, 16) };
-        System.Windows.Automation.AutomationProperties.SetName(input, "Account Name"); content.Children.Add(input);
+        System.Windows.Automation.AutomationProperties.SetName(input, AppStrings.Get("Main.Rename.Label", display)); content.Children.Add(input);
         var buttons = new System.Windows.Controls.WrapPanel();
-        buttons.Children.Add(DialogSurface.Button("Save", () => { if (!string.IsNullOrWhiteSpace(input.Text)) dialog.DialogResult = DialogResult.OK; }, true));
-        buttons.Children.Add(DialogSurface.Button("Cancel", dialog.Close)); content.Children.Add(buttons);
-        DialogSurface.Host(dialog, content, store.State.Display);
+        buttons.Children.Add(DialogSurface.Button(AppStrings.Get("Main.Save", display), () => { if (!string.IsNullOrWhiteSpace(input.Text)) dialog.DialogResult = DialogResult.OK; }, true));
+        buttons.Children.Add(DialogSurface.Button(AppStrings.Get("Main.Cancel", display), dialog.Close)); content.Children.Add(buttons);
+        DialogSurface.Host(dialog, content, display);
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         try { store.Rename(account.Id, input.Text.Trim()); Render(); }
         catch (Exception error) { AppLog.Error("Rename", error, account.Id); ShowError(error); }
     }
     private void Remove(Account account)
     {
-        if (MessageBox.Show(this, $"Remove {account.Label} And Its Saved Credential?", "Remove Account", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        var display = store.State.Display;
+        if (MessageBox.Show(this, AppStrings.Format("Main.Remove.Confirm", display, account.Label), AppStrings.Get("Main.Remove.Title", display), MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
         try
         {
             store.Remove(account.Id);
@@ -205,7 +208,7 @@ public sealed class MainForm : Form
         if (refreshing || lifetime.IsCancellationRequested) return;
         timer.Stop();
         secondaryTimer.Stop();
-        refreshing = true; statusText = "Refreshing usage…"; Render();
+        refreshing = true; statusText = AppStrings.Get("Footer.Refreshing", store.State.Display); Render();
         try
         {
             foreach (var original in store.State.Accounts.Where(account => onlyAccountId is null || account.Id == onlyAccountId).ToArray())
@@ -219,7 +222,7 @@ public sealed class MainForm : Form
                     if (store.State.RetryAfter.TryGetValue(account.Id, out var saved) && saved > DateTimeOffset.UtcNow)
                     {
                         state.RetryAfter = saved;
-                        state.Error = $"The Provider Is Rate Limiting This Account. Waiting Until {saved.ToLocalTime():HH:mm}.";
+                        state.Error = AppStrings.Format("Main.RateLimitWaiting", store.State.Display, saved.ToLocalTime().ToString("HH:mm", AppStrings.CultureFor(store.State.Display)));
                     }
                 }
                 if (state.RetryAfter > DateTimeOffset.UtcNow) continue;
@@ -238,7 +241,7 @@ public sealed class MainForm : Form
                             && !timeout.IsCancellationRequested && error is ProviderException or HttpRequestException or TaskCanceledException)
                         {
                             AppLog.Error("EarlyTokenRenewal", error, account.Id);
-                            renewalWarning = "Early Sign-In Renewal Failed. Your Current Token Still Works; OpenUsage Will Try Again On The Next Refresh.";
+                            renewalWarning = AppStrings.Get("Main.EarlyRenewalWarning", store.State.Display);
                         }
                     }
                     UsageSnapshot snapshot;
@@ -259,7 +262,7 @@ public sealed class MainForm : Form
                 {
                     if (lifetime.IsCancellationRequested) break;
                     AppLog.Error("Refresh", error, account.Id);
-                    state.Error = AppLog.Friendly(error);
+                    state.Error = AppLog.Friendly(error, store.State.Display);
                     if (error is ProviderException { StatusCode: 429 } limited) SaveBackoff(account, state, limited);
                 }
                 finally { activeRequests.Remove(account.Id); }
@@ -273,7 +276,7 @@ public sealed class MainForm : Form
             refreshing = false;
             if (!IsDisposed && !lifetime.IsCancellationRequested)
             {
-                statusText = hotkeyRegistered ? "Refreshes every five minutes" : "Shortcut in use · Open from the tray";
+                statusText = IdleStatusText();
                 secondaryTimer.Start();
                 timer.Start();
                 Render();
@@ -302,7 +305,7 @@ public sealed class MainForm : Form
                 {
                     if (lifetime.IsCancellationRequested) break;
                     AppLog.Error("SecondaryRefresh", error, account.Id);
-                    state.Error = AppLog.Friendly(error);
+                    state.Error = AppLog.Friendly(error, store.State.Display);
                     if (error is ProviderException { StatusCode: 429 } limited) SaveBackoff(account, state, limited);
                 }
                 finally { activeRequests.Remove(account.Id); }
@@ -320,7 +323,7 @@ public sealed class MainForm : Form
         catch (Exception saveError)
         {
             AppLog.Error("SaveBackoff", saveError, account.Id);
-            state.Error += " The Wait Could Not Be Saved. Keep The App Open Until It Ends.";
+            state.Error += AppStrings.Get("Main.BackoffSaveFailed", store.State.Display);
         }
     }
     private async Task<Credential> RenewAsync(Account account, CancellationToken ct)
@@ -346,21 +349,21 @@ public sealed class MainForm : Form
         SyncMini();
         foreach (ToolStripItem item in trayMenu.Items.Cast<ToolStripItem>().ToList()) item.Dispose();
         trayMenu.Items.Clear();
-        trayMenu.Items.Add("Open OpenUsage", null, (_, _) => ShowPanel());
-        trayMenu.Items.Add("Refresh", null, (_, _) => _ = RefreshAsync(force: true));
-        trayMenu.Items.Add(store.State.Display.MiniWidget ? "Hide Mini Widget" : "Show Mini Widget", null, (_, _) => ToggleMini());
+        trayMenu.Items.Add(AppStrings.Get("Main.Tray.Open", store.State.Display), null, (_, _) => ShowPanel());
+        trayMenu.Items.Add(AppStrings.Get("Main.Tray.Refresh", store.State.Display), null, (_, _) => _ = RefreshAsync(force: true));
+        trayMenu.Items.Add(AppStrings.Get(store.State.Display.MiniWidget ? "Main.Tray.HideMini" : "Main.Tray.ShowMini", store.State.Display), null, (_, _) => ToggleMini());
         trayMenu.Items.Add(new ToolStripSeparator());
         var favorites = new List<string>();
         foreach (var account in store.State.Accounts)
             if (statuses.GetValueOrDefault(account.Id)?.Snapshot is UsageSnapshot snapshot)
                 foreach (var metric in store.Ordered(account, snapshot).Where(m => store.IsPinned(account, m)))
                 {
-                    var text = $"{account.Kind.Name()} · {MetricPresentation.AccountName(account, store.State.Accounts, store.State.Display.HideAccountNames)} · {metric.Label}: {MetricPresentation.Value(metric, store.State.Display)}";
+                    var text = $"{account.Kind.Name()} · {MetricPresentation.AccountName(account, store.State.Accounts, store.State.Display.HideAccountNames, store.State.Display)} · {metric.Label}: {MetricPresentation.Value(metric, store.State.Display)}";
                     favorites.Add(text);
                     trayMenu.Items.Add(text, null, (_, _) => ShowPanel());
                 }
         if (favorites.Count != 0) trayMenu.Items.Add(new ToolStripSeparator());
-        trayMenu.Items.Add("Exit", null, (_, _) => { exiting = true; Close(); });
+        trayMenu.Items.Add(AppStrings.Get("Main.Tray.Exit", store.State.Display), null, (_, _) => { exiting = true; Close(); });
         var summary = favorites.Count == 0 ? "OpenUsage" : string.Join(" | ", favorites);
         tray.Text = summary.Length > 63 ? summary[..60] + "…" : summary;
     }
@@ -394,7 +397,7 @@ public sealed class MainForm : Form
     {
         base.OnHandleCreated(e);
         hotkeyRegistered = WindowsIntegration.RegisterHotKey(Handle, 1, 0x4003, (uint)Keys.U);
-        if (!hotkeyRegistered) statusText = "Shortcut in use · Open from the tray";
+        statusText = IdleStatusText();
         WindowsIntegration.RoundWindow(Handle);
     }
     protected override void WndProc(ref Message m)
@@ -448,7 +451,10 @@ public sealed class MainForm : Form
             }
         }
     }
-    private void ShowError(Exception error) => MessageBox.Show(this, AppLog.Friendly(error), "OpenUsage", MessageBoxButtons.OK, MessageBoxIcon.Error);
+    private string IdleStatusText() => hotkeyRegistered
+        ? AppStrings.Get("Status.RefreshesEveryFiveMinutes", store.State.Display)
+        : AppStrings.Get("Status.ShortcutInUse", store.State.Display);
+    private void ShowError(Exception error) => MessageBox.Show(this, AppLog.Friendly(error, store.State.Display), "OpenUsage", MessageBoxButtons.OK, MessageBoxIcon.Error);
     protected override void Dispose(bool disposing)
     {
         if (disposing)
