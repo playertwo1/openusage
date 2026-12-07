@@ -259,13 +259,31 @@ class SimulatedCompanionRepository(
         selectScenario(SimulationScenario.VALID)
     }
 
-    override fun updateAlert80(enabled: Boolean) {
-        _state.update { it.copy(alertPrefs = it.alertPrefs.copy(enable80 = enabled)) }
+    override fun updateAlertsEnabled(enabled: Boolean) {
+        _state.update { it.copy(alertPrefs = it.alertPrefs.copy(alertsEnabled = enabled)) }
         reevaluateCurrentAlerts()
     }
 
-    override fun updateAlert95(enabled: Boolean) {
-        _state.update { it.copy(alertPrefs = it.alertPrefs.copy(enable95 = enabled)) }
+    override fun updateAlertWindow(window: AlertWindow, enabled: Boolean) {
+        _state.update { prev ->
+            val updated = when (window) {
+                AlertWindow.FIVE_HOURS -> prev.alertPrefs.copy(enable5hWindow = enabled)
+                AlertWindow.WEEKLY -> prev.alertPrefs.copy(enableWeeklyWindow = enabled)
+            }
+            prev.copy(alertPrefs = updated)
+        }
+        reevaluateCurrentAlerts()
+    }
+
+    override fun updateAlertBand(band: AlertBand, enabled: Boolean) {
+        _state.update { prev ->
+            val updatedBands = if (enabled) {
+                prev.alertPrefs.enabledRemainingBands + band
+            } else {
+                prev.alertPrefs.enabledRemainingBands - band
+            }
+            prev.copy(alertPrefs = prev.alertPrefs.copy(enabledRemainingBands = updatedBands))
+        }
         reevaluateCurrentAlerts()
     }
 

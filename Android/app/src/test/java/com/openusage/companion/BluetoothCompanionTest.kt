@@ -294,12 +294,12 @@ class BluetoothCompanionTest {
         )
         repo.updateNotificationPermission(true)
 
-        // 1. Pair Tailscale first -> 5 accounts (2 Claude + 3 Antigravity), 1 alert (cl-1 at 84%)
+        // 1. Pair Tailscale first -> 5 accounts (2 Claude + 3 Antigravity), 3 remaining-quota alerts
         repo.pairWithHost("https://bookfael.tailnet.ts.net:8444", "123456")
         assertEquals(hostId, repo.state.value.hostId)
         assertEquals(ActiveChannel.TAILSCALE, repo.state.value.activeChannel)
         assertEquals(5, repo.state.value.snapshot?.accounts?.size)
-        assertEquals(1, notified.size)
+        assertEquals(3, notified.size)
 
         // Add favorites
         repo.addOrReplaceFavorite(FavoriteMetricRef("cl-1", "session"))
@@ -311,7 +311,7 @@ class BluetoothCompanionTest {
         assertEquals(ActiveChannel.BLUETOOTH, repo.state.value.activeChannel)
         assertEquals(5, repo.state.value.snapshot?.accounts?.size)
         assertEquals(2, repo.state.value.favorites.size)
-        assertEquals(1, notified.size)
+        assertEquals(3, notified.size)
         val observedBeforeSwitch = repo.state.value.snapshot?.latestObservedAt()
         assertNotNull(observedBeforeSwitch)
 
@@ -332,7 +332,7 @@ class BluetoothCompanionTest {
         assertEquals(ActiveChannel.TAILSCALE, repo.state.value.activeChannel)
         assertTrue(repo.state.value.connectionOnline)
         assertEquals(observedBeforeSwitch, repo.state.value.snapshot?.latestObservedAt())
-        assertEquals(1, notified.size)
+        assertEquals(3, notified.size)
 
         // 5. BLE permission failure never breaks Tailscale
         bleInRange = true

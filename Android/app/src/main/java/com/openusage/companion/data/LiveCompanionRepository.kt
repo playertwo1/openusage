@@ -53,7 +53,7 @@ class LiveCompanionRepository(
 
     init {
         val persisted = sqliteStore.load()
-        alertEvaluator.restoreCovered(persisted.dedupKeys)
+        alertEvaluator.restoreStates(persisted.windowStates)
         val parsedSnapshot = persisted.lastSnapshotJson
             ?.let { SnapshotParser.parse(it) as? SnapshotParseResult.Success }
             ?.snapshot
@@ -71,8 +71,10 @@ class LiveCompanionRepository(
                 connectionOnline = false,
                 snapshot = parsedSnapshot,
                 alertPrefs = AlertPreferences(
-                    enable80 = persisted.enable80,
-                    enable95 = persisted.enable95,
+                    alertsEnabled = persisted.alertsEnabled,
+                    enable5hWindow = persisted.enable5hWindow,
+                    enableWeeklyWindow = persisted.enableWeeklyWindow,
+                    enabledRemainingBands = persisted.enabledRemainingBands,
                     notificationsPermissionGranted = hasPerm,
                 ),
                 alertHistory = persisted.alertHistory,
@@ -96,7 +98,10 @@ class LiveCompanionRepository(
         }
         val online = scenario != SimulationScenario.OFFLINE_STALE
         val parsed = (SnapshotParser.parse(raw) as? SnapshotParseResult.Success)?.snapshot
-        if (scenario == SimulationScenario.VALID) alertEvaluator.clear()
+        if (scenario == SimulationScenario.VALID) {
+            alertEvaluator.clear()
+            sqliteStore.clearWindowStatesForHost(CompanionUiState.DEFAULT_SIMULATED_HOST)
+        }
 
         val favorites = _state.value.favorites.ifEmpty { CompanionUiState.DEFAULT_FAVORITES }
         val newAlerts = if (parsed != null) {
@@ -132,7 +137,16 @@ class LiveCompanionRepository(
         }
         persistConfig()
         if (parsed != null) {
-            sqliteStore.saveSnapshotAndAlerts(raw, alertEvaluator.coveredSnapshot(), newAlerts, now.toEpochMilli())
+            val commit = sqliteStore.evaluateAndCommitSnapshot(
+                host = CompanionUiState.DEFAULT_SIMULATED_HOST,
+                snapshotJson = raw,
+                incomingSnapshot = parsed,
+                now = now,
+                connectionOnline = online,
+                ttl = _state.value.ttl,
+                notificationsPermissionGranted = _state.value.alertPrefs.notificationsPermissionGranted,
+            )
+            _state.update { it.copy(alertHistory = commit.alertHistory) }
             scope.launch { updateWidgets() }
         }
     }
@@ -476,31 +490,25 @@ class LiveCompanionRepository(
         when (val parsed = SnapshotParser.parse(rawJson)) {
             is SnapshotParseResult.Success -> {
                 val prev = _state.value
-                val merged = preventTemporalRetraction(prev.snapshot, parsed.snapshot)
-                val newAlerts = alertEvaluator.evaluate(
+                val commit = sqliteStore.evaluateAndCommitSnapshot(
                     host = prev.canonicalHostKey,
-                    snapshot = merged,
-                    prefs = prev.alertPrefs,
+                    snapshotJson = rawJson,
+                    incomingSnapshot = parsed.snapshot,
                     now = now,
                     connectionOnline = true,
                     ttl = prev.ttl,
+                    notificationsPermissionGranted = prev.alertPrefs.notificationsPermissionGranted,
                 )
-                sqliteStore.saveSnapshotAndAlerts(
-                    snapshotJson = rawJson,
-                    dedupKeys = alertEvaluator.coveredSnapshot(),
-                    newAlerts = newAlerts,
-                    nowMs = now.toEpochMilli(),
-                )
-                notifyAlerts(newAlerts)
+                notifyAlerts(commit.newAlerts)
                 _state.update { current ->
                     current.copy(
-                        snapshot = merged,
+                        snapshot = commit.mergedSnapshot,
                         now = now,
                         activeChannel = channel,
                         connectionOnline = true,
                         schemaWarning = null,
                         bluetoothError = if (channel == ActiveChannel.BLUETOOTH) null else current.bluetoothError,
-                        alertHistory = (newAlerts + current.alertHistory).distinctBy { it.id }.take(20),
+                        alertHistory = commit.alertHistory,
                     )
                 }
             }
@@ -525,13 +533,31 @@ class LiveCompanionRepository(
         }
     }
 
-    override fun updateAlert80(enabled: Boolean) {
-        _state.update { it.copy(alertPrefs = it.alertPrefs.copy(enable80 = enabled)) }
+    override fun updateAlertsEnabled(enabled: Boolean) {
+        _state.update { it.copy(alertPrefs = it.alertPrefs.copy(alertsEnabled = enabled)) }
         persistConfig()
     }
 
-    override fun updateAlert95(enabled: Boolean) {
-        _state.update { it.copy(alertPrefs = it.alertPrefs.copy(enable95 = enabled)) }
+    override fun updateAlertWindow(window: AlertWindow, enabled: Boolean) {
+        _state.update { prev ->
+            val updated = when (window) {
+                AlertWindow.FIVE_HOURS -> prev.alertPrefs.copy(enable5hWindow = enabled)
+                AlertWindow.WEEKLY -> prev.alertPrefs.copy(enableWeeklyWindow = enabled)
+            }
+            prev.copy(alertPrefs = updated)
+        }
+        persistConfig()
+    }
+
+    override fun updateAlertBand(band: AlertBand, enabled: Boolean) {
+        _state.update { prev ->
+            val updatedBands = if (enabled) {
+                prev.alertPrefs.enabledRemainingBands + band
+            } else {
+                prev.alertPrefs.enabledRemainingBands - band
+            }
+            prev.copy(alertPrefs = prev.alertPrefs.copy(enabledRemainingBands = updatedBands))
+        }
         persistConfig()
     }
 
@@ -592,8 +618,10 @@ class LiveCompanionRepository(
             bluetoothDeviceAddress = current.bluetoothDeviceAddress,
             bluetoothHostLabel = current.bluetoothHostLabel,
             transportMode = current.transportMode,
-            enable80 = current.alertPrefs.enable80,
-            enable95 = current.alertPrefs.enable95,
+            alertsEnabled = current.alertPrefs.alertsEnabled,
+            enable5hWindow = current.alertPrefs.enable5hWindow,
+            enableWeeklyWindow = current.alertPrefs.enableWeeklyWindow,
+            enabledRemainingBands = current.alertPrefs.enabledRemainingBands,
             favorites = current.favorites,
         )
     }

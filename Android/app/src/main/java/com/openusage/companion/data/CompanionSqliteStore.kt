@@ -4,8 +4,13 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import com.openusage.companion.model.DEFAULT_SNAPSHOT_TTL
+import com.openusage.companion.model.SnapshotParseResult
+import com.openusage.companion.model.SnapshotParser
+import com.openusage.companion.model.SnapshotV1
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.Duration
 import java.time.Instant
 
 data class PersistedCompanionState(
@@ -17,20 +22,31 @@ data class PersistedCompanionState(
     val bluetoothHostLabel: String = "",
     val transportMode: TransportMode = TransportMode.AUTO,
     val lastSnapshotJson: String? = null,
-    val enable80: Boolean = true,
-    val enable95: Boolean = true,
+    val alertsEnabled: Boolean = true,
+    val enable5hWindow: Boolean = true,
+    val enableWeeklyWindow: Boolean = true,
+    val enabledRemainingBands: Set<AlertBand> = AlertBand.entries.toSet(),
     val favorites: List<FavoriteMetricRef> = emptyList(),
-    val dedupKeys: Set<AlertDedupKey> = emptySet(),
+    val windowStates: Map<AlertWindowKey, AlertWindowState> = emptyMap(),
     val alertHistory: List<LocalAlertRecord> = emptyList(),
+)
+
+data class AtomicSnapshotCommitResult(
+    val mergedSnapshot: SnapshotV1,
+    val newAlerts: List<LocalAlertRecord>,
+    val alertHistory: List<LocalAlertRecord>,
 )
 
 /**
  * SQLite store persisting the last valid snapshot, favorites, alert preferences,
- * alert deduplication keys (host, accountId, metricId, windowId, band), and recent history.
+ * per-window alert states (host, accountId, metricId, windowId), and recent history.
  */
-class CompanionSqliteStore(context: Context) : SQLiteOpenHelper(
+class CompanionSqliteStore(
+    context: Context,
+    dbName: String = DB_NAME,
+) : SQLiteOpenHelper(
     context.applicationContext,
-    DB_NAME,
+    dbName,
     null,
     DB_VERSION,
 ) {
@@ -43,19 +59,7 @@ class CompanionSqliteStore(context: Context) : SQLiteOpenHelper(
             )
             """.trimIndent(),
         )
-        db.execSQL(
-            """
-            CREATE TABLE alert_dedup (
-                host TEXT NOT NULL,
-                account_id TEXT NOT NULL,
-                metric_id TEXT NOT NULL,
-                window_id TEXT NOT NULL,
-                band TEXT NOT NULL,
-                emitted_at_ms INTEGER NOT NULL,
-                PRIMARY KEY (host, account_id, metric_id, window_id, band)
-            )
-            """.trimIndent(),
-        )
+        createWindowStateTable(db)
         db.execSQL(
             """
             CREATE TABLE alert_history (
@@ -65,6 +69,8 @@ class CompanionSqliteStore(context: Context) : SQLiteOpenHelper(
                 account_label TEXT NOT NULL,
                 metric_id TEXT NOT NULL,
                 metric_label TEXT NOT NULL,
+                window_type TEXT NOT NULL DEFAULT '5h',
+                remaining_percent REAL NOT NULL DEFAULT 0,
                 used_percent REAL NOT NULL,
                 band TEXT NOT NULL,
                 resets_at_ms INTEGER,
@@ -74,52 +80,135 @@ class CompanionSqliteStore(context: Context) : SQLiteOpenHelper(
         )
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            migrateV1ToV2(db)
+        }
+    }
+
+    private fun createWindowStateTable(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS alert_window_state (
+                host TEXT NOT NULL,
+                account_id TEXT NOT NULL,
+                metric_id TEXT NOT NULL,
+                window_id TEXT NOT NULL,
+                last_level INTEGER NOT NULL,
+                last_observed_at_ms INTEGER,
+                resets_at_ms INTEGER,
+                updated_at_ms INTEGER NOT NULL,
+                PRIMARY KEY (host, account_id, metric_id, window_id)
+            )
+            """.trimIndent(),
+        )
+    }
+
+    private fun migrateV1ToV2(db: SQLiteDatabase) {
+        createWindowStateTable(db)
+
+        // Ensure new columns exist on alert_history before migrating rows.
+        if (!hasColumn(db, "alert_history", "window_type")) {
+            db.execSQL("ALTER TABLE alert_history ADD COLUMN window_type TEXT NOT NULL DEFAULT '5h'")
+        }
+        if (!hasColumn(db, "alert_history", "remaining_percent")) {
+            db.execSQL("ALTER TABLE alert_history ADD COLUMN remaining_percent REAL NOT NULL DEFAULT 0")
+        }
+
+        // Migrate legacy alert_dedup rows into alert_window_state without alert burst.
+        if (tableExists(db, "alert_dedup")) {
+            val migrated = LinkedHashMap<AlertWindowKey, Pair<Int, Long>>()
+            db.rawQuery(
+                "SELECT host, account_id, metric_id, window_id, band, emitted_at_ms FROM alert_dedup",
+                null,
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val key = AlertWindowKey(
+                        host = c.getString(0),
+                        accountId = c.getString(1),
+                        metricId = c.getString(2),
+                        windowId = c.getString(3),
+                    )
+                    val level = when (c.getString(4)) {
+                        "CRIT_95" -> AlertBand.REM_10.remainingPercent
+                        "WARN_80" -> AlertBand.REM_20.remainingPercent
+                        else -> continue
+                    }
+                    val emittedMs = c.getLong(5)
+                    val existing = migrated[key]
+                    if (existing == null || level < existing.first) {
+                        migrated[key] = level to maxOf(existing?.second ?: 0L, emittedMs)
+                    }
+                }
+            }
+            for ((key, value) in migrated) {
+                val cv = ContentValues().apply {
+                    put("host", key.host)
+                    put("account_id", key.accountId)
+                    put("metric_id", key.metricId)
+                    put("window_id", key.windowId)
+                    put("last_level", value.first)
+                    putNull("last_observed_at_ms")
+                    putNull("resets_at_ms")
+                    put("updated_at_ms", value.second)
+                }
+                db.insertWithOnConflict("alert_window_state", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+            }
+        }
+
+        // Migrate legacy alert_history rows to remaining percent and new band names.
+        db.execSQL(
+            """
+            UPDATE alert_history
+            SET remaining_percent = MAX(0.0, MIN(100.0, 100.0 - used_percent)),
+                band = CASE band
+                    WHEN 'WARN_80' THEN 'REM_20'
+                    WHEN 'CRIT_95' THEN 'REM_10'
+                    ELSE band
+                END,
+                window_type = CASE
+                    WHEN metric_id IN ('weekly', 'gemini-weekly', '3p-weekly') THEN 'weekly'
+                    ELSE '5h'
+                END
+            WHERE band IN ('WARN_80', 'CRIT_95')
+            """.trimIndent(),
+        )
+
+        // Migrate legacy 80/95 preferences.
+        val kv = loadKvMap(db)
+        if (kv[K_ALERT_MIGRATED_V2] != "1") {
+            val hasLegacy80 = kv.containsKey(K_ALERT_80)
+            val hasLegacy95 = kv.containsKey(K_ALERT_95)
+            if (hasLegacy80 || hasLegacy95) {
+                val legacy80 = kv[K_ALERT_80] != "0"
+                val legacy95 = kv[K_ALERT_95] != "0"
+                val alertsEnabled = legacy80 || legacy95
+                val bands = if (legacy80) {
+                    AlertBand.entries.toSet()
+                } else {
+                    AlertBand.entries.toSet() - AlertBand.REM_20
+                }
+                putKv(db, K_ALERTS_ENABLED, if (alertsEnabled) "1" else "0")
+                putKv(db, K_ALERT_WINDOW_5H, "1")
+                putKv(db, K_ALERT_WINDOW_WEEKLY, "1")
+                putKv(db, K_ALERT_BANDS, encodeBands(bands))
+            }
+            putKv(db, K_ALERT_MIGRATED_V2, "1")
+        }
+    }
 
     @Synchronized
     fun load(): PersistedCompanionState {
         val db = readableDatabase
-        val kv = HashMap<String, String>()
-        db.rawQuery("SELECT k, v FROM kv_state", null).use { c ->
-            while (c.moveToNext()) kv[c.getString(0)] = c.getString(1)
-        }
-
-        val dedup = LinkedHashSet<AlertDedupKey>()
-        db.rawQuery("SELECT host, account_id, metric_id, window_id, band FROM alert_dedup ORDER BY emitted_at_ms ASC", null).use { c ->
-            while (c.moveToNext()) {
-                val band = runCatching { AlertBand.valueOf(c.getString(4)) }.getOrNull() ?: continue
-                dedup.add(AlertDedupKey(c.getString(0), c.getString(1), c.getString(2), c.getString(3), band))
-            }
-        }
-
-        val history = ArrayList<LocalAlertRecord>()
-        db.rawQuery(
-            "SELECT id, account_id, provider, account_label, metric_id, metric_label, used_percent, band, resets_at_ms, emitted_at_ms FROM alert_history ORDER BY emitted_at_ms DESC LIMIT 20",
-            null,
-        ).use { c ->
-            while (c.moveToNext()) {
-                val band = runCatching { AlertBand.valueOf(c.getString(7)) }.getOrNull() ?: continue
-                val resets = if (c.isNull(8)) null else Instant.ofEpochMilli(c.getLong(8))
-                history.add(
-                    LocalAlertRecord(
-                        id = c.getString(0),
-                        accountId = c.getString(1),
-                        provider = c.getString(2),
-                        accountLabel = c.getString(3),
-                        metricId = c.getString(4),
-                        metricLabel = c.getString(5),
-                        usedPercent = c.getDouble(6),
-                        band = band,
-                        resetsAt = resets,
-                        emittedAt = Instant.ofEpochMilli(c.getLong(9)),
-                    ),
-                )
-            }
-        }
+        val kv = loadKvMap(db)
+        val windowStates = loadWindowStates(db, hostFilter = null)
+        val history = loadAlertHistory(db)
+        val prefs = decodePreferences(kv, notificationsPermissionGranted = true)
 
         val mode = kv[K_TRANSPORT_MODE]
             ?.let { raw -> runCatching { TransportMode.valueOf(raw) }.getOrNull() }
             ?: TransportMode.AUTO
+
         return PersistedCompanionState(
             isPaired = kv[K_PAIRED] == "1",
             demoMode = kv[K_DEMO] == "1",
@@ -129,10 +218,12 @@ class CompanionSqliteStore(context: Context) : SQLiteOpenHelper(
             bluetoothHostLabel = kv[K_BLE_LABEL].orEmpty(),
             transportMode = mode,
             lastSnapshotJson = kv[K_SNAPSHOT],
-            enable80 = kv[K_ALERT_80] != "0",
-            enable95 = kv[K_ALERT_95] != "0",
+            alertsEnabled = prefs.alertsEnabled,
+            enable5hWindow = prefs.enable5hWindow,
+            enableWeeklyWindow = prefs.enableWeeklyWindow,
+            enabledRemainingBands = prefs.enabledRemainingBands,
             favorites = decodeFavorites(kv[K_FAVORITES]),
-            dedupKeys = dedup,
+            windowStates = windowStates,
             alertHistory = history,
         )
     }
@@ -142,8 +233,10 @@ class CompanionSqliteStore(context: Context) : SQLiteOpenHelper(
         isPaired: Boolean,
         demoMode: Boolean,
         hostUrl: String,
-        enable80: Boolean,
-        enable95: Boolean,
+        alertsEnabled: Boolean = true,
+        enable5hWindow: Boolean = true,
+        enableWeeklyWindow: Boolean = true,
+        enabledRemainingBands: Set<AlertBand> = AlertBand.entries.toSet(),
         favorites: List<FavoriteMetricRef>,
         hostId: String = "",
         bluetoothDeviceAddress: String = "",
@@ -160,8 +253,11 @@ class CompanionSqliteStore(context: Context) : SQLiteOpenHelper(
             putKv(db, K_BLE_ADDRESS, bluetoothDeviceAddress)
             putKv(db, K_BLE_LABEL, bluetoothHostLabel)
             putKv(db, K_TRANSPORT_MODE, transportMode.name)
-            putKv(db, K_ALERT_80, if (enable80) "1" else "0")
-            putKv(db, K_ALERT_95, if (enable95) "1" else "0")
+            putKv(db, K_ALERTS_ENABLED, if (alertsEnabled) "1" else "0")
+            putKv(db, K_ALERT_WINDOW_5H, if (enable5hWindow) "1" else "0")
+            putKv(db, K_ALERT_WINDOW_WEEKLY, if (enableWeeklyWindow) "1" else "0")
+            putKv(db, K_ALERT_BANDS, encodeBands(enabledRemainingBands))
+            putKv(db, K_ALERT_MIGRATED_V2, "1")
             putKv(db, K_FAVORITES, encodeFavorites(favorites))
             db.setTransactionSuccessful()
         } finally {
@@ -169,30 +265,62 @@ class CompanionSqliteStore(context: Context) : SQLiteOpenHelper(
         }
     }
 
+    /**
+     * Atomically reads the previous snapshot and window states, applies temporal retraction,
+     * evaluates remaining-quota alerts, persists only affected window states, and inserts
+     * emitted alerts into alert_history inside a single SQLite transaction.
+     */
     @Synchronized
-    fun saveSnapshotAndAlerts(
+    fun evaluateAndCommitSnapshot(
+        host: String,
         snapshotJson: String,
-        dedupKeys: Set<AlertDedupKey>,
-        newAlerts: List<LocalAlertRecord>,
-        nowMs: Long = System.currentTimeMillis(),
-    ) {
+        incomingSnapshot: SnapshotV1,
+        now: Instant,
+        connectionOnline: Boolean,
+        ttl: Duration = DEFAULT_SNAPSHOT_TTL,
+        notificationsPermissionGranted: Boolean,
+    ): AtomicSnapshotCommitResult {
         val db = writableDatabase
         db.beginTransaction()
         try {
+            val kv = loadKvMap(db)
+            val previousSnapshot = kv[K_SNAPSHOT]
+                ?.let { SnapshotParser.parse(it) as? SnapshotParseResult.Success }
+                ?.snapshot
+            val merged = preventTemporalRetraction(previousSnapshot, incomingSnapshot)
+            val prefs = decodePreferences(kv, notificationsPermissionGranted)
+            val existingStates = loadWindowStates(db, hostFilter = host)
+
+            val evaluation = AlertEvaluator.evaluatePure(
+                host = host,
+                snapshot = merged,
+                prefs = prefs,
+                now = now,
+                connectionOnline = connectionOnline,
+                ttl = ttl,
+                existingStates = existingStates,
+            )
+
             putKv(db, K_SNAPSHOT, snapshotJson)
-            db.delete("alert_dedup", null, null)
-            for (key in dedupKeys) {
+
+            val nowMs = now.toEpochMilli()
+            for ((key, state) in evaluation.updatedStates) {
                 val cv = ContentValues().apply {
                     put("host", key.host)
                     put("account_id", key.accountId)
                     put("metric_id", key.metricId)
                     put("window_id", key.windowId)
-                    put("band", key.band.name)
-                    put("emitted_at_ms", nowMs)
+                    put("last_level", state.lastLevel)
+                    if (state.lastObservedAt != null) put("last_observed_at_ms", state.lastObservedAt.toEpochMilli())
+                    else putNull("last_observed_at_ms")
+                    if (state.resetsAt != null) put("resets_at_ms", state.resetsAt.toEpochMilli())
+                    else putNull("resets_at_ms")
+                    put("updated_at_ms", nowMs)
                 }
-                db.insertWithOnConflict("alert_dedup", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+                db.insertWithOnConflict("alert_window_state", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
             }
-            for (record in newAlerts) {
+
+            for (record in evaluation.emitted) {
                 val cv = ContentValues().apply {
                     put("id", record.id)
                     put("account_id", record.accountId)
@@ -200,14 +328,36 @@ class CompanionSqliteStore(context: Context) : SQLiteOpenHelper(
                     put("account_label", record.accountLabel)
                     put("metric_id", record.metricId)
                     put("metric_label", record.metricLabel)
+                    put("window_type", record.window.wireId)
+                    put("remaining_percent", record.remainingPercent)
                     put("used_percent", record.usedPercent)
                     put("band", record.band.name)
-                    if (record.resetsAt != null) put("resets_at_ms", record.resetsAt.toEpochMilli()) else putNull("resets_at_ms")
+                    if (record.resetsAt != null) put("resets_at_ms", record.resetsAt.toEpochMilli())
+                    else putNull("resets_at_ms")
                     put("emitted_at_ms", record.emittedAt.toEpochMilli())
                 }
-                db.insertWithOnConflict("alert_history", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+                db.insertWithOnConflict("alert_history", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
             }
             db.execSQL("DELETE FROM alert_history WHERE id NOT IN (SELECT id FROM alert_history ORDER BY emitted_at_ms DESC LIMIT 50)")
+
+            val history = loadAlertHistory(db)
+            db.setTransactionSuccessful()
+            return AtomicSnapshotCommitResult(
+                mergedSnapshot = merged,
+                newAlerts = evaluation.emitted,
+                alertHistory = history,
+            )
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    @Synchronized
+    fun clearWindowStatesForHost(host: String) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete("alert_window_state", "host = ?", arrayOf(host))
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -220,12 +370,132 @@ class CompanionSqliteStore(context: Context) : SQLiteOpenHelper(
         db.beginTransaction()
         try {
             db.delete("kv_state", null, null)
-            db.delete("alert_dedup", null, null)
+            db.delete("alert_window_state", null, null)
             db.delete("alert_history", null, null)
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
         }
+    }
+
+    private fun loadKvMap(db: SQLiteDatabase): HashMap<String, String> {
+        val kv = HashMap<String, String>()
+        db.rawQuery("SELECT k, v FROM kv_state", null).use { c ->
+            while (c.moveToNext()) kv[c.getString(0)] = c.getString(1)
+        }
+        return kv
+    }
+
+    private fun loadWindowStates(
+        db: SQLiteDatabase,
+        hostFilter: String?,
+    ): LinkedHashMap<AlertWindowKey, AlertWindowState> {
+        val states = LinkedHashMap<AlertWindowKey, AlertWindowState>()
+        val sql = if (hostFilter != null) {
+            "SELECT host, account_id, metric_id, window_id, last_level, last_observed_at_ms, resets_at_ms FROM alert_window_state WHERE host = ?"
+        } else {
+            "SELECT host, account_id, metric_id, window_id, last_level, last_observed_at_ms, resets_at_ms FROM alert_window_state"
+        }
+        val args = if (hostFilter != null) arrayOf(hostFilter) else null
+        db.rawQuery(sql, args).use { c ->
+            while (c.moveToNext()) {
+                val key = AlertWindowKey(
+                    host = c.getString(0),
+                    accountId = c.getString(1),
+                    metricId = c.getString(2),
+                    windowId = c.getString(3),
+                )
+                val obs = if (c.isNull(5)) null else Instant.ofEpochMilli(c.getLong(5))
+                val reset = if (c.isNull(6)) null else Instant.ofEpochMilli(c.getLong(6))
+                states[key] = AlertWindowState(
+                    lastLevel = c.getInt(4),
+                    lastObservedAt = obs,
+                    resetsAt = reset,
+                )
+            }
+        }
+        return states
+    }
+
+    private fun loadAlertHistory(db: SQLiteDatabase): List<LocalAlertRecord> {
+        val history = ArrayList<LocalAlertRecord>()
+        db.rawQuery(
+            "SELECT id, account_id, provider, account_label, metric_id, metric_label, window_type, remaining_percent, used_percent, band, resets_at_ms, emitted_at_ms FROM alert_history ORDER BY emitted_at_ms DESC LIMIT 20",
+            null,
+        ).use { c ->
+            while (c.moveToNext()) {
+                val band = parseBand(c.getString(9)) ?: continue
+                val window = AlertWindow.fromWireId(c.getString(6)) ?: AlertWindow.FIVE_HOURS
+                val resets = if (c.isNull(10)) null else Instant.ofEpochMilli(c.getLong(10))
+                history.add(
+                    LocalAlertRecord(
+                        id = c.getString(0),
+                        accountId = c.getString(1),
+                        provider = c.getString(2),
+                        accountLabel = c.getString(3),
+                        metricId = c.getString(4),
+                        metricLabel = c.getString(5),
+                        window = window,
+                        remainingPercent = c.getDouble(7),
+                        usedPercent = c.getDouble(8),
+                        band = band,
+                        resetsAt = resets,
+                        emittedAt = Instant.ofEpochMilli(c.getLong(11)),
+                    ),
+                )
+            }
+        }
+        return history
+    }
+
+    private fun parseBand(raw: String): AlertBand? = when (raw) {
+        "WARN_80" -> AlertBand.REM_20
+        "CRIT_95" -> AlertBand.REM_10
+        else -> runCatching { AlertBand.valueOf(raw) }.getOrNull()
+    }
+
+    private fun decodePreferences(
+        kv: Map<String, String>,
+        notificationsPermissionGranted: Boolean,
+    ): AlertPreferences {
+        val alertsEnabled = kv[K_ALERTS_ENABLED] != "0"
+        val enable5h = kv[K_ALERT_WINDOW_5H] != "0"
+        val enableWeekly = kv[K_ALERT_WINDOW_WEEKLY] != "0"
+        val bands = kv[K_ALERT_BANDS]?.let(::decodeBands) ?: AlertBand.entries.toSet()
+        return AlertPreferences(
+            alertsEnabled = alertsEnabled,
+            enable5hWindow = enable5h,
+            enableWeeklyWindow = enableWeekly,
+            enabledRemainingBands = bands,
+            notificationsPermissionGranted = notificationsPermissionGranted,
+        )
+    }
+
+    private fun encodeBands(bands: Set<AlertBand>): String =
+        bands.sortedByDescending { it.remainingPercent }.joinToString(",") { it.remainingPercent.toString() }
+
+    private fun decodeBands(raw: String): Set<AlertBand> {
+        if (raw.isBlank()) return emptySet()
+        return raw.split(',')
+            .mapNotNull { it.trim().toIntOrNull()?.let(AlertBand::fromRemainingPercent) }
+            .toSet()
+    }
+
+    private fun tableExists(db: SQLiteDatabase, table: String): Boolean {
+        db.rawQuery(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+            arrayOf(table),
+        ).use { return it.moveToFirst() }
+    }
+
+    private fun hasColumn(db: SQLiteDatabase, table: String, column: String): Boolean {
+        db.rawQuery("PRAGMA table_info($table)", null).use { c ->
+            val nameIdx = c.getColumnIndex("name")
+            while (c.moveToNext()) {
+                if (nameIdx >= 0 && c.getString(nameIdx) == column) return true
+            }
+        }
+        return false
     }
 
     private fun putKv(db: SQLiteDatabase, key: String, value: String) {
@@ -261,7 +531,7 @@ class CompanionSqliteStore(context: Context) : SQLiteOpenHelper(
 
     companion object {
         private const val DB_NAME = "openusage_companion.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
         private const val K_PAIRED = "is_paired"
         private const val K_DEMO = "demo_mode"
         private const val K_HOST = "host_url"
@@ -272,6 +542,11 @@ class CompanionSqliteStore(context: Context) : SQLiteOpenHelper(
         private const val K_SNAPSHOT = "last_snapshot_json"
         private const val K_ALERT_80 = "alert_80"
         private const val K_ALERT_95 = "alert_95"
+        private const val K_ALERTS_ENABLED = "alerts_enabled"
+        private const val K_ALERT_WINDOW_5H = "alert_window_5h"
+        private const val K_ALERT_WINDOW_WEEKLY = "alert_window_weekly"
+        private const val K_ALERT_BANDS = "alert_bands"
+        private const val K_ALERT_MIGRATED_V2 = "alert_migrated_v2"
         private const val K_FAVORITES = "favorites_json"
     }
 }

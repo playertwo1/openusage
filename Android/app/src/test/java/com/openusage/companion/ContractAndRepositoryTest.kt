@@ -76,16 +76,17 @@ class ContractAndRepositoryTest {
     }
 
     @Test
-    fun alertDeduplicationFollows79To84To86To96AndWindowRules() {
+    fun alertDeduplicationFollowsRemainingBandsAndWindowRules() {
         val evaluator = AlertEvaluator()
         val host = "https://pc.tailnet.ts.net"
-        val prefs = AlertPreferences(enable80 = true, enable95 = true, notificationsPermissionGranted = true)
+        val prefs = AlertPreferences(notificationsPermissionGranted = true)
         val now = Instant.parse("2026-12-01T12:41:00Z")
 
         fun snapshotWithPercent(
             percent: Int,
             windowId: String? = "w-1",
             status: String = "current",
+            observedAt: String = "2026-12-01T12:40:00Z",
         ) = (SnapshotParser.parse(
             """
             {
@@ -102,7 +103,7 @@ class ContractAndRepositoryTest {
                       "kind": "session",
                       "label": "Janela de 5 h",
                       "usedPercent": $percent,
-                      "observedAt": "2026-12-01T12:40:00Z",
+                      "observedAt": "$observedAt",
                       "resetsAt": "2026-12-01T14:40:00Z",
                       "windowId": ${if (windowId == null) "null" else "\"$windowId\""},
                       "status": "$status"
@@ -114,20 +115,21 @@ class ContractAndRepositoryTest {
             """.trimIndent(),
         ) as SnapshotParseResult.Success).snapshot
 
-        assertTrue(evaluator.evaluate(host, snapshotWithPercent(79), prefs, now, connectionOnline = true).isEmpty())
+        assertTrue(evaluator.evaluate(host, snapshotWithPercent(49), prefs, now, connectionOnline = true).isEmpty())
 
-        val hit84 = evaluator.evaluate(host, snapshotWithPercent(84), prefs, now, connectionOnline = true)
+        // 84% used = 16% remaining -> emits REM_20 once.
+        val hit84 = evaluator.evaluate(host, snapshotWithPercent(84, observedAt = "2026-12-01T12:40:10Z"), prefs, now, connectionOnline = true)
         assertEquals(1, hit84.size)
-        assertEquals(AlertBand.WARN_80, hit84.single().band)
+        assertEquals(AlertBand.REM_20, hit84.single().band)
 
-        // 84 -> 86 in same window does not emit duplicate 80% alert.
-        assertTrue(evaluator.evaluate(host, snapshotWithPercent(86), prefs, now, connectionOnline = true).isEmpty())
+        // 84 -> 86 (14% remaining) in same window does not emit duplicate 20% alert.
+        assertTrue(evaluator.evaluate(host, snapshotWithPercent(86, observedAt = "2026-12-01T12:40:20Z"), prefs, now, connectionOnline = true).isEmpty())
 
-        // 86 -> 96 emits 95% alert once.
-        val hit96 = evaluator.evaluate(host, snapshotWithPercent(96), prefs, now, connectionOnline = true)
-        assertEquals(1, hit96.size)
-        assertEquals(AlertBand.CRIT_95, hit96.single().band)
-        assertTrue(evaluator.evaluate(host, snapshotWithPercent(98), prefs, now, connectionOnline = true).isEmpty())
+        // 86 -> 91 (9% remaining) emits 10% alert once.
+        val hit91 = evaluator.evaluate(host, snapshotWithPercent(91, observedAt = "2026-12-01T12:40:30Z"), prefs, now, connectionOnline = true)
+        assertEquals(1, hit91.size)
+        assertEquals(AlertBand.REM_10, hit91.single().band)
+        assertTrue(evaluator.evaluate(host, snapshotWithPercent(98, observedAt = "2026-12-01T12:40:40Z"), prefs, now, connectionOnline = true).isEmpty())
 
         // Stale or null windowId never emits alerts.
         assertTrue(
@@ -149,7 +151,7 @@ class ContractAndRepositoryTest {
             ).isEmpty(),
         )
 
-        // First verifiable reading already >= 95 in a new window emits ONLY 95% (not 80% + 95%).
+        // First verifiable reading already at 97% used (3% remaining) in a new window emits ONLY 10% (not 50/40/30/20/10).
         val jumpTo97 = evaluator.evaluate(
             host,
             snapshotWithPercent(97, windowId = "w-2"),
@@ -158,12 +160,12 @@ class ContractAndRepositoryTest {
             connectionOnline = true,
         )
         assertEquals(1, jumpTo97.size)
-        assertEquals(AlertBand.CRIT_95, jumpTo97.single().band)
-        // Subsequent oscillation to 85% in w-2 must not emit 80% because 80% was marked covered.
+        assertEquals(AlertBand.REM_10, jumpTo97.single().band)
+        // Subsequent reading at 92% used (8% remaining) in w-2 must not emit because REM_10 is already covered.
         assertTrue(
             evaluator.evaluate(
                 host,
-                snapshotWithPercent(85, windowId = "w-2"),
+                snapshotWithPercent(92, windowId = "w-2", observedAt = "2026-12-01T12:40:50Z"),
                 prefs,
                 now,
                 connectionOnline = true,
