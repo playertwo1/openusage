@@ -17,7 +17,7 @@ object BluetoothCompanionProtocol {
     val CCCD_UUID: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
     const val MAX_PAYLOAD_BYTES = 256 * 1024
     const val CHUNK_HEADER_BYTES = 12
-    const val DEFAULT_MTU = 185
+    const val DEFAULT_MTU = 517
     const val DEFAULT_TIMEOUT_MS = 5_000L
 }
 

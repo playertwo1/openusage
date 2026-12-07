@@ -248,7 +248,7 @@ public sealed class BluetoothCompanionServer : IDisposable
     public const string UnavailableMessage = "Bluetooth indisponível neste PC";
     public const int MaxPayloadBytes = 256 * 1024;
     public const int ChunkHeaderBytes = 12;
-    public const int DefaultMtu = 185;
+    public const int DefaultMtu = 517;
     private const int MaxPairFailures = 5;
     private static readonly TimeSpan PairTtl = TimeSpan.FromMinutes(5);
 

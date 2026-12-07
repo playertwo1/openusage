@@ -175,6 +175,7 @@ public static class BluetoothCompanionChecks
         var totalBytes = manifest["totalBytes"]!.GetValue<int>();
         var totalChunks = manifest["totalChunks"]!.GetValue<int>();
         var expectedSha = manifest["sha256"]!.GetValue<string>();
+        Check(snapReply.ControlPayload.Length <= BluetoothCompanionServer.DefaultMtu - 3, "Control manifest fits inside a single ATT notification at DefaultMtu");
         Check(version == 1 && totalChunks > 3 && snapReply.DataFrames.Count == totalChunks, "Snapshot is frozen and chunked according to MTU");
 
         // Reassemble & verify every frame header
