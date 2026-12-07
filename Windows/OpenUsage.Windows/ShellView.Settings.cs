@@ -114,7 +114,8 @@ public sealed partial class ShellView
                 store.Edit(state =>
                 {
                     state.Companion.Enabled = value;
-                    if (!value) state.Companion.PairedDevices.Clear();
+                    if (value) state.Companion.EnsureHostId();
+                    if (!value) state.Companion.PairedDevices.RemoveAll(d => string.Equals(d.Channel, "https", StringComparison.OrdinalIgnoreCase));
                 });
                 CompanionChanged?.Invoke();
                 Navigate("Settings");
@@ -126,7 +127,53 @@ public sealed partial class ShellView
                 Navigate("Settings");
             }
         }));
-        if (store.State.Companion.Enabled)
+
+        var bluetoothHint = Text("Read-only GATT peripheral over encrypted Bluetooth LE (off by default)", 11);
+        bluetoothHint.TextWrapping = TextWrapping.Wrap;
+        bluetoothHint.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        var bluetoothToggle = Toggle("Compartilhar por Bluetooth", store.State.Companion.BluetoothEnabled, value =>
+        {
+            try
+            {
+                store.Edit(state =>
+                {
+                    state.Companion.BluetoothEnabled = value;
+                    if (value) state.Companion.EnsureHostId();
+                });
+                BluetoothCompanionChanged?.Invoke();
+                Navigate("Settings");
+            }
+            catch (Exception error)
+            {
+                AppLog.Error("BluetoothCompanionToggle", error);
+                System.Windows.MessageBox.Show(AppLog.Friendly(error), "OpenUsage", MessageBoxButton.OK, MessageBoxImage.Error);
+                Navigate("Settings");
+            }
+        });
+        Row(companionGroup, "Compartilhar por Bluetooth", "Read-only GATT peripheral over encrypted Bluetooth LE (off by default)", bluetoothToggle);
+        bluetoothHint.Visibility = Visibility.Collapsed;
+        bluetoothHint.Margin = new Thickness(0, 2, 0, 6);
+        companionGroup.Children.Add(bluetoothHint);
+        if (BluetoothAvailabilityRequested is not null)
+        {
+            _ = BluetoothAvailabilityRequested().ContinueWith(t =>
+            {
+                if (t.IsFaulted || t.IsCanceled) return;
+                var availability = t.Result;
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (!availability.IsSupported)
+                    {
+                        bluetoothToggle.IsEnabled = false;
+                        bluetoothHint.Text = availability.Message ?? BluetoothCompanionServer.UnavailableMessage;
+                        bluetoothHint.Visibility = Visibility.Visible;
+                        ContentChanged?.Invoke();
+                    }
+                });
+            });
+        }
+
+        if (store.State.Companion.Enabled || store.State.Companion.BluetoothEnabled)
         {
             foreach (var account in store.State.Accounts)
             {
@@ -137,6 +184,30 @@ public sealed partial class ShellView
                     catch (Exception error) { AppLog.Error("CompanionShare", error); }
                 }));
             }
+        }
+
+        if (store.State.Companion.BluetoothEnabled)
+        {
+            TextBlock? bleCodeText = null;
+            var bleActions = new WrapPanel { Orientation = WpfOrientation.Horizontal };
+            bleActions.Children.Add(Button("Generate Bluetooth Code", "QuietButton", () =>
+            {
+                if (BluetoothPairRequested is null || bleCodeText is null) return;
+                var (code, expires) = BluetoothPairRequested();
+                var hostId = store.State.Companion.HostId;
+                bleCodeText.Text = $"Bluetooth Code: {code} (expires {expires.ToLocalTime():HH:mm}) · Host: {hostId}";
+                ContentChanged?.Invoke();
+            }));
+            Row(companionGroup, "Pair via Bluetooth", $"Host ID: {store.State.Companion.HostId} · 5-minute one-time code", bleActions);
+            bleCodeText = Text("Press Generate Bluetooth Code, then tap Adicionar por Bluetooth on Android.", 11);
+            bleCodeText.TextWrapping = TextWrapping.Wrap;
+            bleCodeText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            bleCodeText.Margin = new Thickness(0, 4, 0, 6);
+            companionGroup.Children.Add(bleCodeText);
+        }
+
+        if (store.State.Companion.Enabled)
+        {
 
             string? discoveredServeUrl = null;
             var serveHint = Text("Checking Tailscale Serve…", 11);
@@ -282,6 +353,21 @@ public sealed partial class ShellView
             pairCodeText.Margin = new Thickness(0, 4, 0, 6);
             companionGroup.Children.Add(pairCodeText);
             companionGroup.Children.Add(qrCard);
+        }
+
+        if ((store.State.Companion.Enabled || store.State.Companion.BluetoothEnabled) && store.State.Companion.PairedDevices.Count > 0)
+        {
+            foreach (var device in store.State.Companion.PairedDevices.ToList())
+            {
+                var label = string.IsNullOrWhiteSpace(device.Label) ? device.Id : $"{device.Label} ({device.Id})";
+                var channelLabel = string.Equals(device.Channel, "bluetooth", StringComparison.OrdinalIgnoreCase) ? "Bluetooth" : "Tailscale HTTPS";
+                var deviceId = device.Id;
+                Row(companionGroup, label, $"{channelLabel} · Paired {device.PairedAt.ToLocalTime():dd/MM HH:mm}", Button("Revoke", "QuietButton", () =>
+                {
+                    CompanionRevokeDeviceRequested?.Invoke(deviceId);
+                    Navigate("Settings");
+                }));
+            }
         }
 
         var privacy = Text("Accounts stay on this computer. Credentials are protected by your Windows account.", 11);

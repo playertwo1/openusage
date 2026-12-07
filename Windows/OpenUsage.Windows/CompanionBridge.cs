@@ -13,6 +13,8 @@ public sealed class CompanionSettings
 {
     public const int DefaultPort = 18736;
     public bool Enabled { get; set; }
+    public bool BluetoothEnabled { get; set; }
+    public string HostId { get; set; } = "";
     public int Port { get; set; } = DefaultPort;
     public HashSet<Guid> SharedAccounts { get; set; } = [];
     public Dictionary<Guid, string> AccountIds { get; set; } = [];
@@ -20,11 +22,24 @@ public sealed class CompanionSettings
 
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsValid => Port is >= 1024 and <= 65535
+        && HostId is not null
         && SharedAccounts is not null && AccountIds is not null && PairedDevices is not null
         && PairedDevices.All(d => !string.IsNullOrWhiteSpace(d.Id) && !string.IsNullOrWhiteSpace(d.TokenHash));
+
+    public string EnsureHostId()
+    {
+        if (string.IsNullOrWhiteSpace(HostId))
+            HostId = "host-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(12)).ToLowerInvariant();
+        return HostId;
+    }
 }
 
-public sealed record CompanionDevice(string Id, string TokenHash, DateTimeOffset PairedAt);
+public sealed record CompanionDevice(
+    string Id,
+    string TokenHash,
+    DateTimeOffset PairedAt,
+    string Channel = "https",
+    string? Label = null);
 
 /// <summary>
 /// Projects the in-memory AccountStatus dictionary into the strict allowlisted SnapshotV1 contract
@@ -364,13 +379,15 @@ public sealed class CompanionBridgeServer : IDisposable
         var rawToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
             .TrimEnd('=').Replace('+', '-').Replace('/', '_');
         var tokenHash = HashToken(rawToken);
-        var device = new CompanionDevice("dev-" + Guid.NewGuid().ToString("N")[..12], tokenHash, clock());
+        var device = new CompanionDevice("dev-" + Guid.NewGuid().ToString("N")[..12], tokenHash, clock(), "https");
+        var hostId = "";
         store.Edit(state =>
         {
             if (!state.Companion.Enabled) throw new InvalidOperationException("Companion Disabled.");
+            hostId = state.Companion.EnsureHostId();
             state.Companion.PairedDevices.Add(device);
         });
-        return (200, JsonSerializer.Serialize(new { token = rawToken, deviceId = device.Id }));
+        return (200, JsonSerializer.Serialize(new { token = rawToken, deviceId = device.Id, hostId }));
     }
 
     private (int Status, string Json) HandleSnapshot(Dictionary<string, string> headers)
@@ -401,7 +418,21 @@ public sealed class CompanionBridgeServer : IDisposable
         return (200, CompanionSnapshotProjector.BuildJson(store.State, statuses, clock()));
     }
 
-    private static string HashToken(string token) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+    internal static string HashToken(string token) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+
+    internal static bool IsAuthorizedToken(IReadOnlyList<CompanionDevice> devices, string token)
+    {
+        if (string.IsNullOrWhiteSpace(token)) return false;
+        var candidateHash = Encoding.UTF8.GetBytes(HashToken(token));
+        var authorized = false;
+        foreach (var device in devices)
+        {
+            var stored = Encoding.UTF8.GetBytes(device.TokenHash);
+            if (stored.Length == candidateHash.Length && CryptographicOperations.FixedTimeEquals(stored, candidateHash))
+                authorized = true;
+        }
+        return authorized;
+    }
 
     private static async Task<(string Method, string Path, Dictionary<string, string> Headers, string Body)?> ReadHttpRequestAsync(NetworkStream stream, CancellationToken ct)
     {

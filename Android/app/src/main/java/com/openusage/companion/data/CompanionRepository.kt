@@ -4,10 +4,31 @@ import com.openusage.companion.model.LimitSnapshot
 import com.openusage.companion.model.SnapshotV1
 import kotlinx.coroutines.flow.StateFlow
 
+enum class TransportMode(val label: String) {
+    AUTO("Automático"),
+    BLUETOOTH("Bluetooth"),
+    TAILSCALE("Tailscale"),
+}
+
+enum class ActiveChannel(val label: String) {
+    BLUETOOTH("Bluetooth"),
+    TAILSCALE("Tailscale"),
+    LAST_READING("Última leitura"),
+}
+
 interface CompanionRepository {
     val state: StateFlow<CompanionUiState>
     fun selectScenario(scenario: SimulationScenario)
     fun pairWithHost(rawUrl: String, rawCode: String, onSuccess: () -> Unit = {}): Boolean
+    fun pairWithBluetooth(
+        deviceAddress: String,
+        hostLabel: String,
+        rawCode: String,
+        onSuccess: () -> Unit = {},
+    ) {}
+    fun scanBluetoothHosts() {}
+    fun setTransportMode(mode: TransportMode) {}
+    fun clearBluetoothPairing() {}
     fun disconnectAndClearLocalData()
     fun retryConnection()
     fun refreshOnForeground()

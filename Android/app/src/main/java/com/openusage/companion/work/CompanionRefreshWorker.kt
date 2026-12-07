@@ -66,7 +66,7 @@ class CompanionRefreshWorker(
             notificationsPermissionGranted = CompanionNotificationHelper.hasPermission(applicationContext),
         )
         val newAlerts = evaluator.evaluate(
-            host = persisted.hostUrl,
+            host = persisted.hostId.ifBlank { persisted.hostUrl },
             snapshot = merged,
             prefs = prefs,
             now = now,
