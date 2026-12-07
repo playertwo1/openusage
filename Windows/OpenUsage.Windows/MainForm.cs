@@ -11,6 +11,7 @@ public sealed class MainForm : Form
     private readonly ConcurrentDictionary<Guid, AccountStatus> statuses = [];
     private readonly UsageAlertTracker alertTracker = new();
     private readonly CompanionBridgeServer companionBridge;
+    private readonly BluetoothCompanionServer bluetoothCompanion;
     private readonly Dictionary<Guid, CancellationTokenSource> activeRequests = [];
     private readonly ShellView shell;
     private DashboardView dashboard => shell.Dashboard;
@@ -31,9 +32,11 @@ public sealed class MainForm : Form
     {
         this.store = store; this.api = api; this.background = background;
         usage = new UsageService(api); login = new ProviderLogin(api);
-        companionBridge = new CompanionBridgeServer(store, () => statuses.ToDictionary(
+        Func<IReadOnlyDictionary<Guid, AccountStatus>> statusSnapshot = () => statuses.ToDictionary(
             kv => kv.Key,
-            kv => new AccountStatus { Snapshot = kv.Value.Snapshot, FetchedAt = kv.Value.FetchedAt, Error = kv.Value.Error, RetryAfter = kv.Value.RetryAfter }));
+            kv => new AccountStatus { Snapshot = kv.Value.Snapshot, FetchedAt = kv.Value.FetchedAt, Error = kv.Value.Error, RetryAfter = kv.Value.RetryAfter });
+        companionBridge = new CompanionBridgeServer(store, statusSnapshot);
+        bluetoothCompanion = new BluetoothCompanionServer(store, statusSnapshot);
         Text = "OpenUsage";
         AutoScaleMode = AutoScaleMode.Dpi;
         FormBorderStyle = FormBorderStyle.None;
@@ -56,8 +59,18 @@ public sealed class MainForm : Form
         {
             store.Edit(state => state.Companion.PairedDevices.Clear());
             companionBridge.Sync();
+            _ = SyncBluetoothCompanionAsync();
         };
+        shell.CompanionRevokeDeviceRequested = deviceId =>
+        {
+            bluetoothCompanion.RevokeDevice(deviceId);
+            companionBridge.Sync();
+        };
+        shell.BluetoothCompanionChanged += () => _ = SyncBluetoothCompanionAsync();
+        shell.BluetoothPairRequested = () => bluetoothCompanion.StartPairing();
+        shell.BluetoothAvailabilityRequested = () => bluetoothCompanion.CheckAvailabilityAsync(lifetime.Token);
         SyncCompanion();
+        _ = SyncBluetoothCompanionAsync();
         shell.OpenDataRequested += () => { try { WindowsIntegration.OpenDataFolder(); } catch (Exception error) { ShowError(error); } };
         shell.LaunchAtLoginChanged += value => WindowsIntegration.LaunchAtLogin = value;
         shell.DragRequested += () => { WindowsIntegration.ReleaseCapture(); WindowsIntegration.SendMessage(Handle, 0x00A1, 2, 0); };
@@ -256,6 +269,7 @@ public sealed class MainForm : Form
         finally
         {
             companionBridge.MarkInitialPassDone();
+            bluetoothCompanion.MarkInitialPassDone();
             refreshing = false;
             if (!IsDisposed && !lifetime.IsCancellationRequested)
             {
@@ -412,12 +426,35 @@ public sealed class MainForm : Form
             }
         }
     }
+    private async Task SyncBluetoothCompanionAsync()
+    {
+        try
+        {
+            var availability = await bluetoothCompanion.SyncAsync(lifetime.Token);
+            if (!availability.IsSupported && store.State.Companion.BluetoothEnabled)
+            {
+                try { store.Edit(s => s.Companion.BluetoothEnabled = false); } catch { }
+                if (!IsDisposed) BeginInvoke(() => shell.RefreshPreferences());
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error)
+        {
+            AppLog.Error("BluetoothCompanion", error);
+            if (store.State.Companion.BluetoothEnabled)
+            {
+                try { store.Edit(s => s.Companion.BluetoothEnabled = false); } catch { }
+                if (!IsDisposed) BeginInvoke(() => { shell.RefreshPreferences(); ShowError(error); });
+            }
+        }
+    }
     private void ShowError(Exception error) => MessageBox.Show(this, AppLog.Friendly(error), "OpenUsage", MessageBoxButtons.OK, MessageBoxIcon.Error);
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
             companionBridge.Dispose();
+            bluetoothCompanion.Dispose();
             lifetime.Cancel(); timer.Stop(); timer.Dispose(); secondaryTimer.Stop(); secondaryTimer.Dispose();
             if (hotkeyRegistered) WindowsIntegration.UnregisterHotKey(Handle, 1);
             mini?.Dispose();

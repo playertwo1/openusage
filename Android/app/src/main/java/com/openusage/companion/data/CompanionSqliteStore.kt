@@ -12,6 +12,10 @@ data class PersistedCompanionState(
     val isPaired: Boolean = false,
     val demoMode: Boolean = false,
     val hostUrl: String = "",
+    val hostId: String = "",
+    val bluetoothDeviceAddress: String = "",
+    val bluetoothHostLabel: String = "",
+    val transportMode: TransportMode = TransportMode.AUTO,
     val lastSnapshotJson: String? = null,
     val enable80: Boolean = true,
     val enable95: Boolean = true,
@@ -113,10 +117,17 @@ class CompanionSqliteStore(context: Context) : SQLiteOpenHelper(
             }
         }
 
+        val mode = kv[K_TRANSPORT_MODE]
+            ?.let { raw -> runCatching { TransportMode.valueOf(raw) }.getOrNull() }
+            ?: TransportMode.AUTO
         return PersistedCompanionState(
             isPaired = kv[K_PAIRED] == "1",
             demoMode = kv[K_DEMO] == "1",
             hostUrl = kv[K_HOST].orEmpty(),
+            hostId = kv[K_HOST_ID].orEmpty(),
+            bluetoothDeviceAddress = kv[K_BLE_ADDRESS].orEmpty(),
+            bluetoothHostLabel = kv[K_BLE_LABEL].orEmpty(),
+            transportMode = mode,
             lastSnapshotJson = kv[K_SNAPSHOT],
             enable80 = kv[K_ALERT_80] != "0",
             enable95 = kv[K_ALERT_95] != "0",
@@ -134,6 +145,10 @@ class CompanionSqliteStore(context: Context) : SQLiteOpenHelper(
         enable80: Boolean,
         enable95: Boolean,
         favorites: List<FavoriteMetricRef>,
+        hostId: String = "",
+        bluetoothDeviceAddress: String = "",
+        bluetoothHostLabel: String = "",
+        transportMode: TransportMode = TransportMode.AUTO,
     ) {
         val db = writableDatabase
         db.beginTransaction()
@@ -141,6 +156,10 @@ class CompanionSqliteStore(context: Context) : SQLiteOpenHelper(
             putKv(db, K_PAIRED, if (isPaired) "1" else "0")
             putKv(db, K_DEMO, if (demoMode) "1" else "0")
             putKv(db, K_HOST, hostUrl)
+            putKv(db, K_HOST_ID, hostId)
+            putKv(db, K_BLE_ADDRESS, bluetoothDeviceAddress)
+            putKv(db, K_BLE_LABEL, bluetoothHostLabel)
+            putKv(db, K_TRANSPORT_MODE, transportMode.name)
             putKv(db, K_ALERT_80, if (enable80) "1" else "0")
             putKv(db, K_ALERT_95, if (enable95) "1" else "0")
             putKv(db, K_FAVORITES, encodeFavorites(favorites))
@@ -246,6 +265,10 @@ class CompanionSqliteStore(context: Context) : SQLiteOpenHelper(
         private const val K_PAIRED = "is_paired"
         private const val K_DEMO = "demo_mode"
         private const val K_HOST = "host_url"
+        private const val K_HOST_ID = "host_id"
+        private const val K_BLE_ADDRESS = "ble_address"
+        private const val K_BLE_LABEL = "ble_label"
+        private const val K_TRANSPORT_MODE = "transport_mode"
         private const val K_SNAPSHOT = "last_snapshot_json"
         private const val K_ALERT_80 = "alert_80"
         private const val K_ALERT_95 = "alert_95"

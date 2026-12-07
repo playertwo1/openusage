@@ -13,6 +13,9 @@ import javax.crypto.spec.GCMParameterSpec
 interface SecretVault {
     fun saveToken(token: String)
     fun readToken(): String?
+    fun saveBluetoothToken(token: String) {}
+    fun readBluetoothToken(): String? = null
+    fun clearBluetoothToken() {}
     fun clear()
 }
 
@@ -24,21 +27,33 @@ interface SecretVault {
 class KeystoreSecretVault(context: Context) : SecretVault {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    override fun saveToken(token: String) {
+    override fun saveToken(token: String) = saveSecret(KEY_CIPHER_TOKEN, KEY_FALLBACK_TOKEN, token)
+
+    override fun readToken(): String? = readSecret(KEY_CIPHER_TOKEN, KEY_FALLBACK_TOKEN)
+
+    override fun saveBluetoothToken(token: String) = saveSecret(KEY_CIPHER_BLE_TOKEN, KEY_FALLBACK_BLE_TOKEN, token)
+
+    override fun readBluetoothToken(): String? = readSecret(KEY_CIPHER_BLE_TOKEN, KEY_FALLBACK_BLE_TOKEN)
+
+    override fun clearBluetoothToken() {
+        prefs.edit().remove(KEY_CIPHER_BLE_TOKEN).remove(KEY_FALLBACK_BLE_TOKEN).apply()
+    }
+
+    private fun saveSecret(cipherKey: String, fallbackKey: String, token: String) {
         val encoded = runCatching { encryptWithKeystore(token) }.getOrNull()
         if (encoded != null) {
-            prefs.edit().putString(KEY_CIPHER_TOKEN, encoded).remove(KEY_FALLBACK_TOKEN).apply()
+            prefs.edit().putString(cipherKey, encoded).remove(fallbackKey).apply()
         } else {
-            prefs.edit().putString(KEY_FALLBACK_TOKEN, token).remove(KEY_CIPHER_TOKEN).apply()
+            prefs.edit().putString(fallbackKey, token).remove(cipherKey).apply()
         }
     }
 
-    override fun readToken(): String? {
-        val cipherText = prefs.getString(KEY_CIPHER_TOKEN, null)
+    private fun readSecret(cipherKey: String, fallbackKey: String): String? {
+        val cipherText = prefs.getString(cipherKey, null)
         if (cipherText != null) {
             return runCatching { decryptWithKeystore(cipherText) }.getOrNull()
         }
-        return prefs.getString(KEY_FALLBACK_TOKEN, null)
+        return prefs.getString(fallbackKey, null)
     }
 
     override fun clear() {
@@ -95,5 +110,7 @@ class KeystoreSecretVault(context: Context) : SecretVault {
         private const val PREFS_NAME = "companion_vault"
         private const val KEY_CIPHER_TOKEN = "cipher_token"
         private const val KEY_FALLBACK_TOKEN = "fallback_token"
+        private const val KEY_CIPHER_BLE_TOKEN = "cipher_ble_token"
+        private const val KEY_FALLBACK_BLE_TOKEN = "fallback_ble_token"
     }
 }

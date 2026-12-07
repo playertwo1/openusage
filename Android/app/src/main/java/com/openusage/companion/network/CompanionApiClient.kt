@@ -109,7 +109,7 @@ class StrictHttpsTransport(
 }
 
 sealed interface PairResult {
-    data class Success(val token: String) : PairResult
+    data class Success(val token: String, val hostId: String = "") : PairResult
     data class Failed(val message: String) : PairResult
 }
 
@@ -198,11 +198,13 @@ class CompanionApiClient(
         }
         return when (response.statusCode) {
             200 -> {
-                val token = runCatching { JSONObject(response.body).optString("token", "") }.getOrDefault("")
+                val obj = runCatching { JSONObject(response.body) }.getOrNull()
+                val token = obj?.optString("token", "").orEmpty()
+                val hostId = obj?.optString("hostId", "").orEmpty()
                 if (token.length < 16) {
                     PairResult.Failed("Credencial de pareamento inválida.")
                 } else {
-                    PairResult.Success(token)
+                    PairResult.Success(token = token, hostId = hostId)
                 }
             }
             401 -> PairResult.Failed("Código inválido ou expirado.")

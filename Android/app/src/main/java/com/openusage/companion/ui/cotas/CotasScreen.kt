@@ -36,6 +36,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.openusage.companion.data.ActiveChannel
 import com.openusage.companion.data.CompanionUiState
 import com.openusage.companion.model.AccountSnapshot
 import com.openusage.companion.model.AccountSummaryQuota
@@ -196,11 +197,13 @@ fun CotasScreen(
         }
 
         item(key = "connection-status") {
+            val ageText = latestObserved?.let { formatDataAge(it, uiState.now) }
             ConnectionStatusSection(
                 uiState = uiState,
                 latestObservedText = latestObserved?.let {
                     SnapshotFormatting.formatClockTime(it, uiState.zoneId)
                 },
+                dataAgeText = ageText,
                 onRetry = { onEvent(CompanionEvent.RetryConnection) },
                 onOpenSettings = onOpenSettings,
                 onOpenPairing = onOpenPairing,
@@ -256,11 +259,21 @@ fun CotasScreen(
     }
 }
 
+private fun formatDataAge(observedAt: java.time.Instant, now: java.time.Instant): String {
+    val minutes = java.time.Duration.between(observedAt, now).toMinutes().coerceAtLeast(0L)
+    return when {
+        minutes < 1L -> "agora"
+        minutes < 60L -> "há $minutes min"
+        else -> "há ${minutes / 60L} h"
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ConnectionStatusSection(
     uiState: CompanionUiState,
     latestObservedText: String?,
+    dataAgeText: String?,
     onRetry: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenPairing: () -> Unit,
@@ -312,10 +325,14 @@ private fun ConnectionStatusSection(
                 )
                 Text(
                     text = buildString {
+                        append("Última leitura")
                         if (latestObservedText != null) {
-                            append("Leitura às $latestObservedText · ")
+                            append(" · às $latestObservedText")
                         }
-                        append("Dados desatualizados")
+                        if (dataAgeText != null) {
+                            append(" ($dataAgeText)")
+                        }
+                        append(" · Dados desatualizados")
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = CompanionTokens.TextSecondary,
@@ -371,10 +388,16 @@ private fun ConnectionStatusSection(
             ) {
                 drawCircle(color = CompanionTokens.ConnectedAccent)
             }
+            val channelLabel = when (uiState.activeChannel) {
+                ActiveChannel.BLUETOOTH -> "Bluetooth conectado"
+                ActiveChannel.TAILSCALE -> "Tailscale conectado"
+                ActiveChannel.LAST_READING -> "Última leitura"
+            }
             Text(
-                text = "Tailscale conectado",
+                text = channelLabel,
                 style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                 color = CompanionTokens.TextSecondary,
+                modifier = Modifier.testTag("active-channel-label"),
             )
         }
         if (latestObservedText != null) {
@@ -383,7 +406,7 @@ private fun ConnectionStatusSection(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Lido às $latestObservedText",
+                    text = if (dataAgeText != null) "Lido às $latestObservedText · $dataAgeText" else "Lido às $latestObservedText",
                     style = MaterialTheme.typography.labelMedium,
                     color = CompanionTokens.TextSecondary,
                 )

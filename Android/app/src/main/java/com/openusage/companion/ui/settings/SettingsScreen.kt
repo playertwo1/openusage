@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.openusage.companion.data.CompanionUiState
 import com.openusage.companion.data.SimulationScenario
+import com.openusage.companion.data.TransportMode
 import com.openusage.companion.network.CompanionApiClient
 import com.openusage.companion.network.PairingQrParser
 import com.openusage.companion.ui.CompanionEvent
@@ -56,6 +57,7 @@ fun SettingsScreen(
     uiState: CompanionUiState,
     onBackToCotas: () -> Unit,
     onOpenPairing: () -> Unit,
+    onOpenBluetoothPairing: () -> Unit,
     onOpenFavorites: () -> Unit,
     onEvent: (CompanionEvent) -> Unit,
     modifier: Modifier = Modifier,
@@ -84,7 +86,7 @@ fun SettingsScreen(
                     color = CompanionTokens.TextPrimary,
                 )
                 Text(
-                    text = "Conexão privada via Tailscale e preferências locais.",
+                    text = "Conexão privada via Bluetooth ou Tailscale e preferências locais.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = CompanionTokens.TextSecondary,
                 )
@@ -93,7 +95,7 @@ fun SettingsScreen(
 
         item(key = "conn-title") {
             Text(
-                text = "Conexão Tailscale",
+                text = "Conexão com o PC",
                 style = MaterialTheme.typography.titleMedium,
                 color = CompanionTokens.TextPrimary,
             )
@@ -108,17 +110,21 @@ fun SettingsScreen(
                     Text(
                         text = when {
                             uiState.isPaired && uiState.demoMode -> "Host pareado (simulado)"
-                            uiState.isPaired -> "Host pareado via Tailscale"
+                            uiState.isBluetoothPaired && uiState.isTailscalePaired -> "Bluetooth e Tailscale pareados"
+                            uiState.isBluetoothPaired -> "Host pareado via Bluetooth"
+                            uiState.isTailscalePaired -> "Host pareado via Tailscale"
                             else -> "Não conectado"
                         },
                         style = MaterialTheme.typography.bodyLarge,
                         color = CompanionTokens.TextPrimary,
                     )
                     Text(
-                        text = if (uiState.isPaired) {
-                            uiState.hostUrl
-                        } else {
-                            "Nenhum PC pareado neste celular."
+                        text = when {
+                            uiState.hostUrl.isNotBlank() && uiState.hostId.isNotBlank() ->
+                                "${uiState.hostUrl} · ${uiState.hostId}"
+                            uiState.hostUrl.isNotBlank() -> uiState.hostUrl
+                            uiState.hostId.isNotBlank() -> "${uiState.bluetoothHostLabel.ifBlank { "Notebook" }} · ${uiState.hostId}"
+                            else -> "Nenhum PC pareado neste celular."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = CompanionTokens.TextSecondary,
@@ -126,11 +132,59 @@ fun SettingsScreen(
                 }
                 GroupItemDivider()
                 SettingsNavRow(
-                    title = "Conectar ao PC",
+                    title = "Conectar ao PC (Tailscale)",
                     subtitle = "QR Code ou endereço Tailscale e código descartável",
                     onClick = onOpenPairing,
                     testTag = "nav-pairing",
                 )
+                GroupItemDivider()
+                SettingsNavRow(
+                    title = "Adicionar por Bluetooth",
+                    subtitle = if (uiState.isBluetoothPaired) {
+                        "Pareado: ${uiState.bluetoothHostLabel.ifBlank { "Notebook Windows" }}"
+                    } else {
+                        "Conectar perto do notebook sem Wi-Fi ou internet"
+                    },
+                    onClick = onOpenBluetoothPairing,
+                    testTag = "nav-bluetooth-pairing",
+                )
+            }
+        }
+
+        item(key = "transport-title") {
+            Text(
+                text = "Canal de conexão",
+                style = MaterialTheme.typography.titleMedium,
+                color = CompanionTokens.TextPrimary,
+            )
+        }
+
+        item(key = "transport-card") {
+            GroupedCard {
+                TransportMode.entries.forEachIndexed { index, mode ->
+                    if (index > 0) GroupItemDivider()
+                    val selected = uiState.transportMode == mode
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 52.dp)
+                            .clickable(role = Role.RadioButton) {
+                                onEvent(CompanionEvent.SetTransportMode(mode))
+                            }
+                            .testTag("transport-${mode.name}")
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = mode.label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = CompanionTokens.TextPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        RadioButton(selected = selected, onClick = null)
+                    }
+                }
             }
         }
 
