@@ -14,7 +14,7 @@ public sealed class MiniWidgetForm : Form
     private readonly System.Windows.Forms.Timer leave = new() { Interval = 200 };
     private IReadOnlyList<MiniRow> rows = [];
     private DateTimeOffset? updated;
-    private string status = "Refreshes every five minutes";
+    private string status;
     private DateTime suppressHoverUntil;
     public event Action? OpenRequested;
     public event Action? RefreshRequested;
@@ -24,6 +24,7 @@ public sealed class MiniWidgetForm : Form
     public MiniWidgetForm(AccountStore store)
     {
         this.store = store;
+        status = AppStrings.Get("Status.RefreshesEveryFiveMinutes", store.State.Display);
         FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; AutoScaleMode = AutoScaleMode.Dpi;
         BackColor = Color.FromArgb(0, 0, 0);
         Controls.Add(new ElementHost { Dock = DockStyle.Fill, Child = view, BackColor = BackColor });
@@ -265,15 +266,15 @@ public sealed class MiniWidgetForm : Form
             var item = new System.Windows.Controls.MenuItem { Header = title, IsCheckable = check.HasValue, IsChecked = check ?? false, InputGestureText = gesture };
             item.Click += (_, _) => action(); return item;
         }
-        menu.Items.Add(Item("Always on top", () => PreferenceChanged?.Invoke(d => d.MiniOnTop = !display.MiniOnTop), display.MiniOnTop));
-        menu.Items.Add(Item(display.MiniCollapsed ? "Expand widget" : "Collapse to provider icons", ToggleCollapsed));
-        menu.Items.Add(Item("Lock position", () => PreferenceChanged?.Invoke(d => d.MiniLocked = !display.MiniLocked), display.MiniLocked));
-        menu.Items.Add(Item("Vertical layout", () => PreferenceChanged?.Invoke(d => d.MiniVertical = !display.MiniVertical), display.MiniVertical));
+        menu.Items.Add(Item(AppStrings.Get("Mini.Menu.AlwaysOnTop", display), () => PreferenceChanged?.Invoke(d => d.MiniOnTop = !display.MiniOnTop), display.MiniOnTop));
+        menu.Items.Add(Item(AppStrings.Get(display.MiniCollapsed ? "Mini.Menu.ExpandWidget" : "Mini.Menu.CollapseToIcons", display), ToggleCollapsed));
+        menu.Items.Add(Item(AppStrings.Get("Mini.Menu.LockPosition", display), () => PreferenceChanged?.Invoke(d => d.MiniLocked = !display.MiniLocked), display.MiniLocked));
+        menu.Items.Add(Item(AppStrings.Get("Mini.Menu.VerticalLayout", display), () => PreferenceChanged?.Invoke(d => d.MiniVertical = !display.MiniVertical), display.MiniVertical));
         menu.Items.Add(new System.Windows.Controls.Separator());
-        menu.Items.Add(Item("Open OpenUsage", () => OpenRequested?.Invoke()));
-        menu.Items.Add(Item("Refresh now", () => RefreshRequested?.Invoke()));
+        menu.Items.Add(Item(AppStrings.Get("Mini.Menu.OpenApp", display), () => OpenRequested?.Invoke()));
+        menu.Items.Add(Item(AppStrings.Get("Mini.Menu.RefreshNow", display), () => RefreshRequested?.Invoke()));
         menu.Items.Add(new System.Windows.Controls.Separator());
-        menu.Items.Add(Item("Hide widget", () => HideRequested?.Invoke()));
+        menu.Items.Add(Item(AppStrings.Get("Mini.Menu.HideWidget", display), () => HideRequested?.Invoke()));
         menu.Opened += (_, _) => flyout.Hide();
         return menu;
     }

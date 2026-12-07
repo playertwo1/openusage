@@ -10,6 +10,15 @@ public sealed record WeeklyPace(DateTimeOffset Start, double Used, double Elapse
     public string Verdict => RunOutHours is double hours ? "Runs out " + Start.AddHours(hours).ToLocalTime().ToString("ddd", System.Globalization.CultureInfo.InvariantCulture) : "Lasts week";
     public string Trend => Math.Abs(Delta) <= 5 ? "on pace" : Delta > 0 ? $"+{Delta:0}%" : $"{Delta:0}%";
 
+    public string RunOutDay(DisplayPreferences? display = null)
+        => RunOutHours is double hours ? Start.AddHours(hours).ToLocalTime().ToString("ddd", AppStrings.CultureFor(display)) : string.Empty;
+
+    public string FormatVerdict(DisplayPreferences? display = null)
+        => RunsOut ? AppStrings.Format("Pace.RunsOut", display, RunOutDay(display)) : AppStrings.Get("Pace.LastsWeek", display);
+
+    public string FormatTrend(DisplayPreferences? display = null)
+        => Math.Abs(Delta) <= 5 ? AppStrings.Get("Pace.OnPace", display) : Delta > 0 ? $"+{Delta:0}%" : $"{Delta:0}%";
+
     public static WeeklyPace? From(Metric weekly, IReadOnlyList<WeekSample> samples, DateTimeOffset now)
     {
         if (weekly.ResetsAt is not DateTimeOffset reset || weekly.Percent is not double used) return null;

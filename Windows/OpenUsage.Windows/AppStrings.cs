@@ -1,0 +1,79 @@
+using System.Globalization;
+
+namespace OpenUsage.Windows;
+
+public static partial class AppStrings
+{
+    public const string PtBrCode = "pt-BR";
+    public const string EnCode = "en";
+
+    private static readonly CultureInfo PtBrCulture = CultureInfo.GetCultureInfo("pt-BR");
+    private static readonly CultureInfo EnCulture = CultureInfo.GetCultureInfo("en-US");
+
+    public static IReadOnlyCollection<string> EnglishKeys => En.Keys;
+    public static IReadOnlyCollection<string> PortugueseKeys => PtBr.Keys;
+
+    public static string ResolveLanguage(AppLanguage preference, CultureInfo? systemUiCulture = null) => preference switch
+    {
+        AppLanguage.PtBr => PtBrCode,
+        AppLanguage.En => EnCode,
+        _ => IsPortugueseCulture(systemUiCulture ?? CultureInfo.CurrentUICulture) ? PtBrCode : EnCode
+    };
+
+    public static CultureInfo CultureFor(AppLanguage preference, CultureInfo? systemUiCulture = null)
+        => ResolveLanguage(preference, systemUiCulture) == PtBrCode ? PtBrCulture : EnCulture;
+
+    public static CultureInfo CultureFor(DisplayPreferences? display, CultureInfo? systemUiCulture = null)
+        => CultureFor(display?.Language ?? AppLanguage.Auto, systemUiCulture);
+
+    public static bool IsPortuguese(AppLanguage preference, CultureInfo? systemUiCulture = null)
+        => ResolveLanguage(preference, systemUiCulture) == PtBrCode;
+
+    public static string Get(string key, DisplayPreferences? display = null, CultureInfo? systemUiCulture = null)
+        => Get(key, display?.Language ?? AppLanguage.Auto, systemUiCulture);
+
+    public static string Get(string key, AppLanguage preference, CultureInfo? systemUiCulture = null)
+    {
+        if (string.IsNullOrEmpty(key)) return string.Empty;
+        var lang = ResolveLanguage(preference, systemUiCulture);
+        if (lang == PtBrCode && PtBr.TryGetValue(key, out var pt) && !string.IsNullOrEmpty(pt))
+            return pt;
+        if (En.TryGetValue(key, out var en) && !string.IsNullOrEmpty(en))
+            return en;
+        return key;
+    }
+
+    public static string Format(string key, DisplayPreferences? display, params object[] args)
+        => Format(key, display?.Language ?? AppLanguage.Auto, null, args);
+
+    public static string Format(string key, AppLanguage preference, CultureInfo? systemUiCulture, params object[] args)
+    {
+        var template = Get(key, preference, systemUiCulture);
+        var culture = CultureFor(preference, systemUiCulture);
+        try { return string.Format(culture, template, args); }
+        catch (FormatException) { return template; }
+    }
+
+    public static string LanguageOptionLabel(AppLanguage language) => language switch
+    {
+        AppLanguage.Auto => Get("Language.Option.Auto", AppLanguage.En),
+        AppLanguage.PtBr => Get("Language.Option.PtBr", AppLanguage.En),
+        AppLanguage.En => Get("Language.Option.En", AppLanguage.En),
+        _ => language.ToString()
+    };
+
+    public static string MetricWindowLabel(string label, DisplayPreferences? display = null) => label switch
+    {
+        "Session" => Get("Alert.Window.Session", display),
+        "Weekly" => Get("Alert.Window.Weekly", display),
+        "Gemini 5h" => Get("Alert.Window.Gemini5h", display),
+        "Gemini" => Get("Alert.Window.GeminiWeekly", display),
+        "Claude 5h" => Get("Alert.Window.Claude5h", display),
+        "Claude Weekly" => Get("Alert.Window.ClaudeWeekly", display),
+        _ => label
+    };
+
+    private static bool IsPortugueseCulture(CultureInfo culture)
+        => culture.TwoLetterISOLanguageName.Equals("pt", StringComparison.OrdinalIgnoreCase)
+            || culture.Name.StartsWith("pt", StringComparison.OrdinalIgnoreCase);
+}

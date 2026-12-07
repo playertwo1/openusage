@@ -35,7 +35,7 @@ public sealed partial class DashboardView
             list.Children.Add(rows[i]);
         }
         var card = new C.Border { CornerRadius = new W.CornerRadius(10), Child = list, ClipToBounds = true, Margin = new W.Thickness(0, 0, 0, 8) };
-        card.SetResourceReference(C.Border.BackgroundProperty, "Surface"); A.AutomationProperties.SetName(card, "Accounts"); groups.Children.Add(card);
+        card.SetResourceReference(C.Border.BackgroundProperty, "Surface"); A.AutomationProperties.SetName(card, AppStrings.Get("Dashboard.A11y.AccountsGroup", display)); groups.Children.Add(card);
     }
 
     private static W.UIElement WindowLabel(string text, string tone)
@@ -72,25 +72,25 @@ public sealed partial class DashboardView
         head.KeyDown += (_, e) => { if (e.Key is W.Input.Key.Enter or W.Input.Key.Space) { Toggle(); e.Handled = true; } };
         item.Margin = new W.Thickness(12, 0, 12, 12);
         item.Children.Add(head);
-        foreach (var (metric, caption) in new[] { (session, "5h"), (weekly, "Week") })
+        foreach (var (metric, caption) in new[] { (session, AppStrings.Get("Metric.Window.5h", display)), (weekly, AppStrings.Get("Metric.Window.Week", display)) })
         {
             if (metric is null) continue;
-            var metricRow = Columns(new W.GridLength(62), new W.GridLength(1, W.GridUnitType.Star));
+            var metricRow = Columns(new W.GridLength(68), new W.GridLength(1, W.GridUnitType.Star));
             metricRow.Margin = new W.Thickness(0, 3, 0, 9);
             metricRow.Children.Add(Text(caption, 12, "Muted"));
             Put(metricRow, Cell(metric, null), 1); item.Children.Add(metricRow);
         }
         if (session is null && weekly is null || status?.Error is not null)
         {
-            var message = Text(status?.Error ?? (snapshot is null ? "Waiting for provider data" : string.Join(" · ", snapshot.Metrics.Where(m => !store.IsHidden(account, m)).Select(m => m.Label + " " + MetricPresentation.Value(m, display)))), 12, status?.Error is null ? "Muted" : "Danger");
+            var message = Text(status?.Error ?? (snapshot is null ? AppStrings.Get("Dashboard.WaitingProviderData", display) : string.Join(" · ", snapshot.Metrics.Where(m => !store.IsHidden(account, m)).Select(m => m.Label + " " + MetricPresentation.Value(m, display)))), 12, status?.Error is null ? "Muted" : "Danger");
             message.TextWrapping = W.TextWrapping.Wrap; item.Children.Add(message);
         }
-        else if (pace?.RunsOut == true) item.Children.Add(Text("Weekly usage above pace", 11, "Warning"));
+        else if (pace?.RunsOut == true) item.Children.Add(Text(AppStrings.Get("Dashboard.WeeklyAbovePace", display), 11, "Warning"));
         if (open) item.Children.Add(Details(account, status, pace));
         return item;
     }
 
-    private string AccountName(Account account) => MetricPresentation.AccountName(account, store.State.Accounts, display.HideAccountNames);
+    private string AccountName(Account account) => MetricPresentation.AccountName(account, store.State.Accounts, display.HideAccountNames, display);
 
     private W.UIElement Sub(Account account, AccountStatus? status, UsageSnapshot? snapshot, WeeklyPace? pace, Metric? session)
     {
@@ -98,12 +98,12 @@ public sealed partial class DashboardView
         if (status?.Error is string error) { line.Children.Add(Text(error, 11, "Danger")); return line; }
         if (pace is not null)
         {
-            line.Children.Add(Text(pace.Verdict, 11, pace.RunsOut ? "Warning" : "Success"));
-            line.Children.Add(Text(" · " + pace.Trend, 11, "Muted"));
+            line.Children.Add(Text(pace.FormatVerdict(display), 11, pace.RunsOut ? "Warning" : "Success"));
+            line.Children.Add(Text(" · " + pace.FormatTrend(display), 11, "Muted"));
         }
-        else if (session is not null) line.Children.Add(Text(MetricPresentation.Window(snapshot?.Metrics, true) is null ? "5h window" : "Weekly pace needs a reset time", 11, "Muted"));
+        else if (session is not null) line.Children.Add(Text(MetricPresentation.Window(snapshot?.Metrics, true) is null ? AppStrings.Get("Metric.Window.5hLabel", display) : AppStrings.Get("Dashboard.WeeklyPaceNeedsReset", display), 11, "Muted"));
         else if (snapshot?.Metrics.FirstOrDefault(m => !store.IsHidden(account, m)) is { } other) line.Children.Add(Text($"{other.Label} {MetricPresentation.Value(other, display)}", 11, "Muted"));
-        else line.Children.Add(Text(status?.RetryAfter > DateTimeOffset.UtcNow ? "Waiting for rate limit" : "Fetching", 11, "Muted"));
+        else line.Children.Add(Text(status?.RetryAfter > DateTimeOffset.UtcNow ? AppStrings.Get("Dashboard.WaitingRateLimitShort", display) : AppStrings.Get("Dashboard.FetchingShort", display), 11, "Muted"));
         return line;
     }
 
@@ -127,23 +127,23 @@ public sealed partial class DashboardView
         cell.Children.Add(bar);
         var value = new C.StackPanel { HorizontalAlignment = W.HorizontalAlignment.Right, VerticalAlignment = W.VerticalAlignment.Center };
         value.Children.Add(Text($"{fill:0}%", 14, alert, true));
-        if (metric.ResetsAt is DateTimeOffset reset) value.Children.Add(Text(Compact(reset), 10, "Muted"));
+        if (metric.ResetsAt is DateTimeOffset reset) value.Children.Add(Text(Compact(reset, display), 10, "Muted"));
         Put(cell, value, 1);
-        A.AutomationProperties.SetName(cell, $"{metric.Label}: {fill:0}% {(display.Usage == UsageDisplay.Used ? "used" : "left")}");
+        A.AutomationProperties.SetName(cell, $"{metric.Label}: {MetricPresentation.Value(metric, display)}");
         return cell;
     }
 
-    internal static string Compact(DateTimeOffset reset)
+    internal static string Compact(DateTimeOffset reset, DisplayPreferences? display = null)
     {
         var time = reset - DateTimeOffset.UtcNow;
-        if (time <= TimeSpan.Zero) return "due";
+        if (time <= TimeSpan.Zero) return AppStrings.Get("Metric.CompactDue", display);
         return time.TotalDays >= 1 ? $"{(int)time.TotalDays}d {time.Hours}h" : time.TotalHours >= 1 ? $"{(int)time.TotalHours}h {time.Minutes}m" : $"{Math.Max(1, time.Minutes)}m";
     }
 
     private C.ContextMenu RowMenu(Account account)
     {
         var menu = AccountMenu(account);
-        menu.Items.Insert(3, new C.Separator()); Item(menu, "Move Provider Up", () => Save(() => store.MoveProvider(account.Kind, -1))); Item(menu, "Move Provider Down", () => Save(() => store.MoveProvider(account.Kind, 1)));
+        menu.Items.Insert(3, new C.Separator()); Item(menu, AppStrings.Get("Dashboard.Menu.MoveProviderUp", display), () => Save(() => store.MoveProvider(account.Kind, -1))); Item(menu, AppStrings.Get("Dashboard.Menu.MoveProviderDown", display), () => Save(() => store.MoveProvider(account.Kind, 1)));
         return menu;
     }
 
@@ -185,18 +185,19 @@ public sealed partial class DashboardView
         panel.RowDefinitions.Add(new() { Height = W.GridLength.Auto });
         if (pace is not null)
         {
-            var title = Text("Weekly Pace", 12, "Foreground", true); title.Margin = new W.Thickness(0, 0, 0, 8); panel.Children.Add(title);
-            var chart = new C.Viewbox { Stretch = M.Stretch.Uniform, Child = Chart(pace), Margin = new W.Thickness(0, 0, 0, 5) };
+            var title = Text(AppStrings.Get("Dashboard.WeeklyPace", display), 12, "Foreground", true); title.Margin = new W.Thickness(0, 0, 0, 8); panel.Children.Add(title);
+            var chart = new C.Viewbox { Stretch = M.Stretch.Uniform, Child = Chart(pace, display), Margin = new W.Thickness(0, 0, 0, 5) };
             C.Grid.SetRow(chart, 1); panel.Children.Add(chart);
-            var state = Text($"{pace.Used:0}% used · {(pace.RunsOut ? "above pace" : "within pace")}", 10, pace.RunsOut ? "Warning" : "Success");
+            var paceState = AppStrings.Get(pace.RunsOut ? "Dashboard.AbovePace" : "Dashboard.WithinPace", display);
+            var state = Text(AppStrings.Format("Dashboard.WeeklyPaceState", display, $"{pace.Used:0}", paceState), 10, pace.RunsOut ? "Warning" : "Success");
             state.Margin = new W.Thickness(0, 0, 0, 4); C.Grid.SetRow(state, 2); panel.Children.Add(state);
         }
-        else panel.Children.Add(Text("No weekly window to pace for this account.", 11, "Muted"));
+        else panel.Children.Add(Text(AppStrings.Get("Dashboard.NoWeeklyWindow", display), 11, "Muted"));
         return panel;
     }
 
     // Cumulative weekly use against the even-pace diagonal, with the projection to day 7 or to the 100% mark.
-    internal static W.UIElement Chart(WeeklyPace pace)
+    internal static W.UIElement Chart(WeeklyPace pace, DisplayPreferences? display = null)
     {
         const double width = 430, height = 132, left = 34, top = 9, plotWidth = 385, plotHeight = 91;
         double X(double day) => left + day / 7 * plotWidth; double Y(double percent) => top + (100 - Math.Clamp(percent, 0, 100)) / 100 * plotHeight;
@@ -218,13 +219,14 @@ public sealed partial class DashboardView
         var line = new S.Polyline { Points = new M.PointCollection(pace.Points.Select(p => new W.Point(X(p.Day), Y(p.Percent)))), StrokeLineJoin = M.PenLineJoin.Round };
         Stroke(line, "Swk", 2);
         var dot = new S.Ellipse { Width = 6, Height = 6 }; dot.SetResourceReference(S.Shape.FillProperty, "Accent"); C.Canvas.SetLeft(dot, X(now) - 3); C.Canvas.SetTop(dot, Y(pace.Used) - 3); canvas.Children.Add(dot);
+        var culture = AppStrings.CultureFor(display);
         for (var i = 0; i < 7; i++)
         {
-            var day = pace.Start.AddDays(i).ToLocalTime().ToString("ddd", System.Globalization.CultureInfo.CurrentCulture);
+            var day = pace.Start.AddDays(i).ToLocalTime().ToString("ddd", culture);
             var label = Text(day[..Math.Min(3, day.Length)], 9, "Muted");
             label.Width = 42; label.TextAlignment = W.TextAlignment.Center; C.Canvas.SetLeft(label, X(i) - 21); C.Canvas.SetTop(label, top + plotHeight + 4); canvas.Children.Add(label);
         }
-        A.AutomationProperties.SetName(canvas, $"Weekly pace chart: {pace.Used:0}% used, projected {pace.Projection:0}%");
+        A.AutomationProperties.SetName(canvas, AppStrings.Format("Dashboard.ChartA11y", display, $"{pace.Used:0}", $"{pace.Projection:0}"));
         return canvas;
     }
 }

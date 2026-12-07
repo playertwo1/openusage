@@ -34,7 +34,10 @@ public sealed partial class ShellView : WpfUserControl
     private bool launchAtLogin;
     private readonly ContentControl pageHost = new();
     private readonly TextBlock footerStatus = new() { TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+    private readonly WpfButton hideButton;
     private readonly WpfButton refreshButton;
+    private readonly WpfButton settingsButton;
+    private readonly WpfButton addButton;
     private readonly Dictionary<string, WpfButton> navigation = [];
     private readonly Dictionary<UsageDisplay, WpfButton> usageButtons = [];
     private readonly Dictionary<bool, WpfButton> filterButtons = [];
@@ -81,13 +84,13 @@ public sealed partial class ShellView : WpfUserControl
         }
         header.Children.Add(nav);
         var actions = new StackPanel { Orientation = WpfOrientation.Horizontal };
-        var mark = Button("", "IconButton", () => HideRequested?.Invoke());
-        mark.Content = PresentationTheme.AppIcon(20);
-        AutomationProperties.SetName(mark, "Hide OpenUsage"); actions.Children.Add(mark);
+        hideButton = Button("", "IconButton", () => HideRequested?.Invoke());
+        hideButton.Content = PresentationTheme.AppIcon(20);
+        actions.Children.Add(hideButton);
         refreshButton = IconButton("Refresh", "Refresh Usage", () => RefreshRequested?.Invoke());
         actions.Children.Add(refreshButton);
-        var settings = IconButton("Settings", "Settings", () => Navigate("Settings"));
-        navigation.Add("Settings", settings); actions.Children.Add(settings);
+        settingsButton = IconButton("Settings", "Settings", () => Navigate("Settings"));
+        navigation.Add("Settings", settingsButton); actions.Children.Add(settingsButton);
         Grid.SetColumn(actions, 1); header.Children.Add(actions); root.Children.Add(header);
         Grid.SetRow(pageHost, 2); root.Children.Add(pageHost);
 
@@ -98,20 +101,21 @@ public sealed partial class ShellView : WpfUserControl
         footerStatus.Margin = new Thickness(0, 0, 10, 0);
         footerStatus.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
         footer.Children.Add(footerStatus);
-        var add = Button("Add Account", "QuietButton", () => AddRequested?.Invoke());
-        add.Content = IconLabel("Add", "Add Account");
-        Grid.SetColumn(add, 1); footer.Children.Add(add);
+        addButton = Button("Add Account", "QuietButton", () => AddRequested?.Invoke());
+        Grid.SetColumn(addButton, 1); footer.Children.Add(addButton);
         Grid.SetRow(footer, 3); root.Children.Add(footer);
         Content = root;
+        ApplyLocalizedChrome();
         Navigate("Overview");
     }
 
     public void Render(IReadOnlyDictionary<Guid, AccountStatus> statuses, bool refreshing, string statusText)
     {
         ApplyAppearance();
+        ApplyLocalizedChrome();
         this.statuses = statuses;
         refreshButton.IsEnabled = !refreshing;
-        footerStatus.Text = refreshing ? "Refreshing usage…" : statusText;
+        footerStatus.Text = refreshing ? AppStrings.Get("Footer.Refreshing", store.State.Display) : statusText;
         if (currentPage == "Overview") Dashboard.Render(store, statuses);
         else if (currentPage == "Accounts") Accounts.Render(store, statuses);
         UpdateQuickSelection();
@@ -178,15 +182,22 @@ public sealed partial class ShellView : WpfUserControl
 
     private void UpdateQuickSelection()
     {
+        var display = store.State.Display;
         foreach (var (mode, button) in usageButtons)
         {
-            var selected = mode == store.State.Display.Usage;
+            var label = AppStrings.Get(mode == UsageDisplay.Used ? "Quick.Used" : "Quick.Remaining", display);
+            button.Content = label;
+            AutomationProperties.SetName(button, label);
+            var selected = mode == display.Usage;
             button.Tag = selected ? "selected" : null;
             AutomationProperties.SetItemStatus(button, selected ? "Selected" : "");
         }
         foreach (var (favorite, button) in filterButtons)
         {
-            var selected = favorite == store.State.Display.FavoritesOnly;
+            var label = AppStrings.Get(favorite ? "Quick.Favorites" : "Quick.All", display);
+            button.Content = label;
+            AutomationProperties.SetName(button, label);
+            var selected = favorite == display.FavoritesOnly;
             button.Tag = selected ? "selected" : null;
             AutomationProperties.SetItemStatus(button, selected ? "Selected" : "");
         }
@@ -195,8 +206,32 @@ public sealed partial class ShellView : WpfUserControl
     public void RefreshPreferences()
     {
         ApplyAppearance();
+        ApplyLocalizedChrome();
         UpdateQuickSelection();
         if (currentPage == "Settings") pageHost.Content = SettingsPage();
+    }
+
+    private void ApplyLocalizedChrome()
+    {
+        var display = store.State.Display;
+        if (navigation.TryGetValue("Overview", out var overviewButton))
+        {
+            var label = AppStrings.Get("Nav.Overview", display);
+            overviewButton.Content = label;
+            AutomationProperties.SetName(overviewButton, label);
+        }
+        if (navigation.TryGetValue("Accounts", out var accountsButton))
+        {
+            var label = AppStrings.Get("Nav.Accounts", display);
+            accountsButton.Content = label;
+            AutomationProperties.SetName(accountsButton, label);
+        }
+        AutomationProperties.SetName(hideButton, AppStrings.Get("Header.HideApp", display));
+        AutomationProperties.SetName(refreshButton, AppStrings.Get("Header.RefreshUsage", display));
+        AutomationProperties.SetName(settingsButton, AppStrings.Get("Header.Settings", display));
+        var addLabel = AppStrings.Get("Footer.AddAccount", display);
+        addButton.Content = IconLabel("Add", addLabel);
+        AutomationProperties.SetName(addButton, addLabel);
     }
 
     private void EditDisplay(Action<DisplayPreferences> update)
@@ -205,6 +240,7 @@ public sealed partial class ShellView : WpfUserControl
         {
             store.Edit(state => update(state.Display));
             ApplyAppearance();
+            ApplyLocalizedChrome();
             DisplayChanged?.Invoke();
             if (currentPage == "Overview") Dashboard.Render(store, statuses);
             else if (currentPage == "Accounts") Accounts.Render(store, statuses);
@@ -213,7 +249,7 @@ public sealed partial class ShellView : WpfUserControl
         catch (Exception error)
         {
             AppLog.Error("SaveDisplay", error);
-            System.Windows.MessageBox.Show(AppLog.Friendly(error), "OpenUsage", MessageBoxButton.OK, MessageBoxImage.Error);
+            System.Windows.MessageBox.Show(AppLog.Friendly(error, store.State.Display), "OpenUsage", MessageBoxButton.OK, MessageBoxImage.Error);
             Navigate(currentPage);
         }
     }

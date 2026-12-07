@@ -22,40 +22,40 @@ internal sealed class AddAccountForm : Form
     public AddAccountForm(AccountStore store, Api api, Account? reauthenticating = null)
     {
         this.store = store; this.reauthenticating = reauthenticating; login = new ProviderLogin(api);
-        Text = reauthenticating is null ? "Add Account" : "Sign In Again"; AutoScaleMode = AutoScaleMode.Dpi;
+        var display = store.State.Display;
+        string S(string key) => AppStrings.Get(key, display);
+        Text = S(reauthenticating is null ? "AddAccount.Title" : "AddAccount.TitleReauth"); AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(430, 470); FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false; MinimizeBox = false; StartPosition = FormStartPosition.CenterParent;
         var content = new C.StackPanel { Margin = new W.Thickness(24) };
-        var heading = DialogSurface.Text(reauthenticating is null ? "Add An Account" : "Sign In Again To Claude", 21); heading.FontWeight = W.FontWeights.SemiBold; content.Children.Add(heading);
-        content.Children.Add(DialogSurface.Text(reauthenticating is null
-            ? "Connect a provider to bring its usage into your dashboard."
-            : "Refresh this account’s Claude sign-in. Its name and dashboard settings will stay the same.", 12, true));
-        content.Children.Add(DialogSurface.Text("Provider", 12));
-        provider.SetResourceReference(W.FrameworkElement.StyleProperty, "Choice"); A.SetName(provider, "Provider");
+        var heading = DialogSurface.Text(S(reauthenticating is null ? "AddAccount.Heading" : "AddAccount.HeadingReauth"), 21); heading.FontWeight = W.FontWeights.SemiBold; content.Children.Add(heading);
+        content.Children.Add(DialogSurface.Text(S(reauthenticating is null ? "AddAccount.Subtitle" : "AddAccount.SubtitleReauth"), 12, true));
+        content.Children.Add(DialogSurface.Text(S("AddAccount.Provider"), 12));
+        provider.SetResourceReference(W.FrameworkElement.StyleProperty, "Choice"); A.SetName(provider, S("AddAccount.Provider"));
         foreach (var kind in Enum.GetValues<ProviderKind>())
         {
             provider.Items.Add(new C.ComboBoxItem { Content = kind.Name(), Tag = kind });
         }
         content.Children.Add(provider);
-        var nameLabel = DialogSurface.Text("Account Name (Optional)", 12); nameLabel.Margin = new W.Thickness(0, 18, 0, 8); content.Children.Add(nameLabel);
-        A.SetName(label, "Account Name"); content.Children.Add(label);
-        keyBlock.Children.Add(DialogSurface.Text("API Key", 12)); A.SetName(key, "API Key"); keyBlock.Children.Add(key);
-        var keyPage = DialogSurface.Button("Create An API Key", () =>
+        var nameLabel = DialogSurface.Text(S("AddAccount.AccountNameOptional"), 12); nameLabel.Margin = new W.Thickness(0, 18, 0, 8); content.Children.Add(nameLabel);
+        A.SetName(label, S("AddAccount.AccountNameA11y")); content.Children.Add(label);
+        keyBlock.Children.Add(DialogSurface.Text(S("AddAccount.ApiKey"), 12)); A.SetName(key, S("AddAccount.ApiKey")); keyBlock.Children.Add(key);
+        var keyPage = DialogSurface.Button(S("AddAccount.CreateApiKey"), () =>
         {
             try { WindowsIntegration.OpenUrl(Selected.KeyPage()!); }
-            catch (Exception error) { AppLog.Error("KeyPage", error); status.Text = AppLog.Friendly(error); }
+            catch (Exception error) { AppLog.Error("KeyPage", error); status.Text = AppLog.Friendly(error, display); }
         });
         keyPage.HorizontalAlignment = W.HorizontalAlignment.Left; keyPage.Margin = new W.Thickness(0, 5, 0, 0); keyBlock.Children.Add(keyPage); content.Children.Add(keyBlock);
         status.Margin = new W.Thickness(0, 16, 0, 16); content.Children.Add(status);
-        var buttons = new C.WrapPanel(); signIn = DialogSurface.Button("Sign In", () => _ = SignInAsync(), true); buttons.Children.Add(signIn); buttons.Children.Add(DialogSurface.Button("Cancel", Close)); content.Children.Add(buttons);
-        DialogSurface.Host(this, new C.ScrollViewer { Content = content, VerticalScrollBarVisibility = C.ScrollBarVisibility.Auto }, store.State.Display);
+        var buttons = new C.WrapPanel(); signIn = DialogSurface.Button(S("AddAccount.SignIn"), () => _ = SignInAsync(), true); buttons.Children.Add(signIn); buttons.Children.Add(DialogSurface.Button(S("Main.Cancel"), Close)); content.Children.Add(buttons);
+        DialogSurface.Host(this, new C.ScrollViewer { Content = content, VerticalScrollBarVisibility = C.ScrollBarVisibility.Auto }, display);
         provider.SelectionChanged += (_, _) =>
         {
             keyBlock.Visibility = Selected.UsesApiKey() ? W.Visibility.Visible : W.Visibility.Collapsed;
-            signIn.Content = reauthenticating is not null ? "Sign In Again" : Selected.UsesApiKey() ? "Add Account" : "Sign In";
+            signIn.Content = reauthenticating is not null ? S("AddAccount.TitleReauth") : Selected.UsesApiKey() ? S("AddAccount.Title") : S("AddAccount.SignIn");
             status.Text = reauthenticating is not null
-                ? "Complete Claude sign-in in your browser. The existing account will be updated."
-                : Selected.UsesApiKey() ? "Your key is encrypted for your Windows account." : "Continue in your browser. OpenUsage reads no credentials from other apps.";
+                ? S("AddAccount.StatusReauth")
+                : Selected.UsesApiKey() ? S("AddAccount.StatusApiKey") : S("AddAccount.StatusBrowser");
         };
         provider.SelectedIndex = reauthenticating is null
             ? 0
@@ -80,9 +80,10 @@ internal sealed class AddAccountForm : Form
     {
         if (signingIn is not null) return;
         var kind = Selected;
-        if (kind.UsesApiKey() && !AccountStore.ValidSecret(key.Password.Trim())) { status.Text = "Enter a valid API key without line breaks."; return; }
+        var display = store.State.Display;
+        if (kind.UsesApiKey() && !AccountStore.ValidSecret(key.Password.Trim())) { status.Text = AppStrings.Get("AddAccount.InvalidApiKey", display); return; }
         signingIn = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token); signingIn.CancelAfter(TimeSpan.FromMinutes(15));
-        provider.IsEnabled = signIn.IsEnabled = key.IsEnabled = label.IsEnabled = false; status.Text = "Connecting your account…";
+        provider.IsEnabled = signIn.IsEnabled = key.IsEnabled = label.IsEnabled = false; status.Text = AppStrings.Get("AddAccount.Connecting", display);
         try
         {
             var result = kind.UsesApiKey() ? new LoginResult(kind.Name() + " Account", new Credential(key.Password.Trim())) : await login.SignInAsync(kind, PromptAsync, signingIn.Token);
@@ -90,7 +91,7 @@ internal sealed class AddAccountForm : Form
             if (reauthenticating is not null)
             {
                 if (IsDuplicateClaudeIdentity(store, reauthenticating, result.Credential))
-                    throw new ProviderException("This Claude Account Is Already Added Under Another Card.");
+                    throw new ProviderException(AppStrings.Get("AddAccount.DuplicateClaude", display));
                 ReauthenticatedCredential = result.Credential;
             }
             else
@@ -100,8 +101,8 @@ internal sealed class AddAccountForm : Form
             }
             DialogResult = DialogResult.OK; Close();
         }
-        catch (OperationCanceledException) { if (!IsDisposed) status.Text = "Sign-in cancelled. You can try again."; }
-        catch (Exception error) { AppLog.Error("SignIn", error); if (!IsDisposed) status.Text = AppLog.Friendly(error); }
+        catch (OperationCanceledException) { if (!IsDisposed) status.Text = AppStrings.Get("AddAccount.Cancelled", display); }
+        catch (Exception error) { AppLog.Error("SignIn", error); if (!IsDisposed) status.Text = AppLog.Friendly(error, display); }
         finally { signingIn.Dispose(); signingIn = null; if (!IsDisposed) provider.IsEnabled = signIn.IsEnabled = key.IsEnabled = label.IsEnabled = true; }
     }
     private Task<string?> PromptAsync(LoginPrompt prompt, CancellationToken ct)

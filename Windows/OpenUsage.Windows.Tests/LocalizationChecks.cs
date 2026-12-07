@@ -1,0 +1,126 @@
+using System.Globalization;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Media;
+using C = System.Windows.Controls;
+
+namespace OpenUsage.Windows;
+
+public static class LocalizationChecks
+{
+    private static void Check(bool condition, string message)
+    {
+        if (!condition) throw new Exception("Localization: " + message);
+    }
+
+    public static void Run(string directory)
+    {
+        // 1. Key parity between en and pt-BR dictionaries.
+        var enKeys = AppStrings.EnglishKeys.OrderBy(k => k, StringComparer.Ordinal).ToArray();
+        var ptKeys = AppStrings.PortugueseKeys.OrderBy(k => k, StringComparer.Ordinal).ToArray();
+        var missingInPt = enKeys.Except(ptKeys, StringComparer.Ordinal).ToArray();
+        var extraInPt = ptKeys.Except(enKeys, StringComparer.Ordinal).ToArray();
+        Check(missingInPt.Length == 0, $"Missing pt-BR keys: {string.Join(", ", missingInPt)}");
+        Check(extraInPt.Length == 0, $"Extra pt-BR keys: {string.Join(", ", extraInPt)}");
+        foreach (var key in enKeys)
+        {
+            Check(!string.IsNullOrWhiteSpace(AppStrings.Get(key, AppLanguage.En)), $"Empty en value for {key}");
+            Check(!string.IsNullOrWhiteSpace(AppStrings.Get(key, AppLanguage.PtBr)), $"Empty pt-BR value for {key}");
+        }
+
+        // 2. Auto culture resolution and fallback.
+        Check(AppStrings.ResolveLanguage(AppLanguage.Auto, CultureInfo.GetCultureInfo("pt-BR")) == AppStrings.PtBrCode, "Auto must resolve pt-BR for pt-BR culture");
+        Check(AppStrings.ResolveLanguage(AppLanguage.Auto, CultureInfo.GetCultureInfo("pt-PT")) == AppStrings.PtBrCode, "Auto must resolve pt-BR for Portuguese culture");
+        Check(AppStrings.ResolveLanguage(AppLanguage.Auto, CultureInfo.GetCultureInfo("en-US")) == AppStrings.EnCode, "Auto must fall back to en for en-US culture");
+        Check(AppStrings.ResolveLanguage(AppLanguage.Auto, CultureInfo.GetCultureInfo("fr-FR")) == AppStrings.EnCode, "Auto must fall back to en for non-Portuguese culture");
+        Check(AppStrings.ResolveLanguage(AppLanguage.PtBr, CultureInfo.GetCultureInfo("en-US")) == AppStrings.PtBrCode, "Explicit pt-BR must override non-Portuguese OS culture");
+        Check(AppStrings.ResolveLanguage(AppLanguage.En, CultureInfo.GetCultureInfo("pt-BR")) == AppStrings.EnCode, "Explicit en must override pt-BR OS culture");
+
+        // 3. Readable missing-key fallback.
+        Check(AppStrings.Get("NonExistent.SampleKey", AppLanguage.PtBr) == "NonExistent.SampleKey", "Missing key in pt-BR must fall back to readable key");
+        Check(AppStrings.Get("NonExistent.SampleKey", AppLanguage.En) == "NonExistent.SampleKey", "Missing key in en must fall back to readable key");
+
+        // 4. Persistence across AccountStore restarts.
+        var locDir = Path.Combine(directory, "localization");
+        var store = new AccountStore(locDir);
+        Check(store.State.Display.Language == AppLanguage.Auto, "Default language must be Auto");
+        store.Edit(s => s.Display.Language = AppLanguage.PtBr);
+        Check(new AccountStore(locDir).State.Display.Language == AppLanguage.PtBr, "pt-BR language preference must persist");
+        store.Edit(s => s.Display.Language = AppLanguage.En);
+        Check(new AccountStore(locDir).State.Display.Language == AppLanguage.En, "en language preference must persist");
+        store.Edit(s => s.Display.Language = AppLanguage.Auto);
+        Check(new AccountStore(locDir).State.Display.Language == AppLanguage.Auto, "Auto language preference must persist");
+
+        // 5. Quota & alert labels in pt-BR.
+        var ptDisplay = new DisplayPreferences { Language = AppLanguage.PtBr, Usage = UsageDisplay.Remaining };
+        var usedDisplay = new DisplayPreferences { Language = AppLanguage.PtBr, Usage = UsageDisplay.Used };
+        Check(MetricPresentation.Value(new Metric("Session", 70), ptDisplay) == "restam 30%", "Remaining percent must render as 'restam 30%'");
+        Check(MetricPresentation.Value(new Metric("Session", 70), usedDisplay) == "70% usado", "Used percent must render as '70% usado'");
+        Check(MetricPresentation.Reset(DateTimeOffset.UtcNow.AddMinutes(25), ptDisplay, DateTimeOffset.UtcNow).StartsWith("Reinicia em "), "Countdown reset must localize in pt-BR");
+
+        var alertStore = new AccountStore(Path.Combine(directory, "localization-alerts"));
+        var acc = new Account(Guid.NewGuid(), ProviderKind.Claude, "Trabalho", new Credential("token-fixture"));
+        alertStore.Add(acc);
+        alertStore.Edit(s => { s.Notifications = true; s.Display.Language = AppLanguage.PtBr; });
+        var tracker = new UsageAlertTracker();
+        var now = DateTimeOffset.UtcNow;
+        var alerts = tracker.Evaluate(alertStore, acc, new UsageSnapshot("Max", [new("Session", 70, ResetsAt: now.AddHours(2)), new("Weekly", 70, ResetsAt: now.AddDays(3))]), now);
+        Check(alerts.Count == 2, "Alert tracker must evaluate both 5h and weekly windows");
+        Check(alerts[0].Body == "5 horas: restam 30%", $"5h alert body mismatch: {alerts[0].Body}");
+        Check(alerts[1].Body.Contains("Semanal: restam 30%", StringComparison.Ordinal), $"Weekly alert body mismatch: {alerts[1].Body}");
+        Check(alerts[0].Title == "Claude · Trabalho", "Provider and user account alias must remain preserved in alerts");
+
+        // 6. UI Settings check on STA thread: language options, pt-BR copy, and LaunchAtSignIn untouched.
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try { CheckSettingsUi(Path.Combine(directory, "localization-ui")); }
+            catch (Exception error) { failure = error; }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failure is not null) throw failure;
+    }
+
+    private static void CheckSettingsUi(string directory)
+    {
+        var store = new AccountStore(directory);
+        store.Edit(s => s.Display.Language = AppLanguage.PtBr);
+        var launchAtLoginChangedCount = 0;
+        var shell = new ShellView(store, launchAtLogin: true);
+        shell.LaunchAtLoginChanged += _ => launchAtLoginChangedCount++;
+        shell.Navigate("Settings");
+        shell.Measure(new System.Windows.Size(440, 800));
+
+        var texts = Descendants(shell).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
+        Check(texts.Contains("Configurações"), "Settings title must be Configurações");
+        Check(texts.Contains("Geral"), "General group must be Geral");
+        Check(texts.Contains("Iniciar com o Windows"), "Launch At Sign-In must be Iniciar com o Windows");
+        Check(texts.Contains("Ao entrar na sua conta do Windows, o OpenUsage fica na bandeja"), "Launch At Sign-In description must match spec");
+        Check(texts.Contains("Idioma"), "Language row must be Idioma");
+
+        var languageBox = Descendants(shell).OfType<C.ComboBox>().Single(c => AutomationProperties.GetName(c) == "Idioma");
+        var options = languageBox.Items.OfType<C.ComboBoxItem>().Select(i => i.Content?.ToString()).ToArray();
+        Check(options.SequenceEqual(["Automático (Windows)", "Português (Brasil)", "English"]), "Language options must match spec");
+
+        // Switch to English via UI ComboBox and verify LaunchAtLoginChanged is never fired.
+        languageBox.SelectedIndex = 2; // English
+        shell.Measure(new System.Windows.Size(440, 800));
+        shell.UpdateLayout();
+        Check(store.State.Display.Language == AppLanguage.En, "Selecting English in Idioma must persist AppLanguage.En");
+        Check(launchAtLoginChangedCount == 0, "Changing language must never toggle or alter LaunchAtSignIn");
+        var enTexts = Descendants(shell).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
+        Check(enTexts.Contains("Settings") && enTexts.Contains("Launch At Sign-In"), "Settings must update live to English");
+    }
+
+    private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            yield return child;
+            foreach (var descendant in Descendants(child)) yield return descendant;
+        }
+    }
+}
