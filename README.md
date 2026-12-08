@@ -2,169 +2,289 @@
 
 # OpenUsage
 
-### Your AI limits. One quiet place.
+### Your AI limits. One quiet place — on Windows, Android, and macOS.
 
-Session limits, weekly usage and reset times — in your tray, on your desktop, or one hover away.
+Session limits, weekly usage, pace projections, and reset times — in your system tray, docked on your desktop, on your phone over Wi-Fi / Bluetooth / Tailscale, or one hover away.
 
-[Windows](#openusage-for-windows) · [macOS](#get-started) · [Documentation](docs/README.md) · [MIT License](LICENSE)
+[Downloads (v0.2.7)](#get-started) · [Windows](#openusage-for-windows) · [Android Companion](#openusage-android-companion) · [Architecture & Protocols](#architecture--companion-protocols) · [Providers](#supported-providers) · [Security](#your-accounts-your-credentials) · [Build](#build-from-source)
 
 </div>
 
 <p align="center">
-  <a href="docs/images/windows/overview-dark.png"><img src="docs/images/windows/overview-dark.png" alt="Current Windows app: AMOLED dashboard with demo accounts and an expanded weekly pace chart" width="330"></a>
+  <a href="docs/images/windows/overview-dark.png"><img src="docs/images/windows/overview-dark.png" alt="OpenUsage Windows: AMOLED dark dashboard with demo accounts and expanded weekly pace chart" width="320"></a>
   &nbsp;&nbsp;
-  <a href="docs/images/windows/mini-widget-chart.png"><img src="docs/images/windows/mini-widget-chart.png" alt="Current hover panel: click a demo account to expand its weekly usage chart" width="370"></a>
+  <a href="docs/images/windows/mini-widget-chart.png"><img src="docs/images/windows/mini-widget-chart.png" alt="OpenUsage Windows: hover flyout with expanded weekly usage chart" width="360"></a>
+  &nbsp;&nbsp;
+  <a href="Android/app/screenshots/01-cotas-galaxy-s25.png"><img src="Android/app/screenshots/01-cotas-galaxy-s25.png" alt="OpenUsage Android Companion: live quotas screen on Galaxy S25" width="165"></a>
 </p>
 
-<p align="center"><sub>Real renders of the current Windows interface. All accounts and usage values shown are demonstration data.</sub></p>
+<p align="center"><sub>Real renders of OpenUsage Windows and OpenUsage Android Companion using demonstration data.</sub></p>
 
-This fork adds a native Windows edition to [Robin Ebers' OpenUsage](https://github.com/robinebers/openusage).
-Windows and macOS have separate builds and releases.
+This fork extends [Robin Ebers' OpenUsage](https://github.com/robinebers/openusage) with a native **Windows** desktop edition (C# / .NET 10 WinForms + WPF), a native **Android Companion** app (Kotlin / Jetpack Compose + Glance Widget), **multi-transport local & remote sync** (Same-Wi-Fi LAN, Bluetooth LE GATT, and Tailscale Serve), and an optional local **Quota Router** for AI coding agents.
 
-> **Windows 0.2.2:** Claude accounts can refresh sign-in in place, and low usage alerts can appear as
-> bubbles from the mini widget. See the [Windows release](https://github.com/playertwo1/openusage/releases/tag/windows-v0.2.2).
+> **Latest Release — v0.2.7 (Windows & Android):**
+> - **Automatic Same-Wi-Fi Connection (`openusage-lan-v1`):** Paired phones automatically discover and sync with the Windows PC on the same Wi-Fi network over port `18737`, authenticated with **HMAC-SHA256** and encrypted with **AES-256-GCM** (tokens never cross the network).
+> - **Smart Auto-Transport Priority:** Android `Auto` mode now tries **Same Wi-Fi → Bluetooth LE → Tailscale Serve** seamlessly, falling back to cached SQLite readings when offline.
+> - **Windows Lifecycle Hardening:** Added WPF `Dispatcher.UnhandledException` handling, multi-monitor sleep/wake guards in the Mini Widget, and structured lifecycle event logging (`Start`, `Exit`, `ProcessExit`, `SessionEnding`, `WpfDispatcher`) in `%LOCALAPPDATA%\OpenUsage.Windows\errors.log`.
+> - See releases: [Windows v0.2.7](https://github.com/playertwo1/openusage/releases/tag/windows-v0.2.7) · [Android v0.2.7](https://github.com/playertwo1/openusage/releases/tag/android-v0.2.7).
+
+---
 
 ## Get Started
 
-| | Windows | macOS |
-|---|---|---|
-| **Download** | [Portable x64 · v0.2.2](https://github.com/playertwo1/openusage/releases/download/windows-v0.2.2/OpenUsage-windows-x64.exe) | [Universal DMG](https://github.com/robinebers/openusage/releases/latest) |
-| **Requirements** | Windows 10 or 11 | macOS 15 Sequoia or later; Apple Silicon or Intel |
-| **Install** | Download and run. No installer or separate .NET installation needed. | Open the DMG and drag OpenUsage to Applications. |
-| **Updates** | Download a newer Windows release manually. | Signed, notarized in-app Sparkle updates. |
-| **Guide** | [Windows documentation](docs/windows.md) | [macOS documentation](docs/README.md) |
+| | Windows | Android Companion | macOS |
+|---|---|---|---|
+| **Download** | [Portable x64 · v0.2.7](https://github.com/playertwo1/openusage/releases/download/windows-v0.2.7/OpenUsage-windows-x64-v0.2.7.exe) | [Signed APK · v0.2.7](https://github.com/playertwo1/openusage/releases/download/android-v0.2.7/OpenUsage-android-0.2.7.apk) | [Universal DMG](https://github.com/robinebers/openusage/releases/latest) |
+| **Requirements** | Windows 10 or 11 (x64) | Android 10+ (API 29+) | macOS 15 Sequoia or later (Apple Silicon / Intel) |
+| **Install** | Download and run. Self-contained single-file `.exe` — no installer or separate .NET runtime needed. | Install the signed APK and pair with OpenUsage Windows via QR Code, Bluetooth, or pairing code. | Open the DMG and drag OpenUsage to Applications (or `brew install --cask openusage`). |
+| **Updates** | Download a newer release and replace the `.exe`. | Install the newer signed APK over the existing app (preserves keystore & paired hosts). | Signed, notarized in-app Sparkle updates. |
+| **Guide** | [Windows documentation](docs/windows.md) | [Android Companion contract](docs/android-companion/contract/) | [macOS documentation](docs/README.md) |
 
-On macOS, you can also install with Homebrew:
+> **Windows Firewall note (Same-Wi-Fi):** The first time you run v0.2.7 with companion sharing enabled, allow `OpenUsage.exe` on **Private networks** when Windows Defender Firewall prompts so paired phones can discover the PC on UDP/TCP port `18737`.
+
+---
+
+## Architecture & Companion Protocols
+
+OpenUsage Windows acts as the single credential vault and poller. Paired Android devices never store provider credentials — they only receive a read-only `SnapshotV1` projection over encrypted transports.
+
+### Ecosystem Overview
+
+```mermaid
+flowchart LR
+    subgraph Providers["AI Provider APIs"]
+        P1["Claude · Codex · Cursor"]
+        P2["Antigravity · Copilot · Grok"]
+        P3["Ollama · OpenCode · OpenRouter · Z.ai"]
+    end
+
+    subgraph Windows["OpenUsage Windows (.NET 10)"]
+        Vault["AccountStore (DPAPI Encrypted)"]
+        Poller["UsageService + AlertTracker"]
+        UI["Main Panel + Mini Widget + Tray"]
+        Proj["CompanionSnapshotProjector (SnapshotV1)"]
+        LAN["LanCompanionServer (UDP/TCP :18737)"]
+        BLE["BluetoothCompanionServer (WinRT GATT)"]
+        HTTP["CompanionBridgeServer (127.0.0.1:18736)"]
+    end
+
+    subgraph Android["OpenUsage Android Companion"]
+        Repo["LiveCompanionRepository (AUTO Selector)"]
+        DB["SQLite Cache + Keystore Vault"]
+        AppUI["Compose UI + 4x2 Glance Widget + Alerts"]
+    end
+
+    Providers --> Poller
+    Vault <--> Poller
+    Poller --> UI
+    Poller --> Proj
+    Proj --> LAN
+    Proj --> BLE
+    Proj --> HTTP
+
+    LAN -- "Same Wi-Fi (HMAC + AES-256-GCM)" --> Repo
+    BLE -- "Nearby (Encrypted BLE GATT)" --> Repo
+    HTTP -- "Remote (Tailscale Serve HTTPS)" --> Repo
+    Repo <--> DB
+    Repo --> AppUI
+```
+
+### Same-Wi-Fi Auto-Connect Protocol (`openusage-lan-v1`)
+
+Once a phone is paired (via QR Code / Tailscale or Bluetooth), both sides already share the pairing token hash `K = SHA-256(token)` and the PC's stable `hostId`. On the same Wi-Fi network, the token **never leaves the phone**:
+
+```mermaid
+sequenceDiagram
+    participant Phone as Android Companion
+    participant PC as OpenUsage Windows (:18737)
+
+    Phone->>PC: UDP Broadcast (255.255.255.255 + subnet broadcast)<br/>{"op":"discover","v":1,"hostId":"..."}
+    PC-->>Phone: UDP Unicast Reply<br/>{"op":"here","v":1,"hostId":"...","port":18737}
+
+    Note over Phone: Generates 16B nonce + UTC timestamp<br/>mac = HMAC-SHA256(K, "openusage-lan-v1|snapshot|hostId|ts|nonce")
+    Phone->>PC: TCP Length-Prefixed JSON Request (hostId, ts, nonce, mac)
+
+    Note over PC: Verifies hostId, |now - ts| <= 2m,<br/>HMAC against PairedDevices, and replay cache
+    Note over PC: Seals SnapshotV1 JSON with AES-256-GCM(K, iv, AAD=nonce)
+    PC-->>Phone: TCP Response {"ok":true,"iv":"...","data":"..."}
+
+    Note over Phone: Authenticates GCM tag & decrypts SnapshotV1<br/>Caches PC IP for instant next refresh
+```
+
+### Android Automatic Channel Selection (`TransportMode.AUTO`)
+
+```mermaid
+flowchart TD
+    Start["Refresh Triggered (App / Pull / 15m Worker)"] --> Mode{"Transport Mode"}
+    Mode -- "AUTO" --> Wifi["1. Try Same Wi-Fi (openusage-lan-v1 :18737)"]
+    Wifi -- "Success" --> DoneWifi["Connected: Wi-Fi local conectado"]
+    Wifi -- "Not found / timeout" --> Ble["2. Try Bluetooth LE GATT (MTU 517)"]
+    Ble -- "Success" --> DoneBle["Connected: Bluetooth conectado"]
+    Ble -- "Unavailable / out of range" --> Ts["3. Try Tailscale Serve HTTPS"]
+    Ts -- "Success" --> DoneTs["Connected: Tailscale conectado"]
+    Ts -- "Offline / unreachable" --> Cache["4. Show Last Reading (SQLite Cache)"]
+
+    Mode -- "Wi-Fi local" --> Wifi
+    Mode -- "Bluetooth" --> Ble
+    Mode -- "Tailscale" --> Ts
+```
+
+---
+
+## OpenUsage for Windows
+
+A fast, compact native desktop app with three ways to keep an eye on your limits without cluttering your screen:
+
+| View | When to use it |
+|---|---|
+| **Main panel** | Inspect all accounts, switch between **Used** and **Remaining**, expand weekly pace charts, and manage settings. Open/hide anytime with **Ctrl+Alt+U**. |
+| **Compact mini widget** | Keep providers and labelled **5h (purple)** / **Weekly (green)** bars docked on the desktop. |
+| **Provider icon notch** | Collapse the widget into a slim pill of provider icons snapped flush to any screen edge (auto-rotates vertically on left/right edges). |
+
+### Main Dashboard (AMOLED Dark & Light)
+
+- **Room for every account.** Multiple accounts per provider stay in your exact saved order.
+- **Content-driven height.** The window grows and shrinks with visible accounts and expanded charts — scrolling appears only if content exceeds your monitor's work area.
+- **Weekly pace projections.** Click any account to compare observed usage against an even weekly pace. Projections rely strictly on provider-reported percentages and reset times (never dollar or token guesses).
+- **Priority Limits & Alerts.** Configure custom **Warning** (20–70%, default 30% remaining) and **Critical** (5–25%, default 15% remaining) thresholds, with alerts at **50% / 40% / 30% / 20% / 10% remaining** shown as mini-widget bubbles or tray notifications.
+- **Localization (PT-BR & English).** Switch between **Automatic (System)**, **Português (Brasil)**, and **English** in **Settings → General**.
+- **Privacy & Appearance.** Choose Light, AMOLED Dark, or System theme, adjustable text size, reset format (relative or clock time), optional soft transparency, and **Hide Account Names** (also masks names in tray tooltips and notifications).
+
+<p align="center">
+  <a href="docs/images/windows/overview-dark.png"><img src="docs/images/windows/overview-dark.png" alt="AMOLED dark main panel" width="320"></a>
+  &nbsp;&nbsp;
+  <a href="docs/images/windows/overview.png"><img src="docs/images/windows/overview.png" alt="Light-theme main panel with separate account headings and session/weekly limits" width="320"></a>
+</p>
+
+### Floating Mini Widget, Icon Notch & Hover Flyout
+
+**Hover → pick an account → inspect its weekly chart.** The flyout stays open while your pointer is over it.
+
+<p align="center">
+  <img src="docs/images/windows/mini-widget-icons.png" alt="Collapsed OpenUsage provider icon notch" height="42">
+  &nbsp;&nbsp;&nbsp;
+  <img src="docs/images/windows/mini-widget.png" alt="Compact mini widget: provider labels with purple 5h and green weekly bars" width="360">
+  &nbsp;&nbsp;&nbsp;
+  <img src="docs/images/windows/mini-widget-vertical.png" alt="Vertical side-docked mini widget" height="120">
+</p>
+
+<p align="center">
+  <a href="docs/images/windows/mini-widget-flyout.png"><img src="docs/images/windows/mini-widget-flyout.png" alt="Hover flyout showing demo accounts, both usage windows and weekly pace verdicts" width="560"></a>
+</p>
+
+- **Click the icon notch** to expand into the compact mini widget; click **−** to collapse back to icons.
+- **Drag near any screen edge or corner** for magnetic snapping; position, monitor, and orientation are saved across restarts and DPI changes.
+- **Right-click** for *Always on Top*, *Lock Position*, *Orientation*, *Refresh Now*, or *Hide Mini Widget*.
+- **Launch at Sign-In:** Enable **Settings → General → Launch at Sign-In** (`Iniciar com o Windows`) to start silently in the tray.
+
+<details>
+<summary><strong>Windows Accounts, Settings, Companion Pairing & Add Account</strong></summary>
+
+<p align="center">
+  <img src="docs/images/windows/accounts.png" alt="Windows Accounts screen with favorite stars and metric visibility controls" width="270">
+  &nbsp;
+  <img src="docs/images/windows/settings.png" alt="Windows Settings screen with language, appearance, priority limits and companion toggles" width="270">
+  &nbsp;
+  <img src="docs/images/windows/add-account.png" alt="Windows Add Account screen with provider selector and custom label" width="270">
+</p>
+
+- **Accounts:** Rename, remove, and reorder accounts/providers, star up to two metrics per account for the tray & mini widget, and hide unused metrics.
+- **Companion Settings:**
+  - **Share with Android (Tailscale / Loopback):** Loopback HTTP bridge (`127.0.0.1:18736`), automatic Tailscale Serve HTTPS detection/setup, one-click **Copy URL**, and built-in **QR Code** generator.
+  - **Share via Bluetooth:** Opt-in WinRT BLE GATT peripheral with encrypted/authenticated pairing and per-device revocation.
+  - **Share on Same Wi-Fi (Port 18737):** Enabled by default for paired phones so your phone syncs instantaneously whenever both devices are on the same Wi-Fi.
+
+</details>
+
+---
+
+## OpenUsage Android Companion
+
+Monitor all your PC accounts from your phone — at home over **Same Wi-Fi** or **Bluetooth**, or away over **Tailscale Serve** — with zero provider credentials stored on the phone.
+
+<p align="center">
+  <a href="Android/app/screenshots/01-cotas-galaxy-s25.png"><img src="Android/app/screenshots/01-cotas-galaxy-s25.png" alt="Android Cotas screen" width="175"></a>
+  &nbsp;
+  <a href="Android/app/screenshots/02-detalhe-antigravity-conta2.png"><img src="Android/app/screenshots/02-detalhe-antigravity-conta2.png" alt="Android Account Detail screen" width="175"></a>
+  &nbsp;
+  <a href="Android/app/screenshots/03-alertas.png"><img src="Android/app/screenshots/03-alertas.png" alt="Android Alerts screen" width="175"></a>
+  &nbsp;
+  <a href="Android/app/screenshots/04-favoritos.png"><img src="Android/app/screenshots/04-favoritos.png" alt="Android Favorites screen" width="175"></a>
+  &nbsp;
+  <a href="Android/app/screenshots/06-pc-indisponivel.png"><img src="Android/app/screenshots/06-pc-indisponivel.png" alt="Android Offline Last Reading state" width="175"></a>
+</p>
+
+### Key Android Features
+
+- **3 Transports + Automatic Switching:**
+  - **Wi-Fi local (`openusage-lan-v1`):** Zero-config discovery on the same Wi-Fi with HMAC-SHA256 + AES-256-GCM.
+  - **Bluetooth LE GATT:** Works even without Wi-Fi or internet when near your PC.
+  - **Tailscale Serve HTTPS:** Secure remote access from anywhere, paired in seconds with the built-in **QR Code scanner** (`CameraX` + `ZXing`) or deep link `openusage://pair`.
+- **Remaining Quota Alerts (50% / 40% / 30% / 20% / 10%):** Parity with Windows `UsageAlertTracker` across canonical 5-hour and weekly windows plus Antigravity quota groups (`gemini-5h`, `gemini-weekly`, `3p-5h`, `3p-weekly`), with atomic SQLite deduplication and `VISIBILITY_PRIVATE` lockscreen privacy.
+- **4×2 Home Screen Glance Widget:** Shows your favorite/starred metrics right on the Android home screen with deep links straight to each account.
+- **Background Sync & Offline Cache:** `WorkManager` refreshes every 15 minutes; when the PC is asleep or unreachable, the app cleanly displays the last cached reading from SQLite.
+
+---
+
+## Supported Providers
+
+| Sign-In Method | Providers |
+|---|---|
+| **Browser OAuth or Device Code** | **Claude** (5h, Weekly, Reset Grants) · **ChatGPT / Codex** · **Cursor** (Plan + Extra Usage) · **Antigravity** (Gemini & 3P quota groups) · **GitHub Copilot** · **Grok** |
+| **API Key** | **Ollama** · **OpenCode** · **OpenRouter** (Management key) · **Z.ai** |
+
+Multiple accounts from the same provider are fully supported. Available metrics reflect exactly what each provider API returns for your plan. See [Provider details](docs/providers.md).
+
+---
+
+## Your Accounts, Your Credentials
+
+You add every account explicitly inside OpenUsage. The app **never** discovers accounts or reads credentials, auth files, logs, SQLite databases, or environment variables belonging to other tools.
+
+| Platform | Credential Storage | Network & Privacy |
+|---|---|---|
+| **Windows** | Windows **DPAPI** (`DataProtectionScope.CurrentUser`) in `%LOCALAPPDATA%\OpenUsage.Windows\accounts.dat`. | Direct provider API calls only. Zero telemetry. Tokens and response bodies are never written to `errors.log`. |
+| **Android Companion** | **Android Keystore** (`AES-256-GCM`) stores only the pairing token — never provider credentials. | Read-only `SnapshotV1` over encrypted LAN (`AES-256-GCM`), encrypted BLE GATT, or strict HTTPS (Tailscale). |
+| **macOS** | App-scoped **macOS Keychain** service; metadata in app preferences. | See [macOS privacy documentation](docs/privacy.md). |
+
+---
+
+## OpenUsage for macOS
+
+<p align="center">
+  <a href="assets/screenshot.jpg"><img src="assets/screenshot.jpg" alt="OpenUsage macOS menu-bar popover" width="480"></a>
+</p>
+
+The native Swift 6 menu-bar edition for macOS 15+ lives in `Sources/OpenUsage/`. Install via [Universal DMG](https://github.com/robinebers/openusage/releases/latest) or Homebrew:
 
 ```sh
 brew install --cask openusage
 ```
 
-Choose **Add Account** on Windows or **Accounts → +** on macOS to sign in.
-Multiple accounts from the same provider are supported.
-
-On Windows, the executable and desktop shortcut use the OpenUsage icon. Click the header mark to
-hide the panel while OpenUsage continues in the tray; use **Exit OpenUsage** to quit.
-To start OpenUsage when you sign in to Windows, enable **Settings → General → Launch At Sign-In**;
-it starts hidden in the tray.
-On Windows, click the floating widget to switch between the provider icon notch and compact mini; hover to see account details.
-
-## OpenUsage for Windows
-
-A compact native desktop app with three ways to stay informed:
-
-| View | When to use it |
-|---|---|
-| **Main panel** | Read account limits and reset times, switch between used and remaining, and expand weekly charts. |
-| **Mini widget** | Keep providers and labelled 5h/Week bars on the desktop. Purple is 5h; green is weekly. |
-| **Provider icon notch** | Keep a compact pill of provider icons attached to the top, bottom or side of the screen. |
-
-### A Clearer View of Your Accounts
-
-- **Room for every account.** Names sit above the metrics, in your saved order.
-- **Height that follows the content.** The panel grows and shrinks with visible accounts and expanded charts. Scrolling is needed only when content exceeds the monitor's work area.
-- **Weekly pace at a click.** Compare observed usage with an even pace and see the projection for the current week.
-- **Used or remaining.** Change the value convention and filter to starred metrics.
-- **Your preferred display.** Choose light, AMOLED dark or system appearance, text size, reset format and account-label privacy. Optional soft transparency can be disabled for a solid background.
-- **Pill or expanded panel.** Choose provider icons or the detailed mini widget in Settings.
-
-<p align="center">
-  <a href="docs/images/windows/overview.png"><img src="docs/images/windows/overview.png" alt="Current light-theme main panel with separate account headings and session and weekly limits" width="330"></a>
-</p>
-
-Pace projections use provider-reported percentages and reset times. Missing observations stay missing.
-They are usage projections, not dollar or token estimates.
-
-### From a Ball to a Weekly Chart
-
-**Hover → choose an account → see its chart.** The panel stays open while your pointer is over it.
-Click the same account again to close its chart, or another account to switch.
-
-<p align="center">
-  <img src="docs/images/windows/mini-widget-icons.png" alt="Collapsed OpenUsage provider icon notch" height="40">
-  &nbsp;&nbsp;&nbsp;
-  <img src="docs/images/windows/mini-widget.png" alt="Compact mini widget: provider labels with purple session and green weekly bars and percentages" width="360">
-</p>
-
-<p align="center">
-  <a href="docs/images/windows/mini-widget-flyout.png"><img src="docs/images/windows/mini-widget-flyout.png" alt="Hover panel showing demo accounts, both usage windows and weekly pace verdicts" width="570"></a>
-</p>
-
-- **Click the icon notch** to expand the mini panel. Use **−** to return to provider icons, or choose either style in Settings.
-- **Drag either view** near any edge or corner to snap it flush to the screen. The icon pill turns vertical at the sides; position and style are saved.
-- **Right-click** for always-on-top, lock position, orientation and other widget actions.
-- **Enable the widget** in **Settings → General** or from the tray menu.
-
-Use **Ctrl+Alt+U** to open or hide the main panel. Closing it keeps OpenUsage in the tray;
-choose **Exit** from the tray menu to quit.
-
-<details>
-<summary><strong>Accounts, Settings and Sign-In</strong></summary>
-
-<p align="center">
-  <img src="docs/images/windows/accounts.png" alt="Windows Accounts screen with demo accounts, favorite stars and metric visibility controls" width="300">
-  &nbsp;
-  <img src="docs/images/windows/settings.png" alt="Windows Settings screen with appearance and usage display preferences" width="300">
-</p>
-
-**Accounts** lets you rename, remove and reorder accounts and providers, star up to two metrics per
-account, and choose which metrics appear. Every metric starts shown; initial favorites match the
-Mac edition. Hiding account names also applies to the tray and notifications, while Accounts keeps
-them visible for management.
-
-<p align="center">
-  <img src="docs/images/windows/add-account.png" alt="Windows Add Account screen with a provider selector and optional account name" width="300">
-</p>
-
-Sign-in happens through your browser, a device code, or an API key, depending on the provider.
-Tokens renew automatically when due. Provider-specific failures appear with the affected account.
-
-</details>
-
-**Current Windows limits:** no installer, automatic updater, Acrylic/Mica material, screenshot
-sharing, macOS CLI export, or action to spend a limit reset. Shortcuts are fixed.
-[Windows documentation](docs/windows.md) covers storage, refresh behavior and troubleshooting.
-
-## Supported Providers
-
-| Sign-In | Providers |
-|---|---|
-| **Browser or device code** | Claude · ChatGPT / Codex · Cursor · Antigravity · GitHub Copilot · Grok |
-| **API key** | Ollama · OpenCode · OpenRouter · Z.ai |
-
-OpenRouter's balance requires a **Management key**. Available metrics depend on what the provider
-reports for your plan. [Provider details](docs/providers.md).
-
-## Your Accounts, Your Credentials
-
-You add every account explicitly inside OpenUsage. The app does not discover accounts or read
-credentials, auth files, logs, databases or environment variables belonging to other tools.
-
-| Platform | Credential Storage |
-|---|---|
-| **Windows** | Windows DPAPI encryption for your user account; stored with app preferences in `%LOCALAPPDATA%\OpenUsage.Windows\accounts.dat`. |
-| **macOS** | The app's own Keychain service; account metadata lives in its preferences. |
-
-Provider API requests are required to fetch usage. Tokens and provider response bodies are never
-logged. The Windows implementation sends no telemetry; macOS telemetry is described in the
-[privacy documentation](docs/privacy.md).
+---
 
 ## Build from Source
 
-### Windows
+### Windows (.NET 10 SDK)
 
-Install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), then run PowerShell from the repository:
+Install the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and run from PowerShell:
 
 ```powershell
 ./script/windows.ps1 run       # Build and launch
-./script/windows.ps1 test      # Storage, OAuth, mapping and UI regression checks
-./script/windows.ps1 publish   # Create a self-contained portable executable
+./script/windows.ps1 test      # Storage, OAuth, LAN/BLE/HTTP Companion, Localization & UI regression checks
+./script/windows.ps1 publish   # Self-contained single-file portable executable -> dist/windows/win-x64/OpenUsage.exe
 ```
 
-The executable is written to `dist/windows/win-x64/OpenUsage.exe`.
-The [Windows CI workflow](.github/workflows/windows.yml) builds, tests and uploads an x64 artifact.
+### Android Companion (JDK 17 + Android SDK)
 
-### macOS
+```powershell
+cd Android
+.\gradlew.bat :app:testDebugUnitTest   # Unit + Robolectric + cross-platform crypto tests
+.\gradlew.bat :app:assembleDebug       # Debug APK
+.\gradlew.bat :app:assembleRelease     # Signed Release APK (requires Android/keystore.properties)
+```
+
+### macOS (SwiftPM)
 
 ```sh
 swift build
@@ -172,19 +292,16 @@ script/test_quiet.sh
 ./script/build_and_run.sh
 ```
 
-Use `script/test_quiet.sh` on a Mac someone is using: UI tests host real windows. The development
-bundle uses `com.robinebers.openusage.dev`, separate from the installed app.
+> Use `script/test_quiet.sh` on a Mac in active use: UI tests host real windows. The dev bundle uses `com.robinebers.openusage.dev`, isolated from the installed app.
 
-## Documentation and Contributing
+---
 
-- [Windows guide](docs/windows.md) · [Visual product tour](docs/windows-tour.md) · [Windows changelog](Windows/CHANGELOG.md)
-- [macOS behavior guides](docs/README.md) · [Architecture](docs/architecture.md) · [Adding a provider](docs/adding-a-provider.md)
-- [macOS release setup](docs/macos-release-setup.md) · [Engineering conventions](AGENTS.md)
-- [Contributing](CONTRIBUTING.md) · [Security reporting](SECURITY.md)
+## Documentation & Credits
 
-The macOS application was created by [Robin Ebers](https://github.com/robinebers/openusage).
-This fork adds the Windows edition. Both remain open source under the [MIT License](LICENSE).
-The OpenUsage name and logo are covered by the [trademark policy](TRADEMARK.md).
+- **Windows:** [Windows guide](docs/windows.md) · [Visual product tour](docs/windows-tour.md) · [Windows changelog](Windows/CHANGELOG.md)
+- **macOS & Core:** [macOS behavior guides](docs/README.md) · [Architecture](docs/architecture.md) · [Adding a provider](docs/adding-a-provider.md) · [Provider details](docs/providers.md)
+- **Project:** [Engineering conventions](AGENTS.md) · [Contributing](CONTRIBUTING.md) · [Security reporting](SECURITY.md)
 
-<sub>All screenshots above show the actual application with demo accounts.
-[Screenshot source and regeneration](docs/images/windows/README.md).</sub>
+The original macOS application was created by [Robin Ebers](https://github.com/robinebers/openusage). This fork adds the native Windows edition, Android Companion app, and multi-transport local/remote sync. Licensed under the [MIT License](LICENSE). The OpenUsage name and logo are covered by the [trademark policy](TRADEMARK.md).
+
+<sub>All screenshots show real application renders with demonstration accounts. [Windows screenshot source](docs/images/windows/README.md).</sub>
