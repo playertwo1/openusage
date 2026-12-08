@@ -52,8 +52,9 @@ public sealed class MiniWidgetForm : Form
         rows = MiniRow.Build(store, statuses);
         updated = statuses.Values.Select(s => s.FetchedAt).Where(t => t.HasValue).DefaultIfEmpty(null).Max();
         status = statusText;
-        var dockedEdges = display.MiniCollapsed
-            ? SavedDockEdges(display, SavedScreen().WorkingArea, Size, DeviceDpi / 96d)
+        var screen = SavedScreen();
+        var dockedEdges = display.MiniCollapsed && screen is not null
+            ? SavedDockEdges(display, screen.WorkingArea, Size, DeviceDpi / 96d)
             : MiniDockEdges.None;
         view.Render(rows, display, dockedEdges); view.ContextMenu = BuildMenu();
         TopMost = display.MiniOnTop;
@@ -110,16 +111,20 @@ public sealed class MiniWidgetForm : Form
         path.CloseFigure(); return path;
     }
 
-    private Screen SavedScreen()
+    private Screen? SavedScreen()
     {
+        var screens = Screen.AllScreens;
+        if (screens.Length == 0) return Screen.PrimaryScreen;
         var name = store.State.Display.MiniMonitor;
-        return Screen.AllScreens.FirstOrDefault(s => s.DeviceName == name) ?? Screen.PrimaryScreen ?? Screen.AllScreens[0];
+        return screens.FirstOrDefault(s => s.DeviceName == name) ?? Screen.PrimaryScreen ?? screens[0];
     }
 
     // Restores the saved spot relative to its monitor's work area, so a changed resolution keeps it on screen.
     public void Place(bool show)
     {
-        var display = store.State.Display; var area = SavedScreen().WorkingArea;
+        var screen = SavedScreen();
+        if (screen is null) return;
+        var display = store.State.Display; var area = screen.WorkingArea;
         var defaultPosition = display.MiniX < 0 && display.MiniY < 0;
         var x = display.MiniCollapsed && defaultPosition ? area.Left + (area.Width - Width) / 2
             : display.MiniX < 0 ? area.Right - Width - 16 : area.Left + (int)Math.Round(display.MiniX * Math.Max(0, area.Width - Width));
@@ -157,7 +162,11 @@ public sealed class MiniWidgetForm : Form
         return edges;
     }
 
-    private void OnDisplaysChanged(object? sender, EventArgs e) { if (!IsDisposed && IsHandleCreated) BeginInvoke(() => Place(Visible)); }
+    private void OnDisplaysChanged(object? sender, EventArgs e)
+    {
+        if (!IsDisposed && IsHandleCreated)
+            BeginInvoke(() => { try { Place(Visible); } catch (Exception error) { AppLog.Error("MiniDisplaysChanged", error); } });
+    }
 
     private void BeginDrag()
     {

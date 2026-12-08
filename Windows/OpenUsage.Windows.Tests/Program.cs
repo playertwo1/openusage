@@ -107,6 +107,7 @@ try
     UsageChecks.Run();
     CompanionChecks.Run(directory);
     BluetoothCompanionChecks.Run(directory);
+    LanCompanionChecks.Run(directory);
     LocalizationChecks.Run(directory);
     var uiDirectory = Path.Combine(directory, "ui");
     Directory.CreateDirectory(uiDirectory);

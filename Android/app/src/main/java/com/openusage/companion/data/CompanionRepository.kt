@@ -8,9 +8,11 @@ enum class TransportMode(val label: String) {
     AUTO("Automático"),
     BLUETOOTH("Bluetooth"),
     TAILSCALE("Tailscale"),
+    WIFI("Wi-Fi local"),
 }
 
 enum class ActiveChannel(val label: String) {
+    WIFI("Wi-Fi local"),
     BLUETOOTH("Bluetooth"),
     TAILSCALE("Tailscale"),
     LAST_READING("Última leitura"),

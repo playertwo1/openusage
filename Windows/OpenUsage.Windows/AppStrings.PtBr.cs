@@ -82,6 +82,8 @@ public static partial class AppStrings
         ["Settings.Companion.LocalBridge.Hint"] = "HTTP local em 127.0.0.1:{0} (desativado por padrão)",
         ["Settings.Companion.Bluetooth"] = "Compartilhar por Bluetooth",
         ["Settings.Companion.Bluetooth.Hint"] = "Periférico GATT somente leitura via Bluetooth LE criptografado (desativado por padrão)",
+        ["Settings.Companion.Lan"] = "Compartilhar no Mesmo Wi-Fi",
+        ["Settings.Companion.Lan.Hint"] = "Celulares já pareados conectam sozinhos no mesmo Wi-Fi (criptografado, porta {0})",
         ["Settings.Companion.BluetoothUnavailable"] = "Bluetooth indisponível neste PC",
         ["Settings.Companion.ShareProvider"] = "Compartilhar {0}",
         ["Settings.Companion.ShareAccountA11y"] = "Compartilhar {0}",

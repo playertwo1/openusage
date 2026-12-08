@@ -14,6 +14,7 @@ public sealed class CompanionSettings
     public const int DefaultPort = 18736;
     public bool Enabled { get; set; }
     public bool BluetoothEnabled { get; set; }
+    public bool LanEnabled { get; set; } = true;
     public string HostId { get; set; } = "";
     public int Port { get; set; } = DefaultPort;
     public HashSet<Guid> SharedAccounts { get; set; } = [];

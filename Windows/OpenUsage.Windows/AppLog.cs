@@ -5,7 +5,12 @@ internal static class AppLog
     public static void Error(string operation, Exception error, Guid? account = null)
     {
         // Log only classifications; exception messages can contain provider secrets or response data.
-        var line = $"{DateTimeOffset.UtcNow:O} {operation} account={account} type={error.GetType().Name} status={(error as ProviderException)?.StatusCode}\n";
+        Write($"{DateTimeOffset.UtcNow:O} {operation} account={account} type={error.GetType().Name} status={(error as ProviderException)?.StatusCode}\n");
+    }
+    // Lifecycle lines (start, exit reason) tell an app that was closed or killed apart from one that crashed.
+    public static void Event(string message) => Write($"{DateTimeOffset.UtcNow:O} {message}\n");
+    private static void Write(string line)
+    {
         try
         {
             Directory.CreateDirectory(AccountStore.DataDirectory);

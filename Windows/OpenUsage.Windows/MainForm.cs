@@ -12,6 +12,7 @@ public sealed class MainForm : Form
     private readonly UsageAlertTracker alertTracker = new();
     private readonly CompanionBridgeServer companionBridge;
     private readonly BluetoothCompanionServer bluetoothCompanion;
+    private readonly LanCompanionServer lanCompanion;
     private readonly Dictionary<Guid, CancellationTokenSource> activeRequests = [];
     private readonly ShellView shell;
     private DashboardView dashboard => shell.Dashboard;
@@ -38,6 +39,7 @@ public sealed class MainForm : Form
             kv => new AccountStatus { Snapshot = kv.Value.Snapshot, FetchedAt = kv.Value.FetchedAt, Error = kv.Value.Error, RetryAfter = kv.Value.RetryAfter });
         companionBridge = new CompanionBridgeServer(store, statusSnapshot);
         bluetoothCompanion = new BluetoothCompanionServer(store, statusSnapshot);
+        lanCompanion = new LanCompanionServer(store, statusSnapshot);
         Text = "OpenUsage";
         AutoScaleMode = AutoScaleMode.Dpi;
         FormBorderStyle = FormBorderStyle.None;
@@ -60,12 +62,14 @@ public sealed class MainForm : Form
         {
             store.Edit(state => state.Companion.PairedDevices.Clear());
             companionBridge.Sync();
+            SyncLanCompanion();
             _ = SyncBluetoothCompanionAsync();
         };
         shell.CompanionRevokeDeviceRequested = deviceId =>
         {
             bluetoothCompanion.RevokeDevice(deviceId);
             companionBridge.Sync();
+            SyncLanCompanion();
         };
         shell.BluetoothCompanionChanged += () => _ = SyncBluetoothCompanionAsync();
         shell.BluetoothPairRequested = () => bluetoothCompanion.StartPairing();
@@ -98,7 +102,7 @@ public sealed class MainForm : Form
         FormClosing += (_, e) =>
         {
             if (!exiting && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); }
-            else lifetime.Cancel();
+            else { AppLog.Event($"Exit reason={e.CloseReason} requested={exiting}"); lifetime.Cancel(); }
         };
         Render();
     }
@@ -273,6 +277,7 @@ public sealed class MainForm : Form
         {
             companionBridge.MarkInitialPassDone();
             bluetoothCompanion.MarkInitialPassDone();
+            lanCompanion.MarkInitialPassDone();
             refreshing = false;
             if (!IsDisposed && !lifetime.IsCancellationRequested)
             {
@@ -428,16 +433,31 @@ public sealed class MainForm : Form
                 ShowError(error);
             }
         }
+        SyncLanCompanion();
+    }
+    private void SyncLanCompanion()
+    {
+        try { lanCompanion.Sync(); }
+        catch (Exception error)
+        {
+            AppLog.Error("LanCompanion", error);
+            if (store.State.Companion.LanEnabled)
+            {
+                try { store.Edit(s => s.Companion.LanEnabled = false); } catch { }
+                if (!IsDisposed && IsHandleCreated) BeginInvoke(() => { shell.RefreshPreferences(); ShowError(error); });
+            }
+        }
     }
     private async Task SyncBluetoothCompanionAsync()
     {
         try
         {
             var availability = await bluetoothCompanion.SyncAsync(lifetime.Token);
+            if (!IsDisposed && IsHandleCreated) BeginInvoke(SyncLanCompanion); else SyncLanCompanion();
             if (!availability.IsSupported && store.State.Companion.BluetoothEnabled)
             {
                 try { store.Edit(s => s.Companion.BluetoothEnabled = false); } catch { }
-                if (!IsDisposed) BeginInvoke(() => shell.RefreshPreferences());
+                if (!IsDisposed && IsHandleCreated) BeginInvoke(() => shell.RefreshPreferences());
             }
         }
         catch (OperationCanceledException) { }
@@ -447,7 +467,7 @@ public sealed class MainForm : Form
             if (store.State.Companion.BluetoothEnabled)
             {
                 try { store.Edit(s => s.Companion.BluetoothEnabled = false); } catch { }
-                if (!IsDisposed) BeginInvoke(() => { shell.RefreshPreferences(); ShowError(error); });
+                if (!IsDisposed && IsHandleCreated) BeginInvoke(() => { shell.RefreshPreferences(); ShowError(error); });
             }
         }
     }
@@ -461,6 +481,7 @@ public sealed class MainForm : Form
         {
             companionBridge.Dispose();
             bluetoothCompanion.Dispose();
+            lanCompanion.Dispose();
             lifetime.Cancel(); timer.Stop(); timer.Dispose(); secondaryTimer.Stop(); secondaryTimer.Dispose();
             if (hotkeyRegistered) WindowsIntegration.UnregisterHotKey(Handle, 1);
             mini?.Dispose();

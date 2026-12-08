@@ -82,6 +82,8 @@ public static partial class AppStrings
         ["Settings.Companion.LocalBridge.Hint"] = "Loopback HTTP on 127.0.0.1:{0} (off by default)",
         ["Settings.Companion.Bluetooth"] = "Share via Bluetooth",
         ["Settings.Companion.Bluetooth.Hint"] = "Read-only GATT peripheral over encrypted Bluetooth LE (off by default)",
+        ["Settings.Companion.Lan"] = "Share on Same Wi-Fi",
+        ["Settings.Companion.Lan.Hint"] = "Paired phones on the same Wi-Fi connect automatically (encrypted, port {0})",
         ["Settings.Companion.BluetoothUnavailable"] = "Bluetooth is unavailable on this PC",
         ["Settings.Companion.ShareProvider"] = "Share {0}",
         ["Settings.Companion.ShareAccountA11y"] = "Share {0}",

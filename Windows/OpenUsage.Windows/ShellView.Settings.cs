@@ -168,6 +168,21 @@ public sealed partial class ShellView
         bluetoothHint.Visibility = Visibility.Collapsed;
         bluetoothHint.Margin = new Thickness(0, 2, 0, 6);
         companionGroup.Children.Add(bluetoothHint);
+        Row(companionGroup, S("Settings.Companion.Lan"), F("Settings.Companion.Lan.Hint", LanCompanionServer.Port), Toggle(S("Settings.Companion.Lan"), store.State.Companion.LanEnabled, value =>
+        {
+            try
+            {
+                store.Edit(state => state.Companion.LanEnabled = value);
+                CompanionChanged?.Invoke();
+                Navigate("Settings");
+            }
+            catch (Exception error)
+            {
+                AppLog.Error("LanCompanionToggle", error);
+                System.Windows.MessageBox.Show(AppLog.Friendly(error, store.State.Display), "OpenUsage", MessageBoxButton.OK, MessageBoxImage.Error);
+                Navigate("Settings");
+            }
+        }));
         if (BluetoothAvailabilityRequested is not null)
         {
             _ = BluetoothAvailabilityRequested().ContinueWith(t =>

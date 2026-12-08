@@ -389,6 +389,7 @@ private fun ConnectionStatusSection(
                 drawCircle(color = CompanionTokens.ConnectedAccent)
             }
             val channelLabel = when (uiState.activeChannel) {
+                ActiveChannel.WIFI -> "Wi-Fi local conectado"
                 ActiveChannel.BLUETOOTH -> "Bluetooth conectado"
                 ActiveChannel.TAILSCALE -> "Tailscale conectado"
                 ActiveChannel.LAST_READING -> "Última leitura"

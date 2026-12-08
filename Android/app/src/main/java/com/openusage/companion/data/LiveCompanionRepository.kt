@@ -8,6 +8,8 @@ import com.openusage.companion.network.BluetoothCompanionClient
 import com.openusage.companion.network.BluetoothPairResult
 import com.openusage.companion.network.BluetoothSnapshotResult
 import com.openusage.companion.network.CompanionApiClient
+import com.openusage.companion.network.LanCompanionClient
+import com.openusage.companion.network.LanSnapshotResult
 import com.openusage.companion.network.PairResult
 import com.openusage.companion.network.RemoteSnapshotResult
 import com.openusage.companion.notifications.CompanionNotificationHelper
@@ -36,6 +38,7 @@ class LiveCompanionRepository(
     private val api: CompanionApiClient,
     private val fixtureReader: (String) -> String,
     private val bluetoothClient: BluetoothCompanionClient? = null,
+    private val lanClient: LanCompanionClient? = null,
     private val clock: () -> Instant = { Instant.now() },
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main,
@@ -396,7 +399,9 @@ class LiveCompanionRepository(
         if (!current.isPaired || current.demoMode) return
         val hasBle = current.bluetoothDeviceAddress.isNotBlank() && bluetoothClient != null && !vault.readBluetoothToken().isNullOrBlank()
         val hasTailscale = current.hostUrl.isNotBlank() && !vault.readToken().isNullOrBlank()
-        if (!hasBle && !hasTailscale) {
+        val lanTokens = listOfNotNull(vault.readBluetoothToken(), vault.readToken()).filter { it.isNotBlank() }
+        val hasLan = lanClient != null && current.hostId.isNotBlank() && lanTokens.isNotEmpty()
+        if (!hasBle && !hasTailscale && !hasLan) {
             _state.update {
                 it.copy(
                     connectionOnline = false,
@@ -412,11 +417,13 @@ class LiveCompanionRepository(
             val now = clock()
             val channels = when (current.transportMode) {
                 TransportMode.AUTO -> listOfNotNull(
+                    ActiveChannel.WIFI.takeIf { hasLan },
                     ActiveChannel.BLUETOOTH.takeIf { hasBle },
                     ActiveChannel.TAILSCALE.takeIf { hasTailscale },
                 )
                 TransportMode.BLUETOOTH -> listOfNotNull(ActiveChannel.BLUETOOTH.takeIf { hasBle })
                 TransportMode.TAILSCALE -> listOfNotNull(ActiveChannel.TAILSCALE.takeIf { hasTailscale })
+                TransportMode.WIFI -> listOfNotNull(ActiveChannel.WIFI.takeIf { hasLan })
             }
 
             var handled = false
@@ -425,7 +432,18 @@ class LiveCompanionRepository(
             var lastBleError: String? = null
 
             for (channel in channels) {
-                if (channel == ActiveChannel.BLUETOOTH) {
+                if (channel == ActiveChannel.WIFI) {
+                    // LAN errors are unauthenticated, so they never mark the phone as revoked.
+                    when (val lanRes = lanClient!!.fetchSnapshot(current.hostId, lanTokens)) {
+                        is LanSnapshotResult.Success -> {
+                            applyRemoteSnapshot(lanRes.rawJson, ActiveChannel.WIFI, now)
+                            handled = true
+                            break
+                        }
+                        LanSnapshotResult.WarmingUp -> lastNotice = "OpenUsage Windows ainda iniciando coleta."
+                        else -> Unit
+                    }
+                } else if (channel == ActiveChannel.BLUETOOTH) {
                     val bleToken = vault.readBluetoothToken().orEmpty()
                     when (val bleRes = bluetoothClient!!.fetchSnapshot(current.bluetoothDeviceAddress, bleToken, current.hostId)) {
                         is BluetoothSnapshotResult.Success -> {
@@ -635,6 +653,7 @@ class LiveCompanionRepository(
                 vault = KeystoreSecretVault(app),
                 api = CompanionApiClient(),
                 bluetoothClient = BluetoothCompanionClient(AndroidBleGattTransport(app)),
+                lanClient = LanCompanionClient(),
                 fixtureReader = { path -> app.assets.open(path).bufferedReader(Charsets.UTF_8).use { it.readText() } },
             )
         }
