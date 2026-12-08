@@ -20,6 +20,9 @@ public sealed partial class RouterConfig
     [JsonPropertyName("maxAgeMinutes")] public double MaxAgeMinutes { get; set; } = 10;
     [JsonPropertyName("reservePercent")] public double ReservePercent { get; set; } = 10;
     [JsonPropertyName("pairedDeviceId")] public string? PairedDeviceId { get; set; }
+    [JsonPropertyName("hostId")] public string? HostId { get; set; }
+    [JsonPropertyName("lanPort")] public int LanPort { get; set; } = 18737;
+    [JsonPropertyName("lanFallback")] public bool LanFallback { get; set; } = true;
     [JsonPropertyName("accounts")] public List<MapEntry> Accounts { get; set; } = [];
 
     public static readonly string[] SupportedProviders = ["claude", "antigravity", "codex"];
@@ -48,6 +51,7 @@ public sealed partial class RouterConfig
         var errors = new List<string>();
         if (MaxAgeMinutes is <= 0 or > 240) errors.Add("maxAgeMinutes deve estar entre 0 e 240.");
         if (ReservePercent is < 0 or >= 100) errors.Add("reservePercent deve estar entre 0 e 99.");
+        if (LanPort != 0 && LanPort is < 1024 or > 65535) errors.Add("lanPort deve ser 0 ou estar entre 1024 e 65535.");
         foreach (var e in Accounts)
         {
             if (string.IsNullOrWhiteSpace(e.Alias) || string.IsNullOrWhiteSpace(e.AccountId)

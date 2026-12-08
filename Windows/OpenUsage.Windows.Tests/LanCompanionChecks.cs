@@ -75,5 +75,30 @@ public static class LanCompanionChecks
         store.Edit(s => s.Companion.PairedDevices.Clear());
         const string nonce3 = "AgICAgICAgICAgICAgICAg==";
         Check(ErrorOf(lan.HandleRequest(Request(HostId, Ts, nonce3, Mac(Token, HostId, Ts, nonce3)))) == "unauthorized", "Revoked phones must lose access immediately");
+
+        // Device paired over HTTP bridge preserves optional label and continues working over LAN when HTTP bridge is toggled off.
+        using var httpBridge = new CompanionBridgeServer(store, () => statuses, () => now);
+        using var portProbe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        portProbe.Start();
+        var httpPort = ((System.Net.IPEndPoint)portProbe.LocalEndpoint).Port;
+        portProbe.Stop();
+        store.Edit(s => { s.Companion.Enabled = true; s.Companion.Port = httpPort; });
+        httpBridge.Sync();
+        httpBridge.MarkInitialPassDone();
+        var (pairCode, _) = httpBridge.StartPairing();
+        using var httpClient = new System.Net.Http.HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{httpPort}") };
+        var pairResp = httpClient.PostAsync("/companion/v1/pair", new StringContent($$"""{"code":"{{pairCode}}","label":"quota-router"}""", Encoding.UTF8, "application/json")).GetAwaiter().GetResult();
+        Check(pairResp.IsSuccessStatusCode, "HTTP pairing with label must succeed");
+        var pairBody = JsonNode.Parse(pairResp.Content.ReadAsStringAsync().GetAwaiter().GetResult())!;
+        var httpToken = pairBody["token"]!.GetValue<string>();
+        var httpHostId = pairBody["hostId"]!.GetValue<string>();
+        Check(store.State.Companion.PairedDevices.Any(d => d.Label == "quota-router"), "Optional pairing label must be stored");
+
+        store.Edit(s => s.Companion.Enabled = false);
+        httpBridge.Sync();
+        Check(LanCompanionServer.ShouldRun(store.State.Companion), "LAN server must stay enabled when HTTP bridge turns off while LanEnabled is true");
+        const string nonce4 = "AwMDAwMDAwMDAwMDAwMDAw==";
+        var lanReply = JsonNode.Parse(lan.HandleRequest(Request(httpHostId, Ts, nonce4, Mac(httpToken, httpHostId, Ts, nonce4))))!;
+        Check(lanReply["ok"]!.GetValue<bool>(), "HTTP-paired device must work on LAN bridge after HTTP toggle is off");
     }
 }

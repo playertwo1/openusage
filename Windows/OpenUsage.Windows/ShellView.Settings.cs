@@ -129,7 +129,7 @@ public sealed partial class ShellView
                 {
                     state.Companion.Enabled = value;
                     if (value) state.Companion.EnsureHostId();
-                    if (!value) state.Companion.PairedDevices.RemoveAll(d => string.Equals(d.Channel, "https", StringComparison.OrdinalIgnoreCase));
+                    if (!value && !state.Companion.LanEnabled) state.Companion.PairedDevices.RemoveAll(d => string.Equals(d.Channel, "https", StringComparison.OrdinalIgnoreCase));
                 });
                 CompanionChanged?.Invoke();
                 Navigate("Settings");
@@ -204,7 +204,7 @@ public sealed partial class ShellView
             });
         }
 
-        if (store.State.Companion.Enabled || store.State.Companion.BluetoothEnabled)
+        if (store.State.Companion.Enabled || store.State.Companion.BluetoothEnabled || (store.State.Companion.LanEnabled && store.State.Companion.PairedDevices.Count > 0))
         {
             foreach (var account in store.State.Accounts)
             {
@@ -388,7 +388,7 @@ public sealed partial class ShellView
             companionGroup.Children.Add(qrCard);
         }
 
-        if ((store.State.Companion.Enabled || store.State.Companion.BluetoothEnabled) && store.State.Companion.PairedDevices.Count > 0)
+        if ((store.State.Companion.Enabled || store.State.Companion.BluetoothEnabled || store.State.Companion.LanEnabled) && store.State.Companion.PairedDevices.Count > 0)
         {
             foreach (var device in store.State.Companion.PairedDevices.ToList())
             {

@@ -26,6 +26,8 @@ public sealed class LanCompanionServer : IDisposable
     private readonly AccountStore store;
     private readonly Func<IReadOnlyDictionary<Guid, AccountStatus>> statusProvider;
     private readonly Func<DateTimeOffset> clock;
+    private readonly int port;
+    private readonly bool loopbackOnly;
     private readonly object gate = new();
     private readonly Dictionary<string, DateTimeOffset> seenNonces = new(StringComparer.Ordinal);
 
@@ -37,11 +39,15 @@ public sealed class LanCompanionServer : IDisposable
     public LanCompanionServer(
         AccountStore store,
         Func<IReadOnlyDictionary<Guid, AccountStatus>> statusProvider,
-        Func<DateTimeOffset>? clock = null)
+        Func<DateTimeOffset>? clock = null,
+        int port = Port,
+        bool loopbackOnly = false)
     {
         this.store = store;
         this.statusProvider = statusProvider;
         this.clock = clock ?? (() => DateTimeOffset.UtcNow);
+        this.port = port;
+        this.loopbackOnly = loopbackOnly;
     }
 
     public bool IsListening { get { lock (gate) return listener is not null; } }
@@ -62,17 +68,18 @@ public sealed class LanCompanionServer : IDisposable
             if (listener is not null) return;
             if (string.IsNullOrWhiteSpace(store.State.Companion.HostId))
                 store.Edit(state => state.Companion.EnsureHostId());
-            var tcp = new TcpListener(IPAddress.Any, Port);
-            var responder = new UdpClient(AddressFamily.InterNetwork);
+            var bindAddress = loopbackOnly ? IPAddress.Loopback : IPAddress.Any;
+            var tcp = new TcpListener(bindAddress, port);
+            var responder = loopbackOnly ? null : new UdpClient(AddressFamily.InterNetwork);
             try
             {
                 tcp.Start();
-                responder.Client.Bind(new IPEndPoint(IPAddress.Any, Port));
+                responder?.Client.Bind(new IPEndPoint(bindAddress, port));
             }
             catch
             {
                 try { tcp.Stop(); } catch { }
-                responder.Dispose();
+                responder?.Dispose();
                 throw;
             }
             listener = tcp;
@@ -80,7 +87,7 @@ public sealed class LanCompanionServer : IDisposable
             cts = new CancellationTokenSource();
             var ct = cts.Token;
             _ = Task.Run(() => AcceptLoopAsync(tcp, ct), ct);
-            _ = Task.Run(() => DiscoveryLoopAsync(responder, ct), ct);
+            if (responder is not null) _ = Task.Run(() => DiscoveryLoopAsync(responder, ct), ct);
         }
     }
 
@@ -128,7 +135,7 @@ public sealed class LanCompanionServer : IDisposable
         if (root?["op"].Text() != "discover") return null;
         var hostId = store.State.Companion.HostId;
         if (string.IsNullOrEmpty(hostId) || !string.Equals(root["hostId"].Text(), hostId, StringComparison.Ordinal)) return null;
-        return JsonSerializer.SerializeToUtf8Bytes(new { op = "here", v = 1, hostId, port = Port });
+        return JsonSerializer.SerializeToUtf8Bytes(new { op = "here", v = 1, hostId, port });
     }
 
     private async Task AcceptLoopAsync(TcpListener tcp, CancellationToken ct)

@@ -317,8 +317,9 @@ await Test("Contrato real: pareamento dedicado → snapshot → recomendação �
 
         using var client = new BridgeClient(new Uri($"http://127.0.0.1:{port}"));
         var (code, _) = bridge.StartPairing();
-        var (token, deviceId) = await client.PairAsync(code);
-        Check(store.State.Companion.PairedDevices.Any(d => d.Id == deviceId), "pareamento deve criar um dispositivo próprio, revogável");
+        var (token, deviceId, hostId) = await client.PairAsync(code);
+        Check(!string.IsNullOrWhiteSpace(hostId), "pareamento deve retornar hostId para fallback LAN");
+        Check(store.State.Companion.PairedDevices.Any(d => d.Id == deviceId && d.Label == "quota-router"), "pareamento deve criar um dispositivo próprio, revogável e com label");
 
         var json = await client.GetSnapshotJsonAsync(token);
         Check(!json.Contains("secret") && !json.Contains('@'), "snapshot vazou dado sensível");
@@ -326,6 +327,8 @@ await Test("Contrato real: pareamento dedicado → snapshot → recomendação �
         string Opaque(Guid g) => store.State.Companion.AccountIds[g];
         var cfg = new RouterConfig
         {
+            BridgeUrl = $"http://127.0.0.1:{port}",
+            HostId = hostId,
             Accounts =
             [
                 new("claude-1", Opaque(c1.Id), "claude", "claudeAgent_x1", "local"),
@@ -338,13 +341,39 @@ await Test("Contrato real: pareamento dedicado → snapshot → recomendação �
         var g = Recommender.Suggest(new SuggestRequest("antigravity", "gemini-4-neon", "short", Catalog: fullCatalog), cfg, snap, DateTimeOffset.UtcNow);
         Check(g.Recommendation?.ProviderInstanceId == "antigravity_y1", g.Reason);
 
+        // Turn HTTP bridge off, turn LAN server on (loopback ephemeral port), verify automatic fallback!
+        var lanPort = FreePort();
+        using var lanServer = new W.LanCompanionServer(store, () => statuses, () => DateTimeOffset.UtcNow, port: lanPort, loopbackOnly: true);
+        store.Edit(s =>
+        {
+            s.Companion.Enabled = false;
+            s.Companion.LanEnabled = true;
+            s.Companion.PairedDevices.Add(new W.CompanionDevice("dev-phone", new string('0', 64), clock, "bluetooth"));
+        });
+        bridge.Sync();
+        lanServer.Sync();
+        lanServer.MarkInitialPassDone();
+        cfg.LanPort = lanPort;
+        cfg.LanFallback = true;
+
+        var lanJson = await BridgeClient.FetchSnapshotWithFallbackAsync(cfg, token);
+        Check(!lanJson.Contains("secret") && !json.Contains('@'), "snapshot LAN vazou dado sensível");
+        var lanSnap = Snapshot.Parse(lanJson);
+        var lanRec = Recommender.Suggest(new SuggestRequest("claude", "claude-opus-5-5", "short", Catalog: fullCatalog), cfg, lanSnap, DateTimeOffset.UtcNow);
+        Check(lanRec.Recommendation?.ProviderInstanceId == "claudeAgent_x2", $"fallback LAN falhou: {lanRec.Reason}");
+
+        // Revocation returns bridge_unauthorized on LAN too (while another paired device keeps LAN active)
         store.Edit(s => s.Companion.PairedDevices.RemoveAll(d => d.Id == deviceId));
-        try { await client.GetSnapshotJsonAsync(token); throw new Exception("token revogado ainda lê"); }
+        try { await BridgeClient.FetchSnapshotWithFallbackAsync(cfg, token); throw new Exception("token revogado ainda lê via LAN"); }
         catch (RouterException ex) { Check(ex.Code == "bridge_unauthorized", ex.Code); }
 
-        store.Edit(s => s.Companion.Enabled = false);
-        bridge.Sync();
-        try { await client.GetSnapshotJsonAsync(token); throw new Exception("ponte desligada ainda responde"); }
+        // Clearing all paired devices disables LAN; stopping LAN returns bridge_unavailable
+        store.Edit(s => s.Companion.PairedDevices.Clear());
+        try { await BridgeClient.FetchSnapshotWithFallbackAsync(cfg, token); throw new Exception("ponte sem pareados ainda responde"); }
+        catch (RouterException ex) { Check(ex.Code is "bridge_disabled" or "bridge_unavailable", ex.Code); }
+
+        lanServer.Stop();
+        try { await BridgeClient.FetchSnapshotWithFallbackAsync(cfg, token); throw new Exception("ponte desligada ainda responde"); }
         catch (RouterException ex) { Check(ex.Code is "bridge_unavailable" or "bridge_disabled", ex.Code); }
     }
     finally { try { Directory.Delete(root, true); } catch { } }

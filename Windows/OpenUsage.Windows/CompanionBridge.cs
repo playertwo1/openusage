@@ -345,10 +345,15 @@ public sealed class CompanionBridgeServer : IDisposable
     {
         if (!store.State.Companion.Enabled) return (404, """{"error":"disabled"}""");
         string? code;
+        string? label = null;
         try
         {
             var node = JsonNode.Parse(body);
-            code = (node as JsonObject)?["code"].Text()?.Trim();
+            var obj = node as JsonObject;
+            code = obj?["code"].Text()?.Trim();
+            var rawLabel = obj?["label"].Text()?.Trim();
+            if (!string.IsNullOrEmpty(rawLabel) && !rawLabel.Any(char.IsControl))
+                label = rawLabel.Length <= 48 ? rawLabel : rawLabel[..48];
         }
         catch (JsonException) { return (400, """{"error":"invalid_json"}"""); }
 
@@ -380,7 +385,7 @@ public sealed class CompanionBridgeServer : IDisposable
         var rawToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
             .TrimEnd('=').Replace('+', '-').Replace('/', '_');
         var tokenHash = HashToken(rawToken);
-        var device = new CompanionDevice("dev-" + Guid.NewGuid().ToString("N")[..12], tokenHash, clock(), "https");
+        var device = new CompanionDevice("dev-" + Guid.NewGuid().ToString("N")[..12], tokenHash, clock(), "https", label);
         var hostId = "";
         store.Edit(state =>
         {

@@ -64,11 +64,12 @@ try
                 code = Console.ReadLine()?.Trim();
             }
             if (string.IsNullOrEmpty(code)) { Console.Error.WriteLine("Nenhum código digitado."); return 1; }
-            var (token, deviceId) = await client.PairAsync(code);
+            var (token, deviceId, hostId) = await client.PairAsync(code);
             CredentialStore.Write(token);
             config.PairedDeviceId = deviceId;
+            if (!string.IsNullOrWhiteSpace(hostId)) config.HostId = hostId;
             config.Save(configPath);
-            Console.WriteLine($"Pareado como dispositivo {deviceId}. Token guardado no Credential Manager ({CredentialStore.Target}).");
+            Console.WriteLine($"Pareado como dispositivo {deviceId}{(string.IsNullOrWhiteSpace(hostId) ? "" : $" (host {hostId})")}. Token guardado no Credential Manager ({CredentialStore.Target}).");
             return 0;
         }
         case "accounts":
@@ -76,8 +77,7 @@ try
             // For the manual mapping step: opaque IDs, provider and window percentages only (no labels, e-mails or tokens).
             var config = File.Exists(configPath) ? RouterConfig.Load(configPath) : new RouterConfig();
             var token = CredentialStore.Read() ?? throw new RouterException("not_paired", "Roteador não pareado. Rode: OpenUsage.QuotaRouter pair.");
-            using var client = new BridgeClient(BridgeClient.RequireLoopback(config.BridgeUrl));
-            var snap = Snapshot.Parse(await client.GetSnapshotJsonAsync(token));
+            var snap = Snapshot.Parse(await BridgeClient.FetchSnapshotWithFallbackAsync(config, token, CancellationToken.None));
             foreach (var a in snap.Accounts)
             {
                 var mapped = config.Accounts.FirstOrDefault(e => e.AccountId == a.AccountId);
@@ -100,6 +100,7 @@ try
             var config = RouterConfig.Load(configPath);
             Console.WriteLine($"Roteador: {(config.Enabled ? "ligado" : "desligado")}");
             Console.WriteLine($"Pareado: {(CredentialStore.Read() is null ? "não" : $"sim ({config.PairedDeviceId})")}");
+            Console.WriteLine($"Fallback LAN (127.0.0.1:{config.LanPort}): {(config.LanFallback && !string.IsNullOrWhiteSpace(config.HostId) ? $"pronto ({config.HostId})" : "inativo (re-pareie para salvar hostId)")}");
             Console.WriteLine($"Contas mapeadas: {config.Accounts.Count}; erros de mapa: {config.Validate().Count}");
             return 0;
         }
@@ -132,12 +133,11 @@ SuggestService BuildService()
         return new SuggestService(config, _ => Task.FromResult(Snapshot.Parse(File.ReadAllText(fixture))), () => now, "fixture");
     }
     if (Opt("--now") is not null) throw new RouterException("now_requires_fixture", "--now só vale com --snapshot-file.");
-    var baseUrl = BridgeClient.RequireLoopback(config.BridgeUrl);
+    BridgeClient.RequireLoopback(config.BridgeUrl);
     return new SuggestService(config, async ct =>
     {
         var token = CredentialStore.Read() ?? throw new RouterException("not_paired", "Roteador não pareado. Rode: OpenUsage.QuotaRouter pair.");
-        using var client = new BridgeClient(baseUrl);
-        return Snapshot.Parse(await client.GetSnapshotJsonAsync(token, ct));
+        return Snapshot.Parse(await BridgeClient.FetchSnapshotWithFallbackAsync(config, token, ct));
     }, () => DateTimeOffset.UtcNow, "bridge",
     // Re-read the switch on every call so on/off takes effect without restarting the MCP server.
     () => { try { return RouterConfig.Load(configPath).Enabled; } catch (RouterException) { return true; } });

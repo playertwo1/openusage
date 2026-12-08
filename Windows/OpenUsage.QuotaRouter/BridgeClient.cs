@@ -1,9 +1,13 @@
+using System.Buffers.Binary;
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace OpenUsage.QuotaRouter;
 
@@ -58,9 +62,9 @@ public sealed class BridgeClient(Uri baseUrl, TimeSpan? timeout = null) : IDispo
     }
 
     /// <summary>Exchanges a one-time pairing code (shown by the OpenUsage app on this notebook) for a dedicated token.</summary>
-    public async Task<(string Token, string DeviceId)> PairAsync(string code, CancellationToken ct = default)
+    public async Task<(string Token, string DeviceId, string? HostId)> PairAsync(string code, CancellationToken ct = default)
     {
-        var body = new StringContent(JsonSerializer.Serialize(new { code }), Encoding.UTF8, "application/json");
+        var body = new StringContent(JsonSerializer.Serialize(new { code, label = "quota-router" }), Encoding.UTF8, "application/json");
         HttpResponseMessage resp;
         try { resp = await http.PostAsync(new Uri(baseUrl, "/companion/v1/pair"), body, ct); }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
@@ -70,11 +74,127 @@ public sealed class BridgeClient(Uri baseUrl, TimeSpan? timeout = null) : IDispo
             var text = await resp.Content.ReadAsStringAsync(ct);
             if ((int)resp.StatusCode != 200) throw new RouterException("pair_failed", $"Pareamento recusado (HTTP {(int)resp.StatusCode}). Gere um código novo no app.");
             using var doc = JsonDocument.Parse(text);
-            return (doc.RootElement.GetProperty("token").GetString()!, doc.RootElement.GetProperty("deviceId").GetString()!);
+            var hostId = doc.RootElement.TryGetProperty("hostId", out var h) && h.ValueKind == JsonValueKind.String ? h.GetString() : null;
+            return (doc.RootElement.GetProperty("token").GetString()!, doc.RootElement.GetProperty("deviceId").GetString()!, hostId);
         }
     }
 
     public void Dispose() => http.Dispose();
+
+    /// <summary>Tries the loopback HTTP bridge first and falls back to the local LAN TCP bridge on 127.0.0.1 when HTTP is off/disabled.</summary>
+    public static async Task<string> FetchSnapshotWithFallbackAsync(RouterConfig config, string token, CancellationToken ct = default)
+    {
+        var baseUrl = RequireLoopback(config.BridgeUrl);
+        try
+        {
+            using var client = new BridgeClient(baseUrl);
+            return await client.GetSnapshotJsonAsync(token, ct);
+        }
+        catch (RouterException ex) when (ex.Code is "bridge_unavailable" or "bridge_disabled"
+            && config.LanFallback && !string.IsNullOrWhiteSpace(config.HostId) && config.LanPort is >= 1024 and <= 65535)
+        {
+            var lan = new LanBridgeClient(config.LanPort);
+            return await lan.GetSnapshotJsonAsync(token, config.HostId!, ct: ct);
+        }
+    }
+}
+
+/// <summary>Reads SnapshotV1 over the local OpenUsage LAN protocol (127.0.0.1 only, AES-256-GCM + HMAC-SHA256) when HTTP 18736 is off.</summary>
+public sealed class LanBridgeClient(int port = 18737, TimeSpan? timeout = null)
+{
+    public const string Protocol = "openusage-lan-v1";
+    public const int MaxResponseBytes = BridgeClient.MaxResponseBytes;
+    private readonly TimeSpan effectiveTimeout = timeout ?? TimeSpan.FromSeconds(3);
+
+    public async Task<string> GetSnapshotJsonAsync(string token, string hostId, DateTimeOffset? now = null, CancellationToken ct = default)
+    {
+        if (port is < 1024 or > 65535)
+            throw new RouterException("config_invalid", $"lanPort inválida ({port}).");
+        if (string.IsNullOrWhiteSpace(hostId))
+            throw new RouterException("lan_missing_host_id", "hostId ausente para fallback LAN. Re-pareie com OpenUsage.QuotaRouter pair.");
+
+        var key = SHA256.HashData(Encoding.UTF8.GetBytes(token));
+        var ts = (now ?? DateTimeOffset.UtcNow).ToUnixTimeSeconds();
+        var nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
+        var msg = Encoding.UTF8.GetBytes($"{Protocol}|snapshot|{hostId}|{ts.ToString(CultureInfo.InvariantCulture)}|{nonce}");
+        var mac = Convert.ToBase64String(HMACSHA256.HashData(key, msg));
+        var reqBytes = JsonSerializer.SerializeToUtf8Bytes(new { op = "snapshot", v = 1, hostId, ts, nonce, mac });
+
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        linkedCts.CancelAfter(effectiveTimeout);
+        var lct = linkedCts.Token;
+
+        byte[] replyBytes;
+        try
+        {
+            using var tcp = new TcpClient();
+            await tcp.ConnectAsync(IPAddress.Loopback, port, lct);
+            using var stream = tcp.GetStream();
+
+            var reqHeader = new byte[4];
+            BinaryPrimitives.WriteUInt32BigEndian(reqHeader, (uint)reqBytes.Length);
+            await stream.WriteAsync(reqHeader, lct);
+            await stream.WriteAsync(reqBytes, lct);
+            await stream.FlushAsync(lct);
+
+            var respHeader = new byte[4];
+            await stream.ReadExactlyAsync(respHeader, lct);
+            var len = BinaryPrimitives.ReadUInt32BigEndian(respHeader);
+            if (len == 0 || len > (uint)(MaxResponseBytes * 2))
+                throw new RouterException("bridge_too_large", "Resposta da ponte LAN acima do limite.");
+            replyBytes = new byte[len];
+            await stream.ReadExactlyAsync(replyBytes, lct);
+        }
+        catch (RouterException) { throw; }
+        catch (Exception ex) when (ex is SocketException or IOException or EndOfStreamException or OperationCanceledException)
+        {
+            throw new RouterException("bridge_unavailable", $"Ponte LAN local do OpenUsage indisponível em 127.0.0.1:{port}.");
+        }
+
+        JsonObject root;
+        try { root = JsonNode.Parse(replyBytes) as JsonObject ?? throw new RouterException("bridge_error", "Resposta da ponte LAN inválida."); }
+        catch (JsonException) { throw new RouterException("bridge_error", "Resposta da ponte LAN não é JSON válido."); }
+
+        if (root["ok"]?.GetValue<bool>() != true)
+        {
+            var err = root["error"]?.GetValue<string>() ?? "unknown";
+            throw err switch
+            {
+                "disabled" => new RouterException("bridge_disabled", "Ponte LAN desligada no OpenUsage."),
+                "unauthorized" => new RouterException("bridge_unauthorized", "Credencial do roteador recusada na ponte LAN. Refaça: OpenUsage.QuotaRouter pair."),
+                "initializing" => new RouterException("bridge_initializing", "Ponte ainda coletando a primeira leitura; tente de novo em instantes."),
+                _ => new RouterException("bridge_error", $"Ponte LAN respondeu erro '{err}'.")
+            };
+        }
+
+        var ivText = root["iv"]?.GetValue<string>();
+        var dataText = root["data"]?.GetValue<string>();
+        if (string.IsNullOrEmpty(ivText) || string.IsNullOrEmpty(dataText))
+            throw new RouterException("bridge_error", "Resposta criptografada da ponte LAN incompleta.");
+
+        byte[] iv, sealedData;
+        try
+        {
+            iv = Convert.FromBase64String(ivText);
+            sealedData = Convert.FromBase64String(dataText);
+        }
+        catch (FormatException) { throw new RouterException("bridge_error", "Payload base64 da ponte LAN inválido."); }
+
+        if (iv.Length != 12 || sealedData.Length < 16 || sealedData.Length - 16 > MaxResponseBytes)
+            throw new RouterException("bridge_error", "Tamanho de payload criptografado inválido na ponte LAN.");
+
+        var plain = new byte[sealedData.Length - 16];
+        try
+        {
+            using var aes = new AesGcm(key, 16);
+            aes.Decrypt(iv, sealedData.AsSpan(0, plain.Length), sealedData.AsSpan(plain.Length), plain, Encoding.UTF8.GetBytes($"{Protocol}|snapshot|{nonce}"));
+        }
+        catch (CryptographicException)
+        {
+            throw new RouterException("bridge_unauthorized", "Falha ao autenticar/descriptografar snapshot da ponte LAN.");
+        }
+        return Encoding.UTF8.GetString(plain);
+    }
 }
 
 /// <summary>Router token in Windows Credential Manager (generic credential, current user). Never in files, logs or env.</summary>
