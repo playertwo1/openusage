@@ -32,9 +32,9 @@ UninstallDisplayName=OpenUsage
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-CloseApplications=force
+; The window only hides on WM_CLOSE, so PrepareToInstall stops the running app instead.
+CloseApplications=no
 RestartApplications=no
-AppMutex=Local\OpenUsage.Windows
 
 [Languages]
 Name: "ptbr"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
@@ -57,12 +57,47 @@ Name: "{autodesktop}\OpenUsage"; Filename: "{app}\OpenUsage.exe"; Tasks: desktop
 
 [Registry]
 ; Same value the app's Launch At Sign-In switch writes, so both stay in sync.
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "OpenUsage.Windows"; ValueData: """{app}\OpenUsage.exe"" --background"; Tasks: startup; Flags: uninsdeletevalue
-; Clear a "Disabled" left in Settings → Apps → Startup so the entry above actually runs.
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"; ValueName: "OpenUsage.Windows"; ValueType: none; Tasks: startup; Flags: deletevalue uninsdeletevalue
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "OpenUsage.Windows"; ValueData: """{app}\OpenUsage.exe"" --background"; Tasks: startup; Check: KeepsStartup; Flags: uninsdeletevalue
+; On a fresh install, clear a "Disabled" left in Settings → Apps → Startup so the entry above runs.
+; Updates leave it alone, so a user who turned startup off keeps it off.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"; ValueName: "OpenUsage.Windows"; ValueType: none; Tasks: startup; Check: IsFreshInstall; Flags: deletevalue uninsdeletevalue
 
 [Run]
-Filename: "{app}\OpenUsage.exe"; Description: "{cm:LaunchProgram,OpenUsage}"; Flags: nowait postinstall
+Filename: "{app}\OpenUsage.exe"; Parameters: "{code:LaunchArgs}"; Description: "{cm:LaunchProgram,OpenUsage}"; Flags: nowait postinstall
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/im OpenUsage.exe /f"; Flags: runhidden; RunOnceId: "StopOpenUsage"
+
+[Code]
+const RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+var FreshInstall: Boolean;
+
+function InitializeSetup(): Boolean;
+begin
+  FreshInstall := not RegKeyExists(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{8C3F2B6E-4E0B-4C59-9A0B-6F1D2E7A5B31}_is1');
+  Result := True;
+end;
+
+function IsFreshInstall(): Boolean;
+begin
+  Result := FreshInstall;
+end;
+
+{ Updates only repoint an existing entry; they never re-add one the user removed in the app. }
+function KeepsStartup(): Boolean;
+begin
+  Result := FreshInstall or RegValueExists(HKCU, RunKey, 'OpenUsage.Windows');
+end;
+
+function LaunchArgs(Param: String): String;
+begin
+  if WizardSilent then Result := '--background' else Result := '';
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var Code: Integer;
+begin
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/im OpenUsage.exe /f', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Sleep(500);
+  Result := '';
+end;
