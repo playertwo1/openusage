@@ -24,9 +24,11 @@ accounts (Claude, Codex, Cursor, Copilot, Antigravity, Grok, Ollama, OpenCode, O
 
 ## Download
 
-Get the portable `OpenUsage-windows-x64.exe` from the
-[latest Windows release](https://github.com/playertwo1/openusage/releases/latest) and run it. Windows 10 or 11;
-no installer or separate .NET installation needed.
+Get `OpenUsage-Setup-x64.exe` from the
+[latest Windows release](https://github.com/playertwo1/openusage/releases) and run it. It installs for
+the current user (no admin) in `%LOCALAPPDATA%\Programs\OpenUsage`, adds a Start menu entry and an
+uninstaller in Settings → Apps, and starts OpenUsage at sign-in. The portable `.exe` in the same release
+still runs without installing. Windows 10 or 11; no separate .NET installation needed.
 
 Ctrl+Alt+U opens the panel. Details: [Windows guide](../docs/windows.md) and [tour](../docs/windows-tour.md).
 
@@ -39,6 +41,7 @@ Requires the .NET 10 SDK.
 ./script/windows.ps1 test      # regression checks
 ./script/windows.ps1 run       # run from source
 ./script/windows.ps1 publish   # single-file x64 build in dist/windows/win-x64/
+./script/windows.ps1 installer # per-user setup in dist/windows/ (needs Inno Setup 6)
 ```
 
 `publish` cannot overwrite `OpenUsage.exe` while it is running; exit the app first.
@@ -48,6 +51,7 @@ Requires the .NET 10 SDK.
 | Path | Contents |
 |---|---|
 | `OpenUsage.Windows/` | The WPF-in-WinForms app: tray, panels, provider sign-in and usage mappers |
+| `installer/` | Inno Setup script for the per-user installer |
 | `OpenUsage.Windows.Tests/` | Regression checks, run with `script/windows.ps1 test` |
 | `CHANGELOG.md` | Release notes per Windows version |
 

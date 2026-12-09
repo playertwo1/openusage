@@ -104,6 +104,7 @@ try
     try { _ = new AccountStore(directory); throw new Exception("Corruption Silently Accepted"); } catch (CryptographicException) { }
     if (args.Length == 2 && args[0] == "--window") { UiChecks.WindowSmoke(directory, args[1]); return; }
     LoginChecks.Run();
+    Check(WindowsIntegration.IsStartupApproved(null) && WindowsIntegration.IsStartupApproved([2, 0, 0]) && !WindowsIntegration.IsStartupApproved([3, 0, 0]) && !WindowsIntegration.IsStartupApproved([7]), "Launch At Sign-In Must Report Off When Disabled In Windows Startup Apps");
     UsageChecks.Run();
     CompanionChecks.Run(directory);
     BluetoothCompanionChecks.Run(directory);

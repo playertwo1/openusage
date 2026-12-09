@@ -1,5 +1,10 @@
 # OpenUsage for Windows
 
+## Unreleased
+
+- **Installer:** `OpenUsage-Setup-x64.exe` installs per user (no admin) with a Start menu entry, an uninstaller in Settings → Apps and launch at sign-in.
+- **Launch At Sign-In:** now shows as off when Windows Startup Apps has disabled OpenUsage, and turning it on re-enables it there.
+
 ## 0.2.4
 
 - **QR Code & Tailscale Serve discovery:** Settings automatically detects the active Tailscale Serve HTTPS URL (or lets you enable it on a free port), adds one-click URL copy, and renders an in-memory ephemeral pairing QR Code alongside the 5-minute 6-digit code.

@@ -17,7 +17,10 @@ From PowerShell in the repository:
 ```
 
 `publish` creates `dist/windows/win-x64/OpenUsage.exe`, a portable executable that includes its .NET
-runtime. Use `-Runtime win-arm64` for Windows on Arm. Windows CI builds, tests and uploads the x64
+runtime. Use `-Runtime win-arm64` for Windows on Arm. `installer` publishes x64 and builds
+`dist/windows/OpenUsage-Setup-x64.exe` with Inno Setup 6: a per-user install in
+`%LOCALAPPDATA%\Programs\OpenUsage` with a Start menu entry, an uninstaller in Settings → Apps and an
+optional (on by default) launch at sign-in. Uninstalling keeps your account data. Windows CI builds, tests and uploads the x64
 executable separately from macOS releases.
 
 ## Accounts And Usage
@@ -84,7 +87,8 @@ Click the header's OpenUsage mark to hide only the panel. The executable, taskba
 desktop shortcut use the embedded OpenUsage icon. Use **Exit OpenUsage** to end the process.
 Right-click the icon and choose **Exit** to quit. If the shortcut is in use by another app, use the
 tray icon. **Settings → General → Launch At Sign-In** starts OpenUsage hidden in the tray when you
-sign in to Windows; Settings also controls low-usage alerts: one each time the 5h or weekly window falls to 50%, 40%, 30%, 20% and 10% remaining, with the weekly alert saying whether you are on pace to last the week. The alert appears as a bubble beside the mini widget (a tray notification if the widget is off) and disappears after eight seconds; click it to open the panel.
+sign in to Windows. It shows as off when the entry is disabled in Windows Settings → Apps → Startup
+(or Task Manager), and turning it on clears that disabled state. Settings also controls low-usage alerts: one each time the 5h or weekly window falls to 50%, 40%, 30%, 20% and 10% remaining, with the weekly alert saying whether you are on pace to last the week. The alert appears as a bubble beside the mini widget (a tray notification if the widget is off) and disappears after eight seconds; click it to open the panel.
 
 Metadata, preferences and credentials are encrypted together with Windows DPAPI for the current
 Windows user, under `%LOCALAPPDATA%\OpenUsage.Windows\accounts.dat`. Removing an account deletes its
@@ -101,7 +105,7 @@ with accounts the user adds. OAuth providers may restrict client or operating-sy
 
 This first Windows implementation covers sign-in, consumption, tray favorites and basic settings.
 It does not yet include the macOS CLI/cache export, screenshot sharing, spending a limit reset,
-automatic application updates or an installer. Provider-reported reset counts can
+automatic application updates. Provider-reported reset counts can
 be shown; the Windows app does not spend them. The macOS release workflow does not publish Windows.
 
 Overview keeps accounts in saved order with a separate heading and two metric lines per account.

@@ -34,9 +34,9 @@ This fork extends [Robin Ebers' OpenUsage](https://github.com/robinebers/openusa
 
 | | Windows | Android Companion | macOS |
 |---|---|---|---|
-| **Download** | [Portable x64 · v0.2.7](https://github.com/playertwo1/openusage/releases/download/windows-v0.2.7/OpenUsage-windows-x64-v0.2.7.exe) | [Signed APK · v0.2.7](https://github.com/playertwo1/openusage/releases/download/android-v0.2.7/OpenUsage-android-0.2.7.apk) | [Universal DMG](https://github.com/robinebers/openusage/releases/latest) |
+| **Download** | [Installer x64 · v0.2.7](https://github.com/playertwo1/openusage/releases/download/windows-v0.2.7/OpenUsage-Setup-x64.exe) · [Portable](https://github.com/playertwo1/openusage/releases/download/windows-v0.2.7/OpenUsage-windows-x64-v0.2.7.exe) | [Signed APK · v0.2.7](https://github.com/playertwo1/openusage/releases/download/android-v0.2.7/OpenUsage-android-0.2.7.apk) | [Universal DMG](https://github.com/robinebers/openusage/releases/latest) |
 | **Requirements** | Windows 10 or 11 (x64) | Android 10+ (API 29+) | macOS 15 Sequoia or later (Apple Silicon / Intel) |
-| **Install** | Download and run. Self-contained single-file `.exe` — no installer or separate .NET runtime needed. | Install the signed APK and pair with OpenUsage Windows via QR Code, Bluetooth, or pairing code. | Open the DMG and drag OpenUsage to Applications (or `brew install --cask openusage`). |
+| **Install** | Run `OpenUsage-Setup-x64.exe`: installs for your user (no admin), adds a Start menu entry, an uninstaller in Apps and launch at sign-in. The portable `.exe` also runs without installing. No separate .NET runtime needed. | Install the signed APK and pair with OpenUsage Windows via QR Code, Bluetooth, or pairing code. | Open the DMG and drag OpenUsage to Applications (or `brew install --cask openusage`). |
 | **Updates** | Download a newer release and replace the `.exe`. | Install the newer signed APK over the existing app (preserves keystore & paired hosts). | Signed, notarized in-app Sparkle updates. |
 | **Guide** | [Windows documentation](docs/windows.md) | [Android Companion contract](docs/android-companion/contract/) | [macOS documentation](docs/README.md) |
 

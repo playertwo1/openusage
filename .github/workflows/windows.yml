@@ -31,7 +31,14 @@ jobs:
       - name: Build Portable Application
         shell: pwsh
         run: ./script/windows.ps1 publish
+      - name: Build Installer
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+          ./script/windows.ps1 installer
       - uses: actions/upload-artifact@v4
         with:
           name: OpenUsage-Windows-x64
-          path: dist/windows/win-x64/OpenUsage.exe
+          path: |
+            dist/windows/win-x64/OpenUsage.exe
+            dist/windows/OpenUsage-Setup-x64.exe

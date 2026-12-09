@@ -7,16 +7,30 @@ namespace OpenUsage.Windows;
 internal static class WindowsIntegration
 {
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    // Settings → Apps → Startup and Task Manager record their on/off switch here, separately from Run.
+    private const string StartupApprovedKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+    private const string RunValue = "OpenUsage.Windows";
     public static bool LaunchAtLogin
     {
-        get { using var key = Registry.CurrentUser.OpenSubKey(RunKey); return key?.GetValue("OpenUsage.Windows") is string; }
+        get
+        {
+            using var run = Registry.CurrentUser.OpenSubKey(RunKey);
+            if (run?.GetValue(RunValue) is not string) return false;
+            using var approved = Registry.CurrentUser.OpenSubKey(StartupApprovedKey);
+            return IsStartupApproved(approved?.GetValue(RunValue) as byte[]);
+        }
         set
         {
             using var key = Registry.CurrentUser.CreateSubKey(RunKey);
-            if (value) key.SetValue("OpenUsage.Windows", $"\"{Environment.ProcessPath}\" --background");
-            else key.DeleteValue("OpenUsage.Windows", throwOnMissingValue: false);
+            if (value) key.SetValue(RunValue, $"\"{Environment.ProcessPath}\" --background");
+            else key.DeleteValue(RunValue, throwOnMissingValue: false);
+            // Turning it on in the app must also undo a "Disabled" set in Startup Apps, or Windows skips it.
+            using var approved = Registry.CurrentUser.OpenSubKey(StartupApprovedKey, writable: true);
+            approved?.DeleteValue(RunValue, throwOnMissingValue: false);
         }
     }
+    /// <summary>No entry means enabled; otherwise an odd first byte (03, 07) means the user disabled it.</summary>
+    public static bool IsStartupApproved(byte[]? value) => value is not { Length: > 0 } || (value[0] & 1) == 0;
     public static void OpenUrl(string url)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != "https")
