@@ -1,6 +1,6 @@
 # OpenUsage for Windows
 
-## Unreleased
+## 0.2.8
 
 - **Installer:** `OpenUsage-Setup-x64.exe` installs per user (no admin) with a Start menu entry, an uninstaller in Settings → Apps and launch at sign-in.
 - **Launch At Sign-In:** now shows as off when Windows Startup Apps has disabled OpenUsage, and turning it on re-enables it there.
