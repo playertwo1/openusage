@@ -92,20 +92,7 @@ fun SignInDialog(
     AlertDialog(
         onDismissRequest = {},
         title = { Text("Entrar em ${provider.displayName}") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                when (state) {
-                    is SignInState.Browser -> BrowserStep(state, open, onPaste, onUseDeviceCode)
-                    is SignInState.Device -> DeviceStep(state, context, open)
-                    is SignInState.Working -> {
-                        CircularProgressIndicator()
-                        Text("Concluindo o login…")
-                    }
-                    is SignInState.Failed -> Text(state.message, color = MaterialTheme.colorScheme.error)
-                    SignInState.Idle -> Unit
-                }
-            }
-        },
+        text = { SignInContent(state, onPaste, onUseDeviceCode, open) },
         confirmButton = {
             if (state is SignInState.Failed) TextButton(onClick = { onRetry(provider) }) { Text("Tentar de novo") }
         },
@@ -113,6 +100,29 @@ fun SignInDialog(
             TextButton(onClick = onCancel) { Text(if (state is SignInState.Failed) "Fechar" else "Cancelar") }
         },
     )
+}
+
+/** The body of the sign-in dialog for one step. */
+@Composable
+fun SignInContent(
+    state: SignInState,
+    onPaste: (String) -> Unit,
+    onUseDeviceCode: (Provider) -> Unit,
+    open: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        when (state) {
+            is SignInState.Browser -> BrowserStep(state, open, onPaste, onUseDeviceCode)
+            is SignInState.Device -> DeviceStep(state, context, open)
+            is SignInState.Working -> {
+                CircularProgressIndicator()
+                Text("Concluindo o login…")
+            }
+            is SignInState.Failed -> Text(state.message, color = MaterialTheme.colorScheme.error)
+            SignInState.Idle -> Unit
+        }
+    }
 }
 
 @Composable

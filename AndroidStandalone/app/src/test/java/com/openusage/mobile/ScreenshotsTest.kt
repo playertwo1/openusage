@@ -6,6 +6,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
@@ -22,6 +25,7 @@ import com.openusage.mobile.core.Provider
 import com.openusage.mobile.core.UsageSnapshot
 import com.openusage.mobile.ui.AccountCard
 import com.openusage.mobile.ui.MobileTheme
+import com.openusage.mobile.ui.SignInContent
 import com.openusage.mobile.ui.SignInDialog
 import com.openusage.mobile.ui.SignInState
 import org.junit.Rule
@@ -103,20 +107,28 @@ class ScreenshotsTest {
         captureScreenRoboImage("screenshots/02-login-codigo.png")
     }
 
-    @OptIn(ExperimentalRoborazziApi::class)
+    /**
+     * Rendered as the dialog's body on a card: Robolectric never goes idle with a text field inside a dialog
+     * window, so this one can't use captureScreenRoboImage like the device-code dialog.
+     */
     @Test
     fun browserSignIn() {
         compose.setContent {
             MobileTheme {
-                SignInDialog(
-                    state = SignInState.Browser(Provider.CODEX, "https://auth.openai.com/oauth/authorize", canUseDeviceCode = true),
-                    onPaste = {}, onUseDeviceCode = {}, onRetry = {}, onCancel = {}, openUrl = {},
-                )
+                Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(24.dp)) {
+                    Card {
+                        Column(Modifier.padding(24.dp)) {
+                            Text("Entrar em ChatGPT", style = MaterialTheme.typography.headlineSmall)
+                            Spacer(Modifier.height(16.dp))
+                            SignInContent(
+                                state = SignInState.Browser(Provider.CODEX, "https://auth.openai.com/oauth/authorize", canUseDeviceCode = true),
+                                onPaste = {}, onUseDeviceCode = {}, open = {},
+                            )
+                        }
+                    }
+                }
             }
         }
-        // The text field keeps a frame loop running inside the dialog window; freeze the clock to capture it.
-        compose.mainClock.autoAdvance = false
-        compose.mainClock.advanceTimeBy(1_000)
-        captureScreenRoboImage("screenshots/03-login-navegador.png")
+        compose.onRoot().captureRoboImage("screenshots/03-login-navegador.png")
     }
 }
