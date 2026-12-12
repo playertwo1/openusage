@@ -57,6 +57,9 @@ data class Account(
     val lastSnapshot: UsageSnapshot? = null,
     val lastUpdatedMillis: Long? = null,
     val lastError: String? = null,
+    /** After a rate limit, reads wait until this time. */
+    val retryAfterMillis: Long? = null,
+    val alertMarks: Map<String, AlertMark> = emptyMap(),
 )
 
 class ProviderException(

@@ -36,7 +36,19 @@ Limit resets are counted for ChatGPT only; this app never spends one.
 The app refreshes when you open it (if a value is over a minute old), when you tap refresh, and about every
 30 minutes in the background while there is a network. Access tokens are renewed five minutes before they
 expire, and once more if the provider rejects one early. A failed refresh keeps the last values and shows the
-reason on the card.
+reason on the card. After a rate limit the account waits before reading again: an hour for Claude, 15 minutes
+for the others. An account is never refreshed twice at once, so a single-use refresh token is never spent twice.
+
+If the saved accounts can't be decrypted (for example after the Keystore key was reset), the list starts empty
+with a message, and you add the accounts again.
+
+## Alerts
+
+When a usage window (Session, Weekly, and the other percentage rows) passes 80% and then 95% used, the app posts
+a notification. Each threshold fires once per window; a new reset time, or usage falling back under 50%, starts
+a new window. The first read after adding an account never alerts. On Android 13 and later the app asks for
+notification permission once you have an account; without it no alerts are shown. The lock screen shows only
+"Alerta de cota".
 
 ## Storage
 

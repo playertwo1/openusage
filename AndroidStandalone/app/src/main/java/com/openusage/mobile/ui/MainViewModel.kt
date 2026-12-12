@@ -43,6 +43,7 @@ class MainViewModel(
     private val login: ProviderLogin,
 ) : ViewModel() {
     val accounts: StateFlow<List<Account>> = repository.accounts
+    val loadError: String? = repository.loadError
 
     private val refreshingState = MutableStateFlow(false)
     val refreshing: StateFlow<Boolean> = refreshingState.asStateFlow()
@@ -92,6 +93,9 @@ class MainViewModel(
             } catch (error: ProviderException) {
                 Log.w(MobileApp.TAG, "${provider.displayName} sign-in failed (HTTP ${error.statusCode ?: "-"})")
                 signInState.value = SignInState.Failed(provider, error.message ?: "O login falhou.")
+            } catch (error: RuntimeException) {
+                Log.e(MobileApp.TAG, "${provider.displayName} sign-in failed", error)
+                signInState.value = SignInState.Failed(provider, "O login falhou por um erro inesperado. Tente de novo.")
             }
         }
     }
@@ -107,7 +111,11 @@ class MainViewModel(
                 signInState.value = SignInState.Idle
                 repository.refresh(account.id)
             } catch (error: ProviderException) {
+                Log.w(MobileApp.TAG, "${provider.displayName} device sign-in failed (HTTP ${error.statusCode ?: "-"})")
                 signInState.value = SignInState.Failed(provider, error.message ?: "O login falhou.")
+            } catch (error: RuntimeException) {
+                Log.e(MobileApp.TAG, "${provider.displayName} device sign-in failed", error)
+                signInState.value = SignInState.Failed(provider, "O login falhou por um erro inesperado. Tente de novo.")
             }
         }
     }

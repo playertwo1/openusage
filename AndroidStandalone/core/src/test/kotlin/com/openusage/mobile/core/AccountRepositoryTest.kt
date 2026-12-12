@@ -79,4 +79,51 @@ class AccountRepositoryTest {
         assertEquals(7.0, updated.lastSnapshot!!.metrics.single().value, 0.0)
         assertEquals("O provedor está limitando as consultas. Tente mais tarde.", updated.lastError)
     }
+
+    @Test
+    fun aRateLimitWaitsBeforeTheNextRead() = runTest {
+        var now = 10_000_000L
+        var reads = 0
+        val http = FakeHttp().on("https://chatgpt.com/backend-api/wham/usage") { reads++; HttpResponse(429, "") }
+        val api = ProviderApi(http)
+        val repo = AccountRepository(MemorySecretStore(), ProviderLogin(api) { now }, UsageService(api) { now }, clock = { now })
+        val account = repo.add(Provider.CODEX, LoginResult("c", Credential("t")))
+        repo.refresh(account.id)
+        repo.refresh(account.id)
+        assertEquals(1, reads)
+        now += 16 * 60_000
+        repo.refresh(account.id)
+        assertEquals(2, reads)
+    }
+
+    @Test
+    fun anUnreadableStoreStartsEmptyAndSaysSo() {
+        val store = object : SecretStore {
+            override fun read(): String = throw IllegalStateException("bad tag")
+            override fun write(text: String) = Unit
+        }
+        val repo = repository(FakeHttp(), store)
+        assertEquals(emptyList<Account>(), repo.accounts.value)
+        assertEquals(true, repo.loadError != null)
+    }
+
+    @Test
+    fun alertsFireAfterTheFirstReadOnly() = runTest {
+        var used = 85
+        val http = FakeHttp().on("https://chatgpt.com/backend-api/wham/usage") {
+            HttpResponse(200, """{"rate_limit":{"primary_window":{"used_percent":$used,"limit_window_seconds":18000,"reset_at":20000}}}""")
+        }
+        val fired = mutableListOf<Int>()
+        val api = ProviderApi(http)
+        val repo = AccountRepository(
+            MemorySecretStore(), ProviderLogin(api) { 0L }, UsageService(api) { 0L }, clock = { 0L },
+            onAlerts = { _, alerts -> fired += alerts.map { it.threshold } },
+        )
+        val account = repo.add(Provider.CODEX, LoginResult("c", Credential("t")))
+        repo.refresh(account.id)
+        assertEquals(emptyList<Int>(), fired)
+        used = 96
+        repo.refresh(account.id)
+        assertEquals(listOf(95), fired)
+    }
 }

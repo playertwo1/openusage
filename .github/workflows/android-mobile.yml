@@ -25,9 +25,14 @@ jobs:
           java-version: '17'
       - name: Test, Lint And Build
         working-directory: AndroidStandalone
-        run: ./gradlew --no-daemon :core:test :app:lintDebug :app:assembleDebug
+        run: ./gradlew --no-daemon :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: openusage-mobile-debug-apk
           path: AndroidStandalone/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openusage-mobile-screenshots
+          path: AndroidStandalone/app/screenshots/*.png
           if-no-files-found: error

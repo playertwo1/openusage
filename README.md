@@ -241,7 +241,7 @@ A separate Android app that needs no PC: you sign in to each provider on the pho
 | **Antigravity** | Google in the browser | Gemini 5h, Gemini, Argon, Claude 5h, Claude Weekly |
 | **Grok** | xAI device code | Weekly, Extra Usage |
 
-Read-only: it asks for the same minimal scopes as the desktop app and never sends prompts. Sign-ins are encrypted with an Android Keystore key and excluded from backups. See [docs/android-mobile.md](docs/android-mobile.md).
+Read-only: it asks for the same minimal scopes as the desktop app and never sends prompts. It notifies you when a window passes 80% and 95% used. Sign-ins are encrypted with an Android Keystore key and excluded from backups. See [docs/android-mobile.md](docs/android-mobile.md).
 
 ---
 

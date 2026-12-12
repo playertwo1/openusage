@@ -13,6 +13,7 @@ import com.openusage.mobile.core.ProviderApi
 import com.openusage.mobile.core.ProviderLogin
 import com.openusage.mobile.core.UsageService
 import com.openusage.mobile.data.KeystoreSecretStore
+import com.openusage.mobile.data.QuotaNotifier
 import com.openusage.mobile.data.RefreshWorker
 import java.util.concurrent.TimeUnit
 
@@ -27,9 +28,14 @@ class MobileApp : Application() {
         val api = ProviderApi(JdkHttpClient())
         login = ProviderLogin(api)
         // Never logs credentials or response bodies: core only passes provider names and status codes here.
-        repository = AccountRepository(KeystoreSecretStore(this), login, UsageService(api), log = { message, error ->
-            Log.w(TAG, message, error)
-        })
+        val notifier = QuotaNotifier(this)
+        repository = AccountRepository(
+            KeystoreSecretStore(this),
+            login,
+            UsageService(api),
+            log = { message, error -> Log.w(TAG, message, error) },
+            onAlerts = notifier::post,
+        )
         scheduleRefresh()
     }
 

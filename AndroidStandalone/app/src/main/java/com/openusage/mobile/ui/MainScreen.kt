@@ -1,5 +1,10 @@
 package com.openusage.mobile.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,15 +30,19 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.openusage.mobile.core.Account
 import kotlinx.coroutines.delay
@@ -46,6 +55,7 @@ fun MainScreen(viewModel: MainViewModel) {
     val signIn by viewModel.signIn.collectAsStateWithLifecycle()
     var choosingProvider by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<Account?>(null) }
+    NotificationPermissionRequest(hasAccounts = accounts.isNotEmpty())
     val now by produceState(System.currentTimeMillis()) {
         while (true) {
             delay(30_000)
@@ -77,7 +87,7 @@ fun MainScreen(viewModel: MainViewModel) {
         },
     ) { padding ->
         if (accounts.isEmpty()) {
-            EmptyState(Modifier.padding(padding)) { choosingProvider = true }
+            EmptyState(Modifier.padding(padding), viewModel.loadError) { choosingProvider = true }
         } else {
             LazyColumn(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = padding.calculateTopPadding() + 8.dp, bottom = 96.dp),
@@ -126,9 +136,13 @@ fun MainScreen(viewModel: MainViewModel) {
 }
 
 @Composable
-private fun EmptyState(modifier: Modifier, onAdd: () -> Unit) {
+private fun EmptyState(modifier: Modifier, loadError: String?, onAdd: () -> Unit) {
     Box(modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            loadError?.let {
+                Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(16.dp))
+            }
             Text("Nenhuma conta ainda", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(8.dp))
             Text(
@@ -140,6 +154,22 @@ private fun EmptyState(modifier: Modifier, onAdd: () -> Unit) {
             )
             Spacer(Modifier.height(24.dp))
             Button(onClick = onAdd) { Text("Adicionar conta") }
+        }
+    }
+}
+
+/** Asks for notification permission (Android 13+) once there is an account whose quota can be alerted on. */
+@Composable
+private fun NotificationPermissionRequest(hasAccounts: Boolean) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+    val context = LocalContext.current
+    var asked by rememberSaveable { mutableStateOf(false) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(hasAccounts) {
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        if (hasAccounts && !granted && !asked) {
+            asked = true
+            launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
 }

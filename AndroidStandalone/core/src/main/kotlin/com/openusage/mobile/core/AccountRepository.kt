@@ -12,6 +12,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /** Where the encrypted account list lives. The Android app backs this with the Keystore. */
 interface SecretStore {
@@ -39,19 +40,25 @@ class AccountRepository(
     private val usage: UsageService,
     private val clock: () -> Long = System::currentTimeMillis,
     private val log: (String, Throwable?) -> Unit = { _, _ -> },
+    private val onAlerts: (Account, List<QuotaAlert>) -> Unit = { _, _ -> },
 ) {
     private val mutex = Mutex()
+    private val refreshLocks = ConcurrentHashMap<String, Mutex>()
+
+    /** Set when the saved accounts could not be decrypted or read; the list starts empty and the user signs in again. */
+    var loadError: String? = null
+        private set
+
     private val state = MutableStateFlow(load())
     val accounts: StateFlow<List<Account>> = state.asStateFlow()
 
-    private fun load(): List<Account> {
-        val text = store.read() ?: return emptyList()
-        return try {
-            LenientJson.decodeFromString(StoredAccounts.serializer(), text).accounts
-        } catch (error: Exception) {
-            log("Stored accounts could not be read", error)
-            throw IllegalStateException("Não foi possível ler as contas salvas.", error)
-        }
+    private fun load(): List<Account> = try {
+        val text = store.read()
+        if (text == null) emptyList() else LenientJson.decodeFromString(StoredAccounts.serializer(), text).accounts
+    } catch (error: Exception) {
+        log("Stored accounts could not be read", error)
+        loadError = "Não foi possível ler as contas salvas neste aparelho. Adicione as contas de novo."
+        emptyList()
     }
 
     private fun save(accounts: List<Account>) {
@@ -66,13 +73,17 @@ class AccountRepository(
         val existing = identity?.let { id ->
             current.firstOrNull { it.provider == provider && it.credential.extras[Credential.IDENTITY] == id }
         }
-        val account = existing?.copy(label = result.label, credential = result.credential, lastError = null)
+        val account = existing?.copy(label = result.label, credential = result.credential, lastError = null, retryAfterMillis = null)
             ?: Account(UUID.randomUUID().toString(), provider, result.label, result.credential)
         save(if (existing != null) current.map { if (it.id == existing.id) account else it } else current + account)
         account
     }
 
-    suspend fun remove(id: String) = mutex.withLock { save(state.value.filterNot { it.id == id }) }
+    suspend fun remove(id: String) = mutex.withLock {
+        save(state.value.filterNot { it.id == id })
+        refreshLocks.remove(id)
+        Unit
+    }
 
     /** Refreshes every account in parallel; one account's failure shows on its card only. */
     suspend fun refreshAll() = coroutineScope {
@@ -80,31 +91,48 @@ class AccountRepository(
         Unit
     }
 
+    /**
+     * Reads one account. Runs one at a time per account, so the app and the background refresh never spend the
+     * same single-use refresh token twice.
+     */
     suspend fun refresh(id: String) {
+        refreshLocks.getOrPut(id) { Mutex() }.withLock { refreshLocked(id) }
+    }
+
+    private suspend fun refreshLocked(id: String) {
         val account = state.value.firstOrNull { it.id == id } ?: return
+        val retryAfter = account.retryAfterMillis
+        if (retryAfter != null && retryAfter > clock()) return
         val outcome = withContext(Dispatchers.IO) { read(account) }
+        var alerts: Pair<Account, List<QuotaAlert>>? = null
         mutex.withLock {
-            save(state.value.map { current ->
-                if (current.id != id) return@map current
-                when (outcome) {
-                    is Outcome.Success -> current.copy(
+            val current = state.value.firstOrNull { it.id == id } ?: return@withLock
+            val updated = when (outcome) {
+                is Outcome.Success -> {
+                    val (marks, fired) = QuotaAlerts.evaluate(current.alertMarks, outcome.snapshot, notify = current.lastSnapshot != null)
+                    current.copy(
                         credential = outcome.credential,
                         lastSnapshot = outcome.snapshot,
                         lastUpdatedMillis = clock(),
                         lastError = null,
-                    )
-                    is Outcome.Failure -> current.copy(
-                        credential = outcome.credential ?: current.credential,
-                        lastError = outcome.message,
-                    )
+                        retryAfterMillis = null,
+                        alertMarks = marks,
+                    ).also { if (fired.isNotEmpty()) alerts = it to fired }
                 }
-            })
+                is Outcome.Failure -> current.copy(
+                    credential = outcome.credential ?: current.credential,
+                    lastError = outcome.message,
+                    retryAfterMillis = outcome.retryAfterMillis,
+                )
+            }
+            save(state.value.map { if (it.id == id) updated else it })
         }
+        alerts?.let { (account, fired) -> onAlerts(account, fired) }
     }
 
     private sealed interface Outcome {
         data class Success(val credential: Credential, val snapshot: UsageSnapshot) : Outcome
-        data class Failure(val message: String, val credential: Credential?) : Outcome
+        data class Failure(val message: String, val credential: Credential?, val retryAfterMillis: Long? = null) : Outcome
     }
 
     private fun read(account: Account): Outcome {
@@ -127,11 +155,16 @@ class AccountRepository(
             Outcome.Success(credential, snapshot)
         } catch (error: ProviderException) {
             log("${account.provider.displayName} refresh failed (HTTP ${error.statusCode ?: "-"})", null)
-            Outcome.Failure(error.message ?: "Falha ao atualizar.", credential.takeIf { refreshed })
+            // Claude limits its usage endpoint hard; the desktop app also waits an hour after a 429.
+            val wait = if (account.provider == Provider.CLAUDE) 3_600_000L else 15 * 60_000L
+            Outcome.Failure(
+                error.message ?: "Falha ao atualizar.",
+                credential.takeIf { refreshed },
+                if (error.statusCode == 429) clock() + wait else null,
+            )
         } catch (error: RuntimeException) {
             log("${account.provider.displayName} refresh failed", error)
             Outcome.Failure("Falha inesperada ao atualizar. Tente de novo.", credential.takeIf { refreshed })
         }
     }
 }
-
