@@ -1,5 +1,9 @@
 # OpenUsage for Windows
 
+## Unreleased
+
+- **Re-login keeps the companion bridge:** removing the only account of a provider and adding it again keeps it shared with the same opaque ID, so it no longer vanishes from the bridge and the quota router. Other new accounts still stay private until shared.
+
 ## 0.2.8
 
 - **Installer:** `OpenUsage-Setup-x64.exe` installs per user (no admin) with a Start menu entry, an uninstaller in Settings → Apps and launch at sign-in.

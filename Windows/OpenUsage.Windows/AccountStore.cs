@@ -86,7 +86,17 @@ public sealed class AccountStore
     {
         var index = state.Accounts.FindLastIndex(a => a.Kind == account.Kind);
         state.Accounts.Insert(index < 0 ? state.Accounts.Count : index + 1, account);
+        // A re-login (remove + add) of the only account of a provider must not silently drop it from the companion
+        // bridge: it inherits the removed account's sharing and opaque ID, so the quota router map keeps working.
+        // Any other new account stays private until the user shares it.
+        var companion = state.Companion;
+        if (index < 0 && companion.RetiredAccountIds.Remove(account.Kind, out var retired) && !companion.AccountIds.ContainsValue(retired))
+        {
+            companion.SharedAccounts.Add(account.Id);
+            companion.AccountIds[account.Id] = retired;
+        }
     });
+    private static string NewOpaqueId() => "acc-" + Guid.NewGuid().ToString("N")[..12];
     public void Replace(Account account) => Edit(state =>
     {
         var index = state.Accounts.FindIndex(a => a.Id == account.Id);
@@ -101,14 +111,17 @@ public sealed class AccountStore
     });
     public void Remove(Guid id) => Edit(state =>
     {
+        var kind = state.Accounts.FirstOrDefault(a => a.Id == id)?.Kind;
         state.Accounts.RemoveAll(a => a.Id == id);
         foreach (var key in state.Pins.Keys.Where(k => k.StartsWith($"{id:N}/", StringComparison.Ordinal)).ToList()) state.Pins.Remove(key);
         state.Hidden.RemoveWhere(k => k.StartsWith($"{id:N}/", StringComparison.Ordinal));
         state.MetricOrder.Remove(id);
         state.RetryAfter.Remove(id);
         state.History.Remove(id);
-        state.Companion.SharedAccounts.Remove(id);
-        state.Companion.AccountIds.Remove(id);
+        if (state.Companion.SharedAccounts.Remove(id) && state.Companion.AccountIds.Remove(id, out var opaque) && kind is ProviderKind k)
+            state.Companion.RetiredAccountIds[k] = opaque;
+        else
+            state.Companion.AccountIds.Remove(id);
     });
     public void MoveAccount(Guid id, int direction) => Edit(state =>
     {
@@ -148,7 +161,7 @@ public sealed class AccountStore
         {
             state.Companion.SharedAccounts.Add(id);
             if (!state.Companion.AccountIds.TryGetValue(id, out var opaque) || string.IsNullOrWhiteSpace(opaque))
-                state.Companion.AccountIds[id] = "acc-" + Guid.NewGuid().ToString("N")[..12];
+                state.Companion.AccountIds[id] = NewOpaqueId();
         }
         else
         {

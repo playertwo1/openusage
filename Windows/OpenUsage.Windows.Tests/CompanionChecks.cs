@@ -131,6 +131,17 @@ public static class CompanionChecks
         store.Remove(anti3.Id);
         Check(!store.State.Companion.SharedAccounts.Contains(anti3.Id) && !store.State.Companion.AccountIds.ContainsKey(anti3.Id), "Account removal cleans up companion IDs");
 
+        // Re-login (remove + add) keeps the account on the bridge; the only account of its kind keeps its opaque ID
+        var codexOpaque = store.State.Companion.AccountIds[codex.Id];
+        store.Remove(codex.Id);
+        var codexAgain = new Account(Guid.NewGuid(), ProviderKind.Codex, "codex-again@secret.test", new Credential("secret-codex-2"));
+        store.Add(codexAgain);
+        Check(store.State.Companion.SharedAccounts.Contains(codexAgain.Id) && store.State.Companion.AccountIds[codexAgain.Id] == codexOpaque, "Re-added only account of a provider is shared with its old opaque ID");
+        var anti4 = new Account(Guid.NewGuid(), ProviderKind.Antigravity, "anti-four@secret.test", new Credential("secret-anti-4"));
+        store.Add(anti4);
+        Check(!store.State.Companion.SharedAccounts.Contains(anti4.Id) && !store.State.Companion.AccountIds.ContainsKey(anti4.Id), "New account beside others of its kind stays private until shared");
+        store.Remove(anti4.Id);
+
         // Revocation returns 401 immediately
         store.Edit(s => s.Companion.PairedDevices.Clear());
         var revokedResp = await http.GetAsync("/companion/v1/snapshot");

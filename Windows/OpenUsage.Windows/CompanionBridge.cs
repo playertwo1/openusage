@@ -19,12 +19,14 @@ public sealed class CompanionSettings
     public int Port { get; set; } = DefaultPort;
     public HashSet<Guid> SharedAccounts { get; set; } = [];
     public Dictionary<Guid, string> AccountIds { get; set; } = [];
+    /// <summary>Opaque ID of the last shared account removed per provider, reused when that provider is added again (re-login).</summary>
+    public Dictionary<ProviderKind, string> RetiredAccountIds { get; set; } = [];
     public List<CompanionDevice> PairedDevices { get; set; } = [];
 
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsValid => Port is >= 1024 and <= 65535
         && HostId is not null
-        && SharedAccounts is not null && AccountIds is not null && PairedDevices is not null
+        && SharedAccounts is not null && AccountIds is not null && RetiredAccountIds is not null && PairedDevices is not null
         && PairedDevices.All(d => !string.IsNullOrWhiteSpace(d.Id) && !string.IsNullOrWhiteSpace(d.TokenHash));
 
     public string EnsureHostId()
