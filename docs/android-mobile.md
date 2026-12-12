@@ -14,6 +14,10 @@ Tap **Adicionar conta**, pick a provider, and finish the sign-in:
 | Antigravity | The Google page opens in your browser and returns to the app on `localhost:51121`. |
 | Grok | You get a code to enter on the xAI page. |
 
+The app opens sign-in links only in apps registered as browsers. The local callback page offers a button
+targeting the OpenUsage Mobile package. If the browser blocks that button, use Android Back. For device
+codes, return manually after approving. The app checks approval in the background.
+
 If the browser can't reach the app (it shows "can't connect"), copy the whole address from the address bar
 and paste it into the sign-in dialog. The app checks that it belongs to the sign-in you started.
 

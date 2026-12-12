@@ -9,26 +9,27 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -39,7 +40,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -47,7 +50,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.openusage.mobile.core.Account
 import kotlinx.coroutines.delay
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainScreen(viewModel: MainViewModel) {
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
@@ -63,45 +65,87 @@ fun MainScreen(viewModel: MainViewModel) {
         }
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("OpenUsage") },
-                actions = {
-                    if (refreshing) {
-                        CircularProgressIndicator(Modifier.padding(12.dp).height(24.dp), strokeWidth = 2.dp)
-                    } else if (accounts.isNotEmpty()) {
-                        IconButton(onClick = viewModel::refreshAll) { Icon(Icons.Filled.Refresh, "Atualizar tudo") }
+    Scaffold { padding ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+                item(key = "header") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "OpenUsage",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = CompanionTokens.TextSecondary,
+                                modifier = Modifier.padding(vertical = 12.dp),
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (refreshing) {
+                                    CircularProgressIndicator(Modifier.padding(12.dp).height(24.dp), strokeWidth = 2.dp)
+                                } else if (accounts.isNotEmpty()) {
+                                    HeaderAction("Atualizar", Icons.Filled.Refresh, viewModel::refreshAll)
+                                }
+                                HeaderAction("Adicionar", Icons.Filled.Add) { choosingProvider = true }
+                            }
+                        }
+                        Text("Cotas", style = MaterialTheme.typography.displaySmall, color = CompanionTokens.TextPrimary)
+                        Text(
+                            "Acompanhe os limites das suas contas.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = CompanionTokens.TextSecondary,
+                        )
                     }
-                },
-            )
-        },
-        floatingActionButton = {
-            if (accounts.isNotEmpty()) {
-                ExtendedFloatingActionButton(
-                    onClick = { choosingProvider = true },
-                    icon = { Icon(Icons.Filled.Add, null) },
-                    text = { Text("Adicionar conta") },
-                )
-            }
-        },
-    ) { padding ->
-        if (accounts.isEmpty()) {
-            EmptyState(Modifier.padding(padding), viewModel.loadError) { choosingProvider = true }
-        } else {
-            LazyColumn(
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = padding.calculateTopPadding() + 8.dp, bottom = 96.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                items(accounts, key = { it.id }) { account ->
-                    AccountCard(
-                        account = account,
-                        now = now,
-                        onRefresh = { viewModel.refresh(account) },
-                        onRemove = { removing = account },
-                    )
                 }
-            }
+
+                if (accounts.isEmpty()) {
+                    item(key = "empty") {
+                        EmptyState(Modifier.fillMaxWidth().padding(vertical = 32.dp), viewModel.loadError) { choosingProvider = true }
+                    }
+                }
+
+                accounts.groupBy { it.provider }.forEach { (provider, providerAccounts) ->
+                    item(key = "provider-${provider.name}") {
+                        val visual = resolveProviderVisual(provider.name)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        Modifier.padding(end = 9.dp)
+                                            .size(9.dp)
+                                            .clip(CircleShape)
+                                            .background(visual.accentColor),
+                                    )
+                                    Text(visual.displayName, style = MaterialTheme.typography.titleMedium, color = visual.accentColor)
+                                }
+                                Text(
+                                    "${providerAccounts.size} ${if (providerAccounts.size == 1) "conta" else "contas"}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = CompanionTokens.TextSecondary,
+                                )
+                            }
+                            GroupedCard {
+                                providerAccounts.forEachIndexed { index, account ->
+                                    if (index > 0) GroupItemDivider()
+                                    AccountCard(
+                                        account = account,
+                                        now = now,
+                                        onRefresh = { viewModel.refresh(account) },
+                                        onRemove = { removing = account },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
         }
     }
 
@@ -136,8 +180,19 @@ fun MainScreen(viewModel: MainViewModel) {
 }
 
 @Composable
+private fun HeaderAction(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+) {
+    androidx.compose.material3.IconButton(onClick = onClick) {
+        Icon(icon, contentDescription = label, tint = CompanionTokens.ActionAccent)
+    }
+}
+
+@Composable
 private fun EmptyState(modifier: Modifier, loadError: String?, onAdd: () -> Unit) {
-    Box(modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+    Box(modifier.padding(16.dp), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             loadError?.let {
                 Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())

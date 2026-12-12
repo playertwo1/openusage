@@ -80,7 +80,7 @@ class LoopbackServer(
             reply(client, 400, "O código de autorização não veio.")
             return null
         }
-        reply(client, 200, "Login concluído. Pode voltar ao OpenUsage.")
+        reply(client, 200, "Resposta recebida. Volte ao OpenUsage Mobile para conferir o login.")
         return code
     }
 
@@ -99,13 +99,13 @@ class LoopbackServer(
     }
 
     private fun reply(client: Socket, status: Int, message: String) {
-        val link = returnLink?.let { "<p><a href=\"$it\" style=\"font-size:1.2em\">Voltar ao app</a></p>" } ?: ""
+        val link = returnLink?.let { "<p><a href=\"$it\" style=\"font-size:1.2em\">Voltar ao OpenUsage Mobile</a></p><p>Se o botão não abrir o app, use Voltar no Android.</p>" } ?: ""
         val body = ("<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width\">" +
             "<title>OpenUsage</title><body style=\"font-family:sans-serif;padding:2em\"><p>$message</p>$link</body>")
             .toByteArray(Charsets.UTF_8)
         val head = "HTTP/1.1 $status ${if (status == 200) "OK" else "Error"}\r\n" +
             "Content-Type: text/html; charset=utf-8\r\nContent-Length: ${body.size}\r\n" +
-            "Cache-Control: no-store\r\nConnection: close\r\n\r\n"
+            "Referrer-Policy: no-referrer\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
         try {
             client.getOutputStream().apply {
                 write(head.toByteArray(Charsets.US_ASCII))

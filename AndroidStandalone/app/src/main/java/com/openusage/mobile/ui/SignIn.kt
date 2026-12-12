@@ -6,7 +6,10 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -41,18 +44,23 @@ import com.openusage.mobile.core.Provider
 @Composable
 fun ProviderPicker(onPick: (Provider) -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
+        shape = RoundedCornerShape(CompanionTokens.GroupCornerRadius),
+        containerColor = CompanionTokens.SurfaceGrouped,
         onDismissRequest = onDismiss,
         title = { Text("Adicionar conta") },
         text = {
-            Column {
-                Provider.entries.forEach { provider ->
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Provider.entries.forEachIndexed { index, provider ->
+                    if (index > 0) GroupItemDivider()
                     Column(
                         Modifier
                             .fillMaxWidth()
+                            .heightIn(min = CompanionTokens.MinTouchTarget)
                             .clickable { onPick(provider) }
                             .padding(vertical = 12.dp),
                     ) {
-                        Text(provider.displayName, style = MaterialTheme.typography.titleMedium)
+                        Text(provider.displayName, style = MaterialTheme.typography.titleMedium,
+                            color = resolveProviderVisual(provider.name).accentColor)
                         Text(signInHint(provider), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
@@ -64,11 +72,38 @@ fun ProviderPicker(onPick: (Provider) -> Unit, onDismiss: () -> Unit) {
 }
 
 private fun openInBrowser(context: Context, url: String) {
-    try {
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    } catch (_: ActivityNotFoundException) {
-        // No browser installed: the dialog still shows the link to copy.
+    val uri = Uri.parse(url)
+    val manager = context.packageManager
+    val browsers = manager.queryIntentActivities(
+        Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER), 0,
+    ).map { it.activityInfo.packageName }.distinct()
+    val links = browsers.mapNotNull { browser ->
+        Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
+            .setPackage(browser)
+            // Browsers supporting Custom Tabs keep the authorization page in the app's task.
+            .putExtras(Bundle().apply { putBinder("android.support.customtabs.extra.SESSION", null) })
+            .takeIf { it.resolveActivity(manager) != null }
     }
+    val preferred = manager.resolveActivity(
+        Intent(Intent.ACTION_VIEW, Uri.parse("https://example.org/")),
+        android.content.pm.PackageManager.MATCH_DEFAULT_ONLY,
+    )?.activityInfo?.packageName
+    val target = links.firstOrNull { it.`package` == preferred } ?: when (links.size) {
+        0 -> null
+        1 -> links.first()
+        else -> Intent.createChooser(links.first(), "Escolha o navegador").apply {
+            putExtra(Intent.EXTRA_INITIAL_INTENTS, links.drop(1).toTypedArray())
+        }
+    }
+    if (target != null) {
+        try {
+            context.startActivity(target)
+            return
+        } catch (_: ActivityNotFoundException) {
+            // The selected browser was removed or disabled.
+        }
+    }
+    android.widget.Toast.makeText(context, "Ative um navegador para entrar.", android.widget.Toast.LENGTH_LONG).show()
 }
 
 @Composable
@@ -90,6 +125,8 @@ fun SignInDialog(
         SignInState.Idle -> return
     }
     AlertDialog(
+        shape = RoundedCornerShape(CompanionTokens.GroupCornerRadius),
+        containerColor = CompanionTokens.SurfaceGrouped,
         onDismissRequest = {},
         title = { Text("Entrar em ${provider.displayName}") },
         text = { SignInContent(state, onPaste, onUseDeviceCode, open) },
@@ -134,7 +171,7 @@ private fun BrowserStep(
 ) {
     LaunchedEffect(state.url) { open(state.url) }
     var pasted by remember(state.url) { mutableStateOf("") }
-    Text("Conclua o login no navegador. Quando terminar, o app recebe a resposta sozinho e a conta aparece na lista.")
+    Text("Autorize o acesso no navegador e toque em “Voltar ao OpenUsage Mobile”. Se o botão não aparecer, use Voltar no Android.")
     Button(onClick = { open(state.url) }, modifier = Modifier.fillMaxWidth()) { Text("Abrir navegador de novo") }
     Spacer(Modifier.height(4.dp))
     Text(
@@ -179,5 +216,5 @@ private fun DeviceStep(state: SignInState.Device, context: Context, open: (Strin
         modifier = Modifier.fillMaxWidth(),
     ) { Text("Copiar código e abrir página") }
     Text(state.url, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    Text("Aguardando a aprovação…", style = MaterialTheme.typography.bodySmall)
+    Text("Após aprovar, volte ao OpenUsage Mobile pelo botão Voltar do Android.", style = MaterialTheme.typography.bodySmall)
 }

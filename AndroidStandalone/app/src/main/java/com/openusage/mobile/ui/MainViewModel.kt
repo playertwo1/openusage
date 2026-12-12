@@ -93,8 +93,10 @@ class MainViewModel(
             } catch (error: ProviderException) {
                 Log.w(MobileApp.TAG, "${provider.displayName} sign-in failed (HTTP ${error.statusCode ?: "-"})")
                 signInState.value = SignInState.Failed(provider, error.message ?: "O login falhou.")
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
             } catch (error: RuntimeException) {
-                Log.e(MobileApp.TAG, "${provider.displayName} sign-in failed", error)
+                Log.e(MobileApp.TAG, "${provider.displayName} sign-in failed (${error.javaClass.simpleName})")
                 signInState.value = SignInState.Failed(provider, "O login falhou por um erro inesperado. Tente de novo.")
             }
         }
@@ -113,8 +115,10 @@ class MainViewModel(
             } catch (error: ProviderException) {
                 Log.w(MobileApp.TAG, "${provider.displayName} device sign-in failed (HTTP ${error.statusCode ?: "-"})")
                 signInState.value = SignInState.Failed(provider, error.message ?: "O login falhou.")
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
             } catch (error: RuntimeException) {
-                Log.e(MobileApp.TAG, "${provider.displayName} device sign-in failed", error)
+                Log.e(MobileApp.TAG, "${provider.displayName} device sign-in failed (${error.javaClass.simpleName})")
                 signInState.value = SignInState.Failed(provider, "O login falhou por um erro inesperado. Tente de novo.")
             }
         }
@@ -184,7 +188,7 @@ class MainViewModel(
     }
 
     companion object {
-        const val RETURN_LINK = "openusage-mobile://signed-in"
+        const val RETURN_LINK = "intent://signed-in#Intent;scheme=openusage-mobile;package=com.openusage.mobile;end"
 
         val Factory: ViewModelProvider.Factory = viewModelFactory {
             initializer {
