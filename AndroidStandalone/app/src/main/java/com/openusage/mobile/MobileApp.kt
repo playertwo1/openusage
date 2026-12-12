@@ -15,6 +15,7 @@ import com.openusage.mobile.core.UsageService
 import com.openusage.mobile.data.KeystoreSecretStore
 import com.openusage.mobile.data.QuotaNotifier
 import com.openusage.mobile.data.RefreshWorker
+import com.openusage.mobile.data.WeeklyRenewalWorker
 import java.util.concurrent.TimeUnit
 
 class MobileApp : Application() {
@@ -35,8 +36,10 @@ class MobileApp : Application() {
             UsageService(api),
             log = { message, error -> Log.w(TAG, message, error) },
             onAlerts = notifier::post,
+            onWeeklyRenewals = notifier::postWeeklyRenewals,
         )
         scheduleRefresh()
+        scheduleWeeklyRenewals()
     }
 
     private fun scheduleRefresh() {
@@ -44,6 +47,11 @@ class MobileApp : Application() {
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .build()
         WorkManager.getInstance(this).enqueueUniquePeriodicWork("refresh", ExistingPeriodicWorkPolicy.KEEP, request)
+    }
+
+    private fun scheduleWeeklyRenewals() {
+        val request = PeriodicWorkRequestBuilder<WeeklyRenewalWorker>(1, TimeUnit.HOURS).build()
+        WorkManager.getInstance(this).enqueueUniquePeriodicWork("weekly-renewals", ExistingPeriodicWorkPolicy.KEEP, request)
     }
 
     companion object {

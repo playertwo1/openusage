@@ -121,6 +121,9 @@ fun AccountCard(account: Account, now: Long, onRefresh: () -> Unit, onRemove: ()
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         metrics.forEach { MetricDetail(it, now, providerVisual.accentColor) }
                     }
+                    metrics.filter(::isWeeklyMetric).forEach {
+                        WeeklyUsageChart(account, it, now, providerVisual.accentColor)
+                    }
                 }
                 account.lastError?.let {
                     Spacer(Modifier.height(10.dp))
@@ -131,6 +134,11 @@ fun AccountCard(account: Account, now: Long, onRefresh: () -> Unit, onRemove: ()
             }
         }
     }
+}
+
+private fun isWeeklyMetric(metric: Metric): Boolean {
+    val label = metric.label.lowercase(java.util.Locale.ROOT)
+    return listOf("weekly", "week", "sonnet", "fable", "gemini", "argon").any(label::contains)
 }
 
 @Composable

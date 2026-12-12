@@ -60,6 +60,8 @@ data class Account(
     /** After a rate limit, reads wait until this time. */
     val retryAfterMillis: Long? = null,
     val alertMarks: Map<String, AlertMark> = emptyMap(),
+    val usageHistory: List<UsageHistoryPoint> = emptyList(),
+    val weeklyRenewalMarks: Map<String, WeeklyRenewalMark> = emptyMap(),
 )
 
 class ProviderException(

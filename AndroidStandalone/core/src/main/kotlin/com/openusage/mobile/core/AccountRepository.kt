@@ -41,6 +41,7 @@ class AccountRepository(
     private val clock: () -> Long = System::currentTimeMillis,
     private val log: (String, Throwable?) -> Unit = { _, _ -> },
     private val onAlerts: (Account, List<QuotaAlert>) -> Unit = { _, _ -> },
+    private val onWeeklyRenewals: (Account, List<WeeklyRenewalReminder>) -> Unit = { _, _ -> },
 ) {
     private val mutex = Mutex()
     private val refreshLocks = ConcurrentHashMap<String, Mutex>()
@@ -99,25 +100,49 @@ class AccountRepository(
         refreshLocks.getOrPut(id) { Mutex() }.withLock { refreshLocked(id) }
     }
 
+    /** Evaluates saved weekly reset times and notifies without making a provider request. */
+    suspend fun checkWeeklyRenewals() {
+        val callbacks = mutableListOf<Pair<Account, List<WeeklyRenewalReminder>>>()
+        mutex.withLock {
+            val now = clock()
+            val updated = state.value.map { account ->
+                val snapshot = account.lastSnapshot ?: return@map account
+                val (marks, reminders) = WeeklyRenewals.evaluate(account.weeklyRenewalMarks, snapshot, now)
+                if (reminders.isNotEmpty()) callbacks += account to reminders
+                account.copy(weeklyRenewalMarks = marks)
+            }
+            if (updated != state.value) save(updated)
+        }
+        callbacks.forEach { (account, reminders) -> onWeeklyRenewals(account, reminders) }
+    }
+
     private suspend fun refreshLocked(id: String) {
         val account = state.value.firstOrNull { it.id == id } ?: return
         val retryAfter = account.retryAfterMillis
         if (retryAfter != null && retryAfter > clock()) return
         val outcome = withContext(Dispatchers.IO) { read(account) }
         var alerts: Pair<Account, List<QuotaAlert>>? = null
+        var weeklyAlerts: Pair<Account, List<WeeklyRenewalReminder>>? = null
         mutex.withLock {
             val current = state.value.firstOrNull { it.id == id } ?: return@withLock
             val updated = when (outcome) {
                 is Outcome.Success -> {
                     val (marks, fired) = QuotaAlerts.evaluate(current.alertMarks, outcome.snapshot, notify = current.lastSnapshot != null)
+                    val now = clock()
+                    val (renewalMarks, renewals) = WeeklyRenewals.evaluate(current.weeklyRenewalMarks, outcome.snapshot, now)
                     current.copy(
                         credential = outcome.credential,
                         lastSnapshot = outcome.snapshot,
-                        lastUpdatedMillis = clock(),
+                        lastUpdatedMillis = now,
                         lastError = null,
                         retryAfterMillis = null,
                         alertMarks = marks,
-                    ).also { if (fired.isNotEmpty()) alerts = it to fired }
+                        usageHistory = UsageHistoryRecorder.append(current.usageHistory, outcome.snapshot, now),
+                        weeklyRenewalMarks = renewalMarks,
+                    ).also {
+                        if (fired.isNotEmpty()) alerts = it to fired
+                        if (renewals.isNotEmpty()) weeklyAlerts = it to renewals
+                    }
                 }
                 is Outcome.Failure -> current.copy(
                     credential = outcome.credential ?: current.credential,
@@ -128,6 +153,7 @@ class AccountRepository(
             save(state.value.map { if (it.id == id) updated else it })
         }
         alerts?.let { (account, fired) -> onAlerts(account, fired) }
+        weeklyAlerts?.let { (account, reminders) -> onWeeklyRenewals(account, reminders) }
     }
 
     private sealed interface Outcome {

@@ -3,18 +3,15 @@ package com.openusage.mobile.core
 import kotlinx.serialization.Serializable
 import kotlin.math.abs
 
-/** The highest alert threshold already sent for one metric window. */
+/** The lowest remaining percentage already notified for one metric window. */
 @Serializable
 data class AlertMark(val threshold: Int, val resetsAtMillis: Long? = null)
 
 data class QuotaAlert(val metric: Metric, val threshold: Int)
 
-/**
- * Decides which usage windows just crossed 80% or 95% used. Each threshold fires once per window: a new reset
- * time (more than an hour from the marked one), or usage falling back under 50%, starts a new window.
- */
 object QuotaAlerts {
-    val thresholds = listOf(80, 95)
+    /** Remaining quota percentages. */
+    val thresholds = listOf(50, 40, 30, 20, 10)
 
     fun evaluate(
         marks: Map<String, AlertMark>,
@@ -24,11 +21,12 @@ object QuotaAlerts {
         val next = mutableMapOf<String, AlertMark>()
         val alerts = mutableListOf<QuotaAlert>()
         snapshot.metrics.filter { it.unit == "percent" }.forEach { metric ->
-            val percent = metric.percent ?: return@forEach
-            var mark = marks[metric.label]
-            if (mark != null && newWindow(mark, metric, percent)) mark = null
-            val crossed = thresholds.filter { percent >= it }.maxOrNull()
-            if (crossed != null && (mark == null || crossed > mark.threshold)) {
+            val used = metric.percent ?: return@forEach
+            val remaining = (100.0 - used).coerceIn(0.0, 100.0)
+            var mark = marks[metric.label]?.migrateLegacy()
+            if (mark != null && newWindow(mark, metric, used)) mark = null
+            val crossed = thresholds.filter { remaining <= it }.minOrNull()
+            if (crossed != null && (mark == null || crossed < mark.threshold)) {
                 if (notify) alerts += QuotaAlert(metric, crossed)
                 mark = AlertMark(crossed, metric.resetsAtMillis)
             }
@@ -37,10 +35,54 @@ object QuotaAlerts {
         return next to alerts
     }
 
-    private fun newWindow(mark: AlertMark, metric: Metric, percent: Double): Boolean {
-        if (percent < 50) return true
+    private fun AlertMark.migrateLegacy(): AlertMark = when (threshold) {
+        80 -> copy(threshold = 20)
+        95 -> copy(threshold = 10)
+        else -> this
+    }
+
+    private fun newWindow(mark: AlertMark, metric: Metric, used: Double): Boolean {
+        if (used < 50) return true
         val before = mark.resetsAtMillis ?: return false
         val now = metric.resetsAtMillis ?: return false
         return abs(now - before) > 3_600_000
+    }
+}
+
+@Serializable
+data class WeeklyRenewalMark(val resetsAtMillis: Long, val notifiedLeadHours: Set<Int> = emptySet())
+
+@Serializable
+data class WeeklyRenewalReminder(val metric: Metric, val hoursBeforeReset: Int, val resetsAtMillis: Long)
+
+object WeeklyRenewals {
+    private val weeklyLabels = setOf("weekly", "spark weekly", "sonnet", "fable", "gemini", "argon", "claude weekly")
+    val leadHours = listOf(48, 24)
+
+    fun evaluate(
+        marks: Map<String, WeeklyRenewalMark>,
+        snapshot: UsageSnapshot,
+        now: Long,
+        notify: Boolean = true,
+    ): Pair<Map<String, WeeklyRenewalMark>, List<WeeklyRenewalReminder>> {
+        val next = mutableMapOf<String, WeeklyRenewalMark>()
+        val reminders = mutableListOf<WeeklyRenewalReminder>()
+        snapshot.metrics.filter { it.label.trim().lowercase() in weeklyLabels }.forEach { metric ->
+            val reset = metric.resetsAtMillis ?: return@forEach
+            if (reset <= now) return@forEach
+            val prior = marks[metric.label]?.takeIf { it.resetsAtMillis == reset }
+            val sent = prior?.notifiedLeadHours.orEmpty().toMutableSet()
+            val remainingHours = (reset - now).toDouble() / 3_600_000.0
+            leadHours.forEach { lead ->
+                if (remainingHours <= lead && lead !in sent) {
+                    // If checks resume inside the final day, consume the missed 48h mark without emitting both alerts.
+                    val shouldNotify = lead == 24 || remainingHours > 24.0
+                    if (notify && shouldNotify) reminders += WeeklyRenewalReminder(metric, lead, reset)
+                    sent += lead
+                }
+            }
+            next[metric.label] = WeeklyRenewalMark(reset, sent)
+        }
+        return next to reminders
     }
 }

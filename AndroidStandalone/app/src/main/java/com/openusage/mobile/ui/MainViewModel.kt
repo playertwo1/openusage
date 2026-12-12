@@ -69,6 +69,7 @@ class MainViewModel(
 
     /** On opening the app, refresh when the newest value is over a minute old. */
     fun refreshIfStale() {
+        viewModelScope.launch { repository.checkWeeklyRenewals() }
         val now = System.currentTimeMillis()
         if (accounts.value.any { now - (it.lastUpdatedMillis ?: 0L) > 60_000 }) refreshAll()
     }

@@ -48,11 +48,15 @@ with a message, and you add the accounts again.
 
 ## Alerts
 
-When a usage window (Session, Weekly, and the other percentage rows) passes 80% and then 95% used, the app posts
-a notification. Each threshold fires once per window; a new reset time, or usage falling back under 50%, starts
-a new window. The first read after adding an account never alerts. On Android 13 and later the app asks for
-notification permission once you have an account; without it no alerts are shown. The lock screen shows only
-"Alerta de cota".
+When a usage window (Session, Weekly, and the other percentage rows) reaches 50%, 40%, 30%, 20%, or 10% remaining,
+the app posts an account-specific notification. Each threshold fires once per reset window. Weekly limits also
+get reminders two days and one day before renewal. The first read after adding an account never sends a quota
+threshold alert. On Android 13 and later the app asks for notification permission once you have an account;
+without it no alerts are shown. The lock screen shows only a generic alert title.
+
+The expanded account card keeps up to 14 days of usage readings and plots weekly-limit history. After at least two
+hours of observations in the same reset window, it estimates daily usage and whether the current pace will last
+until renewal. This is an estimate from observed provider percentages, not a provider guarantee.
 
 ## Storage
 
