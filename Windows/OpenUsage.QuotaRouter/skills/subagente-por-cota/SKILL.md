@@ -13,7 +13,9 @@ A ferramenta só sugere; quem delega é você.
 
 1. **Aptidão:** mesmo provedor, instância mapeada, modelo habilitado.
 2. **Reserva:** 5h e semanal acima de `reservePercent` (10%). Abaixo disso, a conta fica em `rejected`, e o
-   motivo já diz quando o semanal renova (`semanal renova em 15h`).
+   motivo já diz quando o semanal renova (`semanal renova em 15h`). Exceção: nas últimas
+   `reserveReleaseHours` (6h) antes da renovação, a reserva **semanal** é liberada (o que sobra se perde de
+   qualquer jeito); a da 5h continua valendo e semanal zerado continua fora.
 3. **Esgotar antes de renovar (`drain`):** se o semanal de uma conta renova dentro de `drainHorizonHours`
    (48h), ela vai na frente, a que renova primeiro antes (prazo mais curto primeiro). Saldo semanal que sobra
    na renovação é perdido; o de uma conta que renova em 5 dias continua lá. Em tarefa `long`, a conta só entra
@@ -143,9 +145,12 @@ Para qualquer código que não seja `router_off`, não delegue em silêncio para
 
 - Pedido explícito do usuário por instância ou modelo prevalece sobre a cota.
 - A porcentagem restante não estima o custo da tarefa.
-- `drain` não fura a reserva: conta abaixo de 10% continua fora, mesmo renovando logo.
+- `drain` não fura a reserva da 5h. A semanal só é liberada nas últimas 6h antes da renovação; aí o `reason`
+  diz "reserva semanal liberada perto da renovação". Avise o usuário em uma linha, porque essa conta pode
+  ficar sem saldo para o uso direto dele até renovar.
 - Em `no_candidates`, os motivos em `rejected` dizem quando cada semanal volta; use isso ao perguntar ao
   usuário (ex.: "as 3 Antigravity voltam em ~15h").
 - Config: `%LOCALAPPDATA%\OpenUsage.QuotaRouter\router.json` (reserva, idade máxima da leitura,
-  `drainHorizonHours` (0 desliga o `drain`), `drainMin5hPercent`, mapa de contas).
+  `drainHorizonHours` (0 desliga o `drain`), `drainMin5hPercent`, `reserveReleaseHours` (0 mantém a reserva
+  sempre), mapa de contas).
 - Ligar, desligar ou ver o estado: `%LOCALAPPDATA%\OpenUsage.QuotaRouter\bin\OpenUsage.QuotaRouter.exe on|off|status`.

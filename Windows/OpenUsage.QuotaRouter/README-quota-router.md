@@ -15,7 +15,8 @@ MCP local por `stdio` que lê a ponte do OpenUsage Windows (`127.0.0.1:18736`) e
 3. **Leitura válida:** `status=current`, percentual presente, `observedAt` com no máximo `maxAgeMinutes` (padrão 10)
    de idade real da métrica (não do `generatedAt`), e nenhuma renovação (`resetsAt`) passada sem leitura nova.
    Ausência é desconhecido, nunca 0% ou 100%.
-4. **Reserva:** `reservePercent` (padrão 10) restantes nas **duas** janelas.
+4. **Reserva:** `reservePercent` (padrão 10) restantes nas **duas** janelas. Nas últimas `reserveReleaseHours` (padrão 6; 0 desliga) antes de o
+   semanal renovar, a reserva semanal é liberada, porque o que sobra se perde; a da 5h continua valendo.
 5. **Esgotar antes de renovar (`drain`):** contas cujo semanal renova em até `drainHorizonHours` (padrão 48; 0 desliga)
    vêm primeiro, a de renovação mais próxima antes, porque o saldo que sobra na renovação se perde. Em tarefa longa
    a conta também precisa de `drainMin5hPercent` (padrão 25) na janela de 5h. Cada candidata traz `weeklyResetsAt`,

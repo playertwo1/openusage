@@ -23,6 +23,8 @@ public sealed partial class RouterConfig
     [JsonPropertyName("drainHorizonHours")] public double DrainHorizonHours { get; set; } = 48;
     /// <summary>For long tasks, a draining account still needs this much of its 5h window.</summary>
     [JsonPropertyName("drainMin5hPercent")] public double DrainMin5hPercent { get; set; } = 25;
+    /// <summary>In the last hours before the weekly window renews, its reserve is released (0 keeps it always).</summary>
+    [JsonPropertyName("reserveReleaseHours")] public double ReserveReleaseHours { get; set; } = 6;
     [JsonPropertyName("pairedDeviceId")] public string? PairedDeviceId { get; set; }
     [JsonPropertyName("hostId")] public string? HostId { get; set; }
     [JsonPropertyName("lanPort")] public int LanPort { get; set; } = 18737;
@@ -57,6 +59,7 @@ public sealed partial class RouterConfig
         if (ReservePercent is < 0 or >= 100) errors.Add("reservePercent deve estar entre 0 e 99.");
         if (DrainHorizonHours is < 0 or > 168) errors.Add("drainHorizonHours deve estar entre 0 e 168.");
         if (DrainMin5hPercent is < 0 or > 100) errors.Add("drainMin5hPercent deve estar entre 0 e 100.");
+        if (ReserveReleaseHours is < 0 or > 48) errors.Add("reserveReleaseHours deve estar entre 0 e 48.");
         if (LanPort != 0 && LanPort is < 1024 or > 65535) errors.Add("lanPort deve ser 0 ou estar entre 1024 e 65535.");
         foreach (var e in Accounts)
         {

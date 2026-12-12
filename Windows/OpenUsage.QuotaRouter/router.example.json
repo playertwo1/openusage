@@ -4,6 +4,7 @@
   "reservePercent": 10,
   "drainHorizonHours": 48,
   "drainMin5hPercent": 25,
+  "reserveReleaseHours": 6,
   "accounts": [
     { "alias": "claude-1", "accountId": "<ID opaco da conta no snapshot>", "provider": "claude",      "providerInstanceId": "<providerInstanceId do T3>", "environment": "local" },
     { "alias": "claude-2", "accountId": "<ID opaco>",                     "provider": "claude",      "providerInstanceId": "<providerInstanceId>",        "environment": "local" },

@@ -208,10 +208,29 @@ await Test("Semanal que renova logo é esgotado primeiro (EDF), dentro da reserv
                     ("acc_fx_c2", "claude", [Lim("session", 0), Lim("weekly", 80, reset: now.AddHours(30))]));
     Check(Run("claude", "claude-opus-5-5", "long", both).Recommendation?.ProviderInstanceId == "claudeAgent_x2", "menor prazo deve vencer");
     // Reserva continua valendo: renova logo mas está abaixo de 10% → rejeitada, com o prazo no motivo.
-    var low = Snap(("acc_fx_c1", "claude", [Lim("session", 0), Lim("weekly", 95, reset: now.AddHours(5))]),
+    var low = Snap(("acc_fx_c1", "claude", [Lim("session", 0), Lim("weekly", 95, reset: now.AddHours(10))]),
                    ("acc_fx_c2", "claude", [Lim("session", 0), Lim("weekly", 50, reset: now.AddDays(5))]));
     var rl = Run("claude", "claude-opus-5-5", "short", low);
-    Check(rl.Recommendation?.ProviderInstanceId == "claudeAgent_x2" && Why(rl, "claude-1").Contains("renova em 5h"), Why(rl, "claude-1"));
+    Check(rl.Recommendation?.ProviderInstanceId == "claudeAgent_x2" && Why(rl, "claude-1").Contains("renova em 10h"), Why(rl, "claude-1"));
+    await Task.CompletedTask;
+});
+
+await Test("Reserva semanal é liberada nas últimas horas antes da renovação", async () =>
+{
+    // c1: 5% semanal, renova em 3h (dentro de reserveReleaseHours=6) → elegível e drenada primeiro.
+    var snap = Snap(("acc_fx_c1", "claude", [Lim("session", 0), Lim("weekly", 95, reset: now.AddHours(3))]),
+                    ("acc_fx_c2", "claude", [Lim("session", 0), Lim("weekly", 50, reset: now.AddDays(5))]));
+    var r = Run("claude", "claude-opus-5-5", "short", snap);
+    Check(r.Recommendation?.ProviderInstanceId == "claudeAgent_x1" && r.Recommendation.Drain, $"esperado x1 drenada, veio {r.Recommendation?.ProviderInstanceId}");
+    Check(r.Reason.Contains("reserva semanal liberada"), r.Reason);
+    // A reserva da 5h continua valendo, e semanal zerado não volta.
+    var no5h = Snap(("acc_fx_c1", "claude", [Lim("session", 95), Lim("weekly", 95, reset: now.AddHours(3))]),
+                    ("acc_fx_c2", "claude", [Lim("session", 0), Lim("weekly", 100, reset: now.AddHours(3))]));
+    var r2 = Run("claude", "claude-opus-5-5", "short", no5h);
+    Check(r2.Recommendation is null && Why(r2, "claude-1").Contains("reserva") && Why(r2, "claude-2").Contains("reserva"), "5h baixa ou semanal zerado continuam fora");
+    // 0 desliga a liberação.
+    var off = Cfg(); off.ReserveReleaseHours = 0;
+    Check(Run("claude", "claude-opus-5-5", "short", snap, off).Recommendation?.ProviderInstanceId == "claudeAgent_x2", "reserveReleaseHours=0 mantém a reserva");
     await Task.CompletedTask;
 });
 

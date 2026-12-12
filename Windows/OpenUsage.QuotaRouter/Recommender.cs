@@ -113,6 +113,7 @@ public static class Recommender
         var maxAge = TimeSpan.FromMinutes(config.MaxAgeMinutes);
         var reserve = config.ReservePercent;
         var horizon = TimeSpan.FromHours(config.DrainHorizonHours);
+        var release = TimeSpan.FromHours(config.ReserveReleaseHours);
         var rejected = new List<Rejection>();
         var eligible = new List<Candidate>();
 
@@ -138,7 +139,9 @@ public static class Recommender
 
             var (r5, o5, _) = w5.Value;
             var (rw, ow, resetW) = ww.Value;
-            if (r5 < reserve || rw < reserve)
+            // In the last hours before renewal the weekly reserve guards nothing: what is left is lost anyway.
+            var releasing = release > TimeSpan.Zero && resetW is DateTimeOffset rel && rel > now && rel - now <= release && rw > 0;
+            if (r5 < reserve || (rw < reserve && !releasing))
             {
                 Reject($"abaixo da reserva de {reserve:0.#}% (5h {r5:0.#}%, semanal {rw:0.#}%)" +
                        (resetW is DateTimeOffset rr && rr > now ? $"; semanal renova em {Hours(rr - now)}" : ""));
@@ -167,11 +170,12 @@ public static class Recommender
         var best = ordered[0];
         var formula = profile == "short" ? "2×5h + semanal" : "5h + 2×semanal";
         var reason = (best.Drain
-                         ? $"{best.Alias} ({best.ProviderInstanceId}) renova o semanal em {Hours(best.WeeklyResetsAt!.Value - now)} com {best.RemainingWeekly:0.#}% sobrando: " +
+                         ? $"{best.Alias} ({best.ProviderInstanceId}) renova o semanal em {Hours(best.WeeklyResetsAt!.Value - now)} com {best.RemainingWeekly:0.#}% sobrando" +
+                           (best.RemainingWeekly < reserve ? " (reserva semanal liberada perto da renovação)" : "") + ": " +
                            $"esgotar antes que se perca (5h {best.Remaining5h:0.#}%; {formula} = {best.Score:0.#}) "
                          : $"{best.Alias} ({best.ProviderInstanceId}) tem a maior pontuação para tarefa {(profile == "short" ? "curta" : "longa")} " +
                            $"({formula} = {best.Score:0.#}; 5h {best.Remaining5h:0.#}%, semanal {best.RemainingWeekly:0.#}%) ") +
-                     $"entre {ordered.Count} conta(s) acima da reserva de {reserve:0.#}%." +
+                     $"entre {ordered.Count} conta(s) elegíveis (reserva {reserve:0.#}%)." +
                      (req.Catalog is null ? " Catálogo do T3 não informado: confirme instância e modelo em orchestrator_capabilities antes de delegar." : "");
         return new SuggestResult(best, req.Model, group.Value.Group, metric5h, metricWeekly, reason, ordered.Skip(1).ToList(), rejected, req.Catalog is not null, null);
     }
