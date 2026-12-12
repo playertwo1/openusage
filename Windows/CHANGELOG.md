@@ -1,6 +1,6 @@
 # OpenUsage for Windows
 
-## Unreleased
+## 0.2.9
 
 - **Re-login keeps the companion bridge:** removing the only account of a provider and adding it again keeps it shared with the same opaque ID, so it no longer vanishes from the bridge and the quota router. Other new accounts still stay private until shared.
 
