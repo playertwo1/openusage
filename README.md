@@ -232,7 +232,7 @@ Monitor all your PC accounts from your phone — at home over **Same Wi-Fi** or 
 
 ## OpenUsage Mobile (Standalone Android)
 
-[Download OpenUsage Mobile 0.1.2 for Android](https://github.com/playertwo1/openusage/releases/download/android-mobile-v0.1.2/OpenUsage-Mobile-0.1.2-release.apk).
+[Download OpenUsage Mobile 0.1.3 for Android](https://github.com/playertwo1/openusage/releases/download/android-mobile-v0.1.3/OpenUsage-Mobile-0.1.3-release.apk).
 
 Codex and Grok start with a device code. Return to the app to finish sign-in. In Firefox, keep localhost redirects in the browser. Use **Voltar ao OpenUsage Mobile** after authorization or Android Back after approving a device code.
 
