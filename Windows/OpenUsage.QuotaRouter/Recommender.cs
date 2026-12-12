@@ -17,7 +17,13 @@ public sealed record Candidate(
     double Remaining5h,
     double RemainingWeekly,
     double Score,
-    DateTimeOffset ObservedAt);
+    DateTimeOffset ObservedAt,
+    DateTimeOffset? WeeklyResetsAt = null,
+    bool Drain = false)
+{
+    public double? HoursToWeeklyReset(DateTimeOffset now) =>
+        WeeklyResetsAt is DateTimeOffset r ? Math.Round(Math.Max(0, (r - now).TotalHours), 1) : null;
+}
 
 public sealed record Rejection(string Alias, string ProviderInstanceId, string Reason);
 
@@ -106,6 +112,7 @@ public static class Recommender
         var catalog = req.Catalog?.ToDictionary(c => c.ProviderInstanceId, StringComparer.Ordinal);
         var maxAge = TimeSpan.FromMinutes(config.MaxAgeMinutes);
         var reserve = config.ReservePercent;
+        var horizon = TimeSpan.FromHours(config.DrainHorizonHours);
         var rejected = new List<Rejection>();
         var eligible = new List<Candidate>();
 
@@ -129,19 +136,26 @@ public static class Recommender
             var ww = Window(account, metricWeekly, now, maxAge, out var whyW);
             if (ww is null) { Reject(whyW!); continue; }
 
-            var (r5, o5) = w5.Value;
-            var (rw, ow) = ww.Value;
+            var (r5, o5, _) = w5.Value;
+            var (rw, ow, resetW) = ww.Value;
             if (r5 < reserve || rw < reserve)
             {
-                Reject($"abaixo da reserva de {reserve:0.#}% (5h {r5:0.#}%, semanal {rw:0.#}%)");
+                Reject($"abaixo da reserva de {reserve:0.#}% (5h {r5:0.#}%, semanal {rw:0.#}%)" +
+                       (resetW is DateTimeOffset rr && rr > now ? $"; semanal renova em {Hours(rr - now)}" : ""));
                 continue;
             }
             var score = profile == "short" ? 2 * r5 + rw : r5 + 2 * rw;
-            eligible.Add(new Candidate(e.Alias, e.ProviderInstanceId, r5, rw, score, o5 < ow ? o5 : ow));
+            // Use it or lose it: weekly balance that renews soon is spent first, while the 5h window can carry the task.
+            var drain = horizon > TimeSpan.Zero && resetW is DateTimeOffset rw0 && rw0 > now && rw0 - now <= horizon
+                        && (profile == "short" || r5 >= config.DrainMin5hPercent);
+            eligible.Add(new Candidate(e.Alias, e.ProviderInstanceId, r5, rw, score, o5 < ow ? o5 : ow, resetW, drain));
         }
 
+        // Earliest deadline first among accounts whose weekly renews inside the horizon; then the usual score.
         var ordered = eligible
-            .OrderByDescending(c => c.Score)
+            .OrderByDescending(c => c.Drain)
+            .ThenBy(c => c.Drain ? c.WeeklyResetsAt!.Value : DateTimeOffset.MaxValue)
+            .ThenByDescending(c => c.Score)
             .ThenByDescending(c => c.RemainingWeekly)
             .ThenByDescending(c => c.Remaining5h)
             .ThenBy(c => c.ProviderInstanceId, StringComparer.Ordinal)
@@ -152,15 +166,21 @@ public static class Recommender
 
         var best = ordered[0];
         var formula = profile == "short" ? "2×5h + semanal" : "5h + 2×semanal";
-        var reason = $"{best.Alias} ({best.ProviderInstanceId}) tem a maior pontuação para tarefa {(profile == "short" ? "curta" : "longa")} " +
-                     $"({formula} = {best.Score:0.#}; 5h {best.Remaining5h:0.#}%, semanal {best.RemainingWeekly:0.#}%) " +
+        var reason = (best.Drain
+                         ? $"{best.Alias} ({best.ProviderInstanceId}) renova o semanal em {Hours(best.WeeklyResetsAt!.Value - now)} com {best.RemainingWeekly:0.#}% sobrando: " +
+                           $"esgotar antes que se perca (5h {best.Remaining5h:0.#}%; {formula} = {best.Score:0.#}) "
+                         : $"{best.Alias} ({best.ProviderInstanceId}) tem a maior pontuação para tarefa {(profile == "short" ? "curta" : "longa")} " +
+                           $"({formula} = {best.Score:0.#}; 5h {best.Remaining5h:0.#}%, semanal {best.RemainingWeekly:0.#}%) ") +
                      $"entre {ordered.Count} conta(s) acima da reserva de {reserve:0.#}%." +
                      (req.Catalog is null ? " Catálogo do T3 não informado: confirme instância e modelo em orchestrator_capabilities antes de delegar." : "");
         return new SuggestResult(best, req.Model, group.Value.Group, metric5h, metricWeekly, reason, ordered.Skip(1).ToList(), rejected, req.Catalog is not null, null);
     }
 
+    public static string Hours(TimeSpan t) =>
+        t.TotalHours >= 48 ? $"{t.TotalDays:0.#}d" : t.TotalHours >= 1 ? $"{t.TotalHours:0}h" : $"{Math.Max(0, t.TotalMinutes):0}min";
+
     /// <summary>Remaining % of one window, or null with the reason it is unknown. Absence is never 0% or 100%.</summary>
-    private static (double Remaining, DateTimeOffset ObservedAt)? Window(SnapshotAccount account, string metricId, DateTimeOffset now, TimeSpan maxAge, out string? why)
+    private static (double Remaining, DateTimeOffset ObservedAt, DateTimeOffset? ResetsAt)? Window(SnapshotAccount account, string metricId, DateTimeOffset now, TimeSpan maxAge, out string? why)
     {
         why = null;
         var limit = account.Limits.FirstOrDefault(l => l.MetricId == metricId);
@@ -173,6 +193,6 @@ public static class Recommender
         if (age > maxAge) { why = $"leitura de '{metricId}' velha ({age.TotalMinutes:0} min > {maxAge.TotalMinutes:0} min)"; return null; }
         if (limit.ResetsAt is DateTimeOffset reset && reset <= now && observed < reset)
         { why = $"janela '{metricId}' renovou às {reset:HH:mm}Z e ainda não há leitura nova"; return null; }
-        return (Math.Round(100 - used, 2), observed);
+        return (Math.Round(100 - used, 2), observed, limit.ResetsAt);
     }
 }

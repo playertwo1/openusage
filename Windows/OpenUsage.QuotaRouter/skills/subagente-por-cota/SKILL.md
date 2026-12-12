@@ -1,12 +1,27 @@
 ---
 name: subagente-por-cota
-description: Use SEMPRE antes de criar um subagente no T3 (delegate_task) para Claude Code, Antigravity ou Codex, inclusive quando o pedido só diz "delegue", "use um subagente", "mande para outro agente" ou "rode em paralelo". Também antes de um subagente nativo (Agent) quando a conta da sessão pode estar baixa. Consulta o MCP openusage-quota-router e escolhe a instância com mais saldo nas janelas de 5h e semanal. Não use quando o usuário já nomeou a instância exata.
+description: Use SEMPRE antes de criar um subagente no T3 (delegate_task) para Claude Code, Antigravity ou Codex, inclusive quando o pedido só diz "delegue", "use um subagente", "mande para outro agente" ou "rode em paralelo". Também antes de um subagente nativo (Agent) quando a conta da sessão pode estar baixa. Consulta o MCP openusage-quota-router e escolhe a instância com mais saldo nas janelas de 5h e semanal, priorizando a conta cujo semanal renova primeiro para não perder saldo. Não use quando o usuário já nomeou a instância exata.
 ---
 
 # Subagente pela cota (OpenUsage → T3)
 
-Objetivo: todo subagente Claude, Antigravity ou Codex vai para a instância com mais disponibilidade, segundo o
-OpenUsage local. A ferramenta só sugere; quem delega é você.
+Objetivo: todo subagente Claude, Antigravity ou Codex vai para a instância certa segundo o OpenUsage local:
+primeiro a que vai **perder** saldo semanal se não usar (renova logo), depois a com mais disponibilidade.
+A ferramenta só sugere; quem delega é você.
+
+## Como o roteador escolhe
+
+1. **Aptidão:** mesmo provedor, instância mapeada, modelo habilitado.
+2. **Reserva:** 5h e semanal acima de `reservePercent` (10%). Abaixo disso, a conta fica em `rejected`, e o
+   motivo já diz quando o semanal renova (`semanal renova em 15h`).
+3. **Esgotar antes de renovar (`drain`):** se o semanal de uma conta renova dentro de `drainHorizonHours`
+   (48h), ela vai na frente, a que renova primeiro antes (prazo mais curto primeiro). Saldo semanal que sobra
+   na renovação é perdido; o de uma conta que renova em 5 dias continua lá. Em tarefa `long`, a conta só entra
+   em `drain` se tiver pelo menos `drainMin5hPercent` (25%) na janela de 5h, para o filho não travar no meio.
+4. **Pontuação:** entre as demais (ou para desempatar), `short` = 2×5h + semanal; `long` = 5h + 2×semanal.
+
+Cada candidata traz `weeklyResetsAt`, `hoursToWeeklyReset` e `drain`. Você não recalcula nada: siga a ordem
+de `recommendation` e `alternatives`.
 
 ## Passos
 
@@ -32,6 +47,8 @@ OpenUsage local. A ferramenta só sugere; quem delega é você.
      `recommendation.providerInstanceId` e o mesmo modelo. Mantenha escopo, isolamento e permissões.
      Diga ao usuário em uma linha, por exemplo:
      `Subagente em claude-rafa (claudeAgent): 5h 98%, semanal 39%. fael ficou de fora (5h 6%, abaixo da reserva).`
+     Se `drain` for `true`, diga isso:
+     `Subagente em claude-fael: semanal renova em 28h com 41% sobrando, esgotando antes que se perca.`
    - `noRecommendation` → siga a tabela abaixo.
 7. **Confirme.** Confira que o filho abriu na instância escolhida (`providerInstanceId` do resultado ou
    `t3_thread_read`). Se o disparo falhar ou ficar incerto, não relance em outra conta sem perguntar.
@@ -91,8 +108,10 @@ A leitura de cota não muda entre consultas seguidas (`observedAt` é o mesmo), 
 filho manda todos para a mesma conta. Em vez disso:
 
 1. Consulte **uma vez** por grupo (mesmo provedor, modelo e perfil).
-2. Candidatas = `recommendation` + `alternatives` cuja `score` esteja a até 15% da recomendada.
-3. Distribua os filhos em rodízio entre as candidatas, começando pela recomendada.
+2. Candidatas = `recommendation` + toda `alternative` com `drain: true` + as `alternatives` cuja `score`
+   esteja a até 15% da recomendada.
+3. Distribua os filhos em rodízio entre as candidatas, começando pela recomendada. Se a recomendada é `drain`,
+   mande a ela os filhos `long` (são os que mais gastam semanal) e espalhe os `short`.
 4. Se houver só uma candidata e mais de 3 filhos `long`, avise que todos vão para a mesma conta.
 
 ## Subagente nativo (Agent) e a conta da sessão
@@ -124,5 +143,9 @@ Para qualquer código que não seja `router_off`, não delegue em silêncio para
 
 - Pedido explícito do usuário por instância ou modelo prevalece sobre a cota.
 - A porcentagem restante não estima o custo da tarefa.
-- Config: `%LOCALAPPDATA%\OpenUsage.QuotaRouter\router.json` (reserva, idade máxima da leitura, mapa de contas).
+- `drain` não fura a reserva: conta abaixo de 10% continua fora, mesmo renovando logo.
+- Em `no_candidates`, os motivos em `rejected` dizem quando cada semanal volta; use isso ao perguntar ao
+  usuário (ex.: "as 3 Antigravity voltam em ~15h").
+- Config: `%LOCALAPPDATA%\OpenUsage.QuotaRouter\router.json` (reserva, idade máxima da leitura,
+  `drainHorizonHours` (0 desliga o `drain`), `drainMin5hPercent`, mapa de contas).
 - Ligar, desligar ou ver o estado: `%LOCALAPPDATA%\OpenUsage.QuotaRouter\bin\OpenUsage.QuotaRouter.exe on|off|status`.

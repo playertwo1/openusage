@@ -190,6 +190,47 @@ await Test("Empate previsível: semanal, 5h, depois ID estável", async () =>
     await Task.CompletedTask;
 });
 
+await Test("Semanal que renova logo é esgotado primeiro (EDF), dentro da reserva", async () =>
+{
+    // c1: pouca sobra mas renova em 20h; c2: muito saldo, renova em 5 dias. Sem a regra, c2 venceria pela pontuação.
+    var snap = Snap(("acc_fx_c1", "claude", [Lim("session", 30), Lim("weekly", 70, reset: now.AddHours(20))]),
+                    ("acc_fx_c2", "claude", [Lim("session", 10), Lim("weekly", 20, reset: now.AddDays(5))]));
+    foreach (var prof in new[] { "short", "long" })
+    {
+        var r = Run("claude", "claude-opus-5-5", prof, snap);
+        Check(r.Recommendation?.ProviderInstanceId == "claudeAgent_x1", $"{prof}: esperado x1 (renova antes), veio {r.Recommendation?.ProviderInstanceId}");
+        Check(r.Recommendation!.Drain && r.Recommendation.HoursToWeeklyReset(now) == 20, "x1 deve vir marcada drain com 20h");
+        Check(r.Reason.Contains("renova o semanal em 20h"), r.Reason);
+        Check(r.Alternatives.Single().ProviderInstanceId == "claudeAgent_x2" && !r.Alternatives[0].Drain, "x2 fora do horizonte");
+    }
+    // Duas no horizonte: a que renova primeiro vence, mesmo com menos saldo.
+    var both = Snap(("acc_fx_c1", "claude", [Lim("session", 0), Lim("weekly", 10, reset: now.AddHours(40))]),
+                    ("acc_fx_c2", "claude", [Lim("session", 0), Lim("weekly", 80, reset: now.AddHours(30))]));
+    Check(Run("claude", "claude-opus-5-5", "long", both).Recommendation?.ProviderInstanceId == "claudeAgent_x2", "menor prazo deve vencer");
+    // Reserva continua valendo: renova logo mas está abaixo de 10% → rejeitada, com o prazo no motivo.
+    var low = Snap(("acc_fx_c1", "claude", [Lim("session", 0), Lim("weekly", 95, reset: now.AddHours(5))]),
+                   ("acc_fx_c2", "claude", [Lim("session", 0), Lim("weekly", 50, reset: now.AddDays(5))]));
+    var rl = Run("claude", "claude-opus-5-5", "short", low);
+    Check(rl.Recommendation?.ProviderInstanceId == "claudeAgent_x2" && Why(rl, "claude-1").Contains("renova em 5h"), Why(rl, "claude-1"));
+    await Task.CompletedTask;
+});
+
+await Test("Drain: tarefa longa exige folga na 5h; horizonte 0 desliga", async () =>
+{
+    var snap = Snap(("acc_fx_c1", "claude", [Lim("session", 85), Lim("weekly", 50, reset: now.AddHours(10))]),  // 5h 15%
+                    ("acc_fx_c2", "claude", [Lim("session", 20), Lim("weekly", 30, reset: now.AddDays(5))]));
+    Check(Run("claude", "claude-opus-5-5", "short", snap).Recommendation?.ProviderInstanceId == "claudeAgent_x1", "curta aceita 5h baixa acima da reserva");
+    var lr = Run("claude", "claude-opus-5-5", "long", snap);
+    Check(lr.Recommendation?.ProviderInstanceId == "claudeAgent_x2" && !lr.Alternatives[0].Drain, "longa não deve drenar com 5h a 15%");
+    var off = Cfg(); off.DrainHorizonHours = 0;
+    var both = Snap(("acc_fx_c1", "claude", [Lim("session", 30), Lim("weekly", 70, reset: now.AddHours(20))]),
+                    ("acc_fx_c2", "claude", [Lim("session", 10), Lim("weekly", 20, reset: now.AddDays(5))]));
+    Check(Run("claude", "claude-opus-5-5", "long", both, off).Recommendation?.ProviderInstanceId == "claudeAgent_x2", "horizonte 0 volta à pontuação");
+    var bad = Cfg(); bad.DrainHorizonHours = 500;
+    Check(Run("claude", "claude-opus-5-5", "long", both, bad).NoRecommendationCode == "map_invalid", "horizonte fora da faixa deve bloquear");
+    await Task.CompletedTask;
+});
+
 await Test("Ordem das contas na interface não muda o resultado", async () =>
 {
     var root = JsonNode.Parse(fixtureSnapshot)!.AsObject();

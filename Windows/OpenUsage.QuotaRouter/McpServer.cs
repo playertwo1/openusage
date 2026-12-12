@@ -38,7 +38,10 @@ public sealed class SuggestService(RouterConfig config, Func<CancellationToken, 
             ["remaining5hPercent"] = c.Remaining5h,
             ["remainingWeeklyPercent"] = c.RemainingWeekly,
             ["score"] = c.Score,
-            ["observedAt"] = Iso(c.ObservedAt)
+            ["observedAt"] = Iso(c.ObservedAt),
+            ["weeklyResetsAt"] = c.WeeklyResetsAt is DateTimeOffset w ? Iso(w) : null,
+            ["hoursToWeeklyReset"] = c.HoursToWeeklyReset(now),
+            ["drain"] = c.Drain
         };
         var o = new JsonObject
         {
@@ -156,7 +159,7 @@ public sealed class McpServer(SuggestService service)
     {
         ["name"] = ToolName,
         ["title"] = "Sugerir instância do T3 pela cota (OpenUsage)",
-        ["description"] = "Somente leitura. Diz qual instância Claude, Antigravity ou Codex do T3 tem mais margem nas janelas de 5h e semanal, segundo o OpenUsage local. Não delega, não recebe o prompt da tarefa. Passe em availableInstances o array 'providers' de orchestrator_capabilities para validar instância e modelo. Se não houver recomendação, escolha manualmente.",
+        ["description"] = "Somente leitura. Diz qual instância Claude, Antigravity ou Codex do T3 tem mais margem nas janelas de 5h e semanal, segundo o OpenUsage local. Conta cujo semanal renova logo (drain: true) vem primeiro, para não perder saldo. Não delega, não recebe o prompt da tarefa. Passe em availableInstances o array 'providers' de orchestrator_capabilities para validar instância e modelo. Se não houver recomendação, escolha manualmente.",
         ["annotations"] = new JsonObject { ["readOnlyHint"] = true, ["openWorldHint"] = false },
         ["inputSchema"] = new JsonObject
         {

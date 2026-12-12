@@ -19,6 +19,10 @@ public sealed partial class RouterConfig
     [JsonPropertyName("bridgeUrl")] public string BridgeUrl { get; set; } = "http://127.0.0.1:18736";
     [JsonPropertyName("maxAgeMinutes")] public double MaxAgeMinutes { get; set; } = 10;
     [JsonPropertyName("reservePercent")] public double ReservePercent { get; set; } = 10;
+    /// <summary>Weekly windows that renew within this many hours are drained first (0 turns it off).</summary>
+    [JsonPropertyName("drainHorizonHours")] public double DrainHorizonHours { get; set; } = 48;
+    /// <summary>For long tasks, a draining account still needs this much of its 5h window.</summary>
+    [JsonPropertyName("drainMin5hPercent")] public double DrainMin5hPercent { get; set; } = 25;
     [JsonPropertyName("pairedDeviceId")] public string? PairedDeviceId { get; set; }
     [JsonPropertyName("hostId")] public string? HostId { get; set; }
     [JsonPropertyName("lanPort")] public int LanPort { get; set; } = 18737;
@@ -51,6 +55,8 @@ public sealed partial class RouterConfig
         var errors = new List<string>();
         if (MaxAgeMinutes is <= 0 or > 240) errors.Add("maxAgeMinutes deve estar entre 0 e 240.");
         if (ReservePercent is < 0 or >= 100) errors.Add("reservePercent deve estar entre 0 e 99.");
+        if (DrainHorizonHours is < 0 or > 168) errors.Add("drainHorizonHours deve estar entre 0 e 168.");
+        if (DrainMin5hPercent is < 0 or > 100) errors.Add("drainMin5hPercent deve estar entre 0 e 100.");
         if (LanPort != 0 && LanPort is < 1024 or > 65535) errors.Add("lanPort deve ser 0 ou estar entre 1024 e 65535.");
         foreach (var e in Accounts)
         {

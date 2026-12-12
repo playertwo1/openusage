@@ -2,6 +2,8 @@
   "bridgeUrl": "http://127.0.0.1:18736",
   "maxAgeMinutes": 10,
   "reservePercent": 10,
+  "drainHorizonHours": 48,
+  "drainMin5hPercent": 25,
   "accounts": [
     { "alias": "claude-1", "accountId": "<ID opaco da conta no snapshot>", "provider": "claude",      "providerInstanceId": "<providerInstanceId do T3>", "environment": "local" },
     { "alias": "claude-2", "accountId": "<ID opaco>",                     "provider": "claude",      "providerInstanceId": "<providerInstanceId>",        "environment": "local" },
