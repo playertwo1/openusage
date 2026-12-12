@@ -31,38 +31,42 @@ class CompanionRefreshWorker(
 
     override suspend fun doWork(): Result {
         val store = CompanionSqliteStore(applicationContext)
-        val persisted = store.load()
-        if (!persisted.isPaired || persisted.demoMode || persisted.hostUrl.isBlank()) {
-            return Result.success()
-        }
-        val token = KeystoreSecretVault(applicationContext).readToken()
-        if (token.isNullOrBlank()) return Result.success()
+        return try {
+            val persisted = store.load()
+            if (!persisted.isPaired || persisted.demoMode || persisted.hostUrl.isBlank()) {
+                return Result.success()
+            }
+            val token = KeystoreSecretVault(applicationContext).readToken()
+            if (token.isNullOrBlank()) return Result.success()
 
-        val api = CompanionApiClient()
-        val remote = api.fetchSnapshot(persisted.hostUrl, token)
-        if (remote !is RemoteSnapshotResult.Success) {
+            val api = CompanionApiClient()
+            val remote = api.fetchSnapshot(persisted.hostUrl, token)
+            if (remote !is RemoteSnapshotResult.Success) {
+                CompanionGlanceWidget.updateAll(applicationContext)
+                return Result.success()
+            }
+
+            val parsed = SnapshotParser.parse(remote.rawJson)
+            if (parsed !is SnapshotParseResult.Success) {
+                // Invalid or unsupported schema keeps the previous valid snapshot and emits no alerts.
+                return Result.success()
+            }
+
+            val now = Instant.now()
+            val commit = store.evaluateAndCommitSnapshot(
+                host = persisted.hostId.ifBlank { persisted.hostUrl },
+                snapshotJson = remote.rawJson,
+                incomingSnapshot = parsed.snapshot,
+                now = now,
+                connectionOnline = true,
+                notificationsPermissionGranted = CompanionNotificationHelper.hasPermission(applicationContext),
+            )
+            CompanionNotificationHelper.postAlerts(applicationContext, commit.newAlerts, now = now)
             CompanionGlanceWidget.updateAll(applicationContext)
-            return Result.success()
+            Result.success()
+        } finally {
+            store.close()
         }
-
-        val parsed = SnapshotParser.parse(remote.rawJson)
-        if (parsed !is SnapshotParseResult.Success) {
-            // Invalid or unsupported schema keeps the previous valid snapshot and emits no alerts.
-            return Result.success()
-        }
-
-        val now = Instant.now()
-        val commit = store.evaluateAndCommitSnapshot(
-            host = persisted.hostId.ifBlank { persisted.hostUrl },
-            snapshotJson = remote.rawJson,
-            incomingSnapshot = parsed.snapshot,
-            now = now,
-            connectionOnline = true,
-            notificationsPermissionGranted = CompanionNotificationHelper.hasPermission(applicationContext),
-        )
-        CompanionNotificationHelper.postAlerts(applicationContext, commit.newAlerts, now = now)
-        CompanionGlanceWidget.updateAll(applicationContext)
-        return Result.success()
     }
 
     companion object {

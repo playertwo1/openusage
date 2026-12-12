@@ -174,6 +174,7 @@ public sealed class MainForm : Form
                 timer.Start();
             }
         }
+        if (credentialUpdated) usage.ForgetAccount(account.Id);
         if (credentialUpdated && !lifetime.IsCancellationRequested && store.State.Accounts.Any(saved => saved.Id == account.Id))
             await RefreshAsync(force: true, onlyAccountId: account.Id);
     }
@@ -200,6 +201,7 @@ public sealed class MainForm : Form
         try
         {
             store.Remove(account.Id);
+            usage.ForgetAccount(account.Id);
             if (activeRequests.TryGetValue(account.Id, out var active)) active.Cancel();
             statuses.TryRemove(account.Id, out _);
             Render();
@@ -249,13 +251,13 @@ public sealed class MainForm : Form
                         }
                     }
                     UsageSnapshot snapshot;
-                    try { snapshot = await usage.FetchAsync(account.Kind, credential, timeout.Token, force); }
+                    try { snapshot = await usage.FetchAsync(account.Kind, credential, timeout.Token, force, account.Id); }
                     catch (ProviderException error) when (error.StatusCode == 401 && credential.RefreshToken is not null)
                     {
                         var latest = store.State.Accounts.FirstOrDefault(a => a.Id == account.Id);
                         if (latest is null) continue;
                         credential = await RenewAsync(latest, timeout.Token);
-                        snapshot = await usage.FetchAsync(account.Kind, credential, timeout.Token, force);
+                        snapshot = await usage.FetchAsync(account.Kind, credential, timeout.Token, force, account.Id);
                     }
                     if (!store.State.Accounts.Any(a => a.Id == account.Id)) continue;
                     state.Snapshot = snapshot; state.FetchedAt = DateTimeOffset.UtcNow; state.Error = renewalWarning; state.RetryAfter = null;
@@ -303,7 +305,7 @@ public sealed class MainForm : Form
                 timeout.CancelAfter(TimeSpan.FromMinutes(1));
                 try
                 {
-                    var snapshot = await usage.RefreshSecondaryAsync(account.Kind, account.Credential, timeout.Token);
+                    var snapshot = await usage.RefreshSecondaryAsync(account.Kind, account.Credential, timeout.Token, account.Id);
                     if (snapshot is not null && store.State.Accounts.Any(a => a.Id == account.Id)) state.Snapshot = snapshot;
                 }
                 catch (Exception error)

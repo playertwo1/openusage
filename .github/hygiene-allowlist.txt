@@ -1,0 +1,4 @@
+# Explicit allowlist for tracked files exceeding the 500 KB repository hygiene limit.
+# Each entry must be a repository-relative path with forward slashes.
+assets/AppIcon.prebuilt/Assets.car
+assets/AppIcon.prebuilt/AppIcon.icns

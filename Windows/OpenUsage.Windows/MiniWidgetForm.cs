@@ -16,6 +16,7 @@ public sealed class MiniWidgetForm : Form
     private DateTimeOffset? updated;
     private string status;
     private DateTime suppressHoverUntil;
+    private (AppLanguage Language, bool MiniOnTop, bool MiniCollapsed, bool MiniLocked, bool MiniVertical) menuSignature;
     public event Action? OpenRequested;
     public event Action? RefreshRequested;
     public event Action? HideRequested;
@@ -32,12 +33,21 @@ public sealed class MiniWidgetForm : Form
         alert.Clicked += () => { alert.Hide(); OpenRequested?.Invoke(); };
         flyout.OpenRequested += () => { flyout.Hide(); OpenRequested?.Invoke(); };
         flyout.ContentChanged += () => { if (flyout.Visible) PositionFlyout(); };
+        flyout.VisibleChanged += (_, _) => { if (flyout.Visible) leave.Start(); else leave.Stop(); };
         view.PressStarted += BeginDrag;
         view.CollapseRequested += ToggleCollapsed;
         view.HoverStarted += () => { if (!flyout.Visible && DateTime.UtcNow >= suppressHoverUntil) { hover.Stop(); hover.Start(); } };
         hover.Tick += (_, _) => { hover.Stop(); if (Bounds.Contains(Cursor.Position)) ShowFlyout(); };
-        leave.Tick += (_, _) => { if (flyout.Visible && !Bounds.Contains(Cursor.Position) && !flyout.Bounds.Contains(Cursor.Position)) flyout.Hide(); };
-        leave.Start();
+        leave.Tick += (_, _) =>
+        {
+            if (!flyout.Visible) { leave.Stop(); return; }
+            if (!Bounds.Contains(Cursor.Position) && !flyout.Bounds.Contains(Cursor.Position))
+            {
+                flyout.Hide();
+                leave.Stop();
+            }
+        };
+        menuSignature = MenuSignature(store.State.Display);
         view.ContextMenu = BuildMenu();
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaysChanged;
     }
@@ -56,7 +66,13 @@ public sealed class MiniWidgetForm : Form
         var dockedEdges = display.MiniCollapsed && screen is not null
             ? SavedDockEdges(display, screen.WorkingArea, Size, DeviceDpi / 96d)
             : MiniDockEdges.None;
-        view.Render(rows, display, dockedEdges); view.ContextMenu = BuildMenu();
+        view.Render(rows, display, dockedEdges);
+        var signature = MenuSignature(display);
+        if (signature != menuSignature)
+        {
+            menuSignature = signature;
+            view.ContextMenu = BuildMenu();
+        }
         TopMost = display.MiniOnTop;
         if (flyout.Visible) flyout.Render(rows, updated, status);
         Fit(dockedEdges);
@@ -74,9 +90,19 @@ public sealed class MiniWidgetForm : Form
         using var path = store.State.Display.MiniCollapsed
             ? DockedPath(new Rectangle(0, 0, Width, Height), (int)(14 * scale), dockedEdges)
             : RoundedPath(new Rectangle(0, 0, Width, Height), (int)(14 * scale));
-        Region = new Region(path);
+        ReplaceRegion(this, path);
         Place(wasVisible || store.State.Display.MiniWidget);
     }
+
+    private static void ReplaceRegion(Form form, GraphicsPath path)
+    {
+        var previous = form.Region;
+        form.Region = new Region(path);
+        previous?.Dispose();
+    }
+
+    private static (AppLanguage Language, bool MiniOnTop, bool MiniCollapsed, bool MiniLocked, bool MiniVertical) MenuSignature(DisplayPreferences display) =>
+        (display.Language, display.MiniOnTop, display.MiniCollapsed, display.MiniLocked, display.MiniVertical);
 
     private static GraphicsPath RoundedPath(Rectangle area, int radius)
     {
@@ -232,6 +258,7 @@ public sealed class MiniWidgetForm : Form
         flyout.Render(rows, updated, status);
         PositionFlyout();
         flyout.Show();
+        leave.Start();
     }
 
     // A low-usage alert that grows out of the widget, in the widget's own look. Gives way to the hover flyout.
@@ -275,10 +302,10 @@ public sealed class MiniWidgetForm : Form
             var item = new System.Windows.Controls.MenuItem { Header = title, IsCheckable = check.HasValue, IsChecked = check ?? false, InputGestureText = gesture };
             item.Click += (_, _) => action(); return item;
         }
-        menu.Items.Add(Item(AppStrings.Get("Mini.Menu.AlwaysOnTop", display), () => PreferenceChanged?.Invoke(d => d.MiniOnTop = !display.MiniOnTop), display.MiniOnTop));
+        menu.Items.Add(Item(AppStrings.Get("Mini.Menu.AlwaysOnTop", display), () => PreferenceChanged?.Invoke(d => d.MiniOnTop = !d.MiniOnTop), display.MiniOnTop));
         menu.Items.Add(Item(AppStrings.Get(display.MiniCollapsed ? "Mini.Menu.ExpandWidget" : "Mini.Menu.CollapseToIcons", display), ToggleCollapsed));
-        menu.Items.Add(Item(AppStrings.Get("Mini.Menu.LockPosition", display), () => PreferenceChanged?.Invoke(d => d.MiniLocked = !display.MiniLocked), display.MiniLocked));
-        menu.Items.Add(Item(AppStrings.Get("Mini.Menu.VerticalLayout", display), () => PreferenceChanged?.Invoke(d => d.MiniVertical = !display.MiniVertical), display.MiniVertical));
+        menu.Items.Add(Item(AppStrings.Get("Mini.Menu.LockPosition", display), () => PreferenceChanged?.Invoke(d => d.MiniLocked = !d.MiniLocked), display.MiniLocked));
+        menu.Items.Add(Item(AppStrings.Get("Mini.Menu.VerticalLayout", display), () => PreferenceChanged?.Invoke(d => d.MiniVertical = !d.MiniVertical), display.MiniVertical));
         menu.Items.Add(new System.Windows.Controls.Separator());
         menu.Items.Add(Item(AppStrings.Get("Mini.Menu.OpenApp", display), () => OpenRequested?.Invoke()));
         menu.Items.Add(Item(AppStrings.Get("Mini.Menu.RefreshNow", display), () => RefreshRequested?.Invoke()));
@@ -322,7 +349,7 @@ public sealed class MiniWidgetForm : Form
             content.MaxHeight = (Screen.FromPoint(Cursor.Position).WorkingArea.Height - 16) / (DeviceDpi / 96d);
             content.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
             var scale = DeviceDpi / 96d; ClientSize = new Size((int)Math.Ceiling(content.DesiredSize.Width * scale), (int)Math.Ceiling(content.DesiredSize.Height * scale));
-            using var path = RoundedPath(new Rectangle(0, 0, Width, Height), (int)(8 * scale)); Region = new Region(path);
+            using var path = RoundedPath(new Rectangle(0, 0, Width, Height), (int)(8 * scale)); ReplaceRegion(this, path);
         }
     }
 
@@ -360,7 +387,7 @@ public sealed class MiniWidgetForm : Form
             view.Content = pill; host.Child = view;
             view.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
             var scale = DeviceDpi / 96d; ClientSize = new Size((int)Math.Ceiling(view.DesiredSize.Width * scale), (int)Math.Ceiling(view.DesiredSize.Height * scale));
-            using var path = RoundedPath(new Rectangle(0, 0, Width, Height), (int)(8 * scale)); Region = new Region(path);
+            using var path = RoundedPath(new Rectangle(0, 0, Width, Height), (int)(8 * scale)); ReplaceRegion(this, path);
             timer.Stop(); if (Visible) timer.Start();
         }
         protected override void Dispose(bool disposing) { if (disposing) timer.Dispose(); base.Dispose(disposing); }

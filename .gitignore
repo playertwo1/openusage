@@ -33,3 +33,16 @@ appcast.xml
 # Windows/.NET build artifacts
 **/bin/
 **/obj/
+
+# Android / Gradle build artifacts
+Android/.gradle/
+Android/**/build/
+Android/local.properties
+
+# Design scratch folders and packaged binaries
+.impeccable/
+*.zip
+*.exe
+*.dll
+*.docx
+

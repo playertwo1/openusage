@@ -1,7 +1,7 @@
 # OpenUsage Android: kit de início
 Companion do [fork Windows de Rafael](https://github.com/playertwo1/openusage), para consultar cotas do Galaxy sem abrir o PC e receber avisos locais. Funciona exclusivamente pelo Tailscale e não faz login em provedores. Este ZIP contém especificações, referências editáveis e dados fictícios de teste. Não é um APK nem altera o repositório, o Windows ou a tailnet.
 
-**[Baixar o ZIP completo](OpenUsage-Android-Kit.zip)**. Ele inclui também os PNGs em alta resolução.
+**[Baixar o kit completo nos GitHub Releases](https://github.com/playertwo1/openusage/releases)**. Ele inclui também os PNGs em alta resolução.
 
 ## Comece aqui
 1. Leia [AGENTS.md](AGENTS.md), [ROADMAP.md](ROADMAP.md) e [DESIGN.md](DESIGN.md).

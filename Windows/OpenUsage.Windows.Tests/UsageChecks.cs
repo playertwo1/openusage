@@ -224,6 +224,49 @@ public static class UsageChecks
         ]), "Antigravity queries production for plan and daily-first with production fallback for quotas");
         await CursorUnifiedChecks();
         await ClaudeResetGrantsChecks();
+        await SecondaryCacheStabilityChecks();
+    }
+
+    private static async Task SecondaryCacheStabilityChecks()
+    {
+        var now = DateTimeOffset.Parse("2026-12-01T15:00:00Z");
+        var planCalls = 0;
+        using var api = new Api(new Handler(request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path == "/api/me")
+            {
+                planCalls++;
+                return new(HttpStatusCode.OK) { Content = new StringContent("""{"plan":"Pro"}""") };
+            }
+            return new(HttpStatusCode.OK) { Content = new StringContent(OllamaFixture) };
+        }));
+
+        var svc = new UsageService(api, () => now);
+        var accountA = Guid.NewGuid();
+        var accountB = Guid.NewGuid();
+
+        await svc.FetchAsync(ProviderKind.Ollama, new Credential("oauth-token-v1"), accountId: accountA);
+        Check(planCalls == 1, "Initial secondary fetch populates 1-hour cache");
+
+        // Rotating OAuth access token with the same accountId must hit the 1-hour cache.
+        now = now.AddMinutes(10);
+        await svc.FetchAsync(ProviderKind.Ollama, new Credential("oauth-token-v2"), accountId: accountA);
+        Check(planCalls == 1, "OAuth token rotation with stable accountId must reuse 1-hour secondary cache");
+
+        // Advance past 1 hour and write a different account's entry; expired entry for accountA must be pruned.
+        now = now.AddMinutes(55);
+        await svc.FetchAsync(ProviderKind.Ollama, new Credential("other-account-token"), accountId: accountB);
+        Check(planCalls == 2, "Different account fetches its own secondary entry");
+
+        // Re-fetching accountA after expiry must call /api/me again (proving accountA was expired/evicted).
+        await svc.FetchAsync(ProviderKind.Ollama, new Credential("oauth-token-v3"), accountId: accountA);
+        Check(planCalls == 3, "Expired secondary cache entry refreshes after 1 hour");
+
+        // Re-signing in (possibly to a different provider account) keeps the account id, so its cache must be dropped.
+        svc.ForgetAccount(accountA);
+        await svc.FetchAsync(ProviderKind.Ollama, new Credential("re-signed-token"), accountId: accountA);
+        Check(planCalls == 4, "ForgetAccount drops the account's secondary cache so a re-sign-in refetches the plan");
     }
 
     private static async Task CursorUnifiedChecks()
