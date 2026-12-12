@@ -165,7 +165,7 @@ await Test("Mapa: invertido, duplicado, instância inexistente, provedor diverge
     Check(Why(Run("claude", "claude-opus-5-5", "short", catalog: wrongDriver), "claude-2").Contains("divergente"), "driver divergente");
 
     var badProvider = Cfg();
-    badProvider.Accounts[0] = badProvider.Accounts[0] with { Provider = "grok" };
+    badProvider.Accounts[0] = badProvider.Accounts[0] with { Provider = "cursor" };
     Check(Run("claude", "claude-opus-5-5", "short", cfg: badProvider).NoRecommendationCode == "map_invalid", "provedor fora do MVP");
     await Task.CompletedTask;
 });
@@ -466,6 +466,21 @@ await Test("MCP stdio: initialize → tools/list → tools/call pelo executável
     Check(sc["catalogVerified"]!.GetValue<bool>() && !sc["delegated"]!.GetValue<bool>(), "flags");
     p.StandardInput.Close();
     Check(p.WaitForExit(5000), "servidor não encerrou com stdin fechado");
+});
+
+await Test("Grok: só janela semanal, fora do catálogo do T3, aponta para grok_ask", async () =>
+{
+    var cfg = Cfg();
+    cfg.Accounts.Add(new MapEntry("grok", "acc-grok", "grok", "grok-cli", "local"));
+    var snap = Snap(("acc-grok", "grok", [Lim("weekly", 56)]));
+    var r = Run("grok", "grok-4.7", "long", snap: snap, cfg: cfg);
+    Check(r.Recommendation?.ProviderInstanceId == "grok-cli", $"esperado grok-cli, veio {r.Recommendation?.ProviderInstanceId}: {r.Reason}");
+    Check(r.Metric5h is null && r.MetricWeekly == "weekly" && r.Recommendation!.RemainingWeekly == 44, "janela semanal");
+    Check(r.Reason.Contains("grok_ask"), r.Reason);
+    var low = Run("grok", "grok-4.7", "long", snap: Snap(("acc-grok", "grok", [Lim("weekly", 95, reset: now.AddDays(3))])), cfg: cfg);
+    Check(low.Recommendation is null && Why(low, "grok").Contains("reserva"), Why(low, "grok"));
+    Check(Run("grok", "gpt-6-luna", "short", snap: snap, cfg: cfg).NoRecommendationCode == "quota_group_unknown", "modelo não-Grok");
+    await Task.CompletedTask;
 });
 
 Console.WriteLine($"\n{passed} passaram, {failures.Count} falharam.");

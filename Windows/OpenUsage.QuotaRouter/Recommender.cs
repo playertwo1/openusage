@@ -54,21 +54,26 @@ public static class Recommender
         "claude" => "claudeAgent",
         "antigravity" => "antigravity",
         "codex" => "codex",
+        "grok" => "grok-cli",
         _ => "?"
     };
 
-    /// <summary>Resolves which pair of windows governs a provider/model. Never substitutes one group for another.</summary>
-    public static (string Group, string Metric5h, string MetricWeekly)? ResolveGroup(string provider, string model, string? requested, out string? error)
+    /// <summary>Grok is not a T3 instance: it runs through the grok-cli MCP (grok_ask), so the T3 catalog does not apply.</summary>
+    public static bool OutsideT3(string provider) => provider == "grok";
+
+    /// <summary>Resolves which pair of windows governs a provider/model (Grok has only a weekly window). Never substitutes one group for another.</summary>
+    public static (string Group, string? Metric5h, string MetricWeekly)? ResolveGroup(string provider, string model, string? requested, out string? error)
     {
         error = null;
         var m = model.Trim().ToLowerInvariant();
-        (string, string, string)? natural = provider switch
+        (string, string?, string)? natural = provider switch
         {
             "claude" when m.StartsWith("claude-") => ("claude", "session", "weekly"),
             "antigravity" when m.StartsWith("gemini-pro-orchestrator") => null, // Argon/orchestrator windows are not validated.
             "antigravity" when m.StartsWith("gemini-") => ("gemini", "gemini-5h", "gemini-weekly"),
             "antigravity" when m.StartsWith("claude-") || m.StartsWith("gpt-") => ("3p", "3p-5h", "3p-weekly"),
             "codex" when m.StartsWith("gpt-") => ("codex", "session", "weekly"),
+            "grok" when m.StartsWith("grok-") => ("grok", null, "weekly"),
             _ => null
         };
         if (natural is null)
@@ -88,11 +93,11 @@ public static class Recommender
     {
         var provider = req.Provider.Trim().ToLowerInvariant();
         var profile = req.Profile.Trim().ToLowerInvariant();
-        SuggestResult None(string code, string reason, IReadOnlyList<Rejection>? rejected = null, (string, string, string)? g = null) =>
+        SuggestResult None(string code, string reason, IReadOnlyList<Rejection>? rejected = null, (string, string?, string)? g = null) =>
             new(null, null, g?.Item1, g?.Item2, g?.Item3, reason, [], rejected ?? [], req.Catalog is not null, code);
 
         if (!RouterConfig.SupportedProviders.Contains(provider))
-            return None("provider_unsupported", $"Provedor '{req.Provider}' fora do MVP (claude, antigravity, codex).");
+            return None("provider_unsupported", $"Provedor '{req.Provider}' fora do MVP (claude, antigravity, codex, grok).");
         if (profile is not ("short" or "long"))
             return None("profile_invalid", "Perfil deve ser 'short' ou 'long'.");
 
@@ -121,7 +126,7 @@ public static class Recommender
         {
             void Reject(string why) => rejected.Add(new Rejection(e.Alias, e.ProviderInstanceId, why));
 
-            if (catalog is not null)
+            if (catalog is not null && !OutsideT3(provider))
             {
                 if (!catalog.TryGetValue(e.ProviderInstanceId, out var inst)) { Reject("instância não existe no catálogo do T3"); continue; }
                 if (inst.DriverKind != DriverKindFor(provider)) { Reject($"instância é '{inst.DriverKind}', não '{DriverKindFor(provider)}' (provedor divergente)"); continue; }
@@ -132,10 +137,13 @@ public static class Recommender
             if (!byAccount.TryGetValue(e.AccountId, out var account)) { Reject("conta não compartilhada pela ponte (ou ID opaco mudou)"); continue; }
             if (account.Provider != provider) { Reject($"ponte diz que a conta é '{account.Provider}', mapa diz '{provider}' (mapeamento invertido)"); continue; }
 
-            var w5 = Window(account, metric5h, now, maxAge, out var why5);
-            if (w5 is null) { Reject(why5!); continue; }
+            string? why5 = null;
+            var w5 = metric5h is null ? null : Window(account, metric5h, now, maxAge, out why5);
+            if (metric5h is not null && w5 is null) { Reject(why5!); continue; }
             var ww = Window(account, metricWeekly, now, maxAge, out var whyW);
             if (ww is null) { Reject(whyW!); continue; }
+            // No 5h window (Grok): it never limits, so it counts as fully free.
+            w5 ??= (100.0, ww.Value.ObservedAt, null);
 
             var (r5, o5, _) = w5.Value;
             var (rw, ow, resetW) = ww.Value;
@@ -176,7 +184,8 @@ public static class Recommender
                          : $"{best.Alias} ({best.ProviderInstanceId}) tem a maior pontuação para tarefa {(profile == "short" ? "curta" : "longa")} " +
                            $"({formula} = {best.Score:0.#}; 5h {best.Remaining5h:0.#}%, semanal {best.RemainingWeekly:0.#}%) ") +
                      $"entre {ordered.Count} conta(s) elegíveis (reserva {reserve:0.#}%)." +
-                     (req.Catalog is null ? " Catálogo do T3 não informado: confirme instância e modelo em orchestrator_capabilities antes de delegar." : "");
+                     (OutsideT3(provider) ? " Grok não é instância do T3: chame pelo grok_ask (MCP grok-cli), não por delegate_task."
+                      : req.Catalog is null ? " Catálogo do T3 não informado: confirme instância e modelo em orchestrator_capabilities antes de delegar." : "");
         return new SuggestResult(best, req.Model, group.Value.Group, metric5h, metricWeekly, reason, ordered.Skip(1).ToList(), rejected, req.Catalog is not null, null);
     }
 

@@ -31,7 +31,7 @@ public sealed partial class RouterConfig
     [JsonPropertyName("lanFallback")] public bool LanFallback { get; set; } = true;
     [JsonPropertyName("accounts")] public List<MapEntry> Accounts { get; set; } = [];
 
-    public static readonly string[] SupportedProviders = ["claude", "antigravity", "codex"];
+    public static readonly string[] SupportedProviders = ["claude", "antigravity", "codex", "grok"];
 
     public static string DefaultPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenUsage.QuotaRouter", "router.json");
@@ -69,7 +69,7 @@ public sealed partial class RouterConfig
             else if (!IdPattern().IsMatch(e.ProviderInstanceId))
                 errors.Add($"Entrada '{e.Alias}': providerInstanceId com formato inválido.");
             if (!SupportedProviders.Contains(e.Provider))
-                errors.Add($"Entrada '{e.Alias}': provider '{e.Provider}' fora do MVP (claude, antigravity, codex).");
+                errors.Add($"Entrada '{e.Alias}': provider '{e.Provider}' fora do MVP (claude, antigravity, codex, grok).");
         }
         foreach (var g in Accounts.GroupBy(e => e.Alias, StringComparer.Ordinal).Where(g => g.Count() > 1))
             errors.Add($"Alias duplicado: '{g.Key}'.");
