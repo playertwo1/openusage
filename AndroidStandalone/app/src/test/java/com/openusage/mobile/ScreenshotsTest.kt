@@ -34,7 +34,8 @@ import org.robolectric.annotation.GraphicsMode
 /** Renders the main screens with demonstration data into app/screenshots/ (uploaded by CI). */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "w412dp-h915dp-xxhdpi")
+// A plain Application: the real one starts WorkManager and the Keystore, which these renders never use.
+@Config(sdk = [34], qualifiers = "w412dp-h915dp-xxhdpi", application = android.app.Application::class)
 class ScreenshotsTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
