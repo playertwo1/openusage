@@ -53,6 +53,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.openusage.mobile.MobileApp
 import com.openusage.mobile.core.Account
+import com.openusage.mobile.core.ProviderOrder
 import kotlinx.coroutines.delay
 
 @Composable
@@ -65,6 +66,7 @@ fun MainScreen(viewModel: MainViewModel) {
     var showingSettings by rememberSaveable { mutableStateOf(false) }
     NotificationPermissionRequest(hasAccounts = accounts.isNotEmpty())
     val app = LocalContext.current.applicationContext as MobileApp
+    val savedOrder by app.providerOrder.order.collectAsStateWithLifecycle()
     var notificationsAllowed by remember { mutableStateOf(app.notifier.systemAllows()) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { notificationsAllowed = app.notifier.systemAllows() }
     if (showingSettings) {
@@ -140,7 +142,9 @@ fun MainScreen(viewModel: MainViewModel) {
                     }
                 }
 
-                accounts.groupBy { it.provider }.forEach { (provider, providerAccounts) ->
+                val byProvider = accounts.groupBy { it.provider }
+                ProviderOrder.apply(accounts.map { it.provider }, savedOrder).forEach { provider ->
+                    val providerAccounts = byProvider.getValue(provider)
                     item(key = "provider-${provider.name}") {
                         val visual = resolveProviderVisual(provider.name)
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -14,6 +14,7 @@ import com.openusage.mobile.core.ProviderLogin
 import com.openusage.mobile.core.UsageService
 import com.openusage.mobile.data.KeystoreSecretStore
 import com.openusage.mobile.data.NotificationSettingsStore
+import com.openusage.mobile.data.ProviderOrderStore
 import com.openusage.mobile.data.QuotaNotifier
 import com.openusage.mobile.data.RefreshWorker
 import com.openusage.mobile.data.WeeklyRenewalWorker
@@ -28,6 +29,8 @@ class MobileApp : Application() {
         private set
     lateinit var notifier: QuotaNotifier
         private set
+    lateinit var providerOrder: ProviderOrderStore
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -35,6 +38,7 @@ class MobileApp : Application() {
         login = ProviderLogin(api)
         // Never logs credentials or response bodies: core only passes provider names and status codes here.
         notificationSettings = NotificationSettingsStore(this)
+        providerOrder = ProviderOrderStore(this)
         notifier = QuotaNotifier(this, notificationSettings)
         repository = AccountRepository(
             KeystoreSecretStore(this),

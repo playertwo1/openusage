@@ -59,6 +59,12 @@ the system notification screen once Android stops asking), and sends a test noti
 alerts, 5-hour alerts, weekly alerts, each remaining-quota threshold, and the two-day and one-day renewal
 reminders on or off. Everything starts on. The main screen shows a warning card while notifications are blocked.
 
+## Provider Order
+
+Accounts are grouped by provider. By default a provider's group appears where its first account was added.
+With two or more providers, Settings shows **Ordem dos Provedores** with up and down buttons; the order is
+saved on the phone and new providers go after the ones already ordered.
+
 The expanded account card keeps up to 14 days of usage readings and plots weekly-limit history. After at least two
 hours of observations in the same reset window, it estimates daily usage and whether the current pace will last
 until renewal. This is an estimate from observed provider percentages, not a provider guarantee.

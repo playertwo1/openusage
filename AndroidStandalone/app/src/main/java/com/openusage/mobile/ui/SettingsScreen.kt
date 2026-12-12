@@ -19,9 +19,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -45,6 +48,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.openusage.mobile.MobileApp
+import com.openusage.mobile.core.ProviderOrder
 import com.openusage.mobile.core.QuotaAlerts
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -55,6 +59,9 @@ fun SettingsScreen(onBack: () -> Unit) {
     val app = context.applicationContext as MobileApp
     val store = app.notificationSettings
     val settings by store.settings.collectAsStateWithLifecycle()
+    val accounts by app.repository.accounts.collectAsStateWithLifecycle()
+    val savedOrder by app.providerOrder.order.collectAsStateWithLifecycle()
+    val shownProviders = ProviderOrder.apply(accounts.map { it.provider }, savedOrder)
     var allowed by remember { mutableStateOf(app.notifier.systemAllows()) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { allowed = app.notifier.systemAllows() }
 
@@ -175,6 +182,32 @@ fun SettingsScreen(onBack: () -> Unit) {
                     GroupItemDivider()
                     SwitchRow("1 dia antes", null, settings.renewal24h, settings.enabled) { on ->
                         store.update { it.copy(renewal24h = on) }
+                    }
+                }
+            }
+
+            if (shownProviders.size > 1) {
+                item(key = "order") {
+                    SectionTitle("Ordem dos Provedores")
+                    GroupedCard {
+                        shownProviders.forEachIndexed { index, provider ->
+                            if (index > 0) GroupItemDivider()
+                            val visual = resolveProviderVisual(provider.name)
+                            Row(
+                                modifier = Modifier.fillMaxWidth().heightIn(min = CompanionTokens.MinTouchTarget)
+                                    .padding(start = 16.dp, end = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("${index + 1}", style = MaterialTheme.typography.bodyLarge, color = CompanionTokens.TextSecondary, modifier = Modifier.width(24.dp))
+                                Text(visual.displayName, style = MaterialTheme.typography.bodyLarge, color = visual.accentColor, modifier = Modifier.weight(1f))
+                                IconButton(onClick = { app.providerOrder.save(ProviderOrder.move(shownProviders, provider, -1)) }, enabled = index > 0) {
+                                    Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Subir ${visual.displayName}")
+                                }
+                                IconButton(onClick = { app.providerOrder.save(ProviderOrder.move(shownProviders, provider, 1)) }, enabled = index < shownProviders.lastIndex) {
+                                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Descer ${visual.displayName}")
+                                }
+                            }
+                        }
                     }
                 }
             }
