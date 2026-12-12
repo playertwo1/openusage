@@ -1,0 +1,137 @@
+package com.openusage.mobile.core
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import java.util.UUID
+
+/** Where the encrypted account list lives. The Android app backs this with the Keystore. */
+interface SecretStore {
+    fun read(): String?
+    fun write(text: String)
+}
+
+class MemorySecretStore(var value: String? = null) : SecretStore {
+    override fun read(): String? = value
+    override fun write(text: String) {
+        value = text
+    }
+}
+
+@Serializable
+private data class StoredAccounts(val version: Int = 1, val accounts: List<Account> = emptyList())
+
+/**
+ * Keeps the user's accounts in the order they added them, refreshes tokens before they expire, and stores the
+ * last usage snapshot so the app opens with values while a refresh runs.
+ */
+class AccountRepository(
+    private val store: SecretStore,
+    private val login: ProviderLogin,
+    private val usage: UsageService,
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val log: (String, Throwable?) -> Unit = { _, _ -> },
+) {
+    private val mutex = Mutex()
+    private val state = MutableStateFlow(load())
+    val accounts: StateFlow<List<Account>> = state.asStateFlow()
+
+    private fun load(): List<Account> {
+        val text = store.read() ?: return emptyList()
+        return try {
+            LenientJson.decodeFromString(StoredAccounts.serializer(), text).accounts
+        } catch (error: Exception) {
+            log("Stored accounts could not be read", error)
+            throw IllegalStateException("Não foi possível ler as contas salvas.", error)
+        }
+    }
+
+    private fun save(accounts: List<Account>) {
+        store.write(LenientJson.encodeToString(StoredAccounts.serializer(), StoredAccounts(accounts = accounts)))
+        state.value = accounts
+    }
+
+    /** Adds a signed-in account at the bottom. Signing in to an account already in the list replaces its sign-in. */
+    suspend fun add(provider: Provider, result: LoginResult): Account = mutex.withLock {
+        val identity = result.credential.extras[Credential.IDENTITY]
+        val current = state.value
+        val existing = identity?.let { id ->
+            current.firstOrNull { it.provider == provider && it.credential.extras[Credential.IDENTITY] == id }
+        }
+        val account = existing?.copy(label = result.label, credential = result.credential, lastError = null)
+            ?: Account(UUID.randomUUID().toString(), provider, result.label, result.credential)
+        save(if (existing != null) current.map { if (it.id == existing.id) account else it } else current + account)
+        account
+    }
+
+    suspend fun remove(id: String) = mutex.withLock { save(state.value.filterNot { it.id == id }) }
+
+    /** Refreshes every account in parallel; one account's failure shows on its card only. */
+    suspend fun refreshAll() = coroutineScope {
+        state.value.map { account -> async { refresh(account.id) } }.awaitAll()
+        Unit
+    }
+
+    suspend fun refresh(id: String) {
+        val account = state.value.firstOrNull { it.id == id } ?: return
+        val outcome = withContext(Dispatchers.IO) { read(account) }
+        mutex.withLock {
+            save(state.value.map { current ->
+                if (current.id != id) return@map current
+                when (outcome) {
+                    is Outcome.Success -> current.copy(
+                        credential = outcome.credential,
+                        lastSnapshot = outcome.snapshot,
+                        lastUpdatedMillis = clock(),
+                        lastError = null,
+                    )
+                    is Outcome.Failure -> current.copy(
+                        credential = outcome.credential ?: current.credential,
+                        lastError = outcome.message,
+                    )
+                }
+            })
+        }
+    }
+
+    private sealed interface Outcome {
+        data class Success(val credential: Credential, val snapshot: UsageSnapshot) : Outcome
+        data class Failure(val message: String, val credential: Credential?) : Outcome
+    }
+
+    private fun read(account: Account): Outcome {
+        var credential = account.credential
+        var refreshed = false
+        return try {
+            if (login.needsRefresh(credential, clock())) {
+                credential = login.refresh(account.provider, credential)
+                refreshed = true
+            }
+            val snapshot = try {
+                usage.fetch(account.provider, credential)
+            } catch (error: ProviderException) {
+                // An access token can be revoked before its stated expiry; one refresh is worth trying.
+                if (!error.isAuthFailure || refreshed || credential.refreshToken == null) throw error
+                credential = login.refresh(account.provider, credential)
+                refreshed = true
+                usage.fetch(account.provider, credential)
+            }
+            Outcome.Success(credential, snapshot)
+        } catch (error: ProviderException) {
+            log("${account.provider.displayName} refresh failed (HTTP ${error.statusCode ?: "-"})", null)
+            Outcome.Failure(error.message ?: "Falha ao atualizar.", credential.takeIf { refreshed })
+        } catch (error: RuntimeException) {
+            log("${account.provider.displayName} refresh failed", error)
+            Outcome.Failure("Falha inesperada ao atualizar. Tente de novo.", credential.takeIf { refreshed })
+        }
+    }
+}
+

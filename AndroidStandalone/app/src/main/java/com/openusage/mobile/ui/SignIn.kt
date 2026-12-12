@@ -1,0 +1,171 @@
+package com.openusage.mobile.ui
+
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.openusage.mobile.core.Provider
+
+@Composable
+fun ProviderPicker(onPick: (Provider) -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Adicionar conta") },
+        text = {
+            Column {
+                Provider.entries.forEach { provider ->
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { onPick(provider) }
+                            .padding(vertical = 12.dp),
+                    ) {
+                        Text(provider.displayName, style = MaterialTheme.typography.titleMedium)
+                        Text(signInHint(provider), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
+}
+
+private fun openInBrowser(context: Context, url: String) {
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (_: ActivityNotFoundException) {
+        // No browser installed: the dialog still shows the link to copy.
+    }
+}
+
+@Composable
+fun SignInDialog(
+    state: SignInState,
+    onPaste: (String) -> Unit,
+    onUseDeviceCode: (Provider) -> Unit,
+    onRetry: (Provider) -> Unit,
+    onCancel: () -> Unit,
+) {
+    val context = LocalContext.current
+    val provider = when (state) {
+        is SignInState.Browser -> state.provider
+        is SignInState.Device -> state.provider
+        is SignInState.Working -> state.provider
+        is SignInState.Failed -> state.provider
+        SignInState.Idle -> return
+    }
+    AlertDialog(
+        onDismissRequest = {},
+        title = { Text("Entrar em ${provider.displayName}") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                when (state) {
+                    is SignInState.Browser -> BrowserStep(state, context, onPaste, onUseDeviceCode)
+                    is SignInState.Device -> DeviceStep(state, context)
+                    is SignInState.Working -> {
+                        CircularProgressIndicator()
+                        Text("Concluindo o login…")
+                    }
+                    is SignInState.Failed -> Text(state.message, color = MaterialTheme.colorScheme.error)
+                    SignInState.Idle -> Unit
+                }
+            }
+        },
+        confirmButton = {
+            if (state is SignInState.Failed) TextButton(onClick = { onRetry(provider) }) { Text("Tentar de novo") }
+        },
+        dismissButton = {
+            TextButton(onClick = onCancel) { Text(if (state is SignInState.Failed) "Fechar" else "Cancelar") }
+        },
+    )
+}
+
+@Composable
+private fun BrowserStep(
+    state: SignInState.Browser,
+    context: Context,
+    onPaste: (String) -> Unit,
+    onUseDeviceCode: (Provider) -> Unit,
+) {
+    LaunchedEffect(state.url) { openInBrowser(context, state.url) }
+    var pasted by remember(state.url) { mutableStateOf("") }
+    Text("Conclua o login no navegador. Quando terminar, o app recebe a resposta sozinho e a conta aparece na lista.")
+    Button(onClick = { openInBrowser(context, state.url) }, modifier = Modifier.fillMaxWidth()) { Text("Abrir navegador de novo") }
+    Spacer(Modifier.height(4.dp))
+    Text(
+        "Se o navegador não voltar ao app, copie o código que a página mostrar, ou o endereço inteiro da barra, e cole aqui.",
+        style = MaterialTheme.typography.bodySmall,
+    )
+    OutlinedTextField(
+        value = pasted,
+        onValueChange = { pasted = it },
+        label = { Text("Código ou endereço") },
+        singleLine = true,
+        isError = state.pasteError != null,
+        supportingText = state.pasteError?.let { { Text(it) } },
+        modifier = Modifier.fillMaxWidth(),
+    )
+    OutlinedButton(onClick = { onPaste(pasted) }, enabled = pasted.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+        Text("Usar este código")
+    }
+    if (state.canUseDeviceCode) {
+        TextButton(onClick = { onUseDeviceCode(state.provider) }) { Text("Entrar com código de dispositivo") }
+    }
+}
+
+@Composable
+private fun DeviceStep(state: SignInState.Device, context: Context) {
+    Text("Abra a página abaixo, entre na sua conta e digite este código:")
+    SelectionContainer {
+        Text(
+            state.userCode,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            fontSize = 28.sp,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+    Button(
+        onClick = {
+            val clipboard = context.getSystemService(ClipboardManager::class.java)
+            clipboard?.setPrimaryClip(ClipData.newPlainText("Código", state.userCode))
+            openInBrowser(context, state.url)
+        },
+        modifier = Modifier.fillMaxWidth(),
+    ) { Text("Copiar código e abrir página") }
+    Text(state.url, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text("Aguardando a aprovação…", style = MaterialTheme.typography.bodySmall)
+}
