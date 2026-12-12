@@ -124,6 +124,6 @@ class AccountRepositoryTest {
         assertEquals(emptyList<Int>(), fired)
         used = 96
         repo.refresh(account.id)
-        assertEquals(listOf(95), fired)
+        assertEquals("85% used marked 20% remaining silently; 96% used crosses 10%", listOf(10), fired)
     }
 }
