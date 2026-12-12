@@ -1,0 +1,263 @@
+package com.openusage.mobile.ui
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.openusage.mobile.MobileApp
+import com.openusage.mobile.core.Account
+import kotlinx.coroutines.delay
+
+@Composable
+fun MainScreen(viewModel: MainViewModel) {
+    val accounts by viewModel.accounts.collectAsStateWithLifecycle()
+    val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
+    val signIn by viewModel.signIn.collectAsStateWithLifecycle()
+    var choosingProvider by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf<Account?>(null) }
+    var showingSettings by rememberSaveable { mutableStateOf(false) }
+    NotificationPermissionRequest(hasAccounts = accounts.isNotEmpty())
+    val app = LocalContext.current.applicationContext as MobileApp
+    var notificationsAllowed by remember { mutableStateOf(app.notifier.systemAllows()) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { notificationsAllowed = app.notifier.systemAllows() }
+    if (showingSettings) {
+        SettingsScreen(onBack = {
+            showingSettings = false
+            notificationsAllowed = app.notifier.systemAllows()
+        })
+        return
+    }
+    val now by produceState(System.currentTimeMillis()) {
+        while (true) {
+            delay(30_000)
+            value = System.currentTimeMillis()
+        }
+    }
+
+    Scaffold { padding ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+                item(key = "header") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "OpenUsage",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = CompanionTokens.TextSecondary,
+                                modifier = Modifier.padding(vertical = 12.dp),
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (refreshing) {
+                                    CircularProgressIndicator(Modifier.padding(12.dp).height(24.dp), strokeWidth = 2.dp)
+                                } else if (accounts.isNotEmpty()) {
+                                    HeaderAction("Atualizar", Icons.Filled.Refresh, viewModel::refreshAll)
+                                }
+                                HeaderAction("Adicionar", Icons.Filled.Add) { choosingProvider = true }
+                                HeaderAction("Configurações", Icons.Filled.Settings) { showingSettings = true }
+                            }
+                        }
+                        Text("Cotas", style = MaterialTheme.typography.displaySmall, color = CompanionTokens.TextPrimary)
+                        Text(
+                            "Acompanhe os limites das suas contas.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = CompanionTokens.TextSecondary,
+                        )
+                    }
+                }
+
+                if (accounts.isNotEmpty() && !notificationsAllowed) {
+                    item(key = "notifications-blocked") {
+                        GroupedCard(Modifier.clickable { showingSettings = true }) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Notificações Bloqueadas", style = MaterialTheme.typography.titleMedium, color = CompanionTokens.WarningAccent)
+                                Text(
+                                    "Toque para permitir os alertas de cota e de renovação semanal.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = CompanionTokens.TextSecondary,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (accounts.isEmpty()) {
+                    item(key = "empty") {
+                        EmptyState(Modifier.fillMaxWidth().padding(vertical = 32.dp), viewModel.loadError) { choosingProvider = true }
+                    }
+                }
+
+                accounts.groupBy { it.provider }.forEach { (provider, providerAccounts) ->
+                    item(key = "provider-${provider.name}") {
+                        val visual = resolveProviderVisual(provider.name)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        Modifier.padding(end = 9.dp)
+                                            .size(9.dp)
+                                            .clip(CircleShape)
+                                            .background(visual.accentColor),
+                                    )
+                                    Text(visual.displayName, style = MaterialTheme.typography.titleMedium, color = visual.accentColor)
+                                }
+                                Text(
+                                    "${providerAccounts.size} ${if (providerAccounts.size == 1) "conta" else "contas"}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = CompanionTokens.TextSecondary,
+                                )
+                            }
+                            GroupedCard {
+                                providerAccounts.forEachIndexed { index, account ->
+                                    if (index > 0) GroupItemDivider()
+                                    AccountCard(
+                                        account = account,
+                                        now = now,
+                                        onRefresh = { viewModel.refresh(account) },
+                                        onRemove = { removing = account },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
+    if (choosingProvider) {
+        ProviderPicker(
+            onPick = {
+                choosingProvider = false
+                viewModel.startSignIn(it)
+            },
+            onDismiss = { choosingProvider = false },
+        )
+    }
+    removing?.let { account ->
+        RemoveDialog(
+            account = account,
+            onConfirm = {
+                viewModel.remove(account)
+                removing = null
+            },
+            onDismiss = { removing = null },
+        )
+    }
+    if (signIn != SignInState.Idle) {
+        SignInDialog(
+            state = signIn,
+            onPaste = viewModel::submitPastedCode,
+            onUseDeviceCode = viewModel::useDeviceCode,
+            onRetry = viewModel::startSignIn,
+            onUseBrowser = viewModel::useBrowser,
+            onCancel = viewModel::cancelSignIn,
+        )
+    }
+}
+
+@Composable
+private fun HeaderAction(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+) {
+    androidx.compose.material3.IconButton(onClick = onClick) {
+        Icon(icon, contentDescription = label, tint = CompanionTokens.ActionAccent)
+    }
+}
+
+@Composable
+private fun EmptyState(modifier: Modifier, loadError: String?, onAdd: () -> Unit) {
+    Box(modifier.padding(16.dp), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            loadError?.let {
+                Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(16.dp))
+            }
+            Text("Nenhuma conta ainda", style = MaterialTheme.typography.titleLarge)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "Entre no ChatGPT, Claude, Antigravity ou Grok para acompanhar o uso. O app só lê o uso e guarda o login criptografado neste aparelho.",
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(24.dp))
+            Button(onClick = onAdd) { Text("Adicionar conta") }
+        }
+    }
+}
+
+/** Asks for notification permission (Android 13+) once per install, after the first account is added. */
+@Composable
+private fun NotificationPermissionRequest(hasAccounts: Boolean) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+    val context = LocalContext.current
+    val store = (context.applicationContext as MobileApp).notificationSettings
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(hasAccounts) {
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        if (hasAccounts && !granted && !store.permissionPromptShown) {
+            store.permissionPromptShown = true
+            launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+}

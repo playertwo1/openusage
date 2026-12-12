@@ -6,7 +6,7 @@
 
 Session limits, weekly usage, pace projections, and reset times — in your system tray, docked on your desktop, on your phone over Wi-Fi / Bluetooth / Tailscale, or one hover away.
 
-[Downloads](#get-started) · [Windows](#openusage-for-windows) · [Android Companion](#openusage-android-companion) · [Architecture & Protocols](#architecture--companion-protocols) · [Providers](#supported-providers) · [Security](#your-accounts-your-credentials) · [Build](#build-from-source)
+[Downloads](#get-started) · [Windows](#openusage-for-windows) · [Android Companion](#openusage-android-companion) · [Android Mobile](#openusage-mobile-standalone-android) · [Architecture & Protocols](#architecture--companion-protocols) · [Providers](#supported-providers) · [Security](#your-accounts-your-credentials) · [Build](#build-from-source)
 
 </div>
 
@@ -234,6 +234,25 @@ Monitor all your PC accounts from your phone — at home over **Same Wi-Fi** or 
 
 ---
 
+## OpenUsage Mobile (Standalone Android)
+
+[Download OpenUsage Mobile 0.1.5 for Android](https://github.com/playertwo1/openusage/releases/download/android-mobile-v0.1.5/OpenUsage-Mobile-0.1.5-release.apk).
+
+Codex and Grok start with a device code. Return to the app to finish sign-in. In Firefox, keep localhost redirects in the browser. Use **Voltar ao OpenUsage Mobile** after authorization or Android Back after approving a device code.
+
+A separate Android app that needs no PC: you sign in to each provider on the phone and it reads usage straight from the provider. It lives in [`AndroidStandalone/`](AndroidStandalone/) and installs beside the Companion (`com.openusage.mobile`).
+
+| Provider | Sign-in on the phone | Shows |
+|---|---|---|
+| **ChatGPT / Codex** | OpenAI in the browser, or a device code | Session, Weekly, Spark, Extra Usage, Limit Resets |
+| **Claude** | claude.ai in the browser (or paste the code the page shows) | Session, Weekly, Sonnet, Fable, Extra Usage |
+| **Antigravity** | Google in the browser | Gemini 5h, Gemini, Argon, Claude 5h, Claude Weekly |
+| **Grok** | xAI device code | Weekly, Extra Usage |
+
+Read-only: it asks for the same minimal scopes as the desktop app and never sends prompts. It notifies you when 50%, 40%, 30%, 20% or 10% of a 5-hour or weekly window remains, and one or two days before a weekly renewal; the gear button opens Settings to grant notification permission and choose which alerts to get. Sign-ins are encrypted with an Android Keystore key and excluded from backups. See [docs/android-mobile.md](docs/android-mobile.md).
+
+---
+
 ## Supported Providers
 
 | Sign-In Method | Providers |
@@ -253,6 +272,7 @@ You add every account explicitly inside OpenUsage. The app **never** discovers a
 |---|---|---|
 | **Windows** | Windows **DPAPI** (`DataProtectionScope.CurrentUser`) in `%LOCALAPPDATA%\OpenUsage.Windows\accounts.dat`. | Direct provider API calls only. Zero telemetry. Tokens and response bodies are never written to `errors.log`. |
 | **Android Companion** | **Android Keystore** (`AES-256-GCM`) stores only the pairing token — never provider credentials. | Read-only `SnapshotV1` over encrypted LAN (`AES-256-GCM`), encrypted BLE GATT, or strict HTTPS (Tailscale). |
+| **Android Mobile (standalone)** | Account list and sign-ins in one **Android Keystore** (`AES-256-GCM`) blob in no-backup storage. | Direct HTTPS calls to each provider only, no redirects followed. Tokens and response bodies are never logged. |
 | **macOS** | App-scoped **macOS Keychain** service; metadata in app preferences. | See [macOS privacy documentation](docs/privacy.md). |
 
 ---
@@ -290,6 +310,14 @@ cd Android
 .\gradlew.bat :app:testDebugUnitTest   # Unit + Robolectric + cross-platform crypto tests
 .\gradlew.bat :app:assembleDebug       # Debug APK
 .\gradlew.bat :app:assembleRelease     # Signed Release APK (requires Android/keystore.properties)
+```
+
+### Android Mobile, standalone (JDK 17 + Android SDK)
+
+```sh
+cd AndroidStandalone
+./gradlew :core:test          # OAuth, loopback, usage mapping and account storage tests (plain JVM)
+./gradlew :app:assembleDebug  # Debug APK
 ```
 
 ### macOS (SwiftPM)

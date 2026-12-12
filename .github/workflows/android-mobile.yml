@@ -1,0 +1,40 @@
+name: Android Mobile
+
+on:
+  push:
+    branches: [main]
+    paths: ['AndroidStandalone/**', '.github/workflows/android-mobile.yml']
+  pull_request:
+    branches: [main]
+    paths: ['AndroidStandalone/**', '.github/workflows/android-mobile.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android-mobile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      # Caches Gradle dependencies between runs, so a Maven Central rate limit (HTTP 429) can't fail the build.
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Test, Lint And Build
+        working-directory: AndroidStandalone
+        run: ./gradlew --no-daemon :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openusage-mobile-debug-apk
+          path: AndroidStandalone/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openusage-mobile-screenshots
+          path: AndroidStandalone/app/screenshots/*.png
+          if-no-files-found: error
