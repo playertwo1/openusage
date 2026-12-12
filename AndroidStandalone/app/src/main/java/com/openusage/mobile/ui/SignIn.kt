@@ -114,6 +114,7 @@ fun SignInDialog(
     onRetry: (Provider) -> Unit,
     onCancel: () -> Unit,
     openUrl: ((String) -> Unit)? = null,
+    onUseBrowser: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val open: (String) -> Unit = openUrl ?: { openInBrowser(context, it) }
@@ -129,7 +130,16 @@ fun SignInDialog(
         containerColor = CompanionTokens.SurfaceGrouped,
         onDismissRequest = {},
         title = { Text("Entrar em ${provider.displayName}") },
-        text = { SignInContent(state, onPaste, onUseDeviceCode, open) },
+        text = {
+            Column {
+                SignInContent(state, onPaste, onUseDeviceCode, open)
+                if (provider == Provider.CODEX && onUseBrowser != null &&
+                    (state is SignInState.Device || state is SignInState.Failed)
+                ) {
+                    TextButton(onClick = onUseBrowser) { Text("Entrar pelo navegador sem código") }
+                }
+            }
+        },
         confirmButton = {
             if (state is SignInState.Failed) TextButton(onClick = { onRetry(provider) }) { Text("Tentar de novo") }
         },
@@ -171,7 +181,7 @@ private fun BrowserStep(
 ) {
     LaunchedEffect(state.url) { open(state.url) }
     var pasted by remember(state.url) { mutableStateOf("") }
-    Text("Autorize o acesso no navegador e toque em “Voltar ao OpenUsage Mobile”. Se o botão não aparecer, use Voltar no Android.")
+    Text("Se o Firefox sugerir outro aplicativo, escolha “Permanecer no Firefox”. Após autorizar, volte ao OpenUsage Mobile.")
     Button(onClick = { open(state.url) }, modifier = Modifier.fillMaxWidth()) { Text("Abrir navegador de novo") }
     Spacer(Modifier.height(4.dp))
     Text(

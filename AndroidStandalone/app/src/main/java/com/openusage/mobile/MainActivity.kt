@@ -26,6 +26,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        viewModel.setResumed(true)
+    }
+
+    override fun onPause() {
+        viewModel.setResumed(false)
+        super.onPause()
+    }
+
     override fun onStart() {
         super.onStart()
         viewModel.refreshIfStale()

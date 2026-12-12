@@ -174,6 +174,7 @@ fun MainScreen(viewModel: MainViewModel) {
             onPaste = viewModel::submitPastedCode,
             onUseDeviceCode = viewModel::useDeviceCode,
             onRetry = viewModel::startSignIn,
+            onUseBrowser = viewModel::useBrowser,
             onCancel = viewModel::cancelSignIn,
         )
     }

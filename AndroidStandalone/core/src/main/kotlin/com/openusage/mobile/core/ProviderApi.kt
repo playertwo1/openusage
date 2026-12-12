@@ -41,7 +41,23 @@ class ProviderApi(private val http: HttpClient) {
         val response = try {
             http.send(HttpRequest(method, url, all, body))
         } catch (error: IOException) {
-            throw ProviderException("Sem conexão com o provedor. Tente de novo.")
+            // Only fixed labels are displayed. Exception messages can contain sensitive URLs.
+            val step = when {
+                url.endsWith("/deviceauth/usercode") || url.endsWith("/device/code") -> "Solicitar código"
+                url.endsWith("/deviceauth/token") || url.endsWith("/device/token") -> "Verificar aprovação"
+                url.endsWith("/token") -> "Obter acesso"
+                url.contains("/userinfo") || url.endsWith("/profile") -> "Ler perfil"
+                else -> "Consultar uso"
+            }
+            val reason = when (error) {
+                is java.net.UnknownHostException -> "Falha de DNS. Confira a rede e o DNS privado."
+                is java.net.SocketTimeoutException -> "A conexão demorou demais. Tente de novo."
+                is javax.net.ssl.SSLException -> "Falha na conexão segura. Confira a data e a hora do aparelho."
+                is java.net.ConnectException -> "Não foi possível conectar ao servidor. Tente outra rede."
+                is java.net.SocketException -> "Conexão interrompida. Tente de novo."
+                else -> "Falha ao receber a resposta (${error.javaClass.simpleName})."
+            }
+            throw ProviderException("$step · $reason")
         }
         val oauthError = allowOAuthError && response.status in setOf(400, 401, 403, 404)
         if (response.status !in 200..299 && !oauthError) {

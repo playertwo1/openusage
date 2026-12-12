@@ -22,6 +22,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -80,12 +81,21 @@ class MainViewModel(
         viewModelScope.launch { repository.remove(account.id) }
     }
 
-    fun startSignIn(provider: Provider) {
+    private val resumed = MutableStateFlow(false)
+
+    fun setResumed(value: Boolean) {
+        resumed.value = value
+    }
+
+    fun startSignIn(provider: Provider) = beginLogin(provider, device = login.supportsDevice(provider))
+
+    private fun beginLogin(provider: Provider, device: Boolean) {
         cancelSignIn()
+        signInState.value = SignInState.Working(provider)
         pastes = Channel(Channel.CONFLATED)
         signInJob = viewModelScope.launch {
             try {
-                val result = if (login.supportsBrowser(provider)) browserSignIn(provider) else deviceSignIn(provider)
+                val result = if (device) deviceSignIn(provider) else browserSignIn(provider)
                 signInState.value = SignInState.Working(provider)
                 val account = repository.add(provider, result)
                 signInState.value = SignInState.Idle
@@ -102,27 +112,9 @@ class MainViewModel(
         }
     }
 
-    /** ChatGPT only: switch from the browser to a device code, e.g. when the browser can't return to the app. */
-    fun useDeviceCode(provider: Provider) {
-        cancelSignIn()
-        signInJob = viewModelScope.launch {
-            try {
-                val result = deviceSignIn(provider)
-                signInState.value = SignInState.Working(provider)
-                val account = repository.add(provider, result)
-                signInState.value = SignInState.Idle
-                repository.refresh(account.id)
-            } catch (error: ProviderException) {
-                Log.w(MobileApp.TAG, "${provider.displayName} device sign-in failed (HTTP ${error.statusCode ?: "-"})")
-                signInState.value = SignInState.Failed(provider, error.message ?: "O login falhou.")
-            } catch (error: kotlinx.coroutines.CancellationException) {
-                throw error
-            } catch (error: RuntimeException) {
-                Log.e(MobileApp.TAG, "${provider.displayName} device sign-in failed (${error.javaClass.simpleName})")
-                signInState.value = SignInState.Failed(provider, "O login falhou por um erro inesperado. Tente de novo.")
-            }
-        }
-    }
+    fun useDeviceCode(provider: Provider) = beginLogin(provider, device = true)
+
+    fun useBrowser() = beginLogin(Provider.CODEX, device = false)
 
     fun submitPastedCode(text: String) {
         pastes.trySend(text)
@@ -147,6 +139,9 @@ class MainViewModel(
             signInState.value = state
             val code = awaitCode(signIn, state)
             signInState.value = SignInState.Working(provider)
+            // A browser can deliver the local callback while Android restricts background data.
+            signIn.loopback.close()
+            resumed.first { it }
             return withContext(Dispatchers.IO) { login.completeBrowser(signIn, code) }
         } finally {
             signIn.loopback.close()
@@ -184,7 +179,7 @@ class MainViewModel(
     private suspend fun deviceSignIn(provider: Provider): LoginResult {
         val device = withContext(Dispatchers.IO) { login.startDevice(provider) }
         signInState.value = SignInState.Device(provider, device.userCode, device.verificationUrl)
-        return withContext(Dispatchers.IO) { login.awaitDevice(device) }
+        return withContext(Dispatchers.IO) { login.awaitDevice(device, beforePoll = { resumed.first { it } }) }
     }
 
     companion object {

@@ -258,9 +258,10 @@ class ProviderLogin(
     }
 
     /** Polls until the user approves the code, the code expires, or the caller cancels. */
-    suspend fun awaitDevice(signIn: DeviceSignIn, poll: (DeviceSignIn) -> DevicePoll = ::pollDevice): LoginResult {
+    suspend fun awaitDevice(signIn: DeviceSignIn, beforePoll: suspend () -> Unit = {}, poll: (DeviceSignIn) -> DevicePoll = ::pollDevice): LoginResult {
         while (true) {
             delay(signIn.intervalSeconds * 1000)
+            beforePoll()
             when (val result = poll(signIn)) {
                 is DevicePoll.Done -> return result.result
                 DevicePoll.Pending -> Unit

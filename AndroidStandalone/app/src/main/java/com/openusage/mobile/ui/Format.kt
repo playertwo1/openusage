@@ -25,7 +25,7 @@ fun metricLabel(label: String): String = when (label) {
 }
 
 fun signInHint(provider: Provider): String = when (provider) {
-    Provider.CODEX -> "Login da OpenAI no navegador, ou código de dispositivo"
+    Provider.CODEX -> "Código de dispositivo ou login pelo navegador"
     Provider.CLAUDE -> "Login do claude.ai no navegador"
     Provider.ANTIGRAVITY -> "Login do Google no navegador"
     Provider.GROK -> "Código de dispositivo da xAI"

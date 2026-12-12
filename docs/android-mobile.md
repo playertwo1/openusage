@@ -9,14 +9,14 @@ Tap **Adicionar conta**, pick a provider, and finish the sign-in:
 
 | Provider | How you sign in |
 |---|---|
-| ChatGPT | The OpenAI page opens in your browser and returns to the app on `localhost:1455`. If that port is taken, or you tap **Entrar com código de dispositivo**, you get a code to enter at auth.openai.com instead. |
+| ChatGPT | Approve the device code and return to Mobile. Alternatively, choose **Entrar pelo navegador sem código** for the localhost:1455 flow. |
 | Claude | The claude.ai page opens in your browser and returns to the app on a local port. If the page shows a code instead, paste it in the app. |
 | Antigravity | The Google page opens in your browser and returns to the app on `localhost:51121`. |
 | Grok | You get a code to enter on the xAI page. |
 
 The app opens sign-in links only in apps registered as browsers. The local callback page offers a button
 targeting the OpenUsage Mobile package. If the browser blocks that button, use Android Back. For device
-codes, return manually after approving. The app checks approval in the background.
+codes, return manually after approving. Approval polling resumes when Mobile is in the foreground. If Firefox suggests another app for localhost, choose **Permanecer no Firefox**.
 
 If the browser can't reach the app (it shows "can't connect"), copy the whole address from the address bar
 and paste it into the sign-in dialog. The app checks that it belongs to the sign-in you started.

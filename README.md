@@ -232,9 +232,9 @@ Monitor all your PC accounts from your phone — at home over **Same Wi-Fi** or 
 
 ## OpenUsage Mobile (Standalone Android)
 
-[Download OpenUsage Mobile 0.1.1 for Android](https://github.com/playertwo1/openusage/releases/download/android-mobile-v0.1.1/OpenUsage-Mobile-0.1.1-release.apk).
+[Download OpenUsage Mobile 0.1.2 for Android](https://github.com/playertwo1/openusage/releases/download/android-mobile-v0.1.2/OpenUsage-Mobile-0.1.2-release.apk).
 
-Sign-in opens in a browser. Use **Voltar ao OpenUsage Mobile** after authorization or Android Back after approving a device code.
+Codex and Grok start with a device code. Return to the app to finish sign-in. In Firefox, keep localhost redirects in the browser. Use **Voltar ao OpenUsage Mobile** after authorization or Android Back after approving a device code.
 
 A separate Android app that needs no PC: you sign in to each provider on the phone and it reads usage straight from the provider. It lives in [`AndroidStandalone/`](AndroidStandalone/) and installs beside the Companion (`com.openusage.mobile`).
 
