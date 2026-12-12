@@ -23,6 +23,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      # Caches Gradle dependencies between runs, so a Maven Central rate limit (HTTP 429) can't fail the build.
+      - uses: gradle/actions/setup-gradle@v5
       - name: Test, Lint And Build
         working-directory: AndroidStandalone
         run: ./gradlew --no-daemon :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
