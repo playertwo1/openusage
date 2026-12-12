@@ -174,6 +174,7 @@ public sealed class MainForm : Form
                 timer.Start();
             }
         }
+        if (credentialUpdated) usage.ForgetAccount(account.Id);
         if (credentialUpdated && !lifetime.IsCancellationRequested && store.State.Accounts.Any(saved => saved.Id == account.Id))
             await RefreshAsync(force: true, onlyAccountId: account.Id);
     }
@@ -200,6 +201,7 @@ public sealed class MainForm : Form
         try
         {
             store.Remove(account.Id);
+            usage.ForgetAccount(account.Id);
             if (activeRequests.TryGetValue(account.Id, out var active)) active.Cancel();
             statuses.TryRemove(account.Id, out _);
             Render();

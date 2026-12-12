@@ -297,6 +297,19 @@ public sealed class UsageService(Api api, Func<DateTimeOffset>? clock = null)
 
     internal int SecondaryCacheCount => secondary.Count;
 
+    // Cache entries are keyed by account id, so a re-sign-in (possibly into a different provider account) must drop them.
+    public void ForgetAccount(Guid accountId)
+    {
+        var id = accountId.ToString("N");
+        var suffix = ":acct:" + id;
+        foreach (var key in secondary.Keys)
+            if (key.EndsWith(suffix, StringComparison.Ordinal)) secondary.TryRemove(key, out _);
+        var claudeKey = "acct:" + id;
+        claudeUsage.TryRemove(claudeKey, out _);
+        claudeBackoff.TryRemove(claudeKey, out _);
+        claudeGrants.TryRemove(claudeKey, out _);
+    }
+
     private async Task<JsonNode?> Hourly(ProviderKind kind, Credential credential, string name, Func<Task<JsonNode>> request, CancellationToken ct, bool propagateRateLimit = false, Guid? accountId = null)
     {
         var now = Now();

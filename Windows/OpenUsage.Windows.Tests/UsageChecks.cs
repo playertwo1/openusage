@@ -262,6 +262,11 @@ public static class UsageChecks
         // Re-fetching accountA after expiry must call /api/me again (proving accountA was expired/evicted).
         await svc.FetchAsync(ProviderKind.Ollama, new Credential("oauth-token-v3"), accountId: accountA);
         Check(planCalls == 3, "Expired secondary cache entry refreshes after 1 hour");
+
+        // Re-signing in (possibly to a different provider account) keeps the account id, so its cache must be dropped.
+        svc.ForgetAccount(accountA);
+        await svc.FetchAsync(ProviderKind.Ollama, new Credential("re-signed-token"), accountId: accountA);
+        Check(planCalls == 4, "ForgetAccount drops the account's secondary cache so a re-sign-in refetches the plan");
     }
 
     private static async Task CursorUnifiedChecks()
