@@ -23,9 +23,9 @@ on `gh-pages`). Cut releases with the release-swift skill.
 ### Guardrails (do not break)
 - Versions are `0.7.x` and up. Never reuse a `0.6.x` number — those are the original edition's released
   tags, now frozen on the `tauri-legacy` branch (final release `v0.6.28`).
-- **Never increase the version number on your own initiative — always ask for explicit approval
-  first.** The version is a deliberate owner decision: propose the number and wait for explicit
-  sign-off before tagging or cutting a release.
+- The owner has given standing approval for version bumps and releases: when a change is ready to
+  ship, bump to the next patch number (minor or major only when the owner asks), tag and publish
+  without asking first, and report the number you used. Never reuse or skip a number.
 - Beta releases use `-beta.N` tags and stay GitHub pre-releases on Sparkle's beta channel. Stable
   releases use plain tags and become GitHub "Latest".
 - Stable releases must carry forward the legacy `latest.json` so any remaining `0.6.x` installs can
