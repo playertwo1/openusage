@@ -19,10 +19,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -46,7 +48,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.openusage.mobile.MobileApp
 import com.openusage.mobile.core.Account
 import kotlinx.coroutines.delay
 
@@ -57,7 +62,18 @@ fun MainScreen(viewModel: MainViewModel) {
     val signIn by viewModel.signIn.collectAsStateWithLifecycle()
     var choosingProvider by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<Account?>(null) }
+    var showingSettings by rememberSaveable { mutableStateOf(false) }
     NotificationPermissionRequest(hasAccounts = accounts.isNotEmpty())
+    val app = LocalContext.current.applicationContext as MobileApp
+    var notificationsAllowed by remember { mutableStateOf(app.notifier.systemAllows()) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { notificationsAllowed = app.notifier.systemAllows() }
+    if (showingSettings) {
+        SettingsScreen(onBack = {
+            showingSettings = false
+            notificationsAllowed = app.notifier.systemAllows()
+        })
+        return
+    }
     val now by produceState(System.currentTimeMillis()) {
         while (true) {
             delay(30_000)
@@ -91,6 +107,7 @@ fun MainScreen(viewModel: MainViewModel) {
                                     HeaderAction("Atualizar", Icons.Filled.Refresh, viewModel::refreshAll)
                                 }
                                 HeaderAction("Adicionar", Icons.Filled.Add) { choosingProvider = true }
+                                HeaderAction("Configurações", Icons.Filled.Settings) { showingSettings = true }
                             }
                         }
                         Text("Cotas", style = MaterialTheme.typography.displaySmall, color = CompanionTokens.TextPrimary)
@@ -99,6 +116,21 @@ fun MainScreen(viewModel: MainViewModel) {
                             style = MaterialTheme.typography.bodyMedium,
                             color = CompanionTokens.TextSecondary,
                         )
+                    }
+                }
+
+                if (accounts.isNotEmpty() && !notificationsAllowed) {
+                    item(key = "notifications-blocked") {
+                        GroupedCard(Modifier.clickable { showingSettings = true }) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Notificações Bloqueadas", style = MaterialTheme.typography.titleMedium, color = CompanionTokens.WarningAccent)
+                                Text(
+                                    "Toque para permitir os alertas de cota e de renovação semanal.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = CompanionTokens.TextSecondary,
+                                )
+                            }
+                        }
                     }
                 }
 

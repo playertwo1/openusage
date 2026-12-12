@@ -13,6 +13,7 @@ import com.openusage.mobile.core.ProviderApi
 import com.openusage.mobile.core.ProviderLogin
 import com.openusage.mobile.core.UsageService
 import com.openusage.mobile.data.KeystoreSecretStore
+import com.openusage.mobile.data.NotificationSettingsStore
 import com.openusage.mobile.data.QuotaNotifier
 import com.openusage.mobile.data.RefreshWorker
 import com.openusage.mobile.data.WeeklyRenewalWorker
@@ -23,13 +24,18 @@ class MobileApp : Application() {
         private set
     lateinit var repository: AccountRepository
         private set
+    lateinit var notificationSettings: NotificationSettingsStore
+        private set
+    lateinit var notifier: QuotaNotifier
+        private set
 
     override fun onCreate() {
         super.onCreate()
         val api = ProviderApi(JdkHttpClient())
         login = ProviderLogin(api)
         // Never logs credentials or response bodies: core only passes provider names and status codes here.
-        val notifier = QuotaNotifier(this)
+        notificationSettings = NotificationSettingsStore(this)
+        notifier = QuotaNotifier(this, notificationSettings)
         repository = AccountRepository(
             KeystoreSecretStore(this),
             login,

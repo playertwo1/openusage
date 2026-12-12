@@ -232,7 +232,7 @@ Monitor all your PC accounts from your phone — at home over **Same Wi-Fi** or 
 
 ## OpenUsage Mobile (Standalone Android)
 
-[Download OpenUsage Mobile 0.1.3 for Android](https://github.com/playertwo1/openusage/releases/download/android-mobile-v0.1.3/OpenUsage-Mobile-0.1.3-release.apk).
+[Download OpenUsage Mobile 0.1.4 for Android](https://github.com/playertwo1/openusage/releases/download/android-mobile-v0.1.4/OpenUsage-Mobile-0.1.4-release.apk).
 
 Codex and Grok start with a device code. Return to the app to finish sign-in. In Firefox, keep localhost redirects in the browser. Use **Voltar ao OpenUsage Mobile** after authorization or Android Back after approving a device code.
 
@@ -245,7 +245,7 @@ A separate Android app that needs no PC: you sign in to each provider on the pho
 | **Antigravity** | Google in the browser | Gemini 5h, Gemini, Argon, Claude 5h, Claude Weekly |
 | **Grok** | xAI device code | Weekly, Extra Usage |
 
-Read-only: it asks for the same minimal scopes as the desktop app and never sends prompts. It notifies you when a window passes 80% and 95% used. Sign-ins are encrypted with an Android Keystore key and excluded from backups. See [docs/android-mobile.md](docs/android-mobile.md).
+Read-only: it asks for the same minimal scopes as the desktop app and never sends prompts. It notifies you when 50%, 40%, 30%, 20% or 10% of a 5-hour or weekly window remains, and one or two days before a weekly renewal; the gear button opens Settings to grant notification permission and choose which alerts to get. Sign-ins are encrypted with an Android Keystore key and excluded from backups. See [docs/android-mobile.md](docs/android-mobile.md).
 
 ---
 

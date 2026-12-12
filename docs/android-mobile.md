@@ -54,6 +54,11 @@ get reminders two days and one day before renewal. The first read after adding a
 threshold alert. On Android 13 and later the app asks for notification permission once you have an account;
 without it no alerts are shown. The lock screen shows only a generic alert title.
 
+The gear button opens Settings. It shows whether Android allows notifications, asks for the permission (or opens
+the system notification screen once Android stops asking), and sends a test notification. It also turns all
+alerts, 5-hour alerts, weekly alerts, each remaining-quota threshold, and the two-day and one-day renewal
+reminders on or off. Everything starts on. The main screen shows a warning card while notifications are blocked.
+
 The expanded account card keeps up to 14 days of usage readings and plots weekly-limit history. After at least two
 hours of observations in the same reset window, it estimates daily usage and whether the current pace will last
 until renewal. This is an estimate from observed provider percentages, not a provider guarantee.

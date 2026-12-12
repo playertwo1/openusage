@@ -59,6 +59,9 @@ object WeeklyRenewals {
     private val weeklyLabels = setOf("weekly", "spark weekly", "sonnet", "fable", "gemini", "argon", "claude weekly")
     val leadHours = listOf(48, 24)
 
+    /** True for quota windows that renew weekly; every other percent window counts as a 5-hour window. */
+    fun isWeekly(label: String): Boolean = label.trim().lowercase() in weeklyLabels
+
     fun evaluate(
         marks: Map<String, WeeklyRenewalMark>,
         snapshot: UsageSnapshot,
@@ -67,7 +70,7 @@ object WeeklyRenewals {
     ): Pair<Map<String, WeeklyRenewalMark>, List<WeeklyRenewalReminder>> {
         val next = mutableMapOf<String, WeeklyRenewalMark>()
         val reminders = mutableListOf<WeeklyRenewalReminder>()
-        snapshot.metrics.filter { it.label.trim().lowercase() in weeklyLabels }.forEach { metric ->
+        snapshot.metrics.filter { isWeekly(it.label) }.forEach { metric ->
             val reset = metric.resetsAtMillis ?: return@forEach
             if (reset <= now) return@forEach
             val prior = marks[metric.label]?.takeIf { it.resetsAtMillis == reset }
