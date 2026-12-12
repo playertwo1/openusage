@@ -200,10 +200,10 @@ fun SettingsScreen(onBack: () -> Unit) {
                             ) {
                                 Text("${index + 1}", style = MaterialTheme.typography.bodyLarge, color = CompanionTokens.TextSecondary, modifier = Modifier.width(24.dp))
                                 Text(visual.displayName, style = MaterialTheme.typography.bodyLarge, color = visual.accentColor, modifier = Modifier.weight(1f))
-                                IconButton(onClick = { app.providerOrder.save(ProviderOrder.move(shownProviders, provider, -1)) }, enabled = index > 0) {
+                                IconButton(onClick = { app.providerOrder.save(ProviderOrder.move(shownProviders, provider, -1, savedOrder)) }, enabled = index > 0) {
                                     Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Subir ${visual.displayName}")
                                 }
-                                IconButton(onClick = { app.providerOrder.save(ProviderOrder.move(shownProviders, provider, 1)) }, enabled = index < shownProviders.lastIndex) {
+                                IconButton(onClick = { app.providerOrder.save(ProviderOrder.move(shownProviders, provider, 1, savedOrder)) }, enabled = index < shownProviders.lastIndex) {
                                     Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Descer ${visual.displayName}")
                                 }
                             }

@@ -8,20 +8,27 @@ object ProviderOrder {
      */
     fun apply(present: List<Provider>, saved: List<String>): List<Provider> {
         val distinct = present.distinct()
-        val rank = saved.withIndex().associate { (index, name) -> name to index }
+        val rank = saved.distinct().withIndex().associate { (index, name) -> name to index }
         return distinct.withIndex()
             .sortedWith(compareBy({ rank[it.value.name] ?: Int.MAX_VALUE }, { it.index }))
             .map { it.value }
     }
 
-    /** Moves [provider] one step ([offset] -1 up, +1 down) within the shown order and returns the new saved order. */
-    fun move(shown: List<Provider>, provider: Provider, offset: Int): List<String> {
-        val list = shown.toMutableList()
-        val from = list.indexOf(provider)
+    /** Swap adjacent visible providers while keeping temporarily absent groups in their saved slots. */
+    fun move(
+        shown: List<Provider>,
+        provider: Provider,
+        offset: Int,
+        saved: List<String> = emptyList(),
+    ): List<String> {
+        val order = (saved + shown.map { it.name }).distinct().toMutableList()
+        val from = shown.indexOf(provider)
         val to = from + offset
-        if (from < 0 || to !in list.indices) return shown.map { it.name }
-        list.removeAt(from)
-        list.add(to, provider)
-        return list.map { it.name }
+        if (from < 0 || to !in shown.indices) return order
+        val first = order.indexOf(provider.name)
+        val second = order.indexOf(shown[to].name)
+        order[first] = shown[to].name
+        order[second] = provider.name
+        return order
     }
 }
