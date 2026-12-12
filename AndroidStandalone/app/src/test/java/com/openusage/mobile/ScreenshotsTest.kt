@@ -96,7 +96,7 @@ class ScreenshotsTest {
             MobileTheme {
                 SignInDialog(
                     state = SignInState.Device(Provider.GROK, "ABCD-EFGH", "https://accounts.x.ai/device"),
-                    onPaste = {}, onUseDeviceCode = {}, onRetry = {}, onCancel = {},
+                    onPaste = {}, onUseDeviceCode = {}, onRetry = {}, onCancel = {}, openUrl = {},
                 )
             }
         }
@@ -110,7 +110,7 @@ class ScreenshotsTest {
             MobileTheme {
                 SignInDialog(
                     state = SignInState.Browser(Provider.CODEX, "https://auth.openai.com/oauth/authorize", canUseDeviceCode = true),
-                    onPaste = {}, onUseDeviceCode = {}, onRetry = {}, onCancel = {},
+                    onPaste = {}, onUseDeviceCode = {}, onRetry = {}, onCancel = {}, openUrl = {},
                 )
             }
         }

@@ -78,8 +78,10 @@ fun SignInDialog(
     onUseDeviceCode: (Provider) -> Unit,
     onRetry: (Provider) -> Unit,
     onCancel: () -> Unit,
+    openUrl: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val open: (String) -> Unit = openUrl ?: { openInBrowser(context, it) }
     val provider = when (state) {
         is SignInState.Browser -> state.provider
         is SignInState.Device -> state.provider
@@ -93,8 +95,8 @@ fun SignInDialog(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 when (state) {
-                    is SignInState.Browser -> BrowserStep(state, context, onPaste, onUseDeviceCode)
-                    is SignInState.Device -> DeviceStep(state, context)
+                    is SignInState.Browser -> BrowserStep(state, open, onPaste, onUseDeviceCode)
+                    is SignInState.Device -> DeviceStep(state, context, open)
                     is SignInState.Working -> {
                         CircularProgressIndicator()
                         Text("Concluindo o login…")
@@ -116,14 +118,14 @@ fun SignInDialog(
 @Composable
 private fun BrowserStep(
     state: SignInState.Browser,
-    context: Context,
+    open: (String) -> Unit,
     onPaste: (String) -> Unit,
     onUseDeviceCode: (Provider) -> Unit,
 ) {
-    LaunchedEffect(state.url) { openInBrowser(context, state.url) }
+    LaunchedEffect(state.url) { open(state.url) }
     var pasted by remember(state.url) { mutableStateOf("") }
     Text("Conclua o login no navegador. Quando terminar, o app recebe a resposta sozinho e a conta aparece na lista.")
-    Button(onClick = { openInBrowser(context, state.url) }, modifier = Modifier.fillMaxWidth()) { Text("Abrir navegador de novo") }
+    Button(onClick = { open(state.url) }, modifier = Modifier.fillMaxWidth()) { Text("Abrir navegador de novo") }
     Spacer(Modifier.height(4.dp))
     Text(
         "Se o navegador não voltar ao app, copie o código que a página mostrar, ou o endereço inteiro da barra, e cole aqui.",
@@ -147,7 +149,7 @@ private fun BrowserStep(
 }
 
 @Composable
-private fun DeviceStep(state: SignInState.Device, context: Context) {
+private fun DeviceStep(state: SignInState.Device, context: Context, open: (String) -> Unit) {
     Text("Abra a página abaixo, entre na sua conta e digite este código:")
     SelectionContainer {
         Text(
@@ -162,7 +164,7 @@ private fun DeviceStep(state: SignInState.Device, context: Context) {
         onClick = {
             val clipboard = context.getSystemService(ClipboardManager::class.java)
             clipboard?.setPrimaryClip(ClipData.newPlainText("Código", state.userCode))
-            openInBrowser(context, state.url)
+            open(state.url)
         },
         modifier = Modifier.fillMaxWidth(),
     ) { Text("Copiar código e abrir página") }
