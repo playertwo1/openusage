@@ -114,6 +114,9 @@ class ScreenshotsTest {
                 )
             }
         }
+        // The text field keeps a frame loop running inside the dialog window; freeze the clock to capture it.
+        compose.mainClock.autoAdvance = false
+        compose.mainClock.advanceTimeBy(1_000)
         captureScreenRoboImage("screenshots/03-login-navegador.png")
     }
 }
