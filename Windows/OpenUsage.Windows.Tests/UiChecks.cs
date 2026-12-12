@@ -91,9 +91,15 @@ public static class UiChecks
             expand.RaiseEvent(new RoutedEventArgs(C.MenuItem.ClickEvent));
             Check(!toggleStore.State.Display.MiniCollapsed && widget.Width > widget.Height,
                 "Expand Widget Menu Must Resize Immediately Without Refresh Now");
+            var menuBeforeNoOpRender = view.ContextMenu;
+            widget.Render(new Dictionary<Guid, AccountStatus>(), "Fixture");
+            Check(ReferenceEquals(menuBeforeNoOpRender, view.ContextMenu),
+                "Repeated MiniWidgetForm.Render With Unchanged Preferences Must Not Rebuild ContextMenu");
             Click(Descendants(view).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Collapse Mini Widget"));
             Check(toggleStore.State.Display.MiniCollapsed && widget.Width > widget.Height,
                 "Minus Button Must Immediately Restore The Icon Pill Size");
+            Check(!ReferenceEquals(menuBeforeNoOpRender, view.ContextMenu),
+                "MiniWidgetForm.Render Must Rebuild ContextMenu When Menu Preferences Change");
         }
         var closeStore = new AccountStore(Path.Combine(directory, "close"));
         closeStore.Edit(s => s.Display.Language = AppLanguage.En);

@@ -136,6 +136,38 @@ public static class CompanionChecks
         var revokedResp = await http.GetAsync("/companion/v1/snapshot");
         Check(revokedResp.StatusCode == HttpStatusCode.Unauthorized, "Revoked token immediately returns 401");
 
+        // Stalled client disconnects within the 5-second async deadline without leaking sockets/buffers
+        using (var stalled = new TcpClient())
+        {
+            await stalled.ConnectAsync(IPAddress.Loopback, port);
+            using var stalledStream = stalled.GetStream();
+            var partial = Encoding.ASCII.GetBytes("GET /companion/v1/snapshot HTTP/1.1\r\n");
+            await stalledStream.WriteAsync(partial);
+            await stalledStream.FlushAsync();
+
+            var readBuf = new byte[16];
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var read = 0;
+            try { read = await stalledStream.ReadAsync(readBuf, deadline.Token); }
+            catch (IOException) { read = 0; }
+            sw.Stop();
+            Check(read == 0 && sw.Elapsed < TimeSpan.FromSeconds(7.5), $"Stalled client must disconnect within 5s deadline (elapsed={sw.Elapsed.TotalSeconds:F1}s)");
+        }
+
+        // allowPortFallback binds an ephemeral port when the desired port is already occupied
+        using (var blocker = new TcpListener(IPAddress.Loopback, 0))
+        {
+            blocker.Start();
+            var occupiedPort = ((IPEndPoint)blocker.LocalEndpoint).Port;
+            var fallbackStore = new AccountStore(Path.Combine(rootDir, "companion-fallback"));
+            fallbackStore.Edit(s => { s.Companion.Enabled = true; s.Companion.Port = occupiedPort; });
+            using var fallbackBridge = new CompanionBridgeServer(fallbackStore, () => statuses, () => now);
+            fallbackBridge.Sync(allowPortFallback: true);
+            Check(fallbackBridge.IsListening && fallbackBridge.ListeningPort != occupiedPort && fallbackBridge.ListeningPort > 0,
+                "allowPortFallback must bind an ephemeral port when desired port is busy");
+        }
+
         // Turning off stops listener
         store.Edit(s => s.Companion.Enabled = false);
         bridge.Sync();

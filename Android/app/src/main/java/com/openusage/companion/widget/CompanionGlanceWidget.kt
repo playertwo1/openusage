@@ -104,7 +104,12 @@ object CompanionWidgetStateMapper {
  */
 class CompanionGlanceWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val persisted = CompanionSqliteStore(context).load()
+        val store = CompanionSqliteStore(context)
+        val persisted = try {
+            store.load()
+        } finally {
+            store.close()
+        }
         val parsed = persisted.lastSnapshotJson?.let { SnapshotParser.parse(it) } as? SnapshotParseResult.Success
         val now = Instant.now()
         val entries = CompanionWidgetStateMapper.buildEntries(parsed?.snapshot, persisted.favorites, now)

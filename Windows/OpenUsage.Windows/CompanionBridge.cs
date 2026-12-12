@@ -256,10 +256,15 @@ public sealed class CompanionBridgeServer : IDisposable
 
     private void StartCore(int desiredPort, bool allowPortFallback)
     {
-        var port = allowPortFallback ? desiredPort : desiredPort;
-        var tcp = new TcpListener(IPAddress.Loopback, port);
+        var tcp = new TcpListener(IPAddress.Loopback, desiredPort);
         try
         {
+            tcp.Start();
+        }
+        catch (SocketException ex) when (allowPortFallback && desiredPort != 0)
+        {
+            AppLog.Error("CompanionBridgeStartFallback", ex);
+            tcp = new TcpListener(IPAddress.Loopback, 0);
             tcp.Start();
         }
         catch (SocketException ex)
@@ -305,20 +310,22 @@ public sealed class CompanionBridgeServer : IDisposable
             {
                 client.ReceiveTimeout = 5000;
                 client.SendTimeout = 5000;
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(TimeSpan.FromSeconds(5));
                 using var stream = client.GetStream();
-                var raw = await ReadHttpRequestAsync(stream, ct);
-                if (raw is null) { await WriteResponseAsync(stream, 400, """{"error":"bad_request"}"""); return; }
+                var raw = await ReadHttpRequestAsync(stream, timeout.Token);
+                if (raw is null) { await WriteResponseAsync(stream, 400, """{"error":"bad_request"}""", timeout.Token); return; }
 
                 var (method, path, headers, body) = raw.Value;
                 if (path == "/companion/v1/pair")
                 {
                     if (!string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase))
                     {
-                        await WriteResponseAsync(stream, 405, """{"error":"method_not_allowed"}""");
+                        await WriteResponseAsync(stream, 405, """{"error":"method_not_allowed"}""", timeout.Token);
                         return;
                     }
                     var (statusCode, json) = HandlePair(body);
-                    await WriteResponseAsync(stream, statusCode, json);
+                    await WriteResponseAsync(stream, statusCode, json, timeout.Token);
                     return;
                 }
 
@@ -326,17 +333,17 @@ public sealed class CompanionBridgeServer : IDisposable
                 {
                     if (!string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase))
                     {
-                        await WriteResponseAsync(stream, 405, """{"error":"method_not_allowed"}""");
+                        await WriteResponseAsync(stream, 405, """{"error":"method_not_allowed"}""", timeout.Token);
                         return;
                     }
                     var (statusCode, json) = HandleSnapshot(headers);
-                    await WriteResponseAsync(stream, statusCode, json);
+                    await WriteResponseAsync(stream, statusCode, json, timeout.Token);
                     return;
                 }
 
-                await WriteResponseAsync(stream, 404, """{"error":"not_found"}""");
+                await WriteResponseAsync(stream, 404, """{"error":"not_found"}""", timeout.Token);
             }
-            catch (Exception ex) when (ex is IOException or ObjectDisposedException or OperationCanceledException) { }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException or OperationCanceledException or SocketException) { }
             catch (Exception ex) { AppLog.Error("CompanionBridgeRequest", ex); }
         }
     }
@@ -503,7 +510,7 @@ public sealed class CompanionBridgeServer : IDisposable
         return -1;
     }
 
-    private static async Task WriteResponseAsync(NetworkStream stream, int statusCode, string json)
+    private static async Task WriteResponseAsync(NetworkStream stream, int statusCode, string json, CancellationToken ct)
     {
         var reason = statusCode switch
         {
@@ -523,9 +530,9 @@ public sealed class CompanionBridgeServer : IDisposable
             $"Content-Length: {bodyBytes.Length}\r\n" +
             "Cache-Control: no-store\r\n" +
             "Connection: close\r\n\r\n");
-        await stream.WriteAsync(head);
-        await stream.WriteAsync(bodyBytes);
-        await stream.FlushAsync();
+        await stream.WriteAsync(head, ct);
+        await stream.WriteAsync(bodyBytes, ct);
+        await stream.FlushAsync(ct);
     }
 
     public void Dispose() => Stop();
