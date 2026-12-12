@@ -75,4 +75,17 @@ class QuotaAlertsTest {
         val (_, reminders) = WeeklyRenewals.evaluate(emptyMap(), weekly, now = 90 * hour)
         assertEquals(listOf(24), reminders.map { it.hoursBeforeReset })
     }
+
+    @Test
+    fun weeklyRenewalIgnoresAResetTimeThatDriftsBetweenReads() {
+        val hour = 3_600_000L
+        val reset = 100 * hour
+        fun read(drift: Long) = UsageSnapshot(null, listOf(Metric("Weekly", 30.0, resetsAtMillis = reset + drift)))
+        var (marks, reminders) = WeeklyRenewals.evaluate(emptyMap(), read(0), now = reset - 23 * hour)
+        assertEquals(listOf(24), reminders.map { it.hoursBeforeReset })
+        listOf(1_234L, -800L, 59_000L).forEachIndexed { i, drift ->
+            WeeklyRenewals.evaluate(marks, read(drift), now = reset - 22 * hour + i * 30 * 60_000L).let { marks = it.first; reminders = it.second }
+            assertTrue("Drift of $drift ms must not repeat the reminder", reminders.isEmpty())
+        }
+    }
 }

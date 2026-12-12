@@ -2,7 +2,6 @@ package com.openusage.mobile.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -32,7 +31,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -40,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.openusage.mobile.core.Account
 import com.openusage.mobile.core.Metric
+import com.openusage.mobile.core.WeeklyRenewals
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -48,65 +47,36 @@ fun AccountCard(account: Account, now: Long, onRefresh: () -> Unit, onRemove: ()
     var menu by remember { mutableStateOf(false) }
     val providerVisual = resolveProviderVisual(account.provider.name)
     val metrics = account.lastSnapshot?.metrics.orEmpty()
-    val summaryMetric = metrics.firstOrNull { it.percent != null }
-    val usedPercent = summaryMetric?.percent
-    val unavailable = usedPercent == null
-    val warning = (usedPercent ?: 0.0) >= 80
-    val exactValue = usedPercent?.let(::formatPercentExact) ?: "—"
+    val percentMetrics = metrics.filter { it.percent != null }
+    val sessionMetric = percentMetrics.firstOrNull { !WeeklyRenewals.isWeekly(it.label) }
+    val weeklyMetric = percentMetrics.firstOrNull { it.label == "Weekly" }
+        ?: percentMetrics.firstOrNull { WeeklyRenewals.isWeekly(it.label) }
     val subtitle = when {
         account.lastError != null -> "Última leitura com erro"
         metrics.isEmpty() -> "Nenhuma cota reportada"
-        else -> metricLabel(summaryMetric?.label ?: metrics.first().label)
+        percentMetrics.isEmpty() -> "Sem percentual"
+        else -> null
     }
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        BoxWithConstraints(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = 64.dp)
                 .clickable(role = Role.Button) { expanded = !expanded }
                 .semantics { stateDescription = if (expanded) "Expandido" else "Recolhido" }
-                .padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            val stacked = maxWidth < 340.dp || LocalDensity.current.fontScale >= 1.3f
-            if (stacked) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(account.label, style = MaterialTheme.typography.bodyLarge, color = CompanionTokens.TextPrimary)
-                            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = CompanionTokens.TextSecondary)
-                        }
-                        Text(exactValue, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold), color = CompanionTokens.TextPrimary)
-                        OptionsMenu(menu = menu, onMenuChange = { menu = it }, onRefresh = onRefresh, onRemove = onRemove)
-                    }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        QuotaDotsIndicator(usedPercent, unavailable, providerVisual.accentColor)
-                        Text(if (unavailable) "Sem percentual" else if (warning) "Atenção" else "usado",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (warning) CompanionTokens.WarningAccent else CompanionTokens.TextSecondary)
-                    }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(account.label, style = MaterialTheme.typography.bodyLarge, color = CompanionTokens.TextPrimary)
+                    subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = CompanionTokens.TextSecondary) }
                 }
-            } else {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(account.label, style = MaterialTheme.typography.bodyLarge, color = CompanionTokens.TextPrimary)
-                        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = CompanionTokens.TextSecondary)
-                    }
-                    QuotaDotsIndicator(usedPercent, unavailable, providerVisual.accentColor)
-                    Spacer(Modifier.width(10.dp))
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(exactValue, style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold), color = CompanionTokens.TextPrimary)
-                        Text(if (unavailable) "Sem percentual" else if (warning) "Atenção" else "usado",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (warning) CompanionTokens.WarningAccent else CompanionTokens.TextSecondary)
-                    }
-                    OptionsMenu(menu = menu, onMenuChange = { menu = it }, onRefresh = onRefresh, onRemove = onRemove)
-                }
+                OptionsMenu(menu = menu, onMenuChange = { menu = it }, onRefresh = onRefresh, onRemove = onRemove)
             }
+            sessionMetric?.let { QuotaLine("5h", it, providerVisual.accentColor) }
+            weeklyMetric?.let { QuotaLine("Semanal", it, providerVisual.accentColor) }
         }
 
         if (expanded) {
@@ -136,9 +106,31 @@ fun AccountCard(account: Account, now: Long, onRefresh: () -> Unit, onRemove: ()
     }
 }
 
-private fun isWeeklyMetric(metric: Metric): Boolean {
-    val label = metric.label.lowercase(java.util.Locale.ROOT)
-    return listOf("weekly", "week", "sonnet", "fable", "gemini", "argon").any(label::contains)
+private fun isWeeklyMetric(metric: Metric): Boolean = metric.percent != null && WeeklyRenewals.isWeekly(metric.label)
+
+/** One quota window on the collapsed row: short label, ten dots and the used percentage. */
+@Composable
+private fun QuotaLine(label: String, metric: Metric, accentColor: androidx.compose.ui.graphics.Color) {
+    val used = metric.percent ?: return
+    val warning = used >= 80
+    Row(
+        Modifier.fillMaxWidth().padding(end = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = CompanionTokens.TextSecondary, modifier = Modifier.width(64.dp))
+        QuotaDotsIndicator(used, false, accentColor)
+        Spacer(Modifier.weight(1f))
+        Text(
+            formatPercentExact(used),
+            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
+            color = if (warning) CompanionTokens.WarningAccent else CompanionTokens.TextPrimary,
+        )
+        Text(
+            " usado",
+            style = MaterialTheme.typography.labelMedium,
+            color = CompanionTokens.TextSecondary,
+        )
+    }
 }
 
 @Composable

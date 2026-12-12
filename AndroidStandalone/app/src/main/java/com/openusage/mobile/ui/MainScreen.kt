@@ -246,17 +246,17 @@ private fun EmptyState(modifier: Modifier, loadError: String?, onAdd: () -> Unit
     }
 }
 
-/** Asks for notification permission (Android 13+) once there is an account whose quota can be alerted on. */
+/** Asks for notification permission (Android 13+) once per install, after the first account is added. */
 @Composable
 private fun NotificationPermissionRequest(hasAccounts: Boolean) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
     val context = LocalContext.current
-    var asked by rememberSaveable { mutableStateOf(false) }
+    val store = (context.applicationContext as MobileApp).notificationSettings
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     LaunchedEffect(hasAccounts) {
         val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        if (hasAccounts && !granted && !asked) {
-            asked = true
+        if (hasAccounts && !granted && !store.permissionPromptShown) {
+            store.permissionPromptShown = true
             launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }

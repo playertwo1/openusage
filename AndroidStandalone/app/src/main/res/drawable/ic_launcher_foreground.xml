@@ -1,12 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- OpenUsage mark: a fine rounded outline and the three provider colors. -->
+<!-- The Companion's mark: three provider-colored dots on black. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path android:fillColor="#00000000" android:strokeColor="#FF242126" android:strokeWidth="1.5" android:pathData="M33,41 C33,31 41,25 54,25 C67,25 75,31 75,41 L75,67 C75,77 67,83 54,83 C41,83 33,77 33,67 Z" />
-    <path android:fillColor="#FF68ADE5" android:pathData="M35,54a7,7 0,1 0,14 0a7,7 0,1 0,-14 0" />
-    <path android:fillColor="#FFE68B78" android:pathData="M47,54a7,7 0,1 0,14 0a7,7 0,1 0,-14 0" />
-    <path android:fillColor="#FFAA8BE8" android:pathData="M59,54a7,7 0,1 0,14 0a7,7 0,1 0,-14 0" />
+    <path android:fillColor="#79BAFF" android:pathData="M30,54m-8,0a8,8 0,1 1,16 0a8,8 0,1 1,-16 0" />
+    <path android:fillColor="#FFA889" android:pathData="M54,54m-8,0a8,8 0,1 1,16 0a8,8 0,1 1,-16 0" />
+    <path android:fillColor="#C2A8FD" android:pathData="M78,54m-8,0a8,8 0,1 1,16 0a8,8 0,1 1,-16 0" />
 </vector>

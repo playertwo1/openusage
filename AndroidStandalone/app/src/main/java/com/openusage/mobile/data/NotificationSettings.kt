@@ -37,6 +37,11 @@ class NotificationSettingsStore(context: Context) {
         state.value = next
     }
 
+    /** The automatic permission prompt is shown once per install; Settings can ask again. */
+    var permissionPromptShown: Boolean
+        get() = prefs.getBoolean(PROMPT_SHOWN, false)
+        set(value) { prefs.edit().putBoolean(PROMPT_SHOWN, value).apply() }
+
     private fun load(): NotificationSettings {
         val defaults = NotificationSettings()
         return NotificationSettings(
@@ -58,5 +63,6 @@ class NotificationSettingsStore(context: Context) {
         const val THRESHOLDS = "thresholds"
         const val RENEWAL_48 = "renewal_48h"
         const val RENEWAL_24 = "renewal_24h"
+        const val PROMPT_SHOWN = "permission_prompt_shown"
     }
 }

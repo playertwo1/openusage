@@ -58,6 +58,7 @@ data class WeeklyRenewalReminder(val metric: Metric, val hoursBeforeReset: Int, 
 object WeeklyRenewals {
     private val weeklyLabels = setOf("weekly", "spark weekly", "sonnet", "fable", "gemini", "argon", "claude weekly")
     val leadHours = listOf(48, 24)
+    private const val SAME_RESET_TOLERANCE_MS = 3_600_000L
 
     /** True for quota windows that renew weekly; every other percent window counts as a 5-hour window. */
     fun isWeekly(label: String): Boolean = label.trim().lowercase() in weeklyLabels
@@ -73,7 +74,8 @@ object WeeklyRenewals {
         snapshot.metrics.filter { isWeekly(it.label) }.forEach { metric ->
             val reset = metric.resetsAtMillis ?: return@forEach
             if (reset <= now) return@forEach
-            val prior = marks[metric.label]?.takeIf { it.resetsAtMillis == reset }
+            // Providers report the same reset a few seconds apart on each read; only a move of over an hour is a new week.
+            val prior = marks[metric.label]?.takeIf { abs(it.resetsAtMillis - reset) <= SAME_RESET_TOLERANCE_MS }
             val sent = prior?.notifiedLeadHours.orEmpty().toMutableSet()
             val remainingHours = (reset - now).toDouble() / 3_600_000.0
             leadHours.forEach { lead ->
