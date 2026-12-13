@@ -21,6 +21,16 @@ public sealed partial class ShellView
         string F(string key, params object[] args) => AppStrings.Format(key, display, args);
 
         var page = new StackPanel { Margin = new Thickness(20, 18, 20, 12) };
+        var pageCts = new CancellationTokenSource();
+        var pageToken = pageCts.Token;
+        var pageUnloaded = false;
+        page.Unloaded += (_, _) =>
+        {
+            if (pageUnloaded) return;
+            pageUnloaded = true;
+            pageCts.Cancel();
+            pageCts.Dispose();
+        };
         var heading = Text(S("Settings.Title"), 15, FontWeights.SemiBold);
         heading.Margin = new Thickness(0, 0, 0, 12); page.Children.Add(heading);
 
@@ -323,31 +333,74 @@ public sealed partial class ShellView
                 ContentChanged?.Invoke();
             }
 
-            var port = store.State.Companion.Port;
-            exposeServeButton.Click += (_, _) =>
+            void OnUiThread(Action action)
             {
+                if (pageToken.IsCancellationRequested) return;
+                if (Dispatcher.CheckAccess()) action();
+                else _ = Dispatcher.BeginInvoke(() => { if (!pageToken.IsCancellationRequested) action(); });
+            }
+
+            var port = store.State.Companion.Port;
+            exposeServeButton.Click += async (_, _) =>
+            {
+                if (pageToken.IsCancellationRequested) return;
                 exposeServeButton.IsEnabled = false;
                 serveHint.Text = S("Settings.Companion.ConfiguringServe");
-                _ = Task.Run(() => TailscaleBridgeHelper.EnsureServeHttpsUrl(port)).ContinueWith(t =>
+                try
                 {
-                    Dispatcher.BeginInvoke(() =>
-                    {
-                        exposeServeButton.IsEnabled = true;
-                        var result = t.Result;
-                        UpdateServeUi(result.Url, result.Error);
-                    });
-                });
+                    var result = await TailscaleBridgeHelper.EnsureServeHttpsUrlAsync(port, pageToken);
+                    OnUiThread(() => UpdateServeUi(result.Url, result.Error));
+                }
+                catch (OperationCanceledException) { }
+                catch (Exception error)
+                {
+                    AppLog.Error("TailscaleServeEnable", error);
+                }
+                finally
+                {
+                    if (Dispatcher.CheckAccess()) exposeServeButton.IsEnabled = true;
+                    else _ = Dispatcher.BeginInvoke(() => exposeServeButton.IsEnabled = true);
+                }
             };
 
-            _ = Task.Run(() => TailscaleBridgeHelper.FindServeHttpsUrl(port)).ContinueWith(t =>
+            async Task LoadServeStatusAsync()
             {
-                Dispatcher.BeginInvoke(() => UpdateServeUi(t.Result));
-            });
+                try
+                {
+                    var url = await TailscaleBridgeHelper.FindServeHttpsUrlAsync(port, pageToken);
+                    OnUiThread(() => UpdateServeUi(url));
+                }
+                catch (OperationCanceledException) { }
+                catch (Exception error)
+                {
+                    AppLog.Error("TailscaleServeStatus", error);
+                }
+            }
+            _ = LoadServeStatusAsync();
+
+            async Task PreparePairingQrAsync(string code, string expiresTime)
+            {
+                try
+                {
+                    var result = await TailscaleBridgeHelper.EnsureServeHttpsUrlAsync(port, pageToken);
+                    OnUiThread(() =>
+                    {
+                        UpdateServeUi(result.Url, result.Error);
+                        pairCodeText!.Text = F("Settings.Companion.CodeOnly", code, expiresTime);
+                        ShowPairingQr(result.Url, code, result.Error);
+                    });
+                }
+                catch (OperationCanceledException) { }
+                catch (Exception error)
+                {
+                    AppLog.Error("TailscaleServePair", error);
+                }
+            }
 
             var pairActions = new WrapPanel { Orientation = WpfOrientation.Horizontal };
             var generate = Button(S("Settings.Companion.GenerateCode"), "QuietButton", () =>
             {
-                if (CompanionPairRequested is null || pairCodeText is null) return;
+                if (CompanionPairRequested is null || pairCodeText is null || pageToken.IsCancellationRequested) return;
                 var (code, expires) = CompanionPairRequested();
                 var expiresTime = expires.ToLocalTime().ToString("HH:mm", culture);
                 pairCodeText.Text = F("Settings.Companion.CodeWithQr", code, expiresTime);
@@ -358,16 +411,7 @@ public sealed partial class ShellView
                 }
 
                 pairCodeText.Text = F("Settings.Companion.CodePreparingQr", code, expiresTime);
-                _ = Task.Run(() => TailscaleBridgeHelper.EnsureServeHttpsUrl(port)).ContinueWith(t =>
-                {
-                    Dispatcher.BeginInvoke(() =>
-                    {
-                        var result = t.Result;
-                        UpdateServeUi(result.Url, result.Error);
-                        pairCodeText.Text = F("Settings.Companion.CodeOnly", code, expiresTime);
-                        ShowPairingQr(result.Url, code, result.Error);
-                    });
-                });
+                _ = PreparePairingQrAsync(code, expiresTime);
             });
             pairActions.Children.Add(generate);
             var revoke = Button(F("Settings.Companion.RevokeCount", store.State.Companion.PairedDevices.Count), "QuietButton", () =>
