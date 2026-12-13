@@ -1,13 +1,16 @@
 package com.openusage.mobile.core
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 class AccountRepositoryTest {
@@ -316,5 +319,84 @@ class AccountRepositoryTest {
         assertEquals(b2.id, remaining.id)
         assertEquals("b-token", remaining.credential.accessToken)
         assertEquals(25.0, remaining.lastSnapshot!!.metrics.single().value, 0.0)
+    }
+
+    @Test
+    fun saveExecutesStoreWriteOnInjectedIoDispatcher() = runTest {
+        val callerThread = Thread.currentThread().name
+        val writeThreads = mutableListOf<String>()
+        val store = object : SecretStore {
+            var value: String? = null
+            override fun read(): String? = value
+            override fun write(text: String) {
+                writeThreads += Thread.currentThread().name
+                value = text
+            }
+        }
+        val executor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "test-io-dispatcher")
+        }
+        try {
+            val ioDispatcher = executor.asCoroutineDispatcher()
+            var now = 10_000_000L
+            val http = FakeHttp().on(
+                "https://chatgpt.com/backend-api/wham/usage",
+                body = """{"rate_limit":{"primary_window":{"used_percent":15,"limit_window_seconds":604800,"reset_at":10060}}}""",
+            )
+            val api = ProviderApi(http)
+            val repo = AccountRepository(
+                store = store,
+                login = ProviderLogin(api) { now },
+                usage = UsageService(api) { now },
+                clock = { now },
+                ioDispatcher = ioDispatcher,
+            )
+
+            val account = repo.add(Provider.CODEX, LoginResult("c", Credential("tok")))
+            repo.refresh(account.id)
+            now += 120_000L
+            repo.checkWeeklyRenewals()
+            repo.remove(account.id)
+
+            assertTrue("Expected at least 3 store writes (add, refresh, remove)", writeThreads.size >= 3)
+            writeThreads.forEach { threadName ->
+                assertEquals("test-io-dispatcher", threadName)
+                assertNotEquals(callerThread, threadName)
+            }
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun removeAndReSignInForgetAccountFromUsageCache() = runTest {
+        var profileCalls = 0
+        val http = FakeHttp()
+            .on("https://api.anthropic.com/api/oauth/usage", body = """{"five_hour":{"utilization":12}}""")
+            .on(ProviderLogin.CLAUDE_PROFILE) {
+                profileCalls++
+                HttpResponse(200, """{"organization":{"organization_type":"claude_max","rate_limit_tier":"default_claude_max_5x"}}""")
+            }
+        val api = ProviderApi(http)
+        val usage = UsageService(api) { 10_000_000L }
+        val repo = AccountRepository(MemorySecretStore(), ProviderLogin(api) { 10_000_000L }, usage, clock = { 10_000_000L })
+
+        val identity = mapOf(Credential.IDENTITY to "claude-user")
+        val account = repo.add(Provider.CLAUDE, LoginResult("c", Credential("tok-1", extras = identity)))
+        repo.refresh(account.id)
+        assertEquals(1, profileCalls)
+        assertEquals(1, usage.hourlyCacheSize)
+
+        // Re-signing in to the same account must clear its cached hourly profile.
+        repo.add(Provider.CLAUDE, LoginResult("c", Credential("tok-2", extras = identity)))
+        assertEquals(0, usage.hourlyCacheSize)
+
+        repo.refresh(account.id)
+        assertEquals(2, profileCalls)
+        assertEquals(1, usage.hourlyCacheSize)
+
+        // Removing the account must also clear its cached hourly profile.
+        repo.remove(account.id)
+        assertEquals(0, usage.hourlyCacheSize)
     }
 }

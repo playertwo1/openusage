@@ -15,13 +15,13 @@ class UsageService(
 ) {
     private val hourly = ConcurrentHashMap<String, Pair<Long, JsonElement?>>()
 
-    fun fetch(provider: Provider, credential: Credential): UsageSnapshot {
+    fun fetch(provider: Provider, credential: Credential, accountId: String? = null): UsageSnapshot {
         val token = credential.accessToken
         if (token.isBlank()) throw ProviderException("Entre nesta conta de novo.")
         return when (provider) {
             Provider.CLAUDE -> {
                 val usage = api.get("https://api.anthropic.com/api/oauth/usage", token, ProviderLogin.CLAUDE_HEADERS)
-                val profile = hourly(provider, token, "profile") {
+                val profile = hourly(provider, credential, "profile", accountId) {
                     api.get(ProviderLogin.CLAUDE_PROFILE, token, ProviderLogin.CLAUDE_HEADERS)
                 }
                 UsageMappers.claude(usage, profile)
@@ -34,17 +34,32 @@ class UsageService(
             Provider.GROK -> {
                 val headers = mapOf("X-XAI-Token-Auth" to "xai-grok-cli")
                 val usage = api.get("https://cli-chat-proxy.grok.com/v1/billing?format=credits", token, headers)
-                val settings = hourly(provider, token, "plan") { api.get("https://cli-chat-proxy.grok.com/v1/settings", token, headers) }
+                val settings = hourly(provider, credential, "plan", accountId) {
+                    api.get("https://cli-chat-proxy.grok.com/v1/settings", token, headers)
+                }
                 UsageMappers.grok(usage, settings)
             }
-            Provider.ANTIGRAVITY -> antigravity(token)
+            Provider.ANTIGRAVITY -> antigravity(credential, accountId)
         }
     }
 
-    private fun antigravity(token: String): UsageSnapshot {
+    /** Drops cached hourly lookups for [accountId], e.g. after removal or re-sign-in. */
+    fun forgetAccount(accountId: String) {
+        if (accountId.isBlank()) return
+        val suffix = ":acct:$accountId"
+        for (key in hourly.keys) {
+            if (key.endsWith(suffix)) hourly.remove(key)
+        }
+    }
+
+    internal val hourlyCacheSize: Int
+        get() = hourly.size
+
+    private fun antigravity(credential: Credential, accountId: String?): UsageSnapshot {
+        val token = credential.accessToken
         // Cloud Code gates the Gemini buckets on the hub identity; the bare client identity returns only 3P quotas.
         val headers = mapOf("User-Agent" to "antigravity/hub/2.24.0 (aidev_client; os_type=windows; arch=amd64)")
-        val assist = hourly(Provider.ANTIGRAVITY, token, "plan") {
+        val assist = hourly(Provider.ANTIGRAVITY, credential, "plan", accountId) {
             var failure: ProviderException? = null
             for (host in listOf(CLOUD_CODE, DAILY_CLOUD_CODE)) {
                 try {
@@ -79,12 +94,36 @@ class UsageService(
         return UsageMappers.antigravity(bodies, assist)
     }
 
-    /** Runs [request] at most once an hour per token; a failure keeps the last good answer and never fails the card. */
-    private fun hourly(provider: Provider, token: String, name: String, request: () -> JsonElement): JsonElement? {
-        val key = provider.name + ":" + name + ":" + sha256(token)
+    private fun cacheKey(provider: Provider, credential: Credential, name: String, accountId: String?): String {
+        val id = accountId?.takeIf { it.isNotBlank() }
+        if (id != null) return "${provider.name}:$name:acct:$id"
+        val identity = credential.extras[Credential.IDENTITY]?.takeIf { it.isNotEmpty() }
+        if (identity != null) return "${provider.name}:$name:id:${sha256(identity)}"
+        return "${provider.name}:$name:tok:${sha256(credential.accessToken)}"
+    }
+
+    private fun pruneExpired(now: Long) {
+        val iterator = hourly.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (now - entry.value.first >= HOURLY_TTL_MILLIS) {
+                hourly.remove(entry.key, entry.value)
+            }
+        }
+    }
+
+    /** Runs [request] at most once an hour per account; a failure keeps the last good answer and never fails the card. */
+    private fun hourly(
+        provider: Provider,
+        credential: Credential,
+        name: String,
+        accountId: String? = null,
+        request: () -> JsonElement,
+    ): JsonElement? {
+        val key = cacheKey(provider, credential, name, accountId)
         val now = clock()
         val cached = hourly[key]
-        if (cached != null && now - cached.first < 3_600_000) return cached.second
+        if (cached != null && now - cached.first < HOURLY_TTL_MILLIS) return cached.second
         val body = try {
             request()
         } catch (error: ProviderException) {
@@ -92,6 +131,7 @@ class UsageService(
             null
         }
         val kept = body ?: cached?.second
+        pruneExpired(now)
         hourly[key] = now to kept
         return kept
     }
@@ -100,6 +140,7 @@ class UsageService(
         MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
 
     private companion object {
+        const val HOURLY_TTL_MILLIS = 3_600_000L
         const val CLOUD_CODE = "https://cloudcode-pa.googleapis.com"
         const val DAILY_CLOUD_CODE = "https://daily-cloudcode-pa.googleapis.com"
     }

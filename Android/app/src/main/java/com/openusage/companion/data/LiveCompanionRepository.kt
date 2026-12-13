@@ -21,10 +21,12 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
@@ -49,6 +51,7 @@ class LiveCompanionRepository(
 ) : CompanionRepository {
 
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val closed = AtomicBoolean(false)
     private val alertEvaluator = AlertEvaluator()
     private val refreshInFlight = AtomicBoolean(false)
     private val _state: MutableStateFlow<CompanionUiState>
@@ -624,6 +627,15 @@ class LiveCompanionRepository(
 
     override fun clearNotice() {
         _state.update { it.copy(transientNotice = null) }
+    }
+
+    internal val isScopeActive: Boolean
+        get() = scope.isActive
+
+    override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        scope.cancel()
+        sqliteStore.close()
     }
 
     private fun persistConfig() {

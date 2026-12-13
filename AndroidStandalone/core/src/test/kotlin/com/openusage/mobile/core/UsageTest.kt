@@ -114,4 +114,86 @@ class UsageTest {
         assertEquals(401, error.statusCode)
         assertEquals("O login expirou. Remova a conta e entre de novo.", error.message)
     }
+
+    @Test
+    fun hourlyCacheReusesAccountIdKeyAcrossTokenRotationsAndFallsBackToIdentity() {
+        var now = 1_000_000L
+        var profileCalls = 0
+        val claudeUsage = """{"five_hour":{"utilization":12}}"""
+        val claudeProfile = """{"organization":{"organization_type":"claude_max","rate_limit_tier":"default_claude_max_5x"}}"""
+        val http = FakeHttp()
+            .on("https://api.anthropic.com/api/oauth/usage", body = claudeUsage)
+            .on(ProviderLogin.CLAUDE_PROFILE) {
+                profileCalls++
+                HttpResponse(200, claudeProfile)
+            }
+        val service = UsageService(ProviderApi(http)) { now }
+
+        val first = service.fetch(Provider.CLAUDE, Credential("tok-1"), accountId = "acct-1")
+        val second = service.fetch(Provider.CLAUDE, Credential("tok-2"), accountId = "acct-1")
+        assertEquals("Max 5x", first.plan)
+        assertEquals("Max 5x", second.plan)
+        assertEquals(1, profileCalls)
+        assertEquals(1, service.hourlyCacheSize)
+
+        // Fallback to Credential.IDENTITY when accountId is omitted.
+        val identity = mapOf(Credential.IDENTITY to "user@example.com")
+        service.fetch(Provider.CLAUDE, Credential("tok-a", extras = identity))
+        service.fetch(Provider.CLAUDE, Credential("tok-b", extras = identity))
+        assertEquals(2, profileCalls)
+        assertEquals(2, service.hourlyCacheSize)
+    }
+
+    @Test
+    fun hourlyCachePrunesExpiredEntriesOnUpdate() {
+        var now = 1_000_000L
+        val claudeUsage = """{"five_hour":{"utilization":12}}"""
+        val claudeProfile = """{"organization":{"organization_type":"claude_max","rate_limit_tier":"default_claude_max_5x"}}"""
+        val http = FakeHttp()
+            .on("https://api.anthropic.com/api/oauth/usage", body = claudeUsage)
+            .on(ProviderLogin.CLAUDE_PROFILE, body = claudeProfile)
+        val service = UsageService(ProviderApi(http)) { now }
+
+        service.fetch(Provider.CLAUDE, Credential("tok-1"), accountId = "acct-old")
+        assertEquals(1, service.hourlyCacheSize)
+
+        // Advance past the 1-hour TTL and write a different account's entry; the expired entry must be pruned.
+        now += 3_600_000L
+        service.fetch(Provider.CLAUDE, Credential("tok-2"), accountId = "acct-new")
+        assertEquals(1, service.hourlyCacheSize)
+    }
+
+    @Test
+    fun forgetAccountRemovesOnlyThatAccountsCachedEntries() {
+        var claudeProfileCalls = 0
+        var grokPlanCalls = 0
+        val http = FakeHttp()
+            .on("https://api.anthropic.com/api/oauth/usage", body = """{"five_hour":{"utilization":12}}""")
+            .on(ProviderLogin.CLAUDE_PROFILE) {
+                claudeProfileCalls++
+                HttpResponse(200, """{"organization":{"organization_type":"claude_max","rate_limit_tier":"default_claude_max_5x"}}""")
+            }
+            .on("https://cli-chat-proxy.grok.com/v1/billing", body = """{"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":1,"end":2}}}""")
+            .on("https://cli-chat-proxy.grok.com/v1/settings") {
+                grokPlanCalls++
+                HttpResponse(200, """{"subscription_tier_display":"SuperGrok"}""")
+            }
+        val service = UsageService(ProviderApi(http)) { 1_000_000L }
+
+        service.fetch(Provider.CLAUDE, Credential("tok-1"), accountId = "acct-1")
+        service.fetch(Provider.GROK, Credential("tok-1"), accountId = "acct-1")
+        service.fetch(Provider.CLAUDE, Credential("tok-2"), accountId = "acct-2")
+        assertEquals(3, service.hourlyCacheSize)
+
+        service.forgetAccount("acct-1")
+        assertEquals(1, service.hourlyCacheSize)
+
+        // acct-2 stays cached; acct-1 re-queries both endpoints.
+        service.fetch(Provider.CLAUDE, Credential("tok-2"), accountId = "acct-2")
+        assertEquals(2, claudeProfileCalls)
+        service.fetch(Provider.CLAUDE, Credential("tok-1"), accountId = "acct-1")
+        service.fetch(Provider.GROK, Credential("tok-1"), accountId = "acct-1")
+        assertEquals(3, claudeProfileCalls)
+        assertEquals(2, grokPlanCalls)
+    }
 }
