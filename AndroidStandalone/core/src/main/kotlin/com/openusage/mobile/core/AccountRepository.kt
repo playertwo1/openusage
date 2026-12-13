@@ -45,6 +45,7 @@ class AccountRepository(
 ) {
     private val mutex = Mutex()
     private val refreshLocks = ConcurrentHashMap<String, Mutex>()
+    private val credentialGenerations = mutableMapOf<String, Long>()
 
     /** Set when the saved accounts could not be decrypted or read; the list starts empty and the user signs in again. */
     var loadError: String? = null
@@ -77,12 +78,16 @@ class AccountRepository(
         val account = existing?.copy(label = result.label, credential = result.credential, lastError = null, retryAfterMillis = null)
             ?: Account(UUID.randomUUID().toString(), provider, result.label, result.credential)
         save(if (existing != null) current.map { if (it.id == existing.id) account else it } else current + account)
+        if (existing != null) {
+            credentialGenerations[existing.id] = (credentialGenerations[existing.id] ?: 0L) + 1L
+        }
         account
     }
 
     suspend fun remove(id: String) = mutex.withLock {
         save(state.value.filterNot { it.id == id })
         refreshLocks.remove(id)
+        credentialGenerations.remove(id)
         Unit
     }
 
@@ -117,14 +122,20 @@ class AccountRepository(
     }
 
     private suspend fun refreshLocked(id: String) {
-        val account = state.value.firstOrNull { it.id == id } ?: return
-        val retryAfter = account.retryAfterMillis
-        if (retryAfter != null && retryAfter > clock()) return
+        val (account, generation) = mutex.withLock {
+            val current = state.value.firstOrNull { it.id == id } ?: return
+            val retryAfter = current.retryAfterMillis
+            if (retryAfter != null && retryAfter > clock()) return
+            current to (credentialGenerations[id] ?: 0L)
+        }
         val outcome = withContext(Dispatchers.IO) { read(account) }
         var alerts: Pair<Account, List<QuotaAlert>>? = null
         var weeklyAlerts: Pair<Account, List<WeeklyRenewalReminder>>? = null
         mutex.withLock {
             val current = state.value.firstOrNull { it.id == id } ?: return@withLock
+            if ((credentialGenerations[id] ?: 0L) != generation || current.credential != account.credential) {
+                return@withLock
+            }
             val updated = when (outcome) {
                 is Outcome.Success -> {
                     val (marks, fired) = QuotaAlerts.evaluate(current.alertMarks, outcome.snapshot, notify = current.lastSnapshot != null)
