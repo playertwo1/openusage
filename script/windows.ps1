@@ -8,7 +8,9 @@ param(
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $appProject = Join-Path $projectRoot 'Windows\OpenUsage.Windows\OpenUsage.Windows.csproj'
+$quotaRouterProject = Join-Path $projectRoot 'Windows\OpenUsage.QuotaRouter\OpenUsage.QuotaRouter.csproj'
 $testProject = Join-Path $projectRoot 'Windows\OpenUsage.Windows.Tests\OpenUsage.Windows.Tests.csproj'
+$quotaRouterTestProject = Join-Path $projectRoot 'Windows\OpenUsage.QuotaRouter.Tests\OpenUsage.QuotaRouter.Tests.csproj'
 $dotnetCommand = Get-Command dotnet -ErrorAction SilentlyContinue
 $dotnetPath = if ($dotnetCommand) { $dotnetCommand.Source } else { $null }
 if (-not $dotnetPath -or -not (& $dotnetPath --list-sdks)) {
@@ -17,14 +19,32 @@ if (-not $dotnetPath -or -not (& $dotnetPath --list-sdks)) {
     else { throw 'Install The .NET 10 SDK: https://dotnet.microsoft.com/download/dotnet/10.0' }
 }
 
+function Invoke-Dotnet {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string[]]$Arguments
+    )
+
+    & $dotnetPath @Arguments
+    if ($LASTEXITCODE -ne 0) {
+        throw "Windows $Action Failed (Exit $LASTEXITCODE)."
+    }
+}
+
 switch ($Action) {
-    'build' { & $dotnetPath build $appProject --configuration Release --nologo }
-    'test' { & $dotnetPath run --project $testProject --configuration Release --nologo }
-    'run' { & $dotnetPath run --project $appProject --configuration Release --no-launch-profile }
+    'build' {
+        Invoke-Dotnet @('build', $appProject, '--configuration', 'Release', '--nologo')
+        Invoke-Dotnet @('build', $quotaRouterProject, '--configuration', 'Release', '--nologo')
+    }
+    'test' {
+        Invoke-Dotnet @('run', '--project', $testProject, '--configuration', 'Release', '--nologo')
+        Invoke-Dotnet @('run', '--project', $quotaRouterTestProject, '--configuration', 'Release', '--nologo')
+    }
+    'run' { Invoke-Dotnet @('run', '--project', $appProject, '--configuration', 'Release', '--no-launch-profile') }
     'publish' {
         $outputDirectory = Join-Path $projectRoot "dist\windows\$Runtime"
-        & $dotnetPath publish $appProject --configuration Release --runtime $Runtime --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:EnableCompressionInSingleFile=true -p:SatelliteResourceLanguages=en --output $outputDirectory --nologo
-        if ($LASTEXITCODE -eq 0) { Write-Output "OpenUsage: $outputDirectory\OpenUsage.exe" }
+        Invoke-Dotnet @('publish', $appProject, '--configuration', 'Release', '--runtime', $Runtime, '--self-contained', 'true', '-p:PublishSingleFile=true', '-p:IncludeNativeLibrariesForSelfExtract=true', '-p:DebugType=None', '-p:EnableCompressionInSingleFile=true', '-p:SatelliteResourceLanguages=en', '--output', $outputDirectory, '--nologo')
+        Write-Output "OpenUsage: $outputDirectory\OpenUsage.exe"
     }
     'installer' {
         if ($Runtime -ne 'win-x64') { throw 'The installer is built for win-x64 only.' }

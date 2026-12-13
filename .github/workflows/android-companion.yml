@@ -1,0 +1,44 @@
+name: Android Companion
+
+on:
+  push:
+    branches: [main]
+    paths: ['Android/**', '.github/workflows/android-companion.yml']
+  pull_request:
+    branches: [main]
+    paths: ['Android/**', '.github/workflows/android-companion.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  android-companion:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      # Caches Gradle dependencies between runs, so a Maven Central rate limit (HTTP 429) can't fail the build.
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Test, Lint And Build
+        working-directory: Android
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openusage-companion-debug-apk
+          path: Android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openusage-companion-screenshots
+          path: Android/app/screenshots/*.png
+          if-no-files-found: error
