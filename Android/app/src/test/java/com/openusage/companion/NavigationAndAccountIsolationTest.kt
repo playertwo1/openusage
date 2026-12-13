@@ -3,17 +3,26 @@ package com.openusage.companion
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.openusage.companion.data.SimulatedCompanionRepository
+import com.openusage.companion.data.SimulationScenario
 import com.openusage.companion.ui.CompanionApp
+import com.openusage.companion.ui.CompanionEvent
 import com.openusage.companion.ui.CompanionViewModel
+import com.openusage.companion.ui.settings.SettingsScreen
 import com.openusage.companion.ui.theme.CompanionTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -246,5 +255,135 @@ class NavigationAndAccountIsolationTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("screen-cotas").assertIsDisplayed()
         composeRule.onNodeWithText("A conta selecionada não está mais compartilhada.").assertIsDisplayed()
+    }
+
+    @Test
+    fun disconnectAndWipeRequiresConfirmationBeforeClearingLocalData() {
+        val repo = SimulatedCompanionRepository.fromContext(composeRule.activity)
+        val vm = CompanionViewModel(repo)
+        val initialFavorites = repo.state.value.favorites
+        val initialAlertCount = repo.state.value.alertHistory.size
+
+        assertTrue(repo.state.value.isPaired)
+        assertNotNull(repo.state.value.snapshot)
+        assertTrue(initialFavorites.isNotEmpty())
+
+        composeRule.setContent {
+            CompanionTheme {
+                val state by vm.uiState.collectAsStateWithLifecycle()
+                SettingsScreen(
+                    uiState = state,
+                    onBackToCotas = {},
+                    onOpenPairing = {},
+                    onOpenBluetoothPairing = {},
+                    onOpenFavorites = {},
+                    onEvent = vm::onEvent,
+                )
+            }
+        }
+
+        // Scroll to the destructive row and tap it -> opens dialog without wiping data.
+        composeRule.onNodeWithTag("screen-settings")
+            .performScrollToNode(hasTestTag("btn-disconnect-wipe"))
+        composeRule.onNodeWithTag("btn-disconnect-wipe").performClick()
+
+        composeRule.onNodeWithTag("dialog-disconnect-wipe").assertIsDisplayed()
+        composeRule.onNodeWithText("Desconectar e apagar dados locais?").assertIsDisplayed()
+        composeRule.onNodeWithText(
+            "Isso remove as credenciais pareadas, o cache local de cotas, o histórico de alertas e os favoritos do widget neste aparelho.",
+        ).assertIsDisplayed()
+        assertTrue(repo.state.value.isPaired)
+        assertNotNull(repo.state.value.snapshot)
+        assertEquals(initialFavorites, repo.state.value.favorites)
+        assertEquals(initialAlertCount, repo.state.value.alertHistory.size)
+
+        // Cancel dismisses dialog and keeps all local state intact.
+        composeRule.onNodeWithTag("btn-disconnect-wipe-cancel").performClick()
+        composeRule.onNodeWithTag("dialog-disconnect-wipe").assertDoesNotExist()
+        assertTrue(repo.state.value.isPaired)
+        assertNotNull(repo.state.value.snapshot)
+        assertEquals(initialFavorites, repo.state.value.favorites)
+        assertEquals(initialAlertCount, repo.state.value.alertHistory.size)
+
+        // Re-open and confirm -> closes dialog and wipes local data.
+        composeRule.onNodeWithTag("btn-disconnect-wipe").performClick()
+        composeRule.onNodeWithTag("dialog-disconnect-wipe").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-disconnect-wipe-confirm").performClick()
+
+        composeRule.onNodeWithTag("dialog-disconnect-wipe").assertDoesNotExist()
+        assertFalse(repo.state.value.isPaired)
+        assertNull(repo.state.value.snapshot)
+        assertTrue(repo.state.value.favorites.isEmpty())
+        assertTrue(repo.state.value.alertHistory.isEmpty())
+    }
+
+    @Test
+    fun settingsHidesSimulationSectionWhenShowDebugToolsIsFalse() {
+        val repo = SimulatedCompanionRepository.fromContext(composeRule.activity)
+
+        composeRule.setContent {
+            CompanionTheme {
+                val state by repo.state.collectAsStateWithLifecycle()
+                SettingsScreen(
+                    uiState = state,
+                    onBackToCotas = {},
+                    onOpenPairing = {},
+                    onOpenBluetoothPairing = {},
+                    onOpenFavorites = {},
+                    onEvent = {},
+                    showDebugTools = false,
+                )
+            }
+        }
+
+        // Scroll to the bottom of Settings so all LazyColumn items are composed.
+        composeRule.onNodeWithTag("screen-settings")
+            .performScrollToNode(hasTestTag("btn-disconnect-wipe"))
+        composeRule.onNodeWithTag("btn-disconnect-wipe").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Cenário simulado (M1)").assertDoesNotExist()
+        for (scenario in SimulationScenario.entries) {
+            composeRule.onNodeWithTag("scenario-${scenario.name}").assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun settingsShowsSimulationSectionAndDispatchesSelectScenarioWhenShowDebugToolsIsTrue() {
+        val repo = SimulatedCompanionRepository.fromContext(composeRule.activity)
+        val events = mutableListOf<CompanionEvent>()
+
+        composeRule.setContent {
+            CompanionTheme {
+                val state by repo.state.collectAsStateWithLifecycle()
+                SettingsScreen(
+                    uiState = state,
+                    onBackToCotas = {},
+                    onOpenPairing = {},
+                    onOpenBluetoothPairing = {},
+                    onOpenFavorites = {},
+                    onEvent = { events += it },
+                    showDebugTools = true,
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("screen-settings")
+            .performScrollToNode(hasTestTag("scenario-${SimulationScenario.OFFLINE_STALE.name}"))
+        composeRule.onNodeWithText("Cenário simulado (M1)").assertIsDisplayed()
+
+        for (scenario in SimulationScenario.entries) {
+            composeRule.onNodeWithTag("screen-settings")
+                .performScrollToNode(hasTestTag("scenario-${scenario.name}"))
+            composeRule.onNodeWithTag("scenario-${scenario.name}").assertIsDisplayed()
+        }
+
+        composeRule.onNodeWithTag("screen-settings")
+            .performScrollToNode(hasTestTag("scenario-${SimulationScenario.OFFLINE_STALE.name}"))
+        composeRule.onNodeWithTag("scenario-${SimulationScenario.OFFLINE_STALE.name}").performClick()
+
+        assertEquals(
+            listOf(CompanionEvent.SelectScenario(SimulationScenario.OFFLINE_STALE)),
+            events,
+        )
     }
 }
