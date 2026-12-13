@@ -28,25 +28,21 @@ jobs:
   release:
     runs-on: macos-26
     steps:
-      - uses: actions/checkout@v7
-        with:
-          # Build the requested tag. On a tag push `inputs.tag` is empty and checkout defaults to the
-          # triggering tag; on workflow_dispatch this pins the tag instead of the default branch.
-          ref: ${{ inputs.tag }}
-          fetch-depth: 0          # full history so the CFBundleVersion (commit count) is correct
-          persist-credentials: true
-
-      - name: Select Xcode
-        # The app icon is committed prebuilt (see script/compile_icon.sh) because no actool on GitHub's
-        # runners can compile its Liquid Glass `.icon` (Apple regression FB20183399), so the default
-        # runner Xcode is fine for the build/sign/notarize steps.
-        run: sudo xcode-select -s /Applications/Xcode.app
-
       - name: Resolve tag, version, and channel
         id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          TAG="${{ inputs.tag }}"
-          [ -z "$TAG" ] && TAG="${GITHUB_REF#refs/tags/}"
+          TAG="${INPUT_TAG:-}"
+          if [ -z "$TAG" ]; then
+            TAG="${GITHUB_REF:-}"
+            TAG="${TAG#refs/tags/}"
+          fi
+          TAG_REGEX='^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$'
+          if [[ ! "$TAG" =~ $TAG_REGEX ]]; then
+            echo "Invalid release tag: expected vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-PRERELEASE" >&2
+            exit 1
+          fi
           VERSION="${TAG#v}"
           if [[ "$TAG" == *-* ]]; then CHANNEL=beta; PRERELEASE=true; else CHANNEL=stable; PRERELEASE=false; fi
           {
@@ -55,6 +51,19 @@ jobs:
             echo "channel=$CHANNEL"
             echo "prerelease=$PRERELEASE"
           } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        with:
+          # Build the validated tag (from workflow_dispatch input or the triggering tag push).
+          ref: ${{ steps.meta.outputs.tag }}
+          fetch-depth: 0          # full history so the CFBundleVersion (commit count) is correct
+          persist-credentials: true
+
+      - name: Select Xcode
+        # The app icon is committed prebuilt (see script/compile_icon.sh) because no actool on GitHub's
+        # runners can compile its Liquid Glass `.icon` (Apple regression FB20183399), so the default
+        # runner Xcode is fine for the build/sign/notarize steps.
+        run: sudo xcode-select -s /Applications/Xcode.app
 
       # Imports the Developer ID cert into a temporary keychain and adds it to the search list (cleaned up
       # automatically in a post step). Replaces a hand-rolled `security create-keychain`/`import` block.
