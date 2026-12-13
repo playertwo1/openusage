@@ -44,6 +44,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -60,6 +65,7 @@ import kotlinx.coroutines.delay
 fun MainScreen(viewModel: MainViewModel) {
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
     val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
+    val refreshingAccountIds by viewModel.refreshingAccountIds.collectAsStateWithLifecycle()
     val signIn by viewModel.signIn.collectAsStateWithLifecycle()
     var choosingProvider by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<Account?>(null) }
@@ -90,49 +96,18 @@ fun MainScreen(viewModel: MainViewModel) {
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
                 item(key = "header") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                "OpenUsage",
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = CompanionTokens.TextSecondary,
-                                modifier = Modifier.padding(vertical = 12.dp),
-                            )
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (refreshing) {
-                                    CircularProgressIndicator(Modifier.padding(12.dp).height(24.dp), strokeWidth = 2.dp)
-                                } else if (accounts.isNotEmpty()) {
-                                    HeaderAction("Atualizar", Icons.Filled.Refresh, viewModel::refreshAll)
-                                }
-                                HeaderAction("Adicionar", Icons.Filled.Add) { choosingProvider = true }
-                                HeaderAction("Configurações", Icons.Filled.Settings) { showingSettings = true }
-                            }
-                        }
-                        Text("Cotas", style = MaterialTheme.typography.displaySmall, color = CompanionTokens.TextPrimary)
-                        Text(
-                            "Acompanhe os limites das suas contas.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = CompanionTokens.TextSecondary,
-                        )
-                    }
+                    MainHeader(
+                        refreshing = refreshing,
+                        hasAccounts = accounts.isNotEmpty(),
+                        onRefreshAll = viewModel::refreshAll,
+                        onAddAccount = { choosingProvider = true },
+                        onOpenSettings = { showingSettings = true },
+                    )
                 }
 
                 if (accounts.isNotEmpty() && !notificationsAllowed) {
                     item(key = "notifications-blocked") {
-                        GroupedCard(Modifier.clickable { showingSettings = true }) {
-                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("Notificações Bloqueadas", style = MaterialTheme.typography.titleMedium, color = CompanionTokens.WarningAccent)
-                                Text(
-                                    "Toque para permitir os alertas de cota e de renovação semanal.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = CompanionTokens.TextSecondary,
-                                )
-                            }
-                        }
+                        NotificationsBlockedBanner(onClick = { showingSettings = true })
                     }
                 }
 
@@ -176,6 +151,7 @@ fun MainScreen(viewModel: MainViewModel) {
                                         now = now,
                                         onRefresh = { viewModel.refresh(account) },
                                         onRemove = { removing = account },
+                                        isRefreshing = account.id in refreshingAccountIds,
                                     )
                                 }
                             }
@@ -213,6 +189,88 @@ fun MainScreen(viewModel: MainViewModel) {
             onUseBrowser = viewModel::useBrowser,
             onCancel = viewModel::cancelSignIn,
         )
+    }
+}
+
+@Composable
+internal fun MainHeader(
+    refreshing: Boolean,
+    hasAccounts: Boolean,
+    onRefreshAll: () -> Unit,
+    onAddAccount: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "OpenUsage",
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = CompanionTokens.TextSecondary,
+                modifier = Modifier.padding(vertical = 12.dp),
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (refreshing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier
+                            .padding(12.dp)
+                            .size(24.dp)
+                            .semantics { contentDescription = "Atualizando cotas" },
+                        strokeWidth = 2.dp,
+                    )
+                } else if (hasAccounts) {
+                    HeaderAction("Atualizar", Icons.Filled.Refresh, onRefreshAll)
+                }
+                HeaderAction("Adicionar", Icons.Filled.Add, onAddAccount)
+                HeaderAction("Configurações", Icons.Filled.Settings, onOpenSettings)
+            }
+        }
+        Text("Cotas", style = MaterialTheme.typography.displaySmall, color = CompanionTokens.TextPrimary)
+        Text(
+            "Acompanhe os limites das suas contas.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = CompanionTokens.TextSecondary,
+        )
+    }
+}
+
+@Composable
+internal fun NotificationsBlockedBanner(onClick: () -> Unit) {
+    GroupedCard(
+        Modifier
+            .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+            .clickable(role = Role.Button, onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text("Notificações Bloqueadas", style = MaterialTheme.typography.titleMedium, color = CompanionTokens.WarningAccent)
+                Text(
+                    "Toque para permitir os alertas de cota e de renovação semanal.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = CompanionTokens.TextSecondary,
+                )
+            }
+            Text(
+                text = "›",
+                style = MaterialTheme.typography.titleMedium,
+                color = CompanionTokens.TextSecondary,
+                modifier = Modifier.clearAndSetSemantics {
+                    testTag = "notifications-blocked-chevron"
+                },
+            )
+        }
     }
 }
 

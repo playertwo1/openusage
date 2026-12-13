@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -48,6 +49,9 @@ class MainViewModel(
 
     private val refreshingState = MutableStateFlow(false)
     val refreshing: StateFlow<Boolean> = refreshingState.asStateFlow()
+
+    private val refreshingAccountIdsState = MutableStateFlow<Set<String>>(emptySet())
+    val refreshingAccountIds: StateFlow<Set<String>> = refreshingAccountIdsState.asStateFlow()
 
     private val signInState = MutableStateFlow<SignInState>(SignInState.Idle)
     val signIn: StateFlow<SignInState> = signInState.asStateFlow()
@@ -75,7 +79,23 @@ class MainViewModel(
     }
 
     fun refresh(account: Account) {
-        viewModelScope.launch { repository.refresh(account.id) }
+        var added = false
+        refreshingAccountIdsState.update { current ->
+            if (account.id in current) {
+                current
+            } else {
+                added = true
+                current + account.id
+            }
+        }
+        if (!added) return
+        viewModelScope.launch {
+            try {
+                repository.refresh(account.id)
+            } finally {
+                refreshingAccountIdsState.update { it - account.id }
+            }
+        }
     }
 
     fun remove(account: Account) {
