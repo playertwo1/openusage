@@ -68,6 +68,8 @@ two defaults with the owner before choosing — never pick silently:
 
 ## Running / Testing Changes
 
+### macOS
+
 ```sh
 swift build
 script/test_quiet.sh [--filter <Suite>]
@@ -83,6 +85,31 @@ nobody is typing on after every change to a header or to renaming, or they rot u
 There is no hot reload. The app is a long-lived menu-bar process, so **every code change requires a
 full rebuild and restart of the running app** to take effect. The development bundle identifier is
 `com.robinebers.openusage.dev`; it never touches the installed app's settings or Keychain items.
+
+### Android Companion (`Android/`)
+
+Requires Temurin Java 17 (matches `.github/workflows/android-companion.yml`):
+
+```sh
+cd Android
+./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+```
+
+Runs all Robolectric unit tests, strict Android lint, and debug APK assembly, writing Roborazzi
+screenshots under `Android/app/screenshots/`.
+
+### Windows and QuotaRouter (`Windows/`)
+
+Requires the .NET 10 SDK on Windows (matches `.github/workflows/windows.yml`):
+
+```powershell
+./script/windows.ps1 build
+./script/windows.ps1 test
+```
+
+`build` compiles both `OpenUsage.Windows` and `OpenUsage.QuotaRouter` in `Release` mode. `test` runs
+both `OpenUsage.Windows.Tests` and `OpenUsage.QuotaRouter.Tests` in `Release` mode, failing immediately
+if either project fails.
 
 ## Pull Requests
 
