@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -28,6 +29,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -37,12 +39,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.openusage.companion.BuildConfig
 import com.openusage.companion.data.CompanionUiState
 import com.openusage.companion.data.SimulationScenario
 import com.openusage.companion.data.TransportMode
@@ -64,8 +69,10 @@ fun SettingsScreen(
     onOpenAlerts: () -> Unit = {},
     onEvent: (CompanionEvent) -> Unit,
     modifier: Modifier = Modifier,
+    showDebugTools: Boolean = BuildConfig.DEBUG,
 ) {
     val safePadding = WindowInsets.safeDrawing.asPaddingValues()
+    var showDisconnectConfirmDialog by rememberSaveable { mutableStateOf(false) }
 
     LazyColumn(
         modifier = modifier
@@ -279,40 +286,42 @@ fun SettingsScreen(
             }
         }
 
-        item(key = "sim-title") {
-            Text(
-                text = "Cenário simulado (M1)",
-                style = MaterialTheme.typography.titleMedium,
-                color = CompanionTokens.TextPrimary,
-            )
-        }
+        if (showDebugTools) {
+            item(key = "sim-title") {
+                Text(
+                    text = "Cenário simulado (M1)",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = CompanionTokens.TextPrimary,
+                )
+            }
 
-        item(key = "sim-card") {
-            GroupedCard {
-                SimulationScenario.entries.forEachIndexed { index, scenario ->
-                    if (index > 0) {
-                        GroupItemDivider()
-                    }
-                    val selected = uiState.isPaired && uiState.demoMode && uiState.activeScenario == scenario
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 56.dp)
-                            .clickable(role = Role.RadioButton) {
-                                onEvent(CompanionEvent.SelectScenario(scenario))
-                            }
-                            .testTag("scenario-${scenario.name}")
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = scenario.title,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = CompanionTokens.TextPrimary,
-                            modifier = Modifier.weight(1f),
-                        )
-                        RadioButton(selected = selected, onClick = null)
+            item(key = "sim-card") {
+                GroupedCard {
+                    SimulationScenario.entries.forEachIndexed { index, scenario ->
+                        if (index > 0) {
+                            GroupItemDivider()
+                        }
+                        val selected = uiState.isPaired && uiState.demoMode && uiState.activeScenario == scenario
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 56.dp)
+                                .clickable(role = Role.RadioButton) {
+                                    onEvent(CompanionEvent.SelectScenario(scenario))
+                                }
+                                .testTag("scenario-${scenario.name}")
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = scenario.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = CompanionTokens.TextPrimary,
+                                modifier = Modifier.weight(1f),
+                            )
+                            RadioButton(selected = selected, onClick = null)
+                        }
                     }
                 }
             }
@@ -325,7 +334,7 @@ fun SettingsScreen(
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 56.dp)
                         .clickable(role = Role.Button) {
-                            onEvent(CompanionEvent.DisconnectAndWipe)
+                            showDisconnectConfirmDialog = true
                         }
                         .testTag("btn-disconnect-wipe")
                         .padding(horizontal = 16.dp, vertical = 14.dp),
@@ -339,6 +348,54 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    if (showDisconnectConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showDisconnectConfirmDialog = false },
+            modifier = Modifier.testTag("dialog-disconnect-wipe"),
+            containerColor = Color(0xFF2A2A2C),
+            title = {
+                Text(
+                    text = "Desconectar e apagar dados locais?",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = CompanionTokens.TextPrimary,
+                )
+            },
+            text = {
+                Text(
+                    text = "Isso remove as credenciais pareadas, o cache local de cotas, o histórico de alertas e os favoritos do widget neste aparelho.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = CompanionTokens.TextSecondary,
+                )
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showDisconnectConfirmDialog = false },
+                    modifier = Modifier.testTag("btn-disconnect-wipe-cancel"),
+                ) {
+                    Text(
+                        text = "Cancelar",
+                        color = CompanionTokens.TextSecondary,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDisconnectConfirmDialog = false
+                        onEvent(CompanionEvent.DisconnectAndWipe)
+                    },
+                    modifier = Modifier.testTag("btn-disconnect-wipe-confirm"),
+                ) {
+                    Text(
+                        text = "Desconectar e apagar",
+                        color = CompanionTokens.DestructiveAccent,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            },
+        )
     }
 }
 
