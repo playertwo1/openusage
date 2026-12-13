@@ -21,6 +21,8 @@ public sealed partial class ShellView : WpfUserControl
     public Func<(string Code, DateTimeOffset ExpiresAt)>? CompanionPairRequested;
     public Action? CompanionRevokeRequested;
     public Action<string>? CompanionRevokeDeviceRequested;
+    public Func<string, string, bool> ConfirmRequested { get; set; } = (message, title) =>
+        System.Windows.MessageBox.Show(message, title, MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
     public event Action? BluetoothCompanionChanged;
     public Func<(string Code, DateTimeOffset ExpiresAt)>? BluetoothPairRequested;
     public Func<Task<BluetoothAvailability>>? BluetoothAvailabilityRequested;
