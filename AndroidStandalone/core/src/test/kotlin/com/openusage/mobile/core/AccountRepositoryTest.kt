@@ -253,4 +253,68 @@ class AccountRepositoryTest {
         assertNull(updated.lastError)
         assertEquals(7.0, updated.lastSnapshot!!.metrics.single().value, 0.0)
     }
+
+    @Test
+    fun replacingOrRemovingOneAccountDuringRefreshLeavesSecondAccountUntouched() = runTest {
+        val accountAStarted = CountDownLatch(1)
+        val releaseAccountA = CountDownLatch(1)
+        val http = FakeHttp().on("https://chatgpt.com/backend-api/wham/usage") { req ->
+            when (req.headers["Authorization"]) {
+                "Bearer a-old" -> {
+                    accountAStarted.countDown()
+                    assertTrue(releaseAccountA.await(5, TimeUnit.SECONDS))
+                    HttpResponse(200, """{"rate_limit":{"primary_window":{"used_percent":99,"limit_window_seconds":18000}}}""")
+                }
+                "Bearer b-token" -> HttpResponse(200, """{"rate_limit":{"primary_window":{"used_percent":12,"limit_window_seconds":18000}}}""")
+                else -> HttpResponse(200, codexUsage)
+            }
+        }
+        val repo = repository(http)
+        val accountA = repo.add(Provider.CODEX, LoginResult("Conta A", Credential("a-old", extras = mapOf(Credential.IDENTITY to "id-a"))))
+        val accountB = repo.add(Provider.CODEX, LoginResult("Conta B", Credential("b-token", extras = mapOf(Credential.IDENTITY to "id-b"))))
+        repo.refresh(accountB.id)
+
+        // Start refresh on A, then replace A's credential while in flight.
+        val inFlightReplace = launch(Dispatchers.Default) { repo.refresh(accountA.id) }
+        assertTrue(accountAStarted.await(5, TimeUnit.SECONDS))
+        repo.add(Provider.CODEX, LoginResult("Conta A nova", Credential("a-fresh", extras = mapOf(Credential.IDENTITY to "id-a"))))
+        releaseAccountA.countDown()
+        inFlightReplace.join()
+
+        val afterReplaceA = repo.accounts.value.first { it.id == accountA.id }
+        val afterReplaceB = repo.accounts.value.first { it.id == accountB.id }
+        assertEquals("a-fresh", afterReplaceA.credential.accessToken)
+        assertNull(afterReplaceA.lastSnapshot)
+        assertEquals("b-token", afterReplaceB.credential.accessToken)
+        assertEquals(12.0, afterReplaceB.lastSnapshot!!.metrics.single().value, 0.0)
+
+        // Now start a refresh on A with another slow request and remove A mid-flight.
+        val removeStarted = CountDownLatch(1)
+        val releaseRemove = CountDownLatch(1)
+        val httpRemove = FakeHttp().on("https://chatgpt.com/backend-api/wham/usage") { req ->
+            when (req.headers["Authorization"]) {
+                "Bearer a-slow" -> {
+                    removeStarted.countDown()
+                    assertTrue(releaseRemove.await(5, TimeUnit.SECONDS))
+                    HttpResponse(200, """{"rate_limit":{"primary_window":{"used_percent":55,"limit_window_seconds":18000}}}""")
+                }
+                else -> HttpResponse(200, """{"rate_limit":{"primary_window":{"used_percent":25,"limit_window_seconds":18000}}}""")
+            }
+        }
+        val repo2 = repository(httpRemove)
+        val a2 = repo2.add(Provider.CODEX, LoginResult("Conta A", Credential("a-slow", extras = mapOf(Credential.IDENTITY to "id-a"))))
+        val b2 = repo2.add(Provider.CODEX, LoginResult("Conta B", Credential("b-token", extras = mapOf(Credential.IDENTITY to "id-b"))))
+        repo2.refresh(b2.id)
+
+        val inFlightRemove = launch(Dispatchers.Default) { repo2.refresh(a2.id) }
+        assertTrue(removeStarted.await(5, TimeUnit.SECONDS))
+        repo2.remove(a2.id)
+        releaseRemove.countDown()
+        inFlightRemove.join()
+
+        val remaining = repo2.accounts.value.single()
+        assertEquals(b2.id, remaining.id)
+        assertEquals("b-token", remaining.credential.accessToken)
+        assertEquals(25.0, remaining.lastSnapshot!!.metrics.single().value, 0.0)
+    }
 }
