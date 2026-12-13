@@ -2,6 +2,8 @@ package com.openusage.mobile.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -11,10 +13,12 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -31,7 +35,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -42,7 +48,13 @@ import com.openusage.mobile.core.WeeklyRenewals
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun AccountCard(account: Account, now: Long, onRefresh: () -> Unit, onRemove: () -> Unit) {
+fun AccountCard(
+    account: Account,
+    now: Long,
+    onRefresh: () -> Unit,
+    onRemove: () -> Unit,
+    isRefreshing: Boolean = false,
+) {
     var expanded by rememberSaveable(account.id) { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     val providerVisual = resolveProviderVisual(account.provider.name)
@@ -73,7 +85,21 @@ fun AccountCard(account: Account, now: Long, onRefresh: () -> Unit, onRemove: ()
                     Text(account.label, style = MaterialTheme.typography.bodyLarge, color = CompanionTokens.TextPrimary)
                     subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = CompanionTokens.TextSecondary) }
                 }
-                OptionsMenu(menu = menu, onMenuChange = { menu = it }, onRefresh = onRefresh, onRemove = onRemove)
+                if (isRefreshing) {
+                    Box(
+                        modifier = Modifier.size(CompanionTokens.MinTouchTarget),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .semantics { contentDescription = "Atualizando conta" },
+                            strokeWidth = 2.dp,
+                        )
+                    }
+                } else {
+                    OptionsMenu(menu = menu, onMenuChange = { menu = it }, onRefresh = onRefresh, onRemove = onRemove)
+                }
             }
             sessionMetric?.let { QuotaLine("5h", it, providerVisual.accentColor) }
             weeklyMetric?.let { QuotaLine("Semanal", it, providerVisual.accentColor) }
@@ -113,23 +139,60 @@ private fun isWeeklyMetric(metric: Metric): Boolean = metric.percent != null && 
 private fun QuotaLine(label: String, metric: Metric, accentColor: androidx.compose.ui.graphics.Color) {
     val used = metric.percent ?: return
     val warning = used >= 80
-    Row(
-        Modifier.fillMaxWidth().padding(end = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = CompanionTokens.TextSecondary, modifier = Modifier.width(64.dp))
-        QuotaDotsIndicator(used, false, accentColor)
-        Spacer(Modifier.weight(1f))
-        Text(
-            formatPercentExact(used),
-            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
-            color = if (warning) CompanionTokens.WarningAccent else CompanionTokens.TextPrimary,
-        )
-        Text(
-            " usado",
-            style = MaterialTheme.typography.labelMedium,
-            color = CompanionTokens.TextSecondary,
-        )
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(end = 12.dp)) {
+        val useStackedLayout = maxWidth < 340.dp || fontScale >= 1.3f
+        if (useStackedLayout) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = CompanionTokens.TextSecondary,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            formatPercentExact(used),
+                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
+                            color = if (warning) CompanionTokens.WarningAccent else CompanionTokens.TextPrimary,
+                        )
+                        Text(
+                            " usado",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = CompanionTokens.TextSecondary,
+                        )
+                    }
+                }
+                QuotaDotsIndicator(used, false, accentColor)
+            }
+        } else {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(label, style = MaterialTheme.typography.labelMedium, color = CompanionTokens.TextSecondary, modifier = Modifier.width(64.dp))
+                QuotaDotsIndicator(used, false, accentColor)
+                Spacer(Modifier.weight(1f))
+                Text(
+                    formatPercentExact(used),
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
+                    color = if (warning) CompanionTokens.WarningAccent else CompanionTokens.TextPrimary,
+                )
+                Text(
+                    " usado",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = CompanionTokens.TextSecondary,
+                )
+            }
+        }
     }
 }
 
@@ -152,7 +215,6 @@ private fun MetricDetail(metric: Metric, now: Long, accentColor: androidx.compos
             Text(metricValue(metric), style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold), color = CompanionTokens.TextPrimary)
         }
         percent?.let {
-            QuotaDotsIndicator(it, false, accentColor, dotDiameter = 6.dp, dotSpacing = 7.dp)
             LinearProgressIndicator(
                 progress = { (it / 100).toFloat() },
                 modifier = Modifier.fillMaxWidth(),
