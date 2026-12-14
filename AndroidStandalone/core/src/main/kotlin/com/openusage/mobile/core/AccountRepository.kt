@@ -1,5 +1,6 @@
 package com.openusage.mobile.core
 
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -42,6 +43,7 @@ class AccountRepository(
     private val log: (String, Throwable?) -> Unit = { _, _ -> },
     private val onAlerts: (Account, List<QuotaAlert>) -> Unit = { _, _ -> },
     private val onWeeklyRenewals: (Account, List<WeeklyRenewalReminder>) -> Unit = { _, _ -> },
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val mutex = Mutex()
     private val refreshLocks = ConcurrentHashMap<String, Mutex>()
@@ -63,8 +65,9 @@ class AccountRepository(
         emptyList()
     }
 
-    private fun save(accounts: List<Account>) {
-        store.write(LenientJson.encodeToString(StoredAccounts.serializer(), StoredAccounts(accounts = accounts)))
+    private suspend fun save(accounts: List<Account>) {
+        val encoded = LenientJson.encodeToString(StoredAccounts.serializer(), StoredAccounts(accounts = accounts))
+        withContext(ioDispatcher) { store.write(encoded) }
         state.value = accounts
     }
 
@@ -80,6 +83,7 @@ class AccountRepository(
         save(if (existing != null) current.map { if (it.id == existing.id) account else it } else current + account)
         if (existing != null) {
             credentialGenerations[existing.id] = (credentialGenerations[existing.id] ?: 0L) + 1L
+            usage.forgetAccount(existing.id)
         }
         account
     }
@@ -88,6 +92,7 @@ class AccountRepository(
         save(state.value.filterNot { it.id == id })
         refreshLocks.remove(id)
         credentialGenerations.remove(id)
+        usage.forgetAccount(id)
         Unit
     }
 
@@ -128,7 +133,7 @@ class AccountRepository(
             if (retryAfter != null && retryAfter > clock()) return
             current to (credentialGenerations[id] ?: 0L)
         }
-        val outcome = withContext(Dispatchers.IO) { read(account) }
+        val outcome = withContext(ioDispatcher) { read(account) }
         var alerts: Pair<Account, List<QuotaAlert>>? = null
         var weeklyAlerts: Pair<Account, List<WeeklyRenewalReminder>>? = null
         mutex.withLock {
@@ -181,13 +186,13 @@ class AccountRepository(
                 refreshed = true
             }
             val snapshot = try {
-                usage.fetch(account.provider, credential)
+                usage.fetch(account.provider, credential, account.id)
             } catch (error: ProviderException) {
                 // An access token can be revoked before its stated expiry; one refresh is worth trying.
                 if (!error.isAuthFailure || refreshed || credential.refreshToken == null) throw error
                 credential = login.refresh(account.provider, credential)
                 refreshed = true
-                usage.fetch(account.provider, credential)
+                usage.fetch(account.provider, credential, account.id)
             }
             Outcome.Success(credential, snapshot)
         } catch (error: ProviderException) {

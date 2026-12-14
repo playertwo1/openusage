@@ -72,6 +72,11 @@ class CompanionViewModel(
         }
     }
 
+    override fun onCleared() {
+        super.onCleared()
+        repository.close()
+    }
+
     companion object {
         fun factory(context: Context): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")

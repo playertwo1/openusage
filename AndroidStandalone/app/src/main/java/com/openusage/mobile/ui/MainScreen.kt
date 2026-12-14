@@ -34,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -55,14 +56,19 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.openusage.mobile.MobileApp
 import com.openusage.mobile.core.Account
 import com.openusage.mobile.core.ProviderOrder
 import kotlinx.coroutines.delay
 
 @Composable
-fun MainScreen(viewModel: MainViewModel) {
+fun MainScreen(
+    viewModel: MainViewModel,
+    clock: () -> Long = System::currentTimeMillis,
+) {
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
     val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
     val refreshingAccountIds by viewModel.refreshingAccountIds.collectAsStateWithLifecycle()
@@ -82,12 +88,7 @@ fun MainScreen(viewModel: MainViewModel) {
         })
         return
     }
-    val now by produceState(System.currentTimeMillis()) {
-        while (true) {
-            delay(30_000)
-            value = System.currentTimeMillis()
-        }
-    }
+    val now by rememberStartedClockMillis(clock = clock)
 
     Scaffold { padding ->
         LazyColumn(
@@ -189,6 +190,22 @@ fun MainScreen(viewModel: MainViewModel) {
             onUseBrowser = viewModel::useBrowser,
             onCancel = viewModel::cancelSignIn,
         )
+    }
+}
+
+@Composable
+internal fun rememberStartedClockMillis(
+    intervalMillis: Long = 30_000L,
+    clock: () -> Long = System::currentTimeMillis,
+): State<Long> {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    return produceState(clock(), lifecycleOwner, intervalMillis, clock) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                value = clock()
+                delay(intervalMillis)
+            }
+        }
     }
 }
 

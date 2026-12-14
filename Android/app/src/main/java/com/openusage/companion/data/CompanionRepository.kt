@@ -18,7 +18,7 @@ enum class ActiveChannel(val label: String) {
     LAST_READING("Última leitura"),
 }
 
-interface CompanionRepository {
+interface CompanionRepository : AutoCloseable {
     val state: StateFlow<CompanionUiState>
     fun selectScenario(scenario: SimulationScenario)
     fun pairWithHost(rawUrl: String, rawCode: String, onSuccess: () -> Unit = {}): Boolean
@@ -43,6 +43,7 @@ interface CompanionRepository {
     fun moveFavorite(fromIndex: Int, toIndex: Int)
     fun notifyMissingAccountRedirect()
     fun clearNotice()
+    override fun close() {}
 }
 
 internal fun preventTemporalRetraction(previous: SnapshotV1?, incoming: SnapshotV1): SnapshotV1 {
