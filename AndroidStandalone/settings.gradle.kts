@@ -19,4 +19,5 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "OpenUsageMobile"
+includeBuild("../AndroidSharedUI")
 include(":core", ":app")

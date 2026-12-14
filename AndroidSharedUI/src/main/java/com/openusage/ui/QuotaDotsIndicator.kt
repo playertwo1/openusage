@@ -1,4 +1,4 @@
-package com.openusage.companion.ui.components
+package com.openusage.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
@@ -12,7 +12,6 @@ import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.openusage.companion.ui.theme.CompanionTokens
 
 val QuotaFilledDotsFractionKey = SemanticsPropertyKey<Float>("QuotaFilledDotsFraction")
 var SemanticsPropertyReceiver.quotaFilledDotsFraction by QuotaFilledDotsFractionKey
