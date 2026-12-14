@@ -56,12 +56,23 @@ public static class CompanionChecks
         for (var i = 0; i < 4; i++)
         {
             var bad = await http.PostAsync("/companion/v1/pair", new StringContent("""{"code":"000000"}""", Encoding.UTF8, "application/json"));
-            Check(bad.StatusCode == HttpStatusCode.Unauthorized, "Invalid code returns 401");
+            var badJson = JsonNode.Parse(await bad.Content.ReadAsStringAsync())!;
+            Check(bad.StatusCode == HttpStatusCode.Unauthorized && badJson["error"]!.GetValue<string>() == "invalid_code", "Invalid code returns 401 invalid_code");
         }
         var locked = await http.PostAsync("/companion/v1/pair", new StringContent("""{"code":"000000"}""", Encoding.UTF8, "application/json"));
-        Check(locked.StatusCode == HttpStatusCode.TooManyRequests, "Fifth failure returns 429 lockout");
+        var lockedJson = JsonNode.Parse(await locked.Content.ReadAsStringAsync())!;
+        Check(locked.StatusCode == HttpStatusCode.TooManyRequests && lockedJson["error"]!.GetValue<string>() == "too_many_attempts", "Fifth failure returns 429 too_many_attempts");
         var afterLock = await http.PostAsync("/companion/v1/pair", new StringContent($"{{\"code\":\"{firstCode}\"}}", Encoding.UTF8, "application/json"));
-        Check(afterLock.StatusCode == HttpStatusCode.TooManyRequests, "Locked-out pairing rejects even the original code");
+        var afterLockJson = JsonNode.Parse(await afterLock.Content.ReadAsStringAsync())!;
+        Check(afterLock.StatusCode == HttpStatusCode.TooManyRequests && afterLockJson["error"]!.GetValue<string>() == "too_many_attempts", "Locked-out pairing rejects even the original code with too_many_attempts");
+
+        // Stop clears pending pairing code and lockout state
+        var (stoppedCode, _) = bridge.StartPairing();
+        bridge.Stop();
+        bridge.Sync();
+        var afterStop = await http.PostAsync("/companion/v1/pair", new StringContent($"{{\"code\":\"{stoppedCode}\"}}", Encoding.UTF8, "application/json"));
+        var afterStopJson = JsonNode.Parse(await afterStop.Content.ReadAsStringAsync())!;
+        Check(afterStop.StatusCode == HttpStatusCode.Unauthorized && afterStopJson["error"]!.GetValue<string>() == "code_expired", "Stopping bridge clears pending pairing code");
 
         // Expired code check
         var (expiredCode, _) = bridge.StartPairing();
