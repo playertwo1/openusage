@@ -1,0 +1,189 @@
+using System.Collections.Concurrent;
+
+namespace OpenUsage.Windows;
+
+internal sealed class AccountRefreshCoordinator
+{
+    private readonly AccountStore store;
+    private readonly UsageService usage;
+    private readonly ProviderLogin login;
+    private readonly ConcurrentDictionary<Guid, AccountStatus> statuses;
+    private readonly ConcurrentDictionary<Guid, CancellationTokenSource> activeRequests = new();
+    private readonly CancellationToken lifetimeToken;
+    private readonly Action<Account, UsageSnapshot> onNotify;
+    private readonly Action onRender;
+    private readonly Func<DateTimeOffset> clock;
+    private readonly TimeSpan primaryTimeout;
+    private readonly TimeSpan secondaryTimeout;
+
+    public AccountRefreshCoordinator(
+        AccountStore store,
+        UsageService usage,
+        ProviderLogin login,
+        ConcurrentDictionary<Guid, AccountStatus> statuses,
+        CancellationToken lifetimeToken,
+        Action<Account, UsageSnapshot> onNotify,
+        Action onRender,
+        Func<DateTimeOffset>? clock = null,
+        TimeSpan? primaryTimeout = null,
+        TimeSpan? secondaryTimeout = null)
+    {
+        this.store = store;
+        this.usage = usage;
+        this.login = login;
+        this.statuses = statuses;
+        this.lifetimeToken = lifetimeToken;
+        this.onNotify = onNotify;
+        this.onRender = onRender;
+        this.clock = clock ?? (() => DateTimeOffset.UtcNow);
+        this.primaryTimeout = primaryTimeout ?? TimeSpan.FromMinutes(2);
+        this.secondaryTimeout = secondaryTimeout ?? TimeSpan.FromMinutes(1);
+    }
+
+    public void CancelAccount(Guid accountId)
+    {
+        if (activeRequests.TryGetValue(accountId, out var active))
+        {
+            try { active.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }
+    }
+
+    public Task RefreshAsync(bool force = false, Guid? onlyAccountId = null)
+    {
+        var candidates = store.State.Accounts
+            .Where(account => onlyAccountId is null || account.Id == onlyAccountId)
+            .ToArray();
+        var tasks = new Task[candidates.Length];
+        for (var i = 0; i < candidates.Length; i++)
+            tasks[i] = RefreshAccountAsync(candidates[i], force);
+        return Task.WhenAll(tasks);
+    }
+
+    public Task RefreshSecondaryAsync()
+    {
+        var candidates = store.State.Accounts
+            .Where(a => a.Kind == ProviderKind.Claude)
+            .ToArray();
+        var tasks = new Task[candidates.Length];
+        for (var i = 0; i < candidates.Length; i++)
+            tasks[i] = RefreshSecondaryAccountAsync(candidates[i]);
+        return Task.WhenAll(tasks);
+    }
+
+    private async Task RefreshAccountAsync(Account original, bool force)
+    {
+        if (lifetimeToken.IsCancellationRequested) return;
+        var account = store.State.Accounts.FirstOrDefault(a => a.Id == original.Id);
+        if (account is null) return;
+        var now = clock();
+        if (!statuses.TryGetValue(account.Id, out var state))
+        {
+            statuses[account.Id] = state = new AccountStatus();
+            if (store.State.RetryAfter.TryGetValue(account.Id, out var saved) && saved > now)
+            {
+                state.RetryAfter = saved;
+                state.Error = AppStrings.Format("Main.RateLimitWaiting", store.State.Display, saved.ToLocalTime().ToString("HH:mm", AppStrings.CultureFor(store.State.Display)));
+            }
+        }
+        if (state.RetryAfter > now) return;
+        if (!force && state.FetchedAt > now.AddMinutes(-5)) return;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetimeToken);
+        activeRequests[account.Id] = timeout;
+        timeout.CancelAfter(primaryTimeout);
+        try
+        {
+            var credential = account.Credential;
+            string? renewalWarning = null;
+            if (ProviderLogin.NeedsRefresh(account.Kind, credential, clock()))
+            {
+                try { credential = await RenewAsync(account, timeout.Token); }
+                catch (Exception error) when (account.Kind == ProviderKind.Cursor && credential.ExpiresAt > clock()
+                    && !timeout.IsCancellationRequested && error is ProviderException or HttpRequestException or TaskCanceledException)
+                {
+                    AppLog.Error("EarlyTokenRenewal", error, account.Id);
+                    renewalWarning = AppStrings.Get("Main.EarlyRenewalWarning", store.State.Display);
+                }
+            }
+            UsageSnapshot snapshot;
+            try { snapshot = await usage.FetchAsync(account.Kind, credential, timeout.Token, force, account.Id); }
+            catch (ProviderException error) when (error.StatusCode == 401 && credential.RefreshToken is not null)
+            {
+                var latest = store.State.Accounts.FirstOrDefault(a => a.Id == account.Id);
+                if (latest is null) return;
+                credential = await RenewAsync(latest, timeout.Token);
+                snapshot = await usage.FetchAsync(account.Kind, credential, timeout.Token, force, account.Id);
+            }
+            if (!store.State.Accounts.Any(a => a.Id == account.Id)) return;
+            var completedAt = clock();
+            state.Snapshot = snapshot;
+            state.FetchedAt = completedAt;
+            state.Error = renewalWarning;
+            state.RetryAfter = null;
+            store.RecordWeekly(account, snapshot, completedAt);
+            onNotify(account, snapshot);
+        }
+        catch (Exception error)
+        {
+            if (lifetimeToken.IsCancellationRequested) return;
+            if (error is OperationCanceledException && !store.State.Accounts.Any(a => a.Id == account.Id)) return;
+            AppLog.Error("Refresh", error, account.Id);
+            state.Error = AppLog.Friendly(error, store.State.Display);
+            if (error is ProviderException { StatusCode: 429 } limited) SaveBackoff(account, state, limited);
+        }
+        finally
+        {
+            activeRequests.TryRemove(new KeyValuePair<Guid, CancellationTokenSource>(account.Id, timeout));
+        }
+        if (!lifetimeToken.IsCancellationRequested) onRender();
+    }
+
+    private async Task RefreshSecondaryAccountAsync(Account original)
+    {
+        if (lifetimeToken.IsCancellationRequested) return;
+        var account = store.State.Accounts.FirstOrDefault(a => a.Id == original.Id);
+        if (account is null || !statuses.TryGetValue(account.Id, out var state) || state.RetryAfter > clock()) return;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetimeToken);
+        activeRequests[account.Id] = timeout;
+        timeout.CancelAfter(secondaryTimeout);
+        try
+        {
+            var snapshot = await usage.RefreshSecondaryAsync(account.Kind, account.Credential, timeout.Token, account.Id);
+            if (snapshot is not null && store.State.Accounts.Any(a => a.Id == account.Id)) state.Snapshot = snapshot;
+        }
+        catch (Exception error)
+        {
+            if (lifetimeToken.IsCancellationRequested) return;
+            if (error is OperationCanceledException && !store.State.Accounts.Any(a => a.Id == account.Id)) return;
+            AppLog.Error("SecondaryRefresh", error, account.Id);
+            state.Error = AppLog.Friendly(error, store.State.Display);
+            if (error is ProviderException { StatusCode: 429 } limited) SaveBackoff(account, state, limited);
+        }
+        finally
+        {
+            activeRequests.TryRemove(new KeyValuePair<Guid, CancellationTokenSource>(account.Id, timeout));
+        }
+    }
+
+    private void SaveBackoff(Account account, AccountStatus state, ProviderException error)
+    {
+        state.RetryAfter = error.RetryAfter ?? clock().AddMinutes(account.Kind == ProviderKind.Claude ? 60 : 5);
+        try
+        {
+            if (store.State.Accounts.Any(a => a.Id == account.Id)) store.Edit(s => s.RetryAfter[account.Id] = state.RetryAfter.Value);
+        }
+        catch (Exception saveError)
+        {
+            AppLog.Error("SaveBackoff", saveError, account.Id);
+            state.Error += AppStrings.Get("Main.BackoffSaveFailed", store.State.Display);
+        }
+    }
+
+    private async Task<Credential> RenewAsync(Account account, CancellationToken ct)
+    {
+        var credential = await login.RefreshAsync(account.Kind, account.Credential, ct);
+        var latest = store.State.Accounts.FirstOrDefault(a => a.Id == account.Id);
+        if (latest is not null) store.Replace(latest with { Credential = credential });
+        return credential;
+    }
+}
