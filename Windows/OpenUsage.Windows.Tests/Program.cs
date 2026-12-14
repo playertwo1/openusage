@@ -102,6 +102,97 @@ try
     Check(upgraded.State.Accounts.First(x => x.Id == c.Id).Credential.RefreshToken == "rotated-refresh", "Display Upgrade Must Preserve Saved Tokens");
     File.WriteAllBytes(Path.Combine(directory, "accounts.dat"), [1, 2, 3]);
     try { _ = new AccountStore(directory); throw new Exception("Corruption Silently Accepted"); } catch (CryptographicException) { }
+
+    var concurrentDir = Path.Combine(directory, "concurrent");
+    Directory.CreateDirectory(concurrentDir);
+    var concurrentStore = new AccountStore(concurrentDir);
+    var weeklyAccount = new Account(Guid.NewGuid(), ProviderKind.Codex, "Weekly Worker", new Credential("weekly-token"));
+    var replaceAccountA = new Account(Guid.NewGuid(), ProviderKind.Claude, "Replace A", new Credential("replace-a-0"));
+    var replaceAccountB = new Account(Guid.NewGuid(), ProviderKind.Cursor, "Replace B", new Credential("replace-b-0"));
+    var removedAccount = new Account(Guid.NewGuid(), ProviderKind.Codex, "Removed Worker", new Credential("removed-token"));
+    concurrentStore.Add(weeklyAccount);
+    concurrentStore.Add(replaceAccountA);
+    concurrentStore.Add(replaceAccountB);
+    concurrentStore.Add(removedAccount);
+    concurrentStore.Remove(removedAccount.Id);
+
+    var weekStart = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+    var weekReset = weekStart.AddDays(7);
+    const int editWorkers = 4;
+    const int editsPerWorker = 15;
+    const int weeklySamples = 20;
+    const int replaceIterations = 20;
+    using var startGate = new ManualResetEventSlim(false);
+    var concurrentTasks = new List<Task>();
+
+    for (var worker = 0; worker < editWorkers; worker++)
+    {
+        var workerId = worker;
+        concurrentTasks.Add(Task.Run(() =>
+        {
+            startGate.Wait();
+            for (var i = 0; i < editsPerWorker; i++)
+            {
+                var key = $"concurrent-{workerId}/{i}";
+                concurrentStore.Edit(s => s.Hidden.Add(key));
+            }
+        }));
+    }
+
+    concurrentTasks.Add(Task.Run(() =>
+    {
+        startGate.Wait();
+        for (var i = 0; i < weeklySamples; i++)
+        {
+            var sampleTime = weekStart.AddHours(i * 6);
+            var snapshot = new UsageSnapshot("Pro", [new("Weekly", i * 4, ResetsAt: weekReset)]);
+            concurrentStore.RecordWeekly(weeklyAccount, snapshot, sampleTime);
+        }
+    }));
+
+    concurrentTasks.Add(Task.Run(() =>
+    {
+        startGate.Wait();
+        for (var i = 1; i <= replaceIterations; i++)
+            concurrentStore.Replace(replaceAccountA with { Credential = new Credential($"replace-a-{i}") });
+    }));
+
+    concurrentTasks.Add(Task.Run(() =>
+    {
+        startGate.Wait();
+        for (var i = 1; i <= replaceIterations; i++)
+            concurrentStore.Replace(replaceAccountB with { Credential = new Credential($"replace-b-{i}") });
+    }));
+
+    concurrentTasks.Add(Task.Run(() =>
+    {
+        startGate.Wait();
+        var snapshot = new UsageSnapshot("Pro", [new("Weekly", 50, ResetsAt: weekReset)]);
+        for (var i = 0; i < 10; i++)
+            concurrentStore.RecordWeekly(removedAccount, snapshot, weekStart.AddHours(i * 6));
+    }));
+
+    startGate.Set();
+    Task.WhenAll(concurrentTasks).GetAwaiter().GetResult();
+
+    var metricSnapshot = new UsageSnapshot("Pro", [new("Session", 10), new("Weekly", 20), new("Sonnet", 30)]);
+    concurrentStore.MoveMetric(weeklyAccount, metricSnapshot, "Sonnet", -1);
+    Check(Directory.GetFiles(concurrentDir, "*.tmp").Length == 0, "Concurrent Edits Must Not Leave Temporary Files Behind");
+
+    var reloadedConcurrent = new AccountStore(concurrentDir);
+    for (var worker = 0; worker < editWorkers; worker++)
+        for (var i = 0; i < editsPerWorker; i++)
+            Check(reloadedConcurrent.State.Hidden.Contains($"concurrent-{worker}/{i}"), $"Concurrent Edit Lost Key concurrent-{worker}/{i}");
+    Check(reloadedConcurrent.State.History.TryGetValue(weeklyAccount.Id, out var recordedWeekly) && recordedWeekly.Count == weeklySamples,
+        $"Concurrent RecordWeekly Must Retain All {weeklySamples} Samples");
+    Check(!reloadedConcurrent.State.History.ContainsKey(removedAccount.Id), "RecordWeekly Must Not Re-Add History For Removed Accounts");
+    Check(reloadedConcurrent.State.Accounts.First(x => x.Id == replaceAccountA.Id).Credential.AccessToken == $"replace-a-{replaceIterations}",
+        "Concurrent Replace Must Retain Final Account A Credential");
+    Check(reloadedConcurrent.State.Accounts.First(x => x.Id == replaceAccountB.Id).Credential.AccessToken == $"replace-b-{replaceIterations}",
+        "Concurrent Replace Must Retain Final Account B Credential");
+    Check(reloadedConcurrent.Ordered(weeklyAccount, metricSnapshot).Select(m => m.Label).SequenceEqual(new[] { "Session", "Sonnet", "Weekly" }),
+        "MoveMetric Must Persist Updated Metric Order");
+
     if (args.Length == 2 && args[0] == "--window") { UiChecks.WindowSmoke(directory, args[1]); return; }
     LoginChecks.Run();
     Check(WindowsIntegration.IsStartupApproved(null) && WindowsIntegration.IsStartupApproved([2, 0, 0]) && !WindowsIntegration.IsStartupApproved([3, 0, 0]) && !WindowsIntegration.IsStartupApproved([7]), "Launch At Sign-In Must Report Off When Disabled In Windows Startup Apps");
