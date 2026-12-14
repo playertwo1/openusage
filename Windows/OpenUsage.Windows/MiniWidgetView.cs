@@ -201,9 +201,23 @@ public sealed class MiniFlyoutView : C.UserControl
             Render(store, rows, updated, status); ContentChanged?.Invoke();
         }));
         var foot = new C.Grid { Margin = new W.Thickness(14, 8, 14, 2) };
+        foot.ColumnDefinitions.Add(new() { Width = new W.GridLength(1, W.GridUnitType.Star) });
+        foot.ColumnDefinitions.Add(new() { Width = W.GridLength.Auto });
         foot.Children.Add(MiniParts.Text(status, 10, "Muted"));
-        var open = MiniParts.Text(AppStrings.Get("Mini.Flyout.OpenApp", display), 10, "Accent"); open.HorizontalAlignment = W.HorizontalAlignment.Right; open.Cursor = W.Input.Cursors.Hand;
-        open.MouseLeftButtonUp += (_, _) => OpenRequested?.Invoke(); foot.Children.Add(open);
+        var open = new C.Button
+        {
+            Content = MiniParts.Text(AppStrings.Get("Mini.Flyout.OpenApp", display), 10, "Accent"),
+            Padding = new W.Thickness(4, 1, 4, 1),
+            MinHeight = 0,
+            HorizontalAlignment = W.HorizontalAlignment.Right,
+            VerticalAlignment = W.VerticalAlignment.Center,
+        };
+        open.SetResourceReference(StyleProperty, "QuietButton");
+        open.SetResourceReference(C.Control.ForegroundProperty, "Accent");
+        A.AutomationProperties.SetName(open, AppStrings.Get("Mini.Menu.OpenApp", display));
+        open.Click += (_, _) => OpenRequested?.Invoke();
+        C.Grid.SetColumn(open, 1);
+        foot.Children.Add(open);
         panel.Children.Add(Rule()); panel.Children.Add(foot);
         var surface = new C.Border { CornerRadius = new W.CornerRadius(8), BorderThickness = new W.Thickness(1), Child = panel, Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0, 0, 0)) };
         surface.SetResourceReference(C.Border.BorderBrushProperty, "Border");

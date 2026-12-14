@@ -232,6 +232,12 @@ public static class UiChecks
         var flyout = new MiniFlyoutView(); flyout.Render(store, miniRows, DateTimeOffset.UtcNow, "Refreshes every five minutes");
         Render(flyout, 420, 220, Variant(renderPath, "mini-flyout"));
         Check(Descendants(flyout).OfType<C.TextBlock>().Any(t => t.Text == "Open OpenUsage ↗"), "Flyout Must Offer To Open The App");
+        var openAppButton = Descendants(flyout).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Open OpenUsage");
+        Check(openAppButton.Focusable && openAppButton.IsTabStop && openAppButton.FocusVisualStyle is not null, "Flyout Open App Control Must Be Focusable With Visible Focus Ring");
+        var flyoutOpenRequested = false;
+        flyout.OpenRequested += () => flyoutOpenRequested = true;
+        Click(openAppButton);
+        Check(flyoutOpenRequested, "Clicking Flyout Open App Button Must Trigger OpenRequested");
         flyout.Measure(new System.Windows.Size(402, double.PositiveInfinity));
         var closedFlyoutHeight = flyout.DesiredSize.Height;
         Click(Descendants(flyout).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == $"Weekly Chart {codex.Id}"));
@@ -344,6 +350,119 @@ public static class UiChecks
         store.Edit(s => { s.Display.TextSize = 100; s.Display.Theme = ColorTheme.Light; });
         shell.RefreshPreferences(); shell.Render(statuses, false, "No accounts yet"); Render(shell, 440, 600, Variant(renderPath, "empty"));
         Check(Descendants(shell.Dashboard).OfType<C.Button>().Any(b => Equals(b.Content, "Add Account")), "Empty View Must Offer Account Setup");
+        CheckSettingsConfirmationsAndAccessibility(directory);
+    }
+
+    private static void CheckSettingsConfirmationsAndAccessibility(string directory)
+    {
+        var settingsStore = new AccountStore(Path.Combine(directory, "settings-confirm"));
+        settingsStore.Edit(s =>
+        {
+            s.Display.Language = AppLanguage.En;
+            s.Display.Theme = ColorTheme.Light;
+            s.Companion.Enabled = true;
+            s.Companion.LanEnabled = false;
+            s.Companion.PairedDevices.Clear();
+        });
+        var settingsShell = new ShellView(settingsStore, false);
+        settingsShell.CompanionRevokeRequested = () => settingsStore.Edit(s => s.Companion.PairedDevices.Clear());
+        settingsShell.CompanionRevokeDeviceRequested = id => settingsStore.Edit(s => s.Companion.PairedDevices.RemoveAll(d => d.Id == id));
+        var confirmCalls = new List<(string Message, string Title)>();
+        var confirmAnswer = false;
+        settingsShell.ConfirmRequested = (message, title) => { confirmCalls.Add((message, title)); return confirmAnswer; };
+        var companionChangedCount = 0;
+        settingsShell.CompanionChanged += () => companionChangedCount++;
+
+        settingsShell.Navigate("Settings");
+        Render(settingsShell, 440, 700, null);
+
+        // ThemeChoice UI Automation ItemStatus on initial build and after click.
+        var themeButtons = Descendants(settingsShell).OfType<C.Button>().Where(b => b.DataContext is ColorTheme).ToArray();
+        Check(themeButtons.Length == Enum.GetValues<ColorTheme>().Length, "Theme Selector Must Render One Button Per Theme");
+        Check(themeButtons.All(b => AutomationProperties.GetItemStatus(b) == ((ColorTheme)b.DataContext == ColorTheme.Light ? "Selected" : "")),
+            "Only The Active Theme Button Must Report Selected ItemStatus Initially");
+        Click(themeButtons.Single(b => (ColorTheme)b.DataContext == ColorTheme.Dark));
+        Check(settingsStore.State.Display.Theme == ColorTheme.Dark, "Clicking Dark Theme Must Persist Theme Choice");
+        Check(themeButtons.All(b => AutomationProperties.GetItemStatus(b) == ((ColorTheme)b.DataContext == ColorTheme.Dark ? "Selected" : "")),
+            "Only The Newly Active Theme Button Must Report Selected ItemStatus After Switching");
+
+        // Bulk Revoke (0) must be disabled at zero paired devices.
+        var revokeZero = Descendants(settingsShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Revoke (0)");
+        Check(!revokeZero.IsEnabled, "Bulk Revoke Button Must Be Disabled When Zero Devices Are Paired");
+
+        // Per-device revoke cancel and confirm paths.
+        var httpsDevice = new CompanionDevice("dev-https-1", "hash-https-1", DateTimeOffset.UtcNow, "https", "Pixel 9");
+        var bleDevice = new CompanionDevice("dev-ble-1", "hash-ble-1", DateTimeOffset.UtcNow, "bluetooth", "Galaxy S24");
+        settingsStore.Edit(s => { s.Companion.PairedDevices.Add(httpsDevice); s.Companion.PairedDevices.Add(bleDevice); });
+        settingsShell.Navigate("Settings");
+        Render(settingsShell, 440, 700, null);
+
+        var revokeButtons = Descendants(settingsShell).OfType<C.Button>().Where(b => AutomationProperties.GetName(b) == "Revoke").ToArray();
+        Check(revokeButtons.Length == 2, "Each Paired Device Must Render A Revoke Button");
+        confirmAnswer = false;
+        Click(revokeButtons[0]);
+        Check(confirmCalls.Count == 1 && confirmCalls[0].Message.Contains("Pixel 9"), "Per-Device Revoke Must Prompt With Device Name");
+        Check(settingsStore.State.Companion.PairedDevices.Count == 2, "Cancelling Per-Device Revoke Must Leave PairedDevices Untouched");
+
+        confirmAnswer = true;
+        Click(revokeButtons[0]);
+        Check(confirmCalls.Count == 2 && settingsStore.State.Companion.PairedDevices.Count == 1 && settingsStore.State.Companion.PairedDevices[0].Id == bleDevice.Id,
+            "Confirming Per-Device Revoke Must Remove Only The Target Device");
+
+        // Bulk revoke cancel and confirm paths.
+        settingsStore.Edit(s => s.Companion.PairedDevices.Insert(0, httpsDevice));
+        settingsShell.Navigate("Settings");
+        Render(settingsShell, 440, 700, null);
+        var bulkRevoke = Descendants(settingsShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Revoke (2)");
+        Check(bulkRevoke.IsEnabled, "Bulk Revoke Button Must Be Enabled When Devices Are Paired");
+        confirmCalls.Clear();
+        confirmAnswer = false;
+        Click(bulkRevoke);
+        Check(confirmCalls.Count == 1 && settingsStore.State.Companion.PairedDevices.Count == 2, "Cancelling Bulk Revoke Must Leave PairedDevices Untouched");
+        confirmAnswer = true;
+        Click(bulkRevoke);
+        Check(confirmCalls.Count == 2 && settingsStore.State.Companion.PairedDevices.Count == 0, "Confirming Bulk Revoke Must Clear PairedDevices");
+        Render(settingsShell, 440, 700, null);
+        Check(!Descendants(settingsShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Revoke (0)").IsEnabled,
+            "Bulk Revoke Button Must Become Disabled After Clearing All Paired Devices");
+
+        // LocalBridge disable with LanEnabled=false and active HTTPS device: cancel then confirm.
+        settingsStore.Edit(s => { s.Companion.Enabled = true; s.Companion.LanEnabled = false; s.Companion.PairedDevices.Add(httpsDevice); s.Companion.PairedDevices.Add(bleDevice); });
+        settingsShell.Navigate("Settings");
+        Render(settingsShell, 440, 700, null);
+        confirmCalls.Clear();
+        companionChangedCount = 0;
+        confirmAnswer = false;
+        var localBridge = Descendants(settingsShell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Local Tailscale Bridge");
+        localBridge.IsChecked = false;
+        Check(confirmCalls.Count == 1, "Disabling LocalBridge With HTTPS Devices And LanEnabled Off Must Prompt");
+        Check(localBridge.IsChecked == true && settingsStore.State.Companion.Enabled && settingsStore.State.Companion.PairedDevices.Count == 2 && companionChangedCount == 0,
+            "Cancelling LocalBridge Disable Must Revert Toggle Without Mutating State");
+
+        confirmAnswer = true;
+        localBridge.IsChecked = false;
+        Check(confirmCalls.Count == 2 && !settingsStore.State.Companion.Enabled && companionChangedCount == 1,
+            "Confirming LocalBridge Disable Must Turn Off Bridge");
+        Check(settingsStore.State.Companion.PairedDevices.Count == 1 && settingsStore.State.Companion.PairedDevices[0].Id == bleDevice.Id,
+            "Confirming LocalBridge Disable Must Remove Only HTTPS Paired Devices");
+
+        // LocalBridge disable without prompt when LanEnabled=true.
+        settingsStore.Edit(s => { s.Companion.Enabled = true; s.Companion.LanEnabled = true; s.Companion.PairedDevices.Add(httpsDevice); });
+        settingsShell.Navigate("Settings");
+        Render(settingsShell, 440, 700, null);
+        confirmCalls.Clear();
+        Descendants(settingsShell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Local Tailscale Bridge").IsChecked = false;
+        Check(confirmCalls.Count == 0 && !settingsStore.State.Companion.Enabled && settingsStore.State.Companion.PairedDevices.Any(d => d.Id == httpsDevice.Id),
+            "Disabling LocalBridge While LanEnabled Is On Must Not Prompt Or Clear HTTPS Devices");
+
+        // LocalBridge disable without prompt when zero HTTPS devices exist.
+        settingsStore.Edit(s => { s.Companion.Enabled = true; s.Companion.LanEnabled = false; s.Companion.PairedDevices.RemoveAll(d => d.Channel == "https"); });
+        settingsShell.Navigate("Settings");
+        Render(settingsShell, 440, 700, null);
+        confirmCalls.Clear();
+        Descendants(settingsShell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Local Tailscale Bridge").IsChecked = false;
+        Check(confirmCalls.Count == 0 && !settingsStore.State.Companion.Enabled && settingsStore.State.Companion.PairedDevices.Single().Id == bleDevice.Id,
+            "Disabling LocalBridge With Zero HTTPS Devices Must Not Prompt");
     }
 
     private static void Render(FrameworkElement element, double width, double height, string? path)

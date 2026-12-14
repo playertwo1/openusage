@@ -121,10 +121,30 @@ public sealed partial class ShellView
 
         var companionGroup = Group(page, S("Settings.Group.AndroidCompanion"));
         TextBlock? pairCodeText = null;
-        Row(companionGroup, S("Settings.Companion.LocalBridge"), F("Settings.Companion.LocalBridge.Hint", store.State.Companion.Port), Toggle(S("Settings.Companion.LocalBridge"), store.State.Companion.Enabled, value =>
+        WpfCheckBox? localBridgeToggle = null;
+        var revertingLocalBridge = false;
+        localBridgeToggle = Toggle(S("Settings.Companion.LocalBridge"), store.State.Companion.Enabled, value =>
         {
+            if (revertingLocalBridge) return;
             try
             {
+                if (!value && !store.State.Companion.LanEnabled)
+                {
+                    var httpsCount = store.State.Companion.PairedDevices.Count(d => string.Equals(d.Channel, "https", StringComparison.OrdinalIgnoreCase));
+                    if (httpsCount > 0)
+                    {
+                        var message = httpsCount == 1
+                            ? S("Settings.Companion.DisableLocalBridge.ConfirmSingle")
+                            : F("Settings.Companion.DisableLocalBridge.ConfirmPlural", httpsCount);
+                        if (!ConfirmRequested(message, S("Settings.Companion.DisableLocalBridge.Title")))
+                        {
+                            revertingLocalBridge = true;
+                            try { localBridgeToggle!.IsChecked = true; }
+                            finally { revertingLocalBridge = false; }
+                            return;
+                        }
+                    }
+                }
                 store.Edit(state =>
                 {
                     state.Companion.Enabled = value;
@@ -140,7 +160,8 @@ public sealed partial class ShellView
                 System.Windows.MessageBox.Show(AppLog.Friendly(error, store.State.Display), "OpenUsage", MessageBoxButton.OK, MessageBoxImage.Error);
                 Navigate("Settings");
             }
-        }));
+        });
+        Row(companionGroup, S("Settings.Companion.LocalBridge"), F("Settings.Companion.LocalBridge.Hint", store.State.Companion.Port), localBridgeToggle);
 
         var bluetoothHint = Text(S("Settings.Companion.Bluetooth.Hint"), 11);
         bluetoothHint.TextWrapping = TextWrapping.Wrap;
@@ -372,11 +393,18 @@ public sealed partial class ShellView
             pairActions.Children.Add(generate);
             var revoke = Button(F("Settings.Companion.RevokeCount", store.State.Companion.PairedDevices.Count), "QuietButton", () =>
             {
+                var count = store.State.Companion.PairedDevices.Count;
+                if (count == 0) return;
+                var message = count == 1
+                    ? S("Settings.Companion.RevokeAll.ConfirmSingle")
+                    : F("Settings.Companion.RevokeAll.ConfirmPlural", count);
+                if (!ConfirmRequested(message, S("Settings.Companion.RevokeAll.Title"))) return;
                 qrCard.Visibility = Visibility.Collapsed;
                 qrImage.Source = null;
                 CompanionRevokeRequested?.Invoke();
                 Navigate("Settings");
             });
+            revoke.IsEnabled = store.State.Companion.PairedDevices.Count > 0;
             revoke.Margin = new Thickness(6, 0, 0, 0);
             pairActions.Children.Add(revoke);
             Row(companionGroup, S("Settings.Companion.PairAndroid"), S("Settings.Companion.PairAndroid.Hint"), pairActions);
@@ -399,6 +427,7 @@ public sealed partial class ShellView
                 var deviceId = device.Id;
                 Row(companionGroup, label, F("Settings.Companion.PairedAt", channelLabel, device.PairedAt.ToLocalTime().ToString("dd/MM HH:mm", culture)), Button(S("Settings.Companion.Revoke"), "QuietButton", () =>
                 {
+                    if (!ConfirmRequested(F("Settings.Companion.RevokeDevice.Confirm", label), S("Settings.Companion.RevokeDevice.Title"))) return;
                     CompanionRevokeDeviceRequested?.Invoke(deviceId);
                     Navigate("Settings");
                 }));
@@ -426,10 +455,17 @@ public sealed partial class ShellView
             var button = Button(label, "SegmentButton", () =>
             {
                 EditDisplay(d => d.Theme = theme);
-                foreach (System.Windows.Controls.Button child in panel.Children) child.Tag = Equals(child.DataContext, theme) ? "selected" : null;
+                foreach (System.Windows.Controls.Button child in panel.Children)
+                {
+                    var selected = Equals(child.DataContext, theme);
+                    child.Tag = selected ? "selected" : null;
+                    AutomationProperties.SetItemStatus(child, selected ? "Selected" : "");
+                }
             });
+            var isSelected = display.Theme == theme;
             button.DataContext = theme;
-            button.Tag = display.Theme == theme ? "selected" : null;
+            button.Tag = isSelected ? "selected" : null;
+            AutomationProperties.SetItemStatus(button, isSelected ? "Selected" : "");
             button.FontSize = 11;
             button.Padding = new Thickness(10, 3, 10, 3);
             panel.Children.Add(button);
