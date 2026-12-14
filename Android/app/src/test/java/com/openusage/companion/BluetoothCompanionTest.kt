@@ -20,7 +20,7 @@ import com.openusage.companion.network.CompanionTransport
 import com.openusage.companion.network.DiscoveredBluetoothHost
 import com.openusage.companion.network.HttpResponseData
 import com.openusage.companion.network.ReassemblyResult
-import com.openusage.companion.security.KeystoreSecretVault
+import com.openusage.companion.security.SecretVault
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -224,7 +224,16 @@ class BluetoothCompanionTest {
     @Test
     fun nearFarSwitchingPreservesHostIdentityAccountsFavoritesDataAgeAndAlertDedup() = runBlocking {
         val store = CompanionSqliteStore(context).apply { wipeAll() }
-        val vault = KeystoreSecretVault(context).apply { clear() }
+        val vault = object : SecretVault {
+            private var token: String? = null
+            private var bleToken: String? = null
+            override fun saveToken(token: String) { this.token = token }
+            override fun readToken(): String? = token
+            override fun saveBluetoothToken(token: String) { this.bleToken = token }
+            override fun readBluetoothToken(): String? = bleToken
+            override fun clearBluetoothToken() { bleToken = null }
+            override fun clear() { token = null; bleToken = null }
+        }
         val hostId = "host-galaxybook-01"
         val json = fixtureTwoClaudeThreeAntigravity("2026-12-01T12:40:00Z")
         val jsonBytes = json.toByteArray(Charsets.UTF_8)
