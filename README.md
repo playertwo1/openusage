@@ -34,7 +34,7 @@ This fork extends [Robin Ebers' OpenUsage](https://github.com/robinebers/openusa
 > - **Automatic Same-Wi-Fi Connection (`openusage-lan-v1`):** Paired phones automatically discover and sync with the Windows PC on the same Wi-Fi network over port `18737`, authenticated with **HMAC-SHA256** and encrypted with **AES-256-GCM** (tokens never cross the network).
 > - **Smart Auto-Transport Priority:** Android `Auto` mode now tries **Same Wi-Fi → Bluetooth LE → Tailscale Serve** seamlessly, falling back to cached SQLite readings when offline.
 > - **Windows Lifecycle Hardening:** Added WPF `Dispatcher.UnhandledException` handling, multi-monitor sleep/wake guards in the Mini Widget, and structured lifecycle event logging (`Start`, `Exit`, `ProcessExit`, `SessionEnding`, `WpfDispatcher`) in `%LOCALAPPDATA%\OpenUsage.Windows\errors.log`.
-> - See releases: [Windows v0.2.9](https://github.com/playertwo1/openusage/releases/tag/windows-v0.2.9) · [Android v0.2.8](https://github.com/playertwo1/openusage/releases/tag/android-v0.2.8).
+> - See releases: [Windows v0.2.9](https://github.com/playertwo1/openusage/releases/tag/windows-v0.2.9) · [Android v0.2.9](https://github.com/playertwo1/openusage/releases/tag/android-v0.2.9).
 
 ---
 
@@ -236,7 +236,7 @@ Monitor all your PC accounts from your phone — at home over **Same Wi-Fi** or 
 
 ## OpenUsage Mobile (Standalone Android)
 
-[Download OpenUsage Mobile 0.1.6 for Android](https://github.com/playertwo1/openusage/releases/download/android-mobile-v0.1.6/OpenUsage-Mobile-0.1.6-release.apk).
+[Download OpenUsage Mobile 0.1.7 for Android](https://github.com/playertwo1/openusage/releases/download/android-mobile-v0.1.7/OpenUsage-Mobile-0.1.7-release.apk).
 
 Codex and Grok start with a device code. Return to the app to finish sign-in. In Firefox, keep localhost redirects in the browser. Use **Voltar ao OpenUsage Mobile** after authorization or Android Back after approving a device code.
 
