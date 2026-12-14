@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Sockets;
@@ -202,6 +203,8 @@ public static class CompanionChecks
         var payload = TailscaleBridgeHelper.BuildPairingPayload("https://bookfael.tail0d87d.ts.net:8444/", "849201");
         Check(payload == "openusage://pair?host=https%3A%2F%2Fbookfael.tail0d87d.ts.net%3A8444&code=849201", "Pairing URI escapes host and code cleanly");
 
+        await RunTailscaleProcessChecksAsync(serveSample);
+
         // QR encoder structural checks (finder patterns, timing patterns, dark module, quiet-zone bitmap)
         var qr = QrCodeEncoder.Encode(payload);
         Check(qr.Size >= 29 && (qr.Size - 17) % 4 == 0, "QR matrix has valid ISO size");
@@ -211,5 +214,131 @@ public static class CompanionChecks
         Check(qr[8, 4 * version + 9], "QR dark module present");
         var bitmap = qr.ToBitmapSource(modulePixels: 4, quietModules: 2);
         Check(bitmap.PixelWidth == (qr.Size + 4) * 4 && bitmap.PixelHeight == bitmap.PixelWidth && bitmap.IsFrozen, "In-memory QR bitmap rendered cleanly");
+    }
+
+    internal static async Task RunTailscaleProcessChecksAsync(string serveSample)
+    {
+        // Concurrent large stderr + stdout must not deadlock pipe buffers
+        var dualOutput = await TailscaleBridgeHelper.RunProcessAsync(
+            CreateDualOutputProcessStartInfo(),
+            TimeSpan.FromSeconds(10));
+        Check(dualOutput.ExitCode == 0 && dualOutput.Output is not null && dualOutput.Output.Length == 131072 && dualOutput.Output.All(c => c == 'o'),
+            $"Concurrent stdout/stderr process must complete without pipe deadlock (exit={dualOutput.ExitCode}, len={dualOutput.Output?.Length ?? -1})");
+
+        // Hanging process terminates cleanly at the 4-second timeout
+        var timeoutWatch = Stopwatch.StartNew();
+        var timedOut = await TailscaleBridgeHelper.RunProcessAsync(
+            CreateHangingProcessStartInfo(),
+            TailscaleBridgeHelper.DefaultProcessTimeout);
+        timeoutWatch.Stop();
+        Check(timedOut.ExitCode == -1 && timedOut.Output is null &&
+              timeoutWatch.Elapsed >= TimeSpan.FromSeconds(3.5) && timeoutWatch.Elapsed < TimeSpan.FromSeconds(7.5),
+            $"Hanging process must be killed by 4s timeout (exit={timedOut.ExitCode}, elapsed={timeoutWatch.Elapsed.TotalSeconds:F2}s)");
+
+        // Caller cancellation aborts promptly well before the 4-second timeout
+        using (var cancelCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(250)))
+        {
+            var cancelWatch = Stopwatch.StartNew();
+            var canceled = await TailscaleBridgeHelper.RunProcessAsync(
+                CreateHangingProcessStartInfo(),
+                TailscaleBridgeHelper.DefaultProcessTimeout,
+                cancelCts.Token);
+            cancelWatch.Stop();
+            Check(canceled.ExitCode == -1 && canceled.Output is null && cancelWatch.Elapsed < TimeSpan.FromSeconds(2.5),
+                $"Caller cancellation must terminate process promptly (exit={canceled.ExitCode}, elapsed={cancelWatch.Elapsed.TotalSeconds:F2}s)");
+        }
+
+        // EnsureServeHttpsUrlAsync returns CLI-unavailable immediately after a single status call
+        var unavailableCalls = new List<string>();
+        var unavailable = await TailscaleBridgeHelper.EnsureServeHttpsUrlAsync(18736, (args, _) =>
+        {
+            unavailableCalls.Add(args);
+            return Task.FromResult(new TailscaleBridgeHelper.ProcessRunResult(-1, null));
+        });
+        Check(!unavailable.Ok && unavailable.Url is null && unavailable.Error == "Tailscale CLI was not found or is not running." &&
+              unavailableCalls.Count == 1 && unavailableCalls[0] == "serve status --json",
+            $"Unavailable Tailscale CLI must not spawn a second status process (calls={unavailableCalls.Count})");
+
+        // EnsureServeHttpsUrlAsync reuses existing route from a single status call
+        var existingCalls = new List<string>();
+        var existing = await TailscaleBridgeHelper.EnsureServeHttpsUrlAsync(18736, (args, _) =>
+        {
+            existingCalls.Add(args);
+            return Task.FromResult(new TailscaleBridgeHelper.ProcessRunResult(0, serveSample));
+        });
+        Check(existing.Ok && existing.Url == "https://bookfael.tail0d87d.ts.net:8444" && existing.Error is null &&
+              existingCalls.Count == 1 && existingCalls[0] == "serve status --json",
+            $"Existing route discovery must issue only one status call (calls={existingCalls.Count})");
+
+        // EnsureServeHttpsUrlAsync reuses initial status JSON for free port selection without repeating status before serve --bg
+        var createCalls = new List<string>();
+        var emptyServeJson = """{ "TCP": { "443": { "HTTPS": true } }, "Web": {} }""";
+        var created = await TailscaleBridgeHelper.EnsureServeHttpsUrlAsync(18736, (args, _) =>
+        {
+            createCalls.Add(args);
+            return createCalls.Count switch
+            {
+                1 => Task.FromResult(new TailscaleBridgeHelper.ProcessRunResult(0, emptyServeJson)),
+                2 => Task.FromResult(new TailscaleBridgeHelper.ProcessRunResult(0, "")),
+                3 => Task.FromResult(new TailscaleBridgeHelper.ProcessRunResult(0, serveSample)),
+                _ => throw new InvalidOperationException($"Unexpected extra Tailscale call: {args}")
+            };
+        });
+        Check(created.Ok && created.Url == "https://bookfael.tail0d87d.ts.net:8444" && created.Error is null &&
+              createCalls.Count == 3 &&
+              createCalls[0] == "serve status --json" &&
+              createCalls[1] == "serve --bg --https=8444 http://127.0.0.1:18736" &&
+              createCalls[2] == "serve status --json",
+            $"Route creation must reuse initial status JSON instead of querying status twice (calls={string.Join(", ", createCalls)})");
+    }
+
+    private static ProcessStartInfo CreateDualOutputProcessStartInfo()
+    {
+        var startInfo = new ProcessStartInfo
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        if (OperatingSystem.IsWindows())
+        {
+            startInfo.FileName = "powershell.exe";
+            startInfo.ArgumentList.Add("-NoProfile");
+            startInfo.ArgumentList.Add("-NonInteractive");
+            startInfo.ArgumentList.Add("-Command");
+            startInfo.ArgumentList.Add("[Console]::Error.Write('e' * 131072); [Console]::Error.Flush(); [Console]::Out.Write('o' * 131072); [Console]::Out.Flush()");
+        }
+        else
+        {
+            startInfo.FileName = "python3";
+            startInfo.ArgumentList.Add("-c");
+            startInfo.ArgumentList.Add("import sys; sys.stderr.write('e'*131072); sys.stderr.flush(); sys.stdout.write('o'*131072); sys.stdout.flush()");
+        }
+        return startInfo;
+    }
+
+    private static ProcessStartInfo CreateHangingProcessStartInfo()
+    {
+        var startInfo = new ProcessStartInfo
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        if (OperatingSystem.IsWindows())
+        {
+            startInfo.FileName = "cmd.exe";
+            startInfo.ArgumentList.Add("/c");
+            startInfo.ArgumentList.Add("ping -n 30 127.0.0.1 >nul");
+        }
+        else
+        {
+            startInfo.FileName = "/bin/sh";
+            startInfo.ArgumentList.Add("-c");
+            startInfo.ArgumentList.Add("sleep 30");
+        }
+        return startInfo;
     }
 }
