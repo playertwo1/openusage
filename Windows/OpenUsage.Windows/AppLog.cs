@@ -2,6 +2,8 @@ namespace OpenUsage.Windows;
 
 internal static class AppLog
 {
+    private static readonly object WriteGate = new();
+
     public static void Error(string operation, Exception error, Guid? account = null)
     {
         // Log only classifications; exception messages can contain provider secrets or response data.
@@ -9,17 +11,23 @@ internal static class AppLog
     }
     // Lifecycle lines (start, exit reason) tell an app that was closed or killed apart from one that crashed.
     public static void Event(string message) => Write($"{DateTimeOffset.UtcNow:O} {message}\n");
-    private static void Write(string line)
+    internal static string? LogDirectoryOverride { get; set; }
+    private static void Write(string line) => WriteTo(LogDirectoryOverride ?? AccountStore.DataDirectory, line);
+    internal static void WriteToDirectory(string directory, string line, long maxBytes = 1_000_000) => WriteTo(directory, line, maxBytes);
+    internal static void WriteTo(string directory, string line, long maxBytes = 1_000_000)
     {
-        try
+        lock (WriteGate)
         {
-            Directory.CreateDirectory(AccountStore.DataDirectory);
-            var path = Path.Combine(AccountStore.DataDirectory, "errors.log");
-            if (File.Exists(path) && new FileInfo(path).Length > 1_000_000) File.Move(path, path + ".previous", true);
-            File.AppendAllText(path, line);
+            try
+            {
+                Directory.CreateDirectory(directory);
+                var path = Path.Combine(directory, "errors.log");
+                if (File.Exists(path) && new FileInfo(path).Length > maxBytes) File.Move(path, path + ".previous", true);
+                File.AppendAllText(path, line);
+            }
+            catch (Exception loggingError) when (loggingError is IOException or UnauthorizedAccessException)
+            { System.Diagnostics.Trace.WriteLine($"OpenUsage Could Not Write Its Error Log ({loggingError.GetType().Name})."); }
         }
-        catch (Exception loggingError) when (loggingError is IOException or UnauthorizedAccessException)
-        { System.Diagnostics.Trace.WriteLine($"OpenUsage Could Not Write Its Error Log ({loggingError.GetType().Name})."); }
     }
     public static string Friendly(Exception error, DisplayPreferences? display = null) => error switch
     {

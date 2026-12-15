@@ -16,8 +16,12 @@ struct AccountDetailView: View {
         if let group = layout.customizeDetail(for: providerID) {
             VStack(alignment: .leading, spacing: PanelMetrics.sectionSpacing) {
                 VStack(spacing: 0) {
-                    ForEach(group.metrics, id: \.id) { metric in
-                        metricRow(metric)
+                    ForEach(Array(group.metrics.enumerated()), id: \.element.id) { index, metric in
+                        metricRow(
+                            metric,
+                            canMoveUp: index > 0,
+                            canMoveDown: index < group.metrics.count - 1
+                        )
                     }
                 }
                 .cardSurface()
@@ -59,24 +63,42 @@ struct AccountDetailView: View {
         container.accounts.remove(account.id)
     }
 
-    private func metricRow(_ metric: WidgetDescriptor) -> some View {
+    private func metricRow(_ metric: WidgetDescriptor, canMoveUp: Bool, canMoveDown: Bool) -> some View {
         CustomizeMetricRow(
             title: metric.title,
-            grip: { ReorderGrip().highPriorityGesture(metricDragGesture(for: metric)) },
+            grip: {
+                ReorderGrip(
+                    itemLabel: metric.title,
+                    canMoveUp: canMoveUp,
+                    canMoveDown: canMoveDown,
+                    onMoveUp: { moveMetric(metric.id, by: -1) },
+                    onMoveDown: { moveMetric(metric.id, by: 1) }
+                )
+                .highPriorityGesture(metricDragGesture(for: metric))
+            },
             trailing: {
                 StarButton(metric: metric)
-                Toggle("", isOn: Binding(
+                Toggle(metric.title, isOn: Binding(
                     get: { layout.isMetricEnabled(metric.id) },
                     set: { layout.setMetricEnabled(metric.id, $0) }
                 ))
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)
+                .accessibilityLabel("Show \(metric.title)")
             }
         )
         .contentShape(Rectangle())
         .opacity(activeMetricID == metric.id ? 0 : 1)
         .reorderFrame(id: metric.id, in: .named(reorderSpaceName))
+    }
+
+    private func moveMetric(_ metricID: String, by offset: Int) {
+        var moved = false
+        withAnimation(Motion.spring) {
+            moved = layout.moveMetric(metricID, in: providerID, by: offset)
+        }
+        if moved { Haptics.snap() }
     }
 
     private func metricDragGesture(for metric: WidgetDescriptor) -> some Gesture {
@@ -114,13 +136,14 @@ private struct StarButton: View {
 
     var body: some View {
         let pinned = layout.isPinned(metric.id)
+        let denialReason = layout.pinDenialReason(metric.id)
         Button {
             if layout.canPin(metric.id) {
                 layout.togglePin(metric.id)
                 popover.accountsNotice.present(CustomizationNoticeContent(message: pinned ? "Removed from menu bar" : "Starred for menu bar", tone: .positive))
             } else {
                 shakeTrigger += 1
-                popover.accountsNotice.present(CustomizationNoticeContent(message: layout.pinDenialReason(metric.id) ?? "Up to 2 stars per provider", tone: .notice))
+                popover.accountsNotice.present(CustomizationNoticeContent(message: denialReason ?? "Up to 2 stars per provider", tone: .notice))
             }
         } label: {
             Image(systemName: pinned ? "star.fill" : "star")
@@ -132,5 +155,8 @@ private struct StarButton: View {
         .foregroundStyle(pinned ? Color.accentColor : Color.secondary)
         .denyShake(trigger: shakeTrigger)
         .animation(Motion.spring, value: pinned)
+        .accessibilityLabel("Star \(metric.title) in menu bar")
+        .accessibilityValue(pinned ? "Starred" : "Not starred")
+        .accessibilityHint(denialReason ?? (pinned ? "Removes from menu bar" : "Adds to menu bar"))
     }
 }

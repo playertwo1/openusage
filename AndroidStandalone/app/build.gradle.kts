@@ -95,6 +95,7 @@ android {
 
 dependencies {
     implementation(project(":core"))
+    implementation("com.openusage.ui:shared-ui")
 
     val composeBom = platform(libs.androidx.compose.bom)
     implementation(composeBom)

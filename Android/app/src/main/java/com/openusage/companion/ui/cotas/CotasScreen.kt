@@ -46,12 +46,12 @@ import com.openusage.companion.model.SnapshotFormatting
 import com.openusage.companion.ui.CompanionEvent
 import com.openusage.companion.ui.components.BellIcon
 import com.openusage.companion.ui.components.GearIcon
-import com.openusage.companion.ui.components.GroupItemDivider
-import com.openusage.companion.ui.components.GroupedCard
-import com.openusage.companion.ui.components.QuotaDotsIndicator
-import com.openusage.companion.ui.theme.CompanionTokens
-import com.openusage.companion.ui.theme.ProviderVisual
-import com.openusage.companion.ui.theme.resolveProviderVisual
+import com.openusage.ui.CompanionTokens
+import com.openusage.ui.GroupItemDivider
+import com.openusage.ui.GroupedCard
+import com.openusage.ui.ProviderVisual
+import com.openusage.ui.QuotaDotsIndicator
+import com.openusage.ui.resolveProviderVisual
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

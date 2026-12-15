@@ -14,6 +14,15 @@ struct RateLimitResetsDetail: View {
     var claim: ((_ expiry: Date, _ redeemRequestID: String) async -> ResetClaimOutcome)?
     var confirmDetail: String?
 
+    enum FocusTarget: Hashable, Sendable {
+        case row(Entry.Key)
+        case useButton(Entry.Key)
+        case confirmReset(Entry.Key)
+        case confirmCancel(Entry.Key)
+    }
+
+    @Environment(\.reduceAnimations) private var reduceAnimations
+    @FocusState private var focused: FocusTarget?
     @State private var claimedCounts: [Date: Int] = [:]
     @State private var expiriesVersion = 0
     @State private var confirming: Entry.Key?
@@ -24,6 +33,18 @@ struct RateLimitResetsDetail: View {
     @State private var nothingToReset = false
 
     private static let width: CGFloat = 250
+
+    nonisolated static func isUseButtonRevealed(
+        for key: Entry.Key,
+        hovered: Entry.Key?,
+        focused: FocusTarget?
+    ) -> Bool {
+        hovered == key || focused == .row(key) || focused == .useButton(key)
+    }
+
+    private func isRowRevealed(_ entry: Entry) -> Bool {
+        Self.isUseButtonRevealed(for: entry.key, hovered: hovered, focused: focused)
+    }
 
     private var claimInProgress: Bool { confirming != nil || claiming != nil }
 
@@ -69,7 +90,7 @@ struct RateLimitResetsDetail: View {
             expiriesVersion += 1
             claimedCounts = [:]
             if let confirming, !Self.entries(from: newValue).contains(where: { $0.key == confirming }) {
-                cancelConfirm()
+                cancelConfirm(restoreFocus: false)
             }
         }
     }
@@ -174,6 +195,7 @@ struct RateLimitResetsDetail: View {
     private let confirmCardPadding: CGFloat = 10
 
     private func row(_ entry: Entry) -> some View {
+        let canClaim = claim != nil && !claimInProgress
         HStack(spacing: 8) {
             Text(entry.time)
                 .font(.callout)
@@ -184,21 +206,38 @@ struct RateLimitResetsDetail: View {
         }
         .frame(height: nodeHeight)
         .contentShape(Rectangle())
+        .focusable(canClaim)
+        .focused($focused, equals: .row(entry.key))
+        .onKeyPress(keys: [.return, .space], phases: .down) { _ in
+            guard focused == .row(entry.key), canClaim, !nothingToReset else { return .ignored }
+            beginConfirm(entry)
+            return .handled
+        }
         .onHover { inside in
             if inside { hovered = entry.key }
             else if hovered == entry.key { hovered = nil }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
         .accessibilityLabel(entry.accessibilityLabel)
+        .accessibilityHint(claim != nil && nothingToReset ? "Nothing to reset right now" : "")
+        .accessibilityActions {
+            if canClaim, !nothingToReset {
+                Button("Use reset") { beginConfirm(entry) }
+            }
+        }
     }
 
     @ViewBuilder
     private func trailing(_ entry: Entry) -> some View {
+        let revealed = isRowRevealed(entry)
         Group {
-            if claim != nil, hovered == entry.key, !claimInProgress {
+            if claim != nil, revealed, !claimInProgress {
                 Button("Use") { beginConfirm(entry) }
                     .controlSize(.small)
                     .disabled(nothingToReset)
+                    .focused($focused, equals: .useButton(entry.key))
+                    .accessibilityLabel("Use reset \(entry.number)")
+                    .accessibilityHint(nothingToReset ? "Nothing to reset right now" : "")
                     .hoverTooltip(nothingToReset ? "Nothing to reset right now" : nil)
                     .transition(.opacity)
             } else if let countdown = entry.countdown {
@@ -210,7 +249,7 @@ struct RateLimitResetsDetail: View {
                     .transition(.opacity)
             }
         }
-        .animation(.easeOut(duration: 0.12), value: hovered)
+        .animation(reduceAnimations ? nil : .easeOut(duration: 0.12), value: revealed)
     }
 
     private func confirmRow(_ entry: Entry) -> some View {
@@ -228,11 +267,13 @@ struct RateLimitResetsDetail: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
+                .focused($focused, equals: .confirmReset(entry.key))
                 Button { cancelConfirm() } label: {
                     Text("Cancel").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .focused($focused, equals: .confirmCancel(entry.key))
             }
         }
         .padding(confirmCardPadding)
@@ -240,6 +281,9 @@ struct RateLimitResetsDetail: View {
             RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.quaternary.opacity(0.5))
         }
         .padding(.vertical, 4)
+        .onAppear {
+            focused = .confirmReset(entry.key)
+        }
     }
 
     private func claimingRow() -> some View {
@@ -277,7 +321,7 @@ struct RateLimitResetsDetail: View {
         if redeemRequestIDs[entry.date] == nil {
             redeemRequestIDs[entry.date] = UUID().uuidString
         }
-        withAnimation(Self.flowAnimation) {
+        withAnimation(reduceAnimations ? nil : Self.flowAnimation) {
             banner = nil
             hovered = nil
             confirming = entry.key
@@ -285,24 +329,30 @@ struct RateLimitResetsDetail: View {
         onPinChange?(true)
     }
 
-    private func cancelConfirm() {
-        withAnimation(Self.flowAnimation) {
+    private func cancelConfirm(restoreFocus: Bool = true) {
+        let previousKey = confirming
+        withAnimation(reduceAnimations ? nil : Self.flowAnimation) {
             confirming = nil
         }
         onPinChange?(false)
+        if restoreFocus, let previousKey {
+            Task { @MainActor in
+                focused = .row(previousKey)
+            }
+        }
     }
 
     private func runClaim(_ entry: Entry) {
         guard let claim else { return }
         let redeemRequestID = redeemRequestIDs[entry.date] ?? UUID().uuidString
-        withAnimation(Self.flowAnimation) {
+        withAnimation(reduceAnimations ? nil : Self.flowAnimation) {
             confirming = nil
             claiming = entry.key
         }
         let versionAtClaim = expiriesVersion
         Task {
             let outcome = await claim(entry.date, redeemRequestID)
-            withAnimation(Self.flowAnimation) {
+            withAnimation(reduceAnimations ? nil : Self.flowAnimation) {
                 claiming = nil
                 apply(outcome, for: entry.date, refreshed: expiriesVersion != versionAtClaim)
             }

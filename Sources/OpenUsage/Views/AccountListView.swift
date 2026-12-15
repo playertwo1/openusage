@@ -16,8 +16,12 @@ struct AccountListView: View {
                 ContentUnavailableView { Label("No Accounts", systemImage: "person.crop.circle") }
             } else {
                 VStack(spacing: 0) {
-                    ForEach(providers) { provider in
-                        accountRow(provider)
+                    ForEach(Array(providers.enumerated()), id: \.element.id) { index, provider in
+                        accountRow(
+                            provider,
+                            canMoveUp: index > 0,
+                            canMoveDown: index < providers.count - 1
+                        )
                     }
                 }
                 .cardSurface()
@@ -26,14 +30,31 @@ struct AccountListView: View {
         .animation(Motion.spring, value: providers.map(\.id))
     }
 
-    private func accountRow(_ provider: Provider) -> some View {
+    private func accountRow(_ provider: Provider, canMoveUp: Bool, canMoveDown: Bool) -> some View {
         AccountListRow(
             provider: provider,
-            grip: { ReorderGrip().highPriorityGesture(accountDragGesture(for: provider)) },
+            grip: {
+                ReorderGrip(
+                    itemLabel: provider.fullName,
+                    canMoveUp: canMoveUp,
+                    canMoveDown: canMoveDown,
+                    onMoveUp: { moveProvider(provider.id, by: -1) },
+                    onMoveDown: { moveProvider(provider.id, by: 1) }
+                )
+                .highPriorityGesture(accountDragGesture(for: provider))
+            },
             onOpen: { withAnimation(Motion.spring) { popover.customizeProviderID = provider.id } }
         )
         .opacity(activeProviderID == provider.id ? 0 : 1)
         .reorderFrame(id: provider.id, in: .named(reorderSpaceName))
+    }
+
+    private func moveProvider(_ providerID: String, by offset: Int) {
+        var moved = false
+        withAnimation(Motion.spring) {
+            moved = layout.moveProvider(providerID, by: offset)
+        }
+        if moved { Haptics.snap() }
     }
 
     private func accountDragGesture(for provider: Provider) -> some Gesture {

@@ -38,7 +38,7 @@ extension RateLimitResetsDetail {
         let time: String
         let countdown: String?
 
-        struct Key: Hashable {
+        struct Key: Hashable, Sendable {
             let date: Date
             let ordinal: Int
         }

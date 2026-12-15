@@ -29,6 +29,7 @@ struct DashboardProviderHeader: View {
     var onCopyScreenshot: (() -> Bool)?
 
     @State private var isHovered = false
+    @State private var isCopyFocused = false
 
     var body: some View {
         HStack(spacing: 0) {
@@ -41,7 +42,8 @@ struct DashboardProviderHeader: View {
                 Spacer(minLength: DashboardGrid.columnGap)
                 CopyFeedbackButton(
                     accessibilityLabel: "Copy \(provider.displayName) Screenshot",
-                    isRevealed: isHovered,
+                    isRevealed: isHovered || isCopyFocused,
+                    onFocusChange: { isCopyFocused = $0 },
                     action: onCopyScreenshot
                 )
             }
