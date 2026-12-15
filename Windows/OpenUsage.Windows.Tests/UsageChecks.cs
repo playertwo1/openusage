@@ -225,6 +225,7 @@ public static class UsageChecks
         await CursorUnifiedChecks();
         await ClaudeResetGrantsChecks();
         await SecondaryCacheStabilityChecks();
+        await ClaudeForgetAccountChecks();
     }
 
     private static async Task SecondaryCacheStabilityChecks()
@@ -267,6 +268,74 @@ public static class UsageChecks
         svc.ForgetAccount(accountA);
         await svc.FetchAsync(ProviderKind.Ollama, new Credential("re-signed-token"), accountId: accountA);
         Check(planCalls == 4, "ForgetAccount drops the account's secondary cache so a re-sign-in refetches the plan");
+    }
+
+    private static async Task ClaudeForgetAccountChecks()
+    {
+        var now = DateTimeOffset.Parse("2026-12-01T16:00:00Z");
+        const string grantsTwo = """{"cedar_ember":{"eligible":true,"grants":[{"id":"w","resets_left":2,"ends_at":"2099-01-01T00:00:00Z"}]}}""";
+        const string profileJson = """{"organization":{"organization_type":"claude_max","rate_limit_tier":"default_claude_max_5x"}}""";
+        var rateLimitUsage = false;
+        var usageCalls = 0;
+        var grantsCalls = 0;
+        var profileCalls = 0;
+
+        using var api = new Api(new Handler(request =>
+        {
+            var pq = request.RequestUri!.PathAndQuery;
+            if (pq.Contains("cedar_ember"))
+            {
+                grantsCalls++;
+                return new(HttpStatusCode.OK) { Content = new StringContent(grantsTwo) };
+            }
+            if (pq == "/api/oauth/profile")
+            {
+                profileCalls++;
+                return new(HttpStatusCode.OK) { Content = new StringContent(profileJson) };
+            }
+            usageCalls++;
+            return rateLimitUsage
+                ? new(HttpStatusCode.TooManyRequests)
+                : new(HttpStatusCode.OK) { Content = new StringContent(ClaudeFixture) };
+        }));
+
+        var svc = new UsageService(api, () => now);
+        var accountId = Guid.NewGuid();
+        var cred = new Credential("claude-token-1", Extras: new() { ["account_identity"] = "claude-identity-1" });
+
+        var initial = await svc.FetchAsync(ProviderKind.Claude, cred, accountId: accountId);
+        Check(usageCalls == 1 && grantsCalls == 1 && Row(initial, "Limit Resets").Value == 2, "Initial Claude fetch populates usage and grants caches");
+
+        var beforeForget = await svc.RefreshSecondaryAsync(ProviderKind.Claude, cred, accountId: accountId);
+        Check(beforeForget is not null && profileCalls == 1, "RefreshSecondaryAsync uses cached Claude usage before ForgetAccount");
+
+        svc.ForgetAccount(accountId);
+        var afterForget = await svc.RefreshSecondaryAsync(ProviderKind.Claude, cred, accountId: accountId);
+        Check(afterForget is null && profileCalls == 1, "ForgetAccount clears claudeUsage so RefreshSecondaryAsync returns null");
+
+        now = now.AddMinutes(5);
+        var refetched = await svc.FetchAsync(ProviderKind.Claude, cred, accountId: accountId);
+        Check(usageCalls == 2 && grantsCalls == 2 && Row(refetched, "Limit Resets").Value == 2, "ForgetAccount clears claudeGrants so grants refetch within the hour");
+
+        rateLimitUsage = true;
+        for (var i = 0; i < 2; i++)
+        {
+            try { await svc.FetchAsync(ProviderKind.Claude, cred, accountId: accountId); throw new Exception("Rate Limit Accepted"); }
+            catch (ProviderException error) when (error.StatusCode == 429) { }
+        }
+        Check(usageCalls == 3, "HTTP 429 activates 1-hour Claude backoff under accountId");
+
+        svc.ForgetAccount(accountId);
+        rateLimitUsage = false;
+        var recovered = await svc.FetchAsync(ProviderKind.Claude, cred, accountId: accountId);
+        Check(usageCalls == 4 && grantsCalls == 3 && Row(recovered, "Limit Resets").Value == 2, "ForgetAccount clears claudeBackoff so re-sign-in fetches immediately");
+
+        // Empty account_identity with null accountId falls back to CacheKey instead of sharing an empty key.
+        var emptyA = new Credential("empty-id-token-a", Extras: new() { ["account_identity"] = "" });
+        var emptyB = new Credential("empty-id-token-b", Extras: new() { ["account_identity"] = "" });
+        await svc.FetchAsync(ProviderKind.Claude, emptyA);
+        await svc.FetchAsync(ProviderKind.Claude, emptyB);
+        Check(grantsCalls == 5, "Empty account_identity falls back to token-scoped CacheKey when accountId is null");
     }
 
     private static async Task CursorUnifiedChecks()

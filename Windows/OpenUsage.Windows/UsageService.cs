@@ -134,9 +134,12 @@ public sealed class UsageService(Api api, Func<DateTimeOffset>? clock = null)
         }
     }
 
-    private static string ClaudeKey(Credential credential, Guid? accountId = null) =>
-        credential.Extras?.GetValueOrDefault("account_identity")
-        ?? (accountId is Guid id ? "acct:" + id.ToString("N") : CacheKey(ProviderKind.Claude, credential, "identity"));
+    private static string ClaudeKey(Credential credential, Guid? accountId = null)
+    {
+        if (accountId is Guid id) return "acct:" + id.ToString("N");
+        var identity = credential.Extras?.GetValueOrDefault("account_identity");
+        return !string.IsNullOrEmpty(identity) ? identity : CacheKey(ProviderKind.Claude, credential, "identity");
+    }
 
     private async Task<JsonNode> ClaudeRequest(Credential credential, Func<Task<JsonNode>> request, Guid? accountId = null)
     {
