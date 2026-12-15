@@ -45,7 +45,7 @@ import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.ReaderException
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
-import com.openusage.companion.ui.theme.CompanionTokens
+import com.openusage.ui.CompanionTokens
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 

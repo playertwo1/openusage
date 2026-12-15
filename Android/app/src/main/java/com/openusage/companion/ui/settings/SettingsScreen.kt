@@ -54,10 +54,10 @@ import com.openusage.companion.data.TransportMode
 import com.openusage.companion.network.CompanionApiClient
 import com.openusage.companion.network.PairingQrParser
 import com.openusage.companion.ui.CompanionEvent
-import com.openusage.companion.ui.components.GroupItemDivider
-import com.openusage.companion.ui.components.GroupedCard
 import com.openusage.companion.ui.components.TopBackAction
-import com.openusage.companion.ui.theme.CompanionTokens
+import com.openusage.ui.CompanionTokens
+import com.openusage.ui.GroupItemDivider
+import com.openusage.ui.GroupedCard
 
 @Composable
 fun SettingsScreen(

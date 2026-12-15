@@ -36,11 +36,11 @@ import com.openusage.companion.data.CompanionUiState
 import com.openusage.companion.data.LocalAlertRecord
 import com.openusage.companion.notifications.CompanionNotificationHelper
 import com.openusage.companion.ui.CompanionEvent
-import com.openusage.companion.ui.components.GroupItemDivider
-import com.openusage.companion.ui.components.GroupedCard
 import com.openusage.companion.ui.components.TopBackAction
-import com.openusage.companion.ui.theme.CompanionTokens
-import com.openusage.companion.ui.theme.resolveProviderVisual
+import com.openusage.ui.CompanionTokens
+import com.openusage.ui.GroupItemDivider
+import com.openusage.ui.GroupedCard
+import com.openusage.ui.resolveProviderVisual
 
 @Composable
 fun AlertsScreen(
