@@ -22,6 +22,7 @@ public sealed record WeekSample(DateTimeOffset At, double Percent);
 public sealed class AccountStore
 {
     public static readonly string DataDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenUsage.Windows");
+    private readonly Lock gate = new();
     private readonly string path;
     private readonly object sync = new();
     private volatile AppState state;
@@ -86,7 +87,6 @@ public sealed class AccountStore
             File.Move(temporary, path, overwrite: true);
             state = next;
         }
-        finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
 
     public void Add(Account account) => Edit(state =>
@@ -150,7 +150,7 @@ public sealed class AccountStore
     // Weekly readings as the provider reported them, kept only for the current week so daily use can be shown.
     public void RecordWeekly(Account account, UsageSnapshot snapshot, DateTimeOffset now)
     {
-        if (MetricPresentation.Window(snapshot.Metrics, true, m => m.ResetsAt.HasValue) is not { } weekly) return;
+        if (MetricPresentation.Window(snapshot.Metrics, true, m => m.ResetsAt.HasValue) is not { } weekly || weekly.Percent is not { } percent) return;
         var start = weekly.ResetsAt!.Value.AddDays(-7);
         lock (sync)
         {
@@ -168,6 +168,7 @@ public sealed class AccountStore
         var saved = currentState.MetricOrder.GetValueOrDefault(account.Id) ?? [];
         return snapshot.Metrics.OrderBy(m => { var index = saved.IndexOf(m.Label); return index < 0 ? int.MaxValue : index; });
     }
+    public IEnumerable<Metric> Ordered(Account account, UsageSnapshot snapshot) => Ordered(State, account, snapshot);
     public void SetCompanionShared(Guid id, bool shared) => Edit(state =>
     {
         if (shared)
