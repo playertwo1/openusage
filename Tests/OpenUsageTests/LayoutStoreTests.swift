@@ -313,6 +313,52 @@ final class LayoutStoreTests: XCTestCase {
         XCTAssertEqual(store.displayGroups.map(\.provider.id), ["cursor", "claude", "codex"])
     }
 
+    func testMoveProviderStepsUpDownWithUndoAndBoundaryChecks() {
+        let store = makeStore()
+        let initial = store.orderedProviders().map(\.id)
+        XCTAssertEqual(initial, ["claude", "codex", "cursor"])
+
+        XCTAssertFalse(store.moveProvider("claude", by: -1), "first provider cannot move up")
+        XCTAssertFalse(store.moveProvider("cursor", by: 1), "last provider cannot move down")
+        XCTAssertFalse(store.moveProvider("unknown", by: 1), "unknown provider is a no-op")
+        XCTAssertFalse(store.moveProvider("codex", by: 0), "zero offset is a no-op")
+        XCTAssertFalse(store.canUndo, "boundary no-ops must not record undo steps")
+
+        XCTAssertTrue(store.moveProvider("codex", by: -1))
+        XCTAssertEqual(store.orderedProviders().map(\.id), ["codex", "claude", "cursor"])
+
+        XCTAssertTrue(store.moveProvider("codex", by: 1))
+        XCTAssertEqual(store.orderedProviders().map(\.id), ["claude", "codex", "cursor"])
+
+        XCTAssertTrue(store.undo())
+        XCTAssertEqual(store.orderedProviders().map(\.id), ["codex", "claude", "cursor"])
+        XCTAssertTrue(store.undo())
+        XCTAssertEqual(store.orderedProviders().map(\.id), initial)
+    }
+
+    func testMoveMetricStepsUpDownWithUndoAndBoundaryChecks() {
+        let store = makeStore()
+        let initial = store.orderedSupportedMetrics(for: "claude").map(\.id)
+        guard initial.count >= 3 else { return XCTFail("expected at least 3 Claude metrics") }
+
+        XCTAssertFalse(store.moveMetric(initial[0], in: "claude", by: -1), "first metric cannot move up")
+        XCTAssertFalse(store.moveMetric(initial[initial.count - 1], in: "claude", by: 1), "last metric cannot move down")
+        XCTAssertFalse(store.moveMetric("claude.missing", in: "claude", by: 1), "unknown metric is a no-op")
+        XCTAssertFalse(store.moveMetric(initial[1], in: "claude", by: 0), "zero offset is a no-op")
+        XCTAssertFalse(store.canUndo, "boundary no-ops must not record undo steps")
+
+        XCTAssertTrue(store.moveMetric(initial[1], in: "claude", by: -1))
+        XCTAssertEqual(store.orderedSupportedMetrics(for: "claude").prefix(2).map(\.id), [initial[1], initial[0]])
+
+        XCTAssertTrue(store.moveMetric(initial[1], in: "claude", by: 1))
+        XCTAssertEqual(store.orderedSupportedMetrics(for: "claude").map(\.id), initial)
+
+        XCTAssertTrue(store.undo())
+        XCTAssertEqual(store.orderedSupportedMetrics(for: "claude").prefix(2).map(\.id), [initial[1], initial[0]])
+        XCTAssertTrue(store.undo())
+        XCTAssertEqual(store.orderedSupportedMetrics(for: "claude").map(\.id), initial)
+    }
+
     func testCustomizeDetailReturnsMetrics() {
         let store = makeStore()
         let detail = store.customizeDetail(for: "codex")
