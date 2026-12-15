@@ -79,6 +79,29 @@ extension LayoutStore {
         }
     }
 
+    @discardableResult
+    func moveProvider(_ providerID: String, by offset: Int) -> Bool {
+        guard let target = Self.adjacentID(in: orderedProviderIDs(), for: providerID, offset: offset) else {
+            return false
+        }
+        return reorderProvider(dragged: providerID, target: target)
+    }
+
+    @discardableResult
+    func moveMetric(_ metricID: String, in providerID: String, by offset: Int) -> Bool {
+        guard let target = Self.adjacentID(in: metricOrder(for: providerID), for: metricID, offset: offset) else {
+            return false
+        }
+        return reorderMetric(dragged: metricID, target: target, in: providerID)
+    }
+
+    nonisolated static func adjacentID(in ids: [String], for id: String, offset: Int) -> String? {
+        guard offset != 0, let index = ids.firstIndex(of: id) else { return nil }
+        let targetIndex = index + offset
+        guard ids.indices.contains(targetIndex) else { return nil }
+        return ids[targetIndex]
+    }
+
     /// Pure reorder: remove `dragged`, reinsert it adjacent to `target` (after it when moving down, before
     /// it when moving up). Returns nil when either id is missing or they're identical. Mirrors the proven
     /// macOS drag-reorder math from crafcat7/Peakmon (Apache-2.0).
