@@ -70,7 +70,7 @@ struct PopoverTopBar: View {
         .glassButtonStyle()
         .buttonBorderShape(.circle)
         .controlSize(.large)
-        .hoverTooltip("Back")
+        .hoverTooltip("Back", accessibilityHint: false)
         .accessibilityLabel("Back")
     }
 
@@ -92,7 +92,7 @@ struct PopoverTopBar: View {
         .glassButtonStyle()
         .buttonBorderShape(.circle)
         .controlSize(.large)
-        .hoverTooltip("Add Account")
+        .hoverTooltip("Add Account", accessibilityHint: false)
         .accessibilityLabel("Add Account")
     }
 }
@@ -123,7 +123,7 @@ private struct AccountTitle: View {
             }
             .buttonStyle(.plain)
             .onHover { isHovered = $0 }
-            .hoverTooltip("Rename Account")
+            .hoverTooltip("Rename Account", accessibilityHint: false)
             .accessibilityLabel("\(provider.fullName), Rename Account")
         }
     }

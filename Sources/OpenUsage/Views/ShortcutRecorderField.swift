@@ -51,7 +51,7 @@ struct ShortcutRecorderField: View {
                         .imageScale(.medium)
                 }
                 .buttonStyle(.plain)
-                .hoverTooltip("Clear Shortcut")
+                .hoverTooltip("Clear Shortcut", accessibilityHint: false)
                 .accessibilityLabel("Clear Shortcut")
             }
         }

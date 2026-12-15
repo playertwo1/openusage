@@ -40,8 +40,9 @@ struct PopoverFooter: View {
     /// The Options pull-down on one glass capsule. The system `.buttonStyle(.glass)` renders flat on a
     /// `Menu`, so `.menuStyle(.button)` + `.buttonStyle(.plain)` strip the menu chrome and
     /// `interactiveGlass` owns the surface. Accounts and Settings carry their key equivalents only as
-    /// labels: while the menu is closed `PopoverKeyReader` handles (and consumes) them first, so they
-    /// can't double-fire. ⌘Q is unowned elsewhere, so it rides its menu item directly.
+    /// labels: while the menu is closed `PopoverKeyReader` handles (and consumes) them first when no
+    /// interactive control has focus, so they can't double-fire. ⌘Q is unowned elsewhere, so it rides
+    /// its menu item directly.
     private var optionsMenu: some View {
         Menu {
             Button { popover.toggle(.accounts) } label: {

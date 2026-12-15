@@ -238,7 +238,7 @@ struct RateLimitResetsDetail: View {
                     .focused($focused, equals: .useButton(entry.key))
                     .accessibilityLabel("Use reset \(entry.number)")
                     .accessibilityHint(nothingToReset ? "Nothing to reset right now" : "")
-                    .hoverTooltip(nothingToReset ? "Nothing to reset right now" : nil)
+                    .hoverTooltip(nothingToReset ? "Nothing to reset right now" : nil, accessibilityHint: false)
                     .transition(.opacity)
             } else if let countdown = entry.countdown {
                 Text(countdown)
