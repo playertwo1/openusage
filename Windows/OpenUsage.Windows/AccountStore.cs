@@ -26,6 +26,7 @@ public sealed class AccountStore
     private readonly object sync = new();
     private volatile AppState state;
     public AppState State => state;
+    internal Action<int>? OnDiskWrite { get; set; }
     public AccountStore(string? directory = null)
     {
         path = Path.Combine(directory ?? DataDirectory, "accounts.dat");
@@ -85,6 +86,7 @@ public sealed class AccountStore
             }
             File.Move(temporary, path, overwrite: true);
             state = next;
+            OnDiskWrite?.Invoke(Environment.CurrentManagedThreadId);
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
@@ -160,6 +162,40 @@ public sealed class AccountStore
             var last = current.LastOrDefault();
             if (last is not null && last.Percent == weekly.Percent && now - last.At < TimeSpan.FromHours(6) && current.Count == existing!.Count) return;
             EditLocked(next => next.History[account.Id] = [.. current, new WeekSample(now, weekly.Percent!.Value)]);
+        }
+    }
+
+    public void RecordWeeklyBatch(IEnumerable<(Account Account, UsageSnapshot Snapshot, DateTimeOffset At)> entries)
+    {
+        var candidates = new List<(Guid AccountId, DateTimeOffset Start, DateTimeOffset At, double Percent)>();
+        foreach (var (account, snapshot, at) in entries)
+        {
+            if (MetricPresentation.Window(snapshot.Metrics, true, m => m.ResetsAt.HasValue) is { } weekly && weekly.Percent is { } percent)
+                candidates.Add((account.Id, weekly.ResetsAt!.Value.AddDays(-7), at, percent));
+        }
+        if (candidates.Count == 0) return;
+
+        lock (sync)
+        {
+            Dictionary<Guid, List<WeekSample>>? updates = null;
+            foreach (var (accountId, start, at, percent) in candidates)
+            {
+                if (!state.Accounts.Any(a => a.Id == accountId)) continue;
+                var existing = updates is not null && updates.TryGetValue(accountId, out var pending)
+                    ? pending
+                    : state.History.GetValueOrDefault(accountId);
+                var current = existing?.Where(s => s.At >= start).ToList() ?? [];
+                var last = current.LastOrDefault();
+                if (last is not null && last.Percent == percent && at - last.At < TimeSpan.FromHours(6) && current.Count == existing!.Count) continue;
+                current.Add(new WeekSample(at, percent));
+                (updates ??= [])[accountId] = current;
+            }
+            if (updates is null) return;
+            EditLocked(next =>
+            {
+                foreach (var (accountId, samples) in updates)
+                    next.History[accountId] = samples;
+            });
         }
     }
     public IEnumerable<Metric> Ordered(Account account, UsageSnapshot snapshot) => Ordered(state, account, snapshot);

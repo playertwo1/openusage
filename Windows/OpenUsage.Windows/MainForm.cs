@@ -14,6 +14,7 @@ public sealed class MainForm : Form
     private readonly BluetoothCompanionServer bluetoothCompanion;
     private readonly LanCompanionServer lanCompanion;
     private readonly AccountRefreshCoordinator refreshCoordinator;
+    private readonly CoalescedRenderScheduler renderScheduler;
     private readonly ShellView shell;
     private DashboardView dashboard => shell.Dashboard;
     private DashboardView accounts => shell.Accounts;
@@ -34,7 +35,8 @@ public sealed class MainForm : Form
         this.store = store; this.api = api; this.background = background;
         statusText = AppStrings.Get("Status.RefreshesEveryFiveMinutes", store.State.Display);
         usage = new UsageService(api); login = new ProviderLogin(api);
-        refreshCoordinator = new AccountRefreshCoordinator(store, usage, login, statuses, lifetime.Token, Notify, Render);
+        renderScheduler = new CoalescedRenderScheduler(Render);
+        refreshCoordinator = new AccountRefreshCoordinator(store, usage, login, statuses, lifetime.Token, Notify, renderScheduler.RequestRender);
         Func<IReadOnlyDictionary<Guid, AccountStatus>> statusSnapshot = () => statuses.ToDictionary(
             kv => kv.Key,
             kv => new AccountStatus { Snapshot = kv.Value.Snapshot, FetchedAt = kv.Value.FetchedAt, Error = kv.Value.Error, RetryAfter = kv.Value.RetryAfter });
@@ -257,6 +259,7 @@ public sealed class MainForm : Form
     private void Render()
     {
         if (IsDisposed) return;
+        renderScheduler.CancelPending();
         shell.Render(statuses, refreshing, statusText);
         SyncMini();
         foreach (ToolStripItem item in trayMenu.Items.Cast<ToolStripItem>().ToList()) item.Dispose();
@@ -386,6 +389,7 @@ public sealed class MainForm : Form
     {
         if (disposing)
         {
+            renderScheduler.Dispose();
             companionBridge.Dispose();
             bluetoothCompanion.Dispose();
             lanCompanion.Dispose();
