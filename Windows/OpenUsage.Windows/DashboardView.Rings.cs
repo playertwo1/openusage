@@ -38,13 +38,6 @@ public sealed partial class DashboardView
         card.SetResourceReference(C.Border.BackgroundProperty, "Surface"); A.AutomationProperties.SetName(card, AppStrings.Get("Dashboard.A11y.AccountsGroup", display)); groups.Children.Add(card);
     }
 
-    private static W.UIElement WindowLabel(string text, string tone)
-    {
-        var panel = new C.StackPanel { Orientation = C.Orientation.Horizontal };
-        var dot = new S.Ellipse { Width = 8, Height = 8, StrokeThickness = 2, Margin = new W.Thickness(0, 0, 4, 0), VerticalAlignment = W.VerticalAlignment.Center };
-        dot.SetResourceReference(S.Shape.StrokeProperty, tone); panel.Children.Add(dot); panel.Children.Add(Text(text, 10, "Muted")); return panel;
-    }
-
     private W.UIElement ListItem(Account account, AccountStatus? status)
     {
         var snapshot = status?.Snapshot; var session = MetricPresentation.Window(snapshot?.Metrics, false, m => !store.IsHidden(account, m)); var weekly = MetricPresentation.Window(snapshot?.Metrics, true, m => !store.IsHidden(account, m));
@@ -92,21 +85,6 @@ public sealed partial class DashboardView
 
     private string AccountName(Account account) => MetricPresentation.AccountName(account, store.State.Accounts, display.HideAccountNames, display);
 
-    private W.UIElement Sub(Account account, AccountStatus? status, UsageSnapshot? snapshot, WeeklyPace? pace, Metric? session)
-    {
-        var line = new C.StackPanel { Orientation = C.Orientation.Horizontal };
-        if (status?.Error is string error) { line.Children.Add(Text(error, 11, "Danger")); return line; }
-        if (pace is not null)
-        {
-            line.Children.Add(Text(pace.FormatVerdict(display), 11, pace.RunsOut ? "Warning" : "Success"));
-            line.Children.Add(Text(" · " + pace.FormatTrend(display), 11, "Muted"));
-        }
-        else if (session is not null) line.Children.Add(Text(MetricPresentation.Window(snapshot?.Metrics, true) is null ? AppStrings.Get("Metric.Window.5hLabel", display) : AppStrings.Get("Dashboard.WeeklyPaceNeedsReset", display), 11, "Muted"));
-        else if (snapshot?.Metrics.FirstOrDefault(m => !store.IsHidden(account, m)) is { } other) line.Children.Add(Text($"{other.Label} {MetricPresentation.Value(other, display)}", 11, "Muted"));
-        else line.Children.Add(Text(status?.RetryAfter > DateTimeOffset.UtcNow ? AppStrings.Get("Dashboard.WaitingRateLimitShort", display) : AppStrings.Get("Dashboard.FetchingShort", display), 11, "Muted"));
-        return line;
-    }
-
     // Bars keep their window colour; the value carries any pace or usage warning.
     private W.UIElement Cell(Metric? metric, WeeklyPace? pace)
     {
@@ -145,22 +123,6 @@ public sealed partial class DashboardView
         var menu = AccountMenu(account);
         menu.Items.Insert(3, new C.Separator()); Item(menu, AppStrings.Get("Dashboard.Menu.MoveProviderUp", display), () => Save(() => store.MoveProvider(account.Kind, -1))); Item(menu, AppStrings.Get("Dashboard.Menu.MoveProviderDown", display), () => Save(() => store.MoveProvider(account.Kind, 1)));
         return menu;
-    }
-
-    private W.UIElement Mini(Metric? session, Metric? weekly)
-    {
-        const double size = 28, thickness = 3;
-        var face = new C.Grid { Width = size, Height = size };
-        var single = session is null || weekly is null; var first = session ?? weekly;
-        if (first is null) { face.Children.Add(Track(12.5, thickness)); return face; }
-        face.Children.Add(Track(12.5, thickness));
-        if (MetricPresentation.Fill(first, display) is double outer && outer > 0) face.Children.Add(Arc(size, 12.5, thickness, outer, MetricPresentation.BaseTone(first.Label)));
-        if (!single)
-        {
-            face.Children.Add(Track(7.5, thickness));
-            if (MetricPresentation.Fill(weekly!, display) is double inner && inner > 0) face.Children.Add(Arc(size, 7.5, thickness, inner, "Swk"));
-        }
-        return face;
     }
 
     internal static S.Path Arc(double size, double radius, double thickness, double fill, string tone)

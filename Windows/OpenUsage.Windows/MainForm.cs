@@ -28,6 +28,8 @@ public sealed class MainForm : Form
     private bool hotkeyRegistered;
     private MiniWidgetForm? mini;
     private readonly bool background;
+    private bool pendingRender;
+    internal bool HasPendingRender => pendingRender;
 
     public MainForm(AccountStore store, Api api, bool background = false)
     {
@@ -105,6 +107,7 @@ public sealed class MainForm : Form
             if (!exiting && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); }
             else { AppLog.Event($"Exit reason={e.CloseReason} requested={exiting}"); lifetime.Cancel(); }
         };
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
         Render();
     }
 
@@ -125,7 +128,7 @@ public sealed class MainForm : Form
 
     private void FitContent()
     {
-        if (IsDisposed) return;
+        if (IsDisposed || !Visible) return;
         var area = Screen.FromRectangle(Bounds).WorkingArea;
         var scale = DeviceDpi / 96d;
         var height = ContentHeight(shell.MeasureContentHeight(Math.Max(1, ClientSize.Width - Padding.Horizontal) / scale), scale, area.Height - 16);
@@ -254,10 +257,18 @@ public sealed class MainForm : Form
         }
     }
     internal static int AlertLevel(double remaining) => UsageAlertTracker.AlertLevel(remaining);
-    private void Render()
+    internal void Render()
     {
         if (IsDisposed) return;
-        shell.Render(statuses, refreshing, statusText);
+        if (Visible)
+        {
+            pendingRender = false;
+            shell.Render(statuses, refreshing, statusText);
+        }
+        else
+        {
+            pendingRender = true;
+        }
         SyncMini();
         foreach (ToolStripItem item in trayMenu.Items.Cast<ToolStripItem>().ToList()) item.Dispose();
         trayMenu.Items.Clear();
@@ -300,10 +311,42 @@ public sealed class MainForm : Form
     private void ShowPanel()
     {
         Show(); WindowState = FormWindowState.Normal;
+        FlushPendingRender();
         var area = Screen.FromPoint(Cursor.Position).WorkingArea;
         Location = new Point(Math.Max(area.Left, area.Right - Width - 12), Math.Max(area.Top, area.Bottom - Height - 12));
         FitContent();
         Activate();
+    }
+    private void FlushPendingRender()
+    {
+        if (IsDisposed || !Visible || !pendingRender) return;
+        pendingRender = false;
+        shell.Render(statuses, refreshing, statusText);
+        ApplyAppearance();
+    }
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        if (Visible) FlushPendingRender();
+    }
+    private void OnUserPreferenceChanged(object? sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
+    {
+        PresentationTheme.InvalidateSystemThemeCache();
+        if (IsDisposed) return;
+        if (!IsHandleCreated) { pendingRender = true; return; }
+        BeginInvoke(() =>
+        {
+            if (IsDisposed) return;
+            if (Visible)
+            {
+                shell.Render(statuses, refreshing, statusText);
+                ApplyAppearance();
+            }
+            else
+            {
+                pendingRender = true;
+            }
+        });
     }
     protected override void OnHandleCreated(EventArgs e)
     {
@@ -386,6 +429,7 @@ public sealed class MainForm : Form
     {
         if (disposing)
         {
+            Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
             companionBridge.Dispose();
             bluetoothCompanion.Dispose();
             lanCompanion.Dispose();
