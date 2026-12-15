@@ -1,6 +1,7 @@
 package com.openusage.companion.ui.settings
 
 import android.util.Size
+import androidx.activity.compose.BackHandler
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
@@ -65,6 +66,8 @@ fun QrScannerOverlay(
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
         }
     }
+
+    BackHandler(onBack = onClose)
 
     DisposableEffect(lifecycleOwner) {
         val providerFuture = ProcessCameraProvider.getInstance(context)

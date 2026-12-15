@@ -19,8 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -36,6 +34,7 @@ import com.openusage.companion.data.CompanionUiState
 import com.openusage.companion.data.LocalAlertRecord
 import com.openusage.companion.notifications.CompanionNotificationHelper
 import com.openusage.companion.ui.CompanionEvent
+import com.openusage.companion.ui.components.CompanionSwitchRow
 import com.openusage.companion.ui.components.GroupItemDivider
 import com.openusage.companion.ui.components.GroupedCard
 import com.openusage.companion.ui.components.TopBackAction
@@ -96,7 +95,7 @@ fun AlertsScreen(
 
         item(key = "thresholds-card") {
             GroupedCard {
-                AlertSwitchRow(
+                CompanionSwitchRow(
                     title = "Permissão de notificações",
                     subtitle = if (uiState.alertPrefs.notificationsPermissionGranted) {
                         if (uiState.demoMode) "Permitida neste aparelho (simulado)" else "Permitida neste aparelho"
@@ -111,40 +110,40 @@ fun AlertsScreen(
                             onEvent(CompanionEvent.SetNotificationPermission(wantEnable))
                         }
                     },
-                    testTag = "switch-alert-permission",
+                    modifier = Modifier.testTag("switch-alert-permission"),
                 )
                 GroupItemDivider()
-                AlertSwitchRow(
+                CompanionSwitchRow(
                     title = "Alertas de cota restante",
                     subtitle = "Avisar ao atingir os marcos configurados",
                     checked = uiState.alertPrefs.alertsEnabled,
                     onCheckedChange = { onEvent(CompanionEvent.SetAlertsEnabled(it)) },
-                    testTag = "switch-alerts-enabled",
+                    modifier = Modifier.testTag("switch-alerts-enabled"),
                 )
                 GroupItemDivider()
-                AlertSwitchRow(
+                CompanionSwitchRow(
                     title = "Janela de 5 h",
                     subtitle = "Cotas de sessão e grupos de 5 h",
                     checked = uiState.alertPrefs.enable5hWindow,
                     onCheckedChange = { onEvent(CompanionEvent.SetAlertWindow(AlertWindow.FIVE_HOURS, it)) },
-                    testTag = "switch-window-5h",
+                    modifier = Modifier.testTag("switch-window-5h"),
                 )
                 GroupItemDivider()
-                AlertSwitchRow(
+                CompanionSwitchRow(
                     title = "Janela semanal",
                     subtitle = "Cotas semanais e grupos semanais",
                     checked = uiState.alertPrefs.enableWeeklyWindow,
                     onCheckedChange = { onEvent(CompanionEvent.SetAlertWindow(AlertWindow.WEEKLY, it)) },
-                    testTag = "switch-window-weekly",
+                    modifier = Modifier.testTag("switch-window-weekly"),
                 )
                 AlertBand.entries.forEach { band ->
                     GroupItemDivider()
-                    AlertSwitchRow(
+                    CompanionSwitchRow(
                         title = band.label,
                         subtitle = "Equivale a ${100 - band.remainingPercent}% usado",
                         checked = band in uiState.alertPrefs.enabledRemainingBands,
                         onCheckedChange = { onEvent(CompanionEvent.SetAlertBand(band, it)) },
-                        testTag = "switch-band-${band.remainingPercent}",
+                        modifier = Modifier.testTag("switch-band-${band.remainingPercent}"),
                     )
                 }
             }
@@ -209,52 +208,6 @@ fun AlertsScreen(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun AlertSwitchRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    testTag: String,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 60.dp)
-            .clickable(role = Role.Switch) { onCheckedChange(!checked) }
-            .testTag(testTag)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(end = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = CompanionTokens.TextPrimary,
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = CompanionTokens.TextSecondary,
-            )
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = null,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = CompanionTokens.TextPrimary,
-                checkedTrackColor = CompanionTokens.ConnectedAccent,
-            ),
-        )
     }
 }
 

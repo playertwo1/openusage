@@ -28,6 +28,7 @@ object CompanionTokens {
     val WarningAccent = Color(0xFFFFD274)
     val ConnectedAccent = Color(0xFF6BDA93)
     val ActionAccent = Color(0xFF79BAFF)
+    val DisabledAction = Color(0xFF6E6E73)
     val DestructiveAccent = Color(0xFFFF6961)
 
     val ScreenHorizontalPadding = 20.dp

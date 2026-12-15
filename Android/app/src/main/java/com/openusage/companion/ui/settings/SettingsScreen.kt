@@ -25,9 +25,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -54,6 +51,9 @@ import com.openusage.companion.data.TransportMode
 import com.openusage.companion.network.CompanionApiClient
 import com.openusage.companion.network.PairingQrParser
 import com.openusage.companion.ui.CompanionEvent
+import com.openusage.companion.ui.components.CompanionRadioGroup
+import com.openusage.companion.ui.components.CompanionRadioRow
+import com.openusage.companion.ui.components.CompanionSwitchRow
 import com.openusage.companion.ui.components.GroupItemDivider
 import com.openusage.companion.ui.components.GroupedCard
 import com.openusage.companion.ui.components.TopBackAction
@@ -171,28 +171,16 @@ fun SettingsScreen(
 
         item(key = "transport-card") {
             GroupedCard {
-                TransportMode.entries.forEachIndexed { index, mode ->
-                    if (index > 0) GroupItemDivider()
-                    val selected = uiState.transportMode == mode
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 52.dp)
-                            .clickable(role = Role.RadioButton) {
-                                onEvent(CompanionEvent.SetTransportMode(mode))
-                            }
-                            .testTag("transport-${mode.name}")
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = mode.label,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = CompanionTokens.TextPrimary,
-                            modifier = Modifier.weight(1f),
+                CompanionRadioGroup {
+                    TransportMode.entries.forEachIndexed { index, mode ->
+                        if (index > 0) GroupItemDivider()
+                        CompanionRadioRow(
+                            title = mode.label,
+                            selected = uiState.transportMode == mode,
+                            onClick = { onEvent(CompanionEvent.SetTransportMode(mode)) },
+                            minHeight = 52.dp,
+                            modifier = Modifier.testTag("transport-${mode.name}"),
                         )
-                        RadioButton(selected = selected, onClick = null)
                     }
                 }
             }
@@ -227,48 +215,17 @@ fun SettingsScreen(
 
         item(key = "alerts-card") {
             GroupedCard {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 60.dp)
-                        .clickable(role = Role.Switch) {
-                            onEvent(CompanionEvent.SetAlertsEnabled(!uiState.alertPrefs.alertsEnabled))
-                        }
-                        .testTag("settings-switch-alerts-enabled")
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = "Alertas de cota restante",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = CompanionTokens.TextPrimary,
-                        )
-                        Text(
-                            text = if (uiState.alertPrefs.alertsEnabled) {
-                                "Ativados para janelas e faixas selecionadas"
-                            } else {
-                                "Desativados neste aparelho"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = CompanionTokens.TextSecondary,
-                        )
-                    }
-                    Switch(
-                        checked = uiState.alertPrefs.alertsEnabled,
-                        onCheckedChange = null,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = CompanionTokens.TextPrimary,
-                            checkedTrackColor = CompanionTokens.ConnectedAccent,
-                        ),
-                    )
-                }
+                CompanionSwitchRow(
+                    title = "Alertas de cota restante",
+                    subtitle = if (uiState.alertPrefs.alertsEnabled) {
+                        "Ativados para janelas e faixas selecionadas"
+                    } else {
+                        "Desativados neste aparelho"
+                    },
+                    checked = uiState.alertPrefs.alertsEnabled,
+                    onCheckedChange = { onEvent(CompanionEvent.SetAlertsEnabled(it)) },
+                    modifier = Modifier.testTag("settings-switch-alerts-enabled"),
+                )
                 GroupItemDivider()
                 val bandSummary = if (uiState.alertPrefs.enabledRemainingBands.isEmpty()) {
                     "Nenhuma faixa selecionada"
@@ -297,30 +254,19 @@ fun SettingsScreen(
 
             item(key = "sim-card") {
                 GroupedCard {
-                    SimulationScenario.entries.forEachIndexed { index, scenario ->
-                        if (index > 0) {
-                            GroupItemDivider()
-                        }
-                        val selected = uiState.isPaired && uiState.demoMode && uiState.activeScenario == scenario
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 56.dp)
-                                .clickable(role = Role.RadioButton) {
-                                    onEvent(CompanionEvent.SelectScenario(scenario))
-                                }
-                                .testTag("scenario-${scenario.name}")
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = scenario.title,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = CompanionTokens.TextPrimary,
-                                modifier = Modifier.weight(1f),
+                    CompanionRadioGroup {
+                        SimulationScenario.entries.forEachIndexed { index, scenario ->
+                            if (index > 0) {
+                                GroupItemDivider()
+                            }
+                            val selected = uiState.isPaired && uiState.demoMode && uiState.activeScenario == scenario
+                            CompanionRadioRow(
+                                title = scenario.title,
+                                selected = selected,
+                                onClick = { onEvent(CompanionEvent.SelectScenario(scenario)) },
+                                minHeight = 56.dp,
+                                modifier = Modifier.testTag("scenario-${scenario.name}"),
                             )
-                            RadioButton(selected = selected, onClick = null)
                         }
                     }
                 }
