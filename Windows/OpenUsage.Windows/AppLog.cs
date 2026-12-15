@@ -11,7 +11,9 @@ internal static class AppLog
     }
     // Lifecycle lines (start, exit reason) tell an app that was closed or killed apart from one that crashed.
     public static void Event(string message) => Write($"{DateTimeOffset.UtcNow:O} {message}\n");
-    private static void Write(string line) => WriteTo(AccountStore.DataDirectory, line);
+    internal static string? LogDirectoryOverride { get; set; }
+    private static void Write(string line) => WriteTo(LogDirectoryOverride ?? AccountStore.DataDirectory, line);
+    internal static void WriteToDirectory(string directory, string line, long maxBytes = 1_000_000) => WriteTo(directory, line, maxBytes);
     internal static void WriteTo(string directory, string line, long maxBytes = 1_000_000)
     {
         lock (WriteGate)

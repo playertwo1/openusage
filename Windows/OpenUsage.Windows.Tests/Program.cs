@@ -198,6 +198,7 @@ try
     Check(WindowsIntegration.IsStartupApproved(null) && WindowsIntegration.IsStartupApproved([2, 0, 0]) && !WindowsIntegration.IsStartupApproved([3, 0, 0]) && !WindowsIntegration.IsStartupApproved([7]), "Launch At Sign-In Must Report Off When Disabled In Windows Startup Apps");
     UsageChecks.Run();
     RefreshConcurrencyChecks.Run(directory);
+    StorageConcurrencyChecks.Run(directory);
     CompanionChecks.Run(directory);
     BluetoothCompanionChecks.Run(directory);
     LanCompanionChecks.Run(directory);

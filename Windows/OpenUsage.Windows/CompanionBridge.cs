@@ -363,7 +363,7 @@ public sealed class CompanionBridgeServer : IDisposable
         {
             result = pairing.CompletePairing(code, label);
         }
-        catch (IOException ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException)
         {
             AppLog.Error("CompanionBridgePairSave", ex);
             return (500, """{"error":"storage_error"}""");
