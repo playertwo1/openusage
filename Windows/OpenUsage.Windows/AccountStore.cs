@@ -166,6 +166,7 @@ public sealed class AccountStore
         var start = weekly.ResetsAt!.Value.AddDays(-7);
         lock (gate)
         {
+            if (!state.Accounts.Any(a => a.Id == account.Id)) return;
             var existing = state.History.GetValueOrDefault(account.Id);
             var current = existing?.Where(s => s.At >= start).ToList() ?? [];
             var last = current.LastOrDefault();
