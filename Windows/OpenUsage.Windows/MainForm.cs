@@ -325,7 +325,13 @@ public sealed class MainForm : Form
         state.RetryAfter = error.RetryAfter ?? DateTimeOffset.UtcNow.AddMinutes(account.Kind == ProviderKind.Claude ? 60 : 5);
         try
         {
-            if (store.State.Accounts.Any(a => a.Id == account.Id)) store.Edit(s => s.RetryAfter[account.Id] = state.RetryAfter.Value);
+            if (store.State.Accounts.Any(a => a.Id == account.Id))
+            {
+                store.Edit(s =>
+                {
+                    if (s.Accounts.Any(a => a.Id == account.Id)) s.RetryAfter[account.Id] = state.RetryAfter.Value;
+                });
+            }
         }
         catch (Exception saveError)
         {

@@ -185,6 +185,41 @@ public static class CompanionChecks
         bridge.Sync();
         Check(!bridge.IsListening, "Disabling companion closes the loopback listener");
 
+        // Simulated storage failure during pairing logs error and returns HTTP 500 storage_error
+        var errDir = Path.Combine(rootDir, "companion-storage-error");
+        var errLogDir = Path.Combine(rootDir, "companion-storage-error-log");
+        Directory.CreateDirectory(errDir);
+        Directory.CreateDirectory(errLogDir);
+        var errPort = FreePort();
+        var errStore = new AccountStore(errDir);
+        errStore.Edit(s => { s.Companion.Enabled = true; s.Companion.Port = errPort; });
+        using (var errBridge = new CompanionBridgeServer(errStore, () => statuses, () => now))
+        {
+            errBridge.Sync();
+            var (errCode, _) = errBridge.StartPairing();
+            var errAccountsPath = Path.Combine(errDir, "accounts.dat");
+            File.Delete(errAccountsPath);
+            Directory.CreateDirectory(errAccountsPath);
+            AppLog.LogDirectoryOverride = errLogDir;
+            try
+            {
+                using var errHttp = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{errPort}") };
+                var errResp = await errHttp.PostAsync("/companion/v1/pair", new StringContent($"{{\"code\":\"{errCode}\"}}", Encoding.UTF8, "application/json"));
+                var errBody = await errResp.Content.ReadAsStringAsync();
+                Check(errResp.StatusCode == HttpStatusCode.InternalServerError && errBody == """{"error":"storage_error"}""",
+                    $"Storage failure during pairing must return HTTP 500 storage_error (got {(int)errResp.StatusCode}: {errBody})");
+            }
+            finally
+            {
+                AppLog.LogDirectoryOverride = null;
+            }
+            Check(errStore.State.Companion.PairedDevices.Count == 0, "Failed pairing must not retain paired device in memory");
+            Check(Directory.GetFiles(errDir, "*.tmp").Length == 0, "Failed pairing must not leave orphan .tmp files");
+            var errLogPath = Path.Combine(errLogDir, "errors.log");
+            Check(File.Exists(errLogPath) && File.ReadAllText(errLogPath).Contains("CompanionBridgePair", StringComparison.Ordinal),
+                "Failed pairing must log a CompanionBridgePair error entry");
+        }
+
         // Tailscale Serve discovery + pairing payload checks
         var serveSample = """
         {

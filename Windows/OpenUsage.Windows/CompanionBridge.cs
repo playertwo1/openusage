@@ -396,12 +396,20 @@ public sealed class CompanionBridgeServer : IDisposable
         var tokenHash = HashToken(rawToken);
         var device = new CompanionDevice("dev-" + Guid.NewGuid().ToString("N")[..12], tokenHash, clock(), "https", label);
         var hostId = "";
-        store.Edit(state =>
+        try
         {
-            if (!state.Companion.Enabled) throw new InvalidOperationException("Companion Disabled.");
-            hostId = state.Companion.EnsureHostId();
-            state.Companion.PairedDevices.Add(device);
-        });
+            store.Edit(state =>
+            {
+                if (!state.Companion.Enabled) throw new InvalidOperationException("Companion Disabled.");
+                hostId = state.Companion.EnsureHostId();
+                state.Companion.PairedDevices.Add(device);
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException)
+        {
+            AppLog.Error("CompanionBridgePair", ex);
+            return (500, """{"error":"storage_error"}""");
+        }
         return (200, JsonSerializer.Serialize(new { token = rawToken, deviceId = device.Id, hostId }));
     }
 
@@ -522,6 +530,7 @@ public sealed class CompanionBridgeServer : IDisposable
             404 => "Not Found",
             405 => "Method Not Allowed",
             429 => "Too Many Requests",
+            500 => "Internal Server Error",
             503 => "Service Unavailable",
             _ => "Error"
         };
