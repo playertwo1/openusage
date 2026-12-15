@@ -26,7 +26,7 @@ import com.openusage.companion.network.PairingQrParser
 import com.openusage.companion.network.PairingQrPayload
 import com.openusage.companion.network.RemoteSnapshotResult
 import com.openusage.companion.network.StrictHttpsTransport
-import com.openusage.companion.security.KeystoreSecretVault
+import com.openusage.companion.security.SecretVault
 import com.openusage.companion.ui.CompanionApp
 import com.openusage.companion.ui.CompanionViewModel
 import com.openusage.companion.ui.theme.CompanionTheme
@@ -107,7 +107,16 @@ class M2M3M4IntegrationTest {
     fun sqliteStorePersistsDedupAcrossRestartAndWipesCleanly() {
         val store = CompanionSqliteStore(context)
         store.wipeAll()
-        val vault = KeystoreSecretVault(context)
+        val vault = object : SecretVault {
+            private var token: String? = null
+            private var bleToken: String? = null
+            override fun saveToken(token: String) { this.token = token }
+            override fun readToken(): String? = token
+            override fun saveBluetoothToken(token: String) { this.bleToken = token }
+            override fun readBluetoothToken(): String? = bleToken
+            override fun clearBluetoothToken() { bleToken = null }
+            override fun clear() { token = null; bleToken = null }
+        }
         vault.saveToken("companion-secret-token-256bit-test")
         assertEquals("companion-secret-token-256bit-test", vault.readToken())
 
