@@ -3,10 +3,10 @@ name: Android Companion
 on:
   push:
     branches: [main]
-    paths: ['Android/**', '.github/workflows/android-companion.yml']
+    paths: ['Android/**', 'AndroidSharedUI/**', '.github/workflows/android-companion.yml']
   pull_request:
     branches: [main]
-    paths: ['Android/**', '.github/workflows/android-companion.yml']
+    paths: ['Android/**', 'AndroidSharedUI/**', '.github/workflows/android-companion.yml']
   workflow_dispatch:
 
 permissions:

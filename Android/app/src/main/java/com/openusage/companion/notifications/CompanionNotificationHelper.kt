@@ -15,7 +15,7 @@ import com.openusage.companion.MainActivity
 import com.openusage.companion.data.AlertWindow
 import com.openusage.companion.data.LocalAlertRecord
 import com.openusage.companion.model.SnapshotFormatting
-import com.openusage.companion.ui.theme.resolveProviderVisual
+import com.openusage.ui.resolveProviderVisual
 import java.time.Instant
 import java.time.ZoneId
 
