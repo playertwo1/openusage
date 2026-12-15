@@ -78,9 +78,21 @@ public static class UiChecks
             widget.Render(new Dictionary<Guid, AccountStatus>(), "Fixture");
             var host = widget.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single();
             var view = (MiniWidgetView)host.Child;
-            void Press() => ((C.Border)view.Content).RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(
-                System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left)
-                { RoutedEvent = UIElement.MouseLeftButtonDownEvent });
+            void Press()
+            {
+                if (view.Content is C.Button button)
+                {
+                    var args = new System.Windows.Input.MouseButtonEventArgs(
+                        System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left)
+                        { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent };
+                    button.RaiseEvent(args);
+                    Check(args.Handled, "Mouse Press On Collapsed Icon Pill Must Be Handled By Drag Handler");
+                    return;
+                }
+                ((C.Border)view.Content).RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(
+                    System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left)
+                    { RoutedEvent = UIElement.MouseLeftButtonDownEvent });
+            }
             Press();
             Check(!toggleStore.State.Display.MiniCollapsed, "Clicking The Icon Pill Must Expand The Widget");
             Check(widget.Width > widget.Height, "Expansion Must Resize The Visible Widget Without A Refresh");
@@ -181,18 +193,29 @@ public static class UiChecks
         shell.Dashboard.LayoutChanged += () => { shell.RefreshPreferences(); shell.Render(statuses, false, "Updated just now"); };
         Render(shell, 440, 700, null);
         shell.Measure(new System.Windows.Size(440, double.PositiveInfinity));
-        var open = Descendants(shell).OfType<C.Border>().First(b => AutomationProperties.GetName(b) == "ChatGPT Personal");
-        open.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left) { RoutedEvent = UIElement.MouseLeftButtonUpEvent });
+        var open = Descendants(shell).OfType<C.Button>().First(b => AutomationProperties.GetName(b) == "ChatGPT Personal");
+        Check(open.Focusable && open.IsTabStop && ReferenceEquals(open.FocusVisualStyle, shell.TryFindResource("FocusRing")),
+            "Overview Account Header Must Be A Focusable Button With FocusRing");
+        Check(open.ContextMenu is not null, "Overview Account Header Must Preserve Its Row Context Menu");
+        Check(AutomationProperties.GetItemStatus(open) == "Expanded", "Initially Expanded Overview Header Must Report Expanded ItemStatus");
+        var secondHeader = Descendants(shell).OfType<C.Button>().First(b => AutomationProperties.GetName(b) == "Claude Work");
+        Check(secondHeader.Focusable && secondHeader.IsTabStop && ReferenceEquals(secondHeader.FocusVisualStyle, shell.TryFindResource("FocusRing")),
+            "Every Overview Account Header Must Be A Focusable Button With FocusRing");
+        Check(AutomationProperties.GetItemStatus(secondHeader) == "Collapsed", "Collapsed Overview Header Must Report Collapsed ItemStatus");
+        Click(open);
         shell.Measure(new System.Windows.Size(440, double.PositiveInfinity));
         var collapsedHeight = shell.MeasureContentHeight(440);
-        open = Descendants(shell).OfType<C.Border>().First(b => AutomationProperties.GetName(b) == "ChatGPT Personal");
-        open.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left) { RoutedEvent = UIElement.MouseLeftButtonUpEvent });
+        open = Descendants(shell).OfType<C.Button>().First(b => AutomationProperties.GetName(b) == "ChatGPT Personal");
+        Check(AutomationProperties.GetItemStatus(open) == "Collapsed", "Collapsing An Overview Header Must Update ItemStatus To Collapsed");
+        Click(open);
         shell.Measure(new System.Windows.Size(440, double.PositiveInfinity));
         Check(shell.MeasureContentHeight(440) > collapsedHeight, "Opening A Chart Must Increase The Natural Window Height");
+        open = Descendants(shell).OfType<C.Button>().First(b => AutomationProperties.GetName(b) == "ChatGPT Personal");
+        Check(AutomationProperties.GetItemStatus(open) == "Expanded", "Re-Expanding An Overview Header Must Update ItemStatus To Expanded");
         Render(shell, 440, shell.MeasureContentHeight(440), renderPath);
         Check(Descendants(shell).OfType<C.TextBlock>().Any(t => t.Text == "23%"), "Usage Values Must Render");
         Check(Descendants(shell).OfType<C.TextBlock>().Any(t => t.Text == "Weekly Pace"), "Expanding A Row Must Show The Weekly Pace");
-        Check(Descendants(shell).OfType<C.Border>().Count(b => AutomationProperties.GetName(b).Contains(" Personal") || AutomationProperties.GetName(b).Contains(" Work")) == 2, "Every Account Must Have One Row");
+        Check(Descendants(shell).OfType<C.Button>().Count(b => AutomationProperties.GetName(b).Contains(" Personal") || AutomationProperties.GetName(b).Contains(" Work")) == 2, "Every Account Must Have One Row");
         var card = Descendants(shell).OfType<C.Border>().First(b => AutomationProperties.GetName(b) == "Accounts");
         Check(card.ActualWidth >= 370, "Account List Must Fill Available Width");
         Click(Descendants(shell).OfType<C.Button>().First(b => Equals(b.Content, "Remaining")));
@@ -218,8 +241,11 @@ public static class UiChecks
         iconPill.Render(miniRows, store.State.Display, MiniDockEdges.Left);
         iconPill.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
         Check(iconPill.DesiredSize.Height > iconPill.DesiredSize.Width, "A Side Icon Pill Must Turn Vertical");
-        var sidePill = Descendants(iconPill).OfType<C.Border>().Single(b => AutomationProperties.GetName(b).StartsWith("Expand Mini Widget"));
-        Check(sidePill.CornerRadius.TopLeft == 0 && sidePill.CornerRadius.BottomLeft == 0 && sidePill.BorderThickness.Left == 0,
+        var sidePill = Descendants(iconPill).OfType<C.Button>().Single(b => AutomationProperties.GetName(b).StartsWith("Expand Mini Widget"));
+        Check(sidePill.Focusable && sidePill.IsTabStop && ReferenceEquals(sidePill.FocusVisualStyle, iconPill.TryFindResource("FocusRing")),
+            "Collapsed Icon Pill Must Be A Focusable Button With FocusRing");
+        var sideChrome = Descendants(sidePill).OfType<C.Border>().First();
+        Check(sideChrome.CornerRadius.TopLeft == 0 && sideChrome.CornerRadius.BottomLeft == 0 && sidePill.BorderThickness.Left == 0,
             "A Side Icon Pill Must Meet The Screen Edge Without A Gap");
         Render(iconPill, iconPill.DesiredSize.Width, iconPill.DesiredSize.Height, Variant(renderPath, "mini-icons-side"));
         store.Edit(s => s.Display.MiniCollapsed = false);
@@ -240,14 +266,27 @@ public static class UiChecks
         Check(flyoutOpenRequested, "Clicking Flyout Open App Button Must Trigger OpenRequested");
         flyout.Measure(new System.Windows.Size(402, double.PositiveInfinity));
         var closedFlyoutHeight = flyout.DesiredSize.Height;
-        Click(Descendants(flyout).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == $"Weekly Chart {codex.Id}"));
+        var codexFlyoutButton = Descendants(flyout).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Weekly Chart Personal");
+        Check(!Descendants(flyout).OfType<C.Button>().Any(b => AutomationProperties.GetName(b).Contains(codex.Id.ToString(), StringComparison.OrdinalIgnoreCase) || AutomationProperties.GetName(b).Contains(claude.Id.ToString(), StringComparison.OrdinalIgnoreCase)),
+            "Flyout Row Accessible Names Must Never Expose Account GUIDs");
+        Check(AutomationProperties.GetItemStatus(codexFlyoutButton) == "Collapsed", "Collapsed Flyout Row Must Report Collapsed ItemStatus");
+        Click(codexFlyoutButton);
         Render(flyout, 402, 420, null);
         flyout.Measure(new System.Windows.Size(402, double.PositiveInfinity));
         Check(flyout.DesiredSize.Height > closedFlyoutHeight && Descendants(flyout).OfType<C.Canvas>().Any(c => AutomationProperties.GetName(c).StartsWith("Weekly pace chart:")), "Clicking A Flyout Account Must Expand Its Real Weekly Chart");
+        Check(AutomationProperties.GetItemStatus(Descendants(flyout).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Weekly Chart Personal")) == "Expanded", "Expanded Flyout Row Must Report Expanded ItemStatus");
         Render(flyout, 402, flyout.DesiredSize.Height, Variant(renderPath, "flyout-chart"));
-        Click(Descendants(flyout).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == $"Weekly Chart {claude.Id}"));
+        Click(Descendants(flyout).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Weekly Chart Work"));
         Render(flyout, 402, 420, null);
         Check(!Descendants(flyout).OfType<C.Canvas>().Any(c => AutomationProperties.GetName(c).StartsWith("Weekly pace chart:")) && Descendants(flyout).OfType<C.TextBlock>().Any(t => t.Text.StartsWith("No weekly window with")), "A Second Account Must Replace The Open Chart And Explain Missing Reset Data");
+        store.Edit(s => s.Display.HideAccountNames = true);
+        flyout.Render(store, miniRows, DateTimeOffset.UtcNow, "Refreshes every five minutes");
+        Render(flyout, 420, 220, null);
+        Check(Descendants(flyout).OfType<C.Button>().Count(b => AutomationProperties.GetName(b) == "Weekly Chart Account 1") == 2,
+            "Flyout Row Accessible Names Must Use Anonymized Labels When HideAccountNames Is Enabled");
+        Check(!Descendants(flyout).OfType<C.Button>().Any(b => AutomationProperties.GetName(b).Contains("Personal") || AutomationProperties.GetName(b).Contains("Work") || AutomationProperties.GetName(b).Contains(codex.Id.ToString(), StringComparison.OrdinalIgnoreCase)),
+            "Flyout Row Accessible Names Must Hide Real Account Names And GUIDs When HideAccountNames Is Enabled");
+        store.Edit(s => s.Display.HideAccountNames = false);
         var balance = new Metric("Balance", 12, Unit: "usd");
         Check(MetricPresentation.Value(balance, store.State.Display) == balance.Display, "Balance Must Not Be Reversed Or Estimated");
         Check(MetricPresentation.Value(new("Cost", 12, 20, "usd"), store.State.Display) == "$8.00 left", "Bounded Usage Can Show Remaining");
@@ -264,13 +303,37 @@ public static class UiChecks
         pill.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
         Render(pill, pill.DesiredSize.Width, pill.DesiredSize.Height, Variant(renderPath, "mini-icons-accounts"));
         Check(Descendants(pill).OfType<C.Viewbox>().Count() == 2 && !Descendants(pill).OfType<C.TextBlock>().Any(), "Provider Icon Mode Must Show Marks Without Usage Text");
-        var iconPillBorder = Descendants(pill).OfType<C.Border>().Single(b => AutomationProperties.GetName(b).StartsWith("Expand Mini Widget"));
+        var iconPillButton = Descendants(pill).OfType<C.Button>().Single(b => AutomationProperties.GetName(b).StartsWith("Expand Mini Widget"));
+        Check(iconPillButton.Focusable && iconPillButton.IsTabStop && ReferenceEquals(iconPillButton.FocusVisualStyle, pill.TryFindResource("FocusRing")),
+            "Collapsed Icon Pill Must Be A Focusable Button With FocusRing");
         var pillHovered = false; pill.HoverStarted += () => pillHovered = true;
-        iconPillBorder.RaiseEvent(new System.Windows.Input.MouseEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0) { RoutedEvent = System.Windows.Input.Mouse.MouseEnterEvent });
+        iconPillButton.RaiseEvent(new System.Windows.Input.MouseEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0) { RoutedEvent = System.Windows.Input.Mouse.MouseEnterEvent });
         Check(pillHovered, "Hovering The Icon Pill Must Request The Usage Panel");
+        var pressCount = 0; var collapseCount = 0;
+        pill.PressStarted += () => pressCount++;
+        pill.CollapseRequested += () => collapseCount++;
+        var mouseDown = new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left) { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent };
+        iconPillButton.RaiseEvent(mouseDown);
+        Check(pressCount == 1 && mouseDown.Handled && collapseCount == 0 && store.State.Display.MiniCollapsed,
+            "Mouse Press On Icon Pill Must Trigger Drag Handling Without Double-Toggling Via Click");
         using (var inputSource = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("Fixture Input")))
-            iconPillBorder.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, inputSource, 0, System.Windows.Input.Key.Enter) { RoutedEvent = UIElement.KeyDownEvent });
-        Check(!store.State.Display.MiniCollapsed, "The Icon Pill Must Expand With Keyboard Activation");
+        {
+            iconPillButton.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, inputSource, 0, System.Windows.Input.Key.Enter) { RoutedEvent = UIElement.KeyDownEvent });
+            Check(!store.State.Display.MiniCollapsed && collapseCount == 1, "The Icon Pill Must Expand With Enter Activation");
+            store.Edit(s => s.Display.MiniCollapsed = true);
+            pill.Render(miniRows, store.State.Display, MiniDockEdges.Top);
+            pill.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+            iconPillButton = Descendants(pill).OfType<C.Button>().Single(b => AutomationProperties.GetName(b).StartsWith("Expand Mini Widget"));
+            iconPillButton.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, inputSource, 0, System.Windows.Input.Key.Space) { RoutedEvent = UIElement.KeyDownEvent });
+            iconPillButton.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, inputSource, 0, System.Windows.Input.Key.Space) { RoutedEvent = UIElement.KeyUpEvent });
+            Check(!store.State.Display.MiniCollapsed && collapseCount == 2, "The Icon Pill Must Expand With Space Activation");
+            store.Edit(s => s.Display.MiniCollapsed = true);
+            pill.Render(miniRows, store.State.Display, MiniDockEdges.Top);
+            pill.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+            iconPillButton = Descendants(pill).OfType<C.Button>().Single(b => AutomationProperties.GetName(b).StartsWith("Expand Mini Widget"));
+            Click(iconPillButton);
+            Check(!store.State.Display.MiniCollapsed && collapseCount == 3, "The Icon Pill Must Expand With UIA Click Invocation");
+        }
         shell.Navigate("Settings"); Render(shell, 440, 700, Variant(renderPath, "settings"));
         var resetTimes = Descendants(shell).OfType<C.ComboBox>().Single(c => AutomationProperties.GetName(c) == "Reset Times");
         resetTimes.SelectedIndex = 1;
@@ -343,9 +406,8 @@ public static class UiChecks
             var icon = PresentationTheme.ProviderIcon(kind, 24); PresentationTheme.Apply(icon, store.State.Display);
             Render(icon, 24, 24, null);
         }
-        var foreground = ((SolidColorBrush)PresentationTheme.Brush(shell, "Danger")).Color;
-        var background = ((SolidColorBrush)PresentationTheme.Brush(shell, "Surface")).Color;
-        Check(Contrast(foreground, background) >= 4.5, "Account Error Text Must Meet 4.5:1 Contrast");
+        CheckThemeContrast(ColorTheme.Light);
+        CheckThemeContrast(ColorTheme.Dark);
         foreach (var account in store.State.Accounts.ToArray()) store.Remove(account.Id);
         store.Edit(s => { s.Display.TextSize = 100; s.Display.Theme = ColorTheme.Light; });
         shell.RefreshPreferences(); shell.Render(statuses, false, "No accounts yet"); Render(shell, 440, 600, Variant(renderPath, "empty"));
@@ -483,6 +545,36 @@ public static class UiChecks
     }
     private static string? Variant(string? path, string suffix) => path is null ? null : Path.Combine(Path.GetDirectoryName(path)!, Path.GetFileNameWithoutExtension(path) + "-" + suffix + ".png");
     private static void Click(C.Button button) => button.RaiseEvent(new RoutedEventArgs(P.ButtonBase.ClickEvent));
+    private static void CheckThemeContrast(ColorTheme theme)
+    {
+        var host = new C.Border();
+        PresentationTheme.Apply(host, new DisplayPreferences { Theme = theme });
+        (string Foreground, string Background)[] pairs =
+        [
+            ("Foreground", "Background"),
+            ("Foreground", "Surface"),
+            ("Foreground", "Raised"),
+            ("Foreground", "AccentSoft"),
+            ("Muted", "Background"),
+            ("Muted", "Surface"),
+            ("Muted", "Raised"),
+            ("Accent", "Background"),
+            ("Accent", "Surface"),
+            ("Accent", "AccentSoft"),
+            ("OnAccent", "Accent"),
+            ("Warning", "Surface"),
+            ("Danger", "Surface"),
+            ("Success", "Surface")
+        ];
+        foreach (var (foregroundKey, backgroundKey) in pairs)
+        {
+            var foreground = ((SolidColorBrush)PresentationTheme.Brush(host, foregroundKey)).Color;
+            var background = ((SolidColorBrush)PresentationTheme.Brush(host, backgroundKey)).Color;
+            var ratio = Contrast(foreground, background);
+            Check(ratio >= 4.5, $"{theme} Theme {foregroundKey} On {backgroundKey} Contrast {ratio:0.00}:1 Must Meet 4.5:1");
+        }
+    }
+
     private static double Contrast(System.Windows.Media.Color a, System.Windows.Media.Color b)
     {
         static double Linear(byte value) { var channel = value / 255d; return channel <= .04045 ? channel / 12.92 : Math.Pow((channel + .055) / 1.055, 2.4); }
