@@ -13,6 +13,7 @@ public sealed class UsageService(Api api, Func<DateTimeOffset>? clock = null)
         public JsonNode? Body;
         public bool HasAnswered;
         public Task<JsonNode?>? InFlight;
+        public string? InFlightToken;
         public readonly object Gate = new();
     }
 
@@ -86,9 +87,11 @@ public sealed class UsageService(Api api, Func<DateTimeOffset>? clock = null)
         lock (entry.Gate)
         {
             if (entry.AskedAt is DateTimeOffset asked && Now() - asked < maxAge) return Task.FromResult(entry.Body);
-            if (entry.InFlight is not null) return entry.InFlight;
+            if (entry.InFlight is not null && string.Equals(entry.InFlightToken, credential.AccessToken, StringComparison.Ordinal))
+                return entry.InFlight;
             tcs = new TaskCompletionSource<JsonNode?>(TaskCreationOptions.RunContinuationsAsynchronously);
             entry.InFlight = tcs.Task;
+            entry.InFlightToken = credential.AccessToken;
         }
         _ = RunClaudeGrantsAsync(entry, tcs, credential, ct, accountId);
         return tcs.Task;
@@ -101,35 +104,58 @@ public sealed class UsageService(Api api, Func<DateTimeOffset>? clock = null)
             var body = await ClaudeRequest(credential, () => api.GetAsync("https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1", credential.AccessToken, ClaudeHeaders, ct), accountId);
             lock (entry.Gate)
             {
-                entry.Body = body;
-                entry.HasAnswered = true;
-                entry.AskedAt = Now();
-                entry.InFlight = null;
+                if (ReferenceEquals(entry.InFlight, tcs.Task))
+                {
+                    entry.Body = body;
+                    entry.HasAnswered = true;
+                    entry.AskedAt = Now();
+                    entry.InFlight = null;
+                    entry.InFlightToken = null;
+                }
             }
             tcs.TrySetResult(body);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            lock (entry.Gate) { entry.InFlight = null; }
+            lock (entry.Gate)
+            {
+                if (ReferenceEquals(entry.InFlight, tcs.Task))
+                {
+                    entry.InFlight = null;
+                    entry.InFlightToken = null;
+                }
+            }
             tcs.TrySetCanceled(ct);
         }
         catch (Exception ex) when (ex is ProviderException or HttpRequestException or TaskCanceledException)
         {
             var isConnectionError = ex is HttpRequestException or TaskCanceledException;
+            var isUnauthorized = ex is ProviderException { StatusCode: 401 };
             JsonNode? kept;
             lock (entry.Gate)
             {
-                var retryNextPass = !entry.HasAnswered && isConnectionError;
+                var retryNextPass = isUnauthorized || (!entry.HasAnswered && isConnectionError);
                 AppLog.Error("Claude resets" + (retryNextPass ? " retrying on next pass" : ""), ex);
-                if (!retryNextPass) entry.AskedAt = Now();
+                if (ReferenceEquals(entry.InFlight, tcs.Task))
+                {
+                    if (!retryNextPass) entry.AskedAt = Now();
+                    entry.InFlight = null;
+                    entry.InFlightToken = null;
+                }
                 kept = entry.Body;
-                entry.InFlight = null;
             }
             tcs.TrySetResult(kept);
         }
         catch (Exception ex)
         {
-            lock (entry.Gate) { entry.InFlight = null; }
+            lock (entry.Gate)
+            {
+                if (ReferenceEquals(entry.InFlight, tcs.Task))
+                {
+                    entry.InFlight = null;
+                    entry.InFlightToken = null;
+                }
+            }
             tcs.TrySetException(ex);
         }
     }
@@ -360,18 +386,36 @@ public sealed class UsageService(Api api, Func<DateTimeOffset>? clock = null)
         var now = Now();
         var key = CacheKey(kind, credential, name, accountId);
         if (secondary.TryGetValue(key, out var entry) && now - entry.At < SecondaryTtl) return entry.Body;
-        var body = await Optional(kind + " " + name, request, ct, propagateRateLimit);
+        JsonNode? body;
+        try
+        {
+            body = await Optional(kind + " " + name, request, ct, propagateRateLimit, propagateUnauthorized: true);
+        }
+        catch (ProviderException ex) when (ex.StatusCode == 401)
+        {
+            AppLog.Error("Optional " + kind + " " + name, ex);
+            return entry.Body;
+        }
         var kept = body ?? entry.Body;
         PruneExpiredSecondary(now);
+        if (body is null)
+        {
+            var stored = secondary.AddOrUpdate(
+                key,
+                _ => (now, kept),
+                (_, current) => current.At >= now ? current : (now, kept));
+            return stored.Body;
+        }
         secondary[key] = (now, kept);
         return kept;
     }
 
-    private static async Task<JsonNode?> Optional(string operation, Func<Task<JsonNode>> request, CancellationToken ct, bool propagateRateLimit = false)
+    private static async Task<JsonNode?> Optional(string operation, Func<Task<JsonNode>> request, CancellationToken ct, bool propagateRateLimit = false, bool propagateUnauthorized = false)
     {
         try { return await request(); }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (ProviderException error) when (propagateRateLimit && error.StatusCode == 429) { throw; }
+        catch (ProviderException error) when (propagateUnauthorized && error.StatusCode == 401) { throw; }
         catch (Exception ex) when (ex is ProviderException or HttpRequestException or TaskCanceledException)
         {
             AppLog.Error("Optional " + operation, ex);
