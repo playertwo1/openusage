@@ -170,15 +170,30 @@ fun SettingsScreen(
         }
 
         item(key = "transport-card") {
+            val activeModeAvailable = uiState.isTransportModeAvailable(uiState.transportMode)
+            LaunchedEffect(
+                uiState.transportMode,
+                uiState.isTailscalePaired,
+                uiState.isBluetoothPaired,
+                uiState.isLanAvailable,
+                uiState.hasTailscaleToken,
+                uiState.hasBluetoothToken,
+                uiState.hasLanToken,
+            ) {
+                if (uiState.transportMode != TransportMode.AUTO && !activeModeAvailable) {
+                    onEvent(CompanionEvent.SetTransportMode(TransportMode.AUTO))
+                }
+            }
             GroupedCard {
                 TransportMode.entries.forEachIndexed { index, mode ->
                     if (index > 0) GroupItemDivider()
+                    val available = uiState.isTransportModeAvailable(mode)
                     val selected = uiState.transportMode == mode
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .defaultMinSize(minHeight = 52.dp)
-                            .clickable(role = Role.RadioButton) {
+                            .clickable(enabled = available, role = Role.RadioButton) {
                                 onEvent(CompanionEvent.SetTransportMode(mode))
                             }
                             .testTag("transport-${mode.name}")
@@ -186,13 +201,26 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = mode.label,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = CompanionTokens.TextPrimary,
-                            modifier = Modifier.weight(1f),
-                        )
-                        RadioButton(selected = selected, onClick = null)
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = mode.label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (available) CompanionTokens.TextPrimary else CompanionTokens.TextSecondary,
+                            )
+                            if (!available) {
+                                Text(
+                                    text = "Não pareado",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = CompanionTokens.TextSecondary,
+                                )
+                            }
+                        }
+                        RadioButton(selected = selected, onClick = null, enabled = available)
                     }
                 }
             }
