@@ -270,6 +270,82 @@ public static class UsageChecks
         svc.ForgetAccount(accountA);
         await svc.FetchAsync(ProviderKind.Ollama, new Credential("re-signed-token"), accountId: accountA);
         Check(planCalls == 4, "ForgetAccount drops the account's secondary cache so a re-sign-in refetches the plan");
+
+        // HTTP 401 must skip caching in Hourly, while HTTP 500 keeps the 1-hour cooldown.
+        var errorClock = DateTimeOffset.Parse("2026-12-01T16:00:00Z");
+        var unauthCalls = 0;
+        var serverErrCalls = 0;
+        var raceCalls = 0;
+        var slowStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSlow500 = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var errorApi = new Api(new AsyncHandler(async (request, _) =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            var bearer = request.Headers.Authorization?.Parameter;
+            if (path == "/api/me")
+            {
+                if (bearer is "unauth-v1" or "unauth-v2")
+                {
+                    unauthCalls++;
+                    return bearer == "unauth-v1"
+                        ? new(HttpStatusCode.Unauthorized)
+                        : new(HttpStatusCode.OK) { Content = new StringContent("""{"plan":"Pro"}""") };
+                }
+                if (bearer == "err500-tok")
+                {
+                    serverErrCalls++;
+                    return serverErrCalls == 1
+                        ? new(HttpStatusCode.InternalServerError)
+                        : new(HttpStatusCode.OK) { Content = new StringContent("""{"plan":"Max"}""") };
+                }
+                if (bearer == "race-slow")
+                {
+                    raceCalls++;
+                    slowStarted.TrySetResult();
+                    await releaseSlow500.Task;
+                    return new(HttpStatusCode.InternalServerError);
+                }
+                if (bearer == "race-fast")
+                {
+                    raceCalls++;
+                    return new(HttpStatusCode.OK) { Content = new StringContent("""{"plan":"Pro"}""") };
+                }
+            }
+            return new(HttpStatusCode.OK) { Content = new StringContent(OllamaFixture) };
+        }));
+
+        var errorSvc = new UsageService(errorApi, () => errorClock);
+        var accountUnauth = Guid.NewGuid();
+        try
+        {
+            await errorSvc.FetchAsync(ProviderKind.Ollama, new Credential("unauth-v1"), accountId: accountUnauth);
+            throw new Exception("Initial 401 secondary response unexpectedly succeeded");
+        }
+        catch (ProviderException ex) when (ex.StatusCode == 401) { }
+        Check(unauthCalls == 1, "Initial 401 secondary response propagates without caching");
+        var afterRenew = await errorSvc.FetchAsync(ProviderKind.Ollama, new Credential("unauth-v2"), accountId: accountUnauth);
+        Check(unauthCalls == 2 && afterRenew.Plan == "Pro", "HTTP 401 in Hourly must skip caching so immediate retry succeeds");
+
+        var account500 = Guid.NewGuid();
+        var after500 = await errorSvc.FetchAsync(ProviderKind.Ollama, new Credential("err500-tok"), accountId: account500);
+        Check(serverErrCalls == 1 && after500.Plan is null, "Initial 500 secondary response returns null");
+        errorClock = errorClock.AddMinutes(5);
+        var duringCooldown = await errorSvc.FetchAsync(ProviderKind.Ollama, new Credential("err500-tok"), accountId: account500);
+        Check(serverErrCalls == 1 && duringCooldown.Plan is null, "HTTP 500 in Hourly must keep the 1-hour cooldown");
+        errorClock = errorClock.AddHours(1);
+        var afterCooldown = await errorSvc.FetchAsync(ProviderKind.Ollama, new Credential("err500-tok"), accountId: account500);
+        Check(serverErrCalls == 2 && afterCooldown.Plan == "Max", "HTTP 500 cooldown expires after 1 hour");
+
+        var accountRace = Guid.NewGuid();
+        var slowTask = errorSvc.FetchAsync(ProviderKind.Ollama, new Credential("race-slow"), accountId: accountRace);
+        await slowStarted.Task;
+        errorClock = errorClock.AddSeconds(1);
+        var fastSnap = await errorSvc.FetchAsync(ProviderKind.Ollama, new Credential("race-fast"), accountId: accountRace);
+        Check(fastSnap.Plan == "Pro", "Newer secondary fetch populates cache");
+        releaseSlow500.TrySetResult();
+        await slowTask;
+        var postRace = await errorSvc.FetchAsync(ProviderKind.Ollama, new Credential("race-fast"), accountId: accountRace);
+        Check(raceCalls == 2 && postRace.Plan == "Pro", "Slow non-401 failure must not overwrite a newer secondary cache entry");
     }
 
     private static async Task ClaudeForgetAccountChecks()
@@ -491,6 +567,47 @@ public static class UsageChecks
         gate.SetResult();
         var results = await Task.WhenAll(t1, t2);
         Check(concurrentGrantsCalls == 1 && results.All(r => Row(r, "Limit Resets").Value == 2), "Concurrent Claude callers share a single in-flight grants read");
+
+        // HTTP 401 on grants must not stamp AskedAt (both cold and after a prior expired answer).
+        var unauthClock = DateTimeOffset.Parse("2026-12-01T18:00:00Z");
+        var unauthGrantsCalls = 0;
+        var unauthAccountId = Guid.NewGuid();
+        using var unauthGrantsApi = new Api(new Handler(request =>
+        {
+            var pq = request.RequestUri!.PathAndQuery;
+            var bearer = request.Headers.Authorization?.Parameter;
+            if (pq.Contains("cedar_ember"))
+            {
+                unauthGrantsCalls++;
+                return bearer switch
+                {
+                    "tok-expired-1" or "tok-expired-2" => new(HttpStatusCode.Unauthorized),
+                    "tok-fresh-1" => new(HttpStatusCode.OK) { Content = new StringContent(grantsTwo) },
+                    _ => new(HttpStatusCode.OK) { Content = new StringContent(grantsOne) }
+                };
+            }
+            return new(HttpStatusCode.OK) { Content = new StringContent(ClaudeFixture) };
+        }));
+        var unauthGrantsSvc = new UsageService(unauthGrantsApi, () => unauthClock);
+        try
+        {
+            await unauthGrantsSvc.FetchAsync(ProviderKind.Claude, new Credential("tok-expired-1"), accountId: unauthAccountId);
+            throw new Exception("Cold 401 grants read unexpectedly succeeded");
+        }
+        catch (ProviderException ex) when (ex.StatusCode == 401) { }
+        Check(unauthGrantsCalls == 1, "Cold 401 grants read propagates 401 without stamping AskedAt");
+        var afterCold401 = await unauthGrantsSvc.FetchAsync(ProviderKind.Claude, new Credential("tok-fresh-1"), accountId: unauthAccountId);
+        Check(unauthGrantsCalls == 2 && Row(afterCold401, "Limit Resets").Value == 2, "HTTP 401 grants read must not stamp AskedAt so immediate retry succeeds");
+        unauthClock = unauthClock.AddHours(1).AddMinutes(1);
+        try
+        {
+            await unauthGrantsSvc.FetchAsync(ProviderKind.Claude, new Credential("tok-expired-2"), accountId: unauthAccountId);
+            throw new Exception("Expired-cache 401 grants read unexpectedly succeeded");
+        }
+        catch (ProviderException ex) when (ex.StatusCode == 401) { }
+        Check(unauthGrantsCalls == 3, "Expired-cache 401 grants read propagates 401 without stamping AskedAt");
+        var afterStale401 = await unauthGrantsSvc.FetchAsync(ProviderKind.Claude, new Credential("tok-fresh-2"), accountId: unauthAccountId);
+        Check(unauthGrantsCalls == 4 && Row(afterStale401, "Limit Resets").Value == 1, "Immediate retry after expired-cache 401 fetches updated grants");
     }
 
     private static async Task SecondaryAndGrants401NoCachePoisoningChecks()

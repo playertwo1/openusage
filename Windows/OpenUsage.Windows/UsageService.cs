@@ -460,6 +460,14 @@ public sealed class UsageService(Api api, Func<DateTimeOffset>? clock = null)
         var body = await Optional(kind + " " + name, request, ct, propagateRateLimit);
         var kept = body ?? entry.Body;
         PruneExpiredSecondary(now);
+        if (body is null)
+        {
+            var stored = secondary.AddOrUpdate(
+                key,
+                _ => (now, kept),
+                (_, current) => current.At >= now ? current : (now, kept));
+            return stored.Body;
+        }
         secondary[key] = (now, kept);
         return kept;
     }
