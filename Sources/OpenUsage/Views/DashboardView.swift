@@ -26,6 +26,7 @@ struct DashboardView: View {
     var body: some View {
         @Bindable var popover = popover
         return modeBody
+            .environment(\.isPopoverVisible, popover.popoverShown)
             .frame(width: PanelMetrics.width)
             .frame(maxHeight: .infinity, alignment: .top)
             .background(PopoverSurface())

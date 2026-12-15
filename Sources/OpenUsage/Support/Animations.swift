@@ -62,10 +62,18 @@ struct MotionAwareProgressView: View {
     var controlSize: ControlSize = .small
 
     @Environment(\.reduceAnimations) private var reduceAnimations
+    @Environment(\.isPopoverVisible) private var isPopoverVisible
+
+    static func shouldShowStaticFallback(reduceAnimations: Bool, isPopoverVisible: Bool) -> Bool {
+        reduceAnimations || !isPopoverVisible
+    }
 
     @ViewBuilder
     var body: some View {
-        if reduceAnimations {
+        if Self.shouldShowStaticFallback(
+            reduceAnimations: reduceAnimations,
+            isPopoverVisible: isPopoverVisible
+        ) {
             Image(systemName: "arrow.triangle.2.circlepath")
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(.secondary)
