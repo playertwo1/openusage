@@ -86,7 +86,30 @@ public static class LoginChecks
             await new ProviderLogin(logoutApi).RefreshAsync(ProviderKind.Cursor, new("old", "previous"), CancellationToken.None);
             throw new Exception("Login Check Failed: Cursor Logout Must Be Rejected");
         }
-        catch (ProviderException) { }
+        catch (ProviderException error)
+        {
+            Check(error.RequiresReauth && MainForm.IsReauthError(error), "Cursor Logout Signal Must Set RequiresReauth");
+        }
+        using var unauthorizedApi = new Api(new ReplyHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized))));
+        try
+        {
+            await unauthorizedApi.GetAsync("https://example.test/usage", "expired-token");
+            throw new Exception("Login Check Failed: HTTP 401 Must Be Rejected");
+        }
+        catch (ProviderException error)
+        {
+            Check(error.StatusCode == 401 && error.RequiresReauth && MainForm.IsReauthError(error), "HTTP 401 Must Set RequiresReauth");
+            Check(!error.Message.Contains("Remove", StringComparison.OrdinalIgnoreCase), "HTTP 401 Guidance Must Not Tell Users To Remove Their Account");
+            var enOAuth = MainForm.ErrorMessage(ProviderKind.Codex, error, new DisplayPreferences { Language = AppLanguage.En });
+            var enKey = MainForm.ErrorMessage(ProviderKind.OpenRouter, error, new DisplayPreferences { Language = AppLanguage.En });
+            var ptOAuth = MainForm.ErrorMessage(ProviderKind.Codex, error, new DisplayPreferences { Language = AppLanguage.PtBr });
+            var ptKey = MainForm.ErrorMessage(ProviderKind.OpenRouter, error, new DisplayPreferences { Language = AppLanguage.PtBr });
+            Check(enOAuth.Contains("Sign in again", StringComparison.OrdinalIgnoreCase) && !enOAuth.Contains("Remove", StringComparison.OrdinalIgnoreCase), "OAuth 401 Error Must Guide Sign In Again");
+            Check(enKey.Contains("Update your API key", StringComparison.OrdinalIgnoreCase) && !enKey.Contains("Remove", StringComparison.OrdinalIgnoreCase), "API-Key 401 Error Must Guide Updating API Key");
+            Check(ptOAuth.Contains("Entre novamente", StringComparison.OrdinalIgnoreCase) && ptKey.Contains("Atualize sua chave de API", StringComparison.OrdinalIgnoreCase), "Portuguese 401 Errors Must Localize By Auth Mode");
+        }
+        Check(!MainForm.IsReauthError(new ProviderException("Forbidden", 403)), "HTTP 403 Must Not Trigger Reauth");
+        Check(!MainForm.IsReauthError(new ProviderException("Rate Limited", 429)), "HTTP 429 Must Not Trigger Reauth");
     }
 
     private static async Task CallbackChecksAsync()

@@ -412,7 +412,153 @@ public static class UiChecks
         store.Edit(s => { s.Display.TextSize = 100; s.Display.Theme = ColorTheme.Light; });
         shell.RefreshPreferences(); shell.Render(statuses, false, "No accounts yet"); Render(shell, 440, 600, Variant(renderPath, "empty"));
         Check(Descendants(shell.Dashboard).OfType<C.Button>().Any(b => Equals(b.Content, "Add Account")), "Empty View Must Offer Account Setup");
+        CheckReauthenticationAndInlineRecovery(directory, renderPath);
         CheckSettingsConfirmationsAndAccessibility(directory);
+    }
+
+    private static void CheckReauthenticationAndInlineRecovery(string directory, string? renderPath)
+    {
+        var reauthStore = new AccountStore(Path.Combine(directory, "reauth"));
+        reauthStore.Edit(s => { s.Display.Theme = ColorTheme.Light; s.Display.Language = AppLanguage.En; });
+        var accountsByKind = new Dictionary<ProviderKind, Account>();
+        foreach (var kind in Enum.GetValues<ProviderKind>())
+        {
+            var account = new Account(Guid.NewGuid(), kind, $"{kind.Name()} Profile", new Credential($"token-{kind}"));
+            reauthStore.Add(account);
+            accountsByKind[kind] = account;
+        }
+
+        // 1. AccountMenu exposes Sign In Again (OAuth) or Update API Key (API key) for all ten providers.
+        var reauthShell = new ShellView(reauthStore, false);
+        var reauthStatuses = accountsByKind.Values.ToDictionary(
+            a => a.Id,
+            a => new AccountStatus { Snapshot = new("Pro", [new("Session", 23), new("Weekly", 64)]), FetchedAt = DateTimeOffset.UtcNow });
+        reauthShell.Navigate("Accounts");
+        reauthShell.Render(reauthStatuses, false, "Fixture");
+        Render(reauthShell, 440, 1200, null);
+        var accountActionButtons = Descendants(reauthShell.Accounts).OfType<C.Button>()
+            .Where(b => AutomationProperties.GetName(b) == "Account Actions").ToArray();
+        Check(accountActionButtons.Length == Enum.GetValues<ProviderKind>().Length, "Every Provider Account Must Have An Account Actions Menu");
+        var menuTriggered = new List<Account>();
+        reauthShell.Accounts.SignInAgainRequested += account => menuTriggered.Add(account);
+        for (var i = 0; i < reauthStore.State.Accounts.Count; i++)
+        {
+            var account = reauthStore.State.Accounts[i];
+            var expectedHeader = account.Kind.UsesApiKey() ? "Update API Key" : "Sign In Again";
+            var menuItems = accountActionButtons[i].ContextMenu.Items.OfType<C.MenuItem>().ToArray();
+            var reauthItem = menuItems.SingleOrDefault(m => Equals(m.Header, expectedHeader));
+            Check(reauthItem is not null, $"AccountMenu For {account.Kind} Must Include '{expectedHeader}'");
+            reauthItem!.RaiseEvent(new RoutedEventArgs(C.MenuItem.ClickEvent));
+            Check(menuTriggered.Last().Id == account.Id, $"AccountMenu Re-Auth For {account.Kind} Must Target The Selected Account");
+        }
+
+        // 2. Inline 401 recovery button in both Overview and Accounts views.
+        var expiredOAuth = accountsByKind[ProviderKind.Codex];
+        var expiredApiKey = accountsByKind[ProviderKind.OpenRouter];
+        var nonReauthError = accountsByKind[ProviderKind.Claude];
+        reauthStatuses[expiredOAuth.Id].Error = AppStrings.Get("Error.ReauthOAuth", reauthStore.State.Display);
+        reauthStatuses[expiredOAuth.Id].NeedsReauth = true;
+        reauthStatuses[expiredApiKey.Id].Error = AppStrings.Get("Error.ReauthApiKey", reauthStore.State.Display);
+        reauthStatuses[expiredApiKey.Id].NeedsReauth = true;
+        reauthStatuses[nonReauthError.Id].Error = AppStrings.Get("Error.HttpRequest", reauthStore.State.Display);
+        reauthStatuses[nonReauthError.Id].NeedsReauth = false;
+
+        var overviewTriggered = new List<Account>();
+        reauthShell.Dashboard.SignInAgainRequested += account => overviewTriggered.Add(account);
+        reauthShell.Navigate("Overview");
+        reauthShell.Render(reauthStatuses, false, "Fixture");
+        Render(reauthShell, 440, 1400, Variant(renderPath, "reauth-overview"));
+        var overviewOAuthButton = Descendants(reauthShell.Dashboard).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == $"Sign In Again: {expiredOAuth.Label}");
+        var overviewKeyButton = Descendants(reauthShell.Dashboard).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == $"Update API Key: {expiredApiKey.Label}");
+        Check(!Descendants(reauthShell.Dashboard).OfType<C.Button>().Any(b => AutomationProperties.GetName(b).Contains(nonReauthError.Label)),
+            "Non-401 Errors Must Not Render Inline Recovery Button In Overview");
+        Click(overviewOAuthButton);
+        Click(overviewKeyButton);
+        Check(overviewTriggered.Select(a => a.Id).SequenceEqual([expiredOAuth.Id, expiredApiKey.Id]),
+            "Overview Inline Recovery Buttons Must Fire SignInAgainRequested For The Target Account");
+
+        menuTriggered.Clear();
+        reauthShell.Navigate("Accounts");
+        reauthShell.Render(reauthStatuses, false, "Fixture");
+        Render(reauthShell, 440, 1400, Variant(renderPath, "reauth-accounts"));
+        var accountsOAuthButton = Descendants(reauthShell.Accounts).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == $"Sign In Again: {expiredOAuth.Label}");
+        var accountsKeyButton = Descendants(reauthShell.Accounts).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == $"Update API Key: {expiredApiKey.Label}");
+        Check(!Descendants(reauthShell.Accounts).OfType<C.Button>().Any(b => AutomationProperties.GetName(b).Contains(nonReauthError.Label)),
+            "Non-401 Errors Must Not Render Inline Recovery Button In Accounts");
+        Click(accountsOAuthButton);
+        Click(accountsKeyButton);
+        Check(menuTriggered.Select(a => a.Id).SequenceEqual([expiredOAuth.Id, expiredApiKey.Id]),
+            "Accounts Inline Recovery Buttons Must Fire SignInAgainRequested For The Target Account");
+
+        // 3. Dedicated ReauthenticateForm: read-only identity, localization (En & PtBr), and retry immutability.
+        var attempts = 0;
+        using (var oauthDialog = new ReauthenticateForm(reauthStore, expiredOAuth, (kind, _, _) =>
+        {
+            Check(kind == ProviderKind.Codex, "ReauthenticateForm Must Always Sign In Using The Locked ProviderKind");
+            attempts++;
+            if (attempts == 1) return Task.FromException<LoginResult>(new OperationCanceledException());
+            if (attempts == 2) return Task.FromException<LoginResult>(new ProviderException("Temporary network failure."));
+            return Task.FromResult(new LoginResult("Ignored Label", new Credential("fresh-oauth-token", "fresh-refresh")));
+        }))
+        {
+            var surface = (FrameworkElement)oauthDialog.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
+            Render(surface, 420, 320, Variant(renderPath, "reauth-oauth"));
+            Check(!Descendants(surface).OfType<C.ComboBox>().Any(), "ReauthenticateForm Must Not Include A Provider ComboBox");
+            Check(!Descendants(surface).OfType<C.TextBox>().Any(), "ReauthenticateForm Must Not Include An Editable Account Name Input");
+            Check(Descendants(surface).OfType<C.TextBlock>().Any(t => t.Text == "Sign In Again to ChatGPT"), "OAuth ReauthenticateForm Must Show Localized Provider Heading");
+            Check(Descendants(surface).OfType<C.Border>().Any(b => AutomationProperties.GetName(b) == $"ChatGPT · {expiredOAuth.Label}"), "ReauthenticateForm Must Render Locked Summary Row");
+
+            oauthDialog.SubmitAsync().GetAwaiter().GetResult();
+            Check(oauthDialog.Result is null && !oauthDialog.IsDisposed, "Cancelled Sign-In Must Keep ReauthenticateForm Open For Retry");
+            var retryButton = Descendants(surface).OfType<C.Button>().Single(b => Equals(b.Content, "Sign In Again"));
+            Check(retryButton.IsEnabled && !Descendants(surface).OfType<C.ComboBox>().Any(), "Cancelled Sign-In Must Re-Enable Action Button Without Unlocking Provider");
+
+            oauthDialog.SubmitAsync().GetAwaiter().GetResult();
+            Check(oauthDialog.Result is null && retryButton.IsEnabled, "Failed Sign-In Must Keep Target Immutable And Allow Retry");
+
+            oauthDialog.SubmitAsync().GetAwaiter().GetResult();
+            Check(oauthDialog.Result is { Kind: ProviderKind.Codex, Credential.AccessToken: "fresh-oauth-token" },
+                "Retrying Inside ReauthenticateForm Must Return Typed ProviderKind And Credential");
+        }
+
+        // API-key ReauthenticateForm in Brazilian Portuguese + validation & retry.
+        reauthStore.Edit(s => s.Display.Language = AppLanguage.PtBr);
+        using (var apiKeyApi = new Api())
+        using (var apiKeyDialog = new ReauthenticateForm(reauthStore, apiKeyApi, expiredApiKey))
+        {
+            var surface = (FrameworkElement)apiKeyDialog.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
+            Render(surface, 420, 420, Variant(renderPath, "reauth-apikey-ptbr"));
+            Check(!Descendants(surface).OfType<C.ComboBox>().Any(), "API-Key ReauthenticateForm Must Not Include A Provider ComboBox");
+            Check(!Descendants(surface).OfType<C.TextBox>().Any(), "API-Key ReauthenticateForm Must Not Include An Editable Account Name Input");
+            Check(Descendants(surface).OfType<C.TextBlock>().Any(t => t.Text == "Atualizar chave de API de OpenRouter"), "API-Key ReauthenticateForm Must Localize Heading In pt-BR");
+
+            var keyBox = Descendants(surface).OfType<C.PasswordBox>().Single();
+            keyBox.Password = "   ";
+            apiKeyDialog.SubmitAsync().GetAwaiter().GetResult();
+            Check(apiKeyDialog.Result is null && keyBox.IsEnabled, "Invalid API Key Must Show Error And Allow Retry");
+
+            keyBox.Password = "sk-or-v1-updated-key";
+            apiKeyDialog.SubmitAsync().GetAwaiter().GetResult();
+            Check(apiKeyDialog.Result is { Kind: ProviderKind.OpenRouter, Credential.AccessToken: "sk-or-v1-updated-key" },
+                "Valid API Key Update Must Return Typed ProviderKind And New Credential");
+        }
+
+        // 4. Contrast >= 4.5:1 for error text on Raised banner and OnAccent on Accent in both light and dark themes.
+        foreach (var theme in new[] { ColorTheme.Light, ColorTheme.Dark })
+        {
+            var probe = new C.Border();
+            PresentationTheme.Apply(probe, new DisplayPreferences { Theme = theme });
+            var danger = ((SolidColorBrush)PresentationTheme.Brush(probe, "Danger")).Color;
+            var raised = ((SolidColorBrush)PresentationTheme.Brush(probe, "Raised")).Color;
+            var accent = ((SolidColorBrush)PresentationTheme.Brush(probe, "Accent")).Color;
+            var onAccent = ((SolidColorBrush)PresentationTheme.Brush(probe, "OnAccent")).Color;
+            Check(Contrast(danger, raised) >= 4.5, $"{theme} Danger Text On Inline Banner Must Meet 4.5:1 Contrast");
+            Check(Contrast(onAccent, accent) >= 4.5, $"{theme} Primary Recovery Button Must Meet 4.5:1 Contrast");
+        }
     }
 
     private static void CheckSettingsConfirmationsAndAccessibility(string directory)

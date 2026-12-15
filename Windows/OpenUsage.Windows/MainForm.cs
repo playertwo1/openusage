@@ -39,7 +39,7 @@ public sealed class MainForm : Form
         refreshCoordinator = new AccountRefreshCoordinator(store, usage, login, statuses, lifetime.Token, Notify, Render);
         Func<IReadOnlyDictionary<Guid, AccountStatus>> statusSnapshot = () => statuses.ToDictionary(
             kv => kv.Key,
-            kv => new AccountStatus { Snapshot = kv.Value.Snapshot, FetchedAt = kv.Value.FetchedAt, Error = kv.Value.Error, RetryAfter = kv.Value.RetryAfter });
+            kv => new AccountStatus { Snapshot = kv.Value.Snapshot, FetchedAt = kv.Value.FetchedAt, Error = kv.Value.Error, NeedsReauth = kv.Value.NeedsReauth, RetryAfter = kv.Value.RetryAfter });
         companionBridge = new CompanionBridgeServer(store, statusSnapshot);
         bluetoothCompanion = new BluetoothCompanionServer(store, statusSnapshot);
         lanCompanion = new LanCompanionServer(store, statusSnapshot);
@@ -150,19 +150,20 @@ public sealed class MainForm : Form
         var credentialUpdated = false;
         try
         {
-            using var dialog = new AddAccountForm(store, api, account);
-            if (dialog.ShowDialog(this) != DialogResult.OK || dialog.ReauthenticatedCredential is not { } credential) return;
+            using var dialog = new ReauthenticateForm(store, api, account);
+            if (dialog.ShowDialog(this) != DialogResult.OK || dialog.Result is not { } reauth) return;
             while (refreshing && !lifetime.IsCancellationRequested)
                 await Task.Delay(100, lifetime.Token);
             if (lifetime.IsCancellationRequested) return;
-            var latest = store.State.Accounts.FirstOrDefault(saved => saved.Id == account.Id)
-                ?? throw new ProviderException(AppStrings.Get("Main.AccountRemovedError", store.State.Display));
-            store.Replace(latest with { Credential = credential });
+            if (!store.State.Accounts.Any(saved => saved.Id == account.Id))
+                throw new ProviderException(AppStrings.Get("Main.AccountRemovedError", store.State.Display));
+            store.UpdateCredential(account.Id, reauth.Kind, reauth.Credential);
             credentialUpdated = true;
             store.Edit(state => state.RetryAfter.Remove(account.Id));
             if (statuses.TryGetValue(account.Id, out var state))
             {
                 state.Error = null;
+                state.NeedsReauth = false;
                 state.RetryAfter = null;
                 state.FetchedAt = null;
             }
@@ -248,6 +249,11 @@ public sealed class MainForm : Form
         }
         finally { refreshing = false; if (!IsDisposed && !lifetime.IsCancellationRequested) Render(); }
     }
+    internal static bool IsReauthError(Exception error) => error is ProviderException { RequiresReauth: true };
+    internal static string ErrorMessage(ProviderKind kind, Exception error, DisplayPreferences display)
+        => IsReauthError(error)
+            ? AppStrings.Get(kind.UsesApiKey() ? "Error.ReauthApiKey" : "Error.ReauthOAuth", display)
+            : AppLog.Friendly(error, display);
     private void Notify(Account account, UsageSnapshot snapshot)
     {
         foreach (var alert in alertTracker.Evaluate(store, account, snapshot, DateTimeOffset.UtcNow))

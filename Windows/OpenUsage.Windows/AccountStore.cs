@@ -122,6 +122,14 @@ public sealed class AccountStore
         if (index < 0) throw new InvalidOperationException("This Account Has Been Removed.");
         state.Accounts[index] = account;
     });
+    public void UpdateCredential(Guid id, ProviderKind expectedKind, Credential credential) => Edit(state =>
+    {
+        var index = state.Accounts.FindIndex(a => a.Id == id);
+        if (index < 0) throw new InvalidOperationException("This Account Has Been Removed.");
+        if (state.Accounts[index].Kind != expectedKind)
+            throw new InvalidOperationException("The New Credential Does Not Match This Account's Provider.");
+        state.Accounts[index] = state.Accounts[index] with { Credential = credential };
+    });
     public void Rename(Guid id, string label) => Edit(state =>
     {
         var index = state.Accounts.FindIndex(a => a.Id == id);
