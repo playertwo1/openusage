@@ -185,21 +185,17 @@ public static partial class CompanionSnapshotProjector
 public sealed class CompanionBridgeServer : IDisposable
 {
     private const int MaxRequestBytes = 16 * 1024;
-    private const int MaxPairFailures = 5;
-    private static readonly TimeSpan PairTtl = TimeSpan.FromMinutes(5);
 
     private readonly AccountStore store;
     private readonly Func<IReadOnlyDictionary<Guid, AccountStatus>> statusProvider;
     private readonly Func<DateTimeOffset> clock;
+    private readonly CompanionPairingSession pairing;
     private readonly object gate = new();
 
     private TcpListener? listener;
     private CancellationTokenSource? serverCts;
     private int boundPort;
     private bool initialPassReady;
-    private string? pendingCode;
-    private DateTimeOffset pendingExpiresAt;
-    private int failedAttempts;
 
     public CompanionBridgeServer(
         AccountStore store,
@@ -209,6 +205,12 @@ public sealed class CompanionBridgeServer : IDisposable
         this.store = store;
         this.statusProvider = statusProvider;
         this.clock = clock ?? (() => DateTimeOffset.UtcNow);
+        pairing = new CompanionPairingSession(
+            this.store,
+            this.clock,
+            "https",
+            c => c.Enabled,
+            "Companion Disabled.");
     }
 
     public int ListeningPort { get { lock (gate) return boundPort; } }
@@ -219,18 +221,7 @@ public sealed class CompanionBridgeServer : IDisposable
         lock (gate) initialPassReady = true;
     }
 
-    public (string Code, DateTimeOffset ExpiresAt) StartPairing()
-    {
-        var code = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6", CultureInfo.InvariantCulture);
-        var expires = clock().Add(PairTtl);
-        lock (gate)
-        {
-            pendingCode = code;
-            pendingExpiresAt = expires;
-            failedAttempts = 0;
-        }
-        return (code, expires);
-    }
+    public (string Code, DateTimeOffset ExpiresAt) StartPairing() => pairing.StartPairing();
 
     public void Sync(bool allowPortFallback = false)
     {
@@ -241,8 +232,6 @@ public sealed class CompanionBridgeServer : IDisposable
             if (!enabled)
             {
                 StopCore();
-                pendingCode = null;
-                failedAttempts = 0;
                 return;
             }
             if (listener is not null && boundPort == desiredPort) return;
@@ -289,6 +278,7 @@ public sealed class CompanionBridgeServer : IDisposable
         serverCts = null;
         listener = null;
         boundPort = 0;
+        pairing.Reset();
     }
 
     private async Task AcceptLoopAsync(TcpListener tcp, CancellationToken ct)
@@ -368,49 +358,26 @@ public sealed class CompanionBridgeServer : IDisposable
 
         if (string.IsNullOrEmpty(code)) return (400, """{"error":"missing_code"}""");
 
-        lock (gate)
-        {
-            if (failedAttempts >= MaxPairFailures)
-                return (429, """{"error":"too_many_attempts"}""");
-            if (pendingCode is null || clock() > pendingExpiresAt)
-            {
-                pendingCode = null;
-                return (401, """{"error":"code_expired"}""");
-            }
-            var expectedBytes = Encoding.UTF8.GetBytes(pendingCode);
-            var actualBytes = Encoding.UTF8.GetBytes(code);
-            var matches = expectedBytes.Length == actualBytes.Length
-                && CryptographicOperations.FixedTimeEquals(expectedBytes, actualBytes);
-            if (!matches)
-            {
-                failedAttempts++;
-                if (failedAttempts >= MaxPairFailures) pendingCode = null;
-                return (failedAttempts >= MaxPairFailures ? 429 : 401, """{"error":"invalid_code"}""");
-            }
-            pendingCode = null;
-            failedAttempts = 0;
-        }
-
-        var rawToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
-            .TrimEnd('=').Replace('+', '-').Replace('/', '_');
-        var tokenHash = HashToken(rawToken);
-        var device = new CompanionDevice("dev-" + Guid.NewGuid().ToString("N")[..12], tokenHash, clock(), "https", label);
-        var hostId = "";
+        CompanionPairingResult result;
         try
         {
-            store.Edit(state =>
-            {
-                if (!state.Companion.Enabled) throw new InvalidOperationException("Companion Disabled.");
-                hostId = state.Companion.EnsureHostId();
-                state.Companion.PairedDevices.Add(device);
-            });
+            result = pairing.CompletePairing(code, label);
         }
         catch (IOException ex)
         {
             AppLog.Error("CompanionBridgePairSave", ex);
             return (500, """{"error":"storage_error"}""");
         }
-        return (200, JsonSerializer.Serialize(new { token = rawToken, deviceId = device.Id, hostId }));
+        if (!result.Succeeded)
+        {
+            return result.Failure switch
+            {
+                CompanionPairingFailure.TooManyAttempts => (429, """{"error":"too_many_attempts"}"""),
+                CompanionPairingFailure.CodeExpired => (401, """{"error":"code_expired"}"""),
+                _ => (401, """{"error":"invalid_code"}"""),
+            };
+        }
+        return (200, JsonSerializer.Serialize(new { token = result.Token, deviceId = result.DeviceId, hostId = result.HostId }));
     }
 
     private (int Status, string Json) HandleSnapshot(Dictionary<string, string> headers)
@@ -421,17 +388,8 @@ public sealed class CompanionBridgeServer : IDisposable
             return (401, """{"error":"unauthorized"}""");
 
         var token = auth["Bearer ".Length..].Trim();
-        if (string.IsNullOrEmpty(token)) return (401, """{"error":"unauthorized"}""");
-
-        var candidateHash = Encoding.UTF8.GetBytes(HashToken(token));
-        var authorized = false;
-        foreach (var device in store.State.Companion.PairedDevices)
-        {
-            var stored = Encoding.UTF8.GetBytes(device.TokenHash);
-            if (stored.Length == candidateHash.Length && CryptographicOperations.FixedTimeEquals(stored, candidateHash))
-                authorized = true;
-        }
-        if (!authorized) return (401, """{"error":"unauthorized"}""");
+        if (!IsAuthorizedToken(store.State.Companion.PairedDevices, token))
+            return (401, """{"error":"unauthorized"}""");
 
         bool ready;
         lock (gate) ready = initialPassReady;
