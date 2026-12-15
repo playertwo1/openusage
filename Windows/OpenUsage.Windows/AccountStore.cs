@@ -202,12 +202,12 @@ public sealed class AccountStore
         }
     });
 
-    public void MoveMetric(Account account, UsageSnapshot snapshot, string label, int direction) => Edit(state =>
+    public void MoveMetric(Account account, UsageSnapshot snapshot, string label, int direction) => Edit(next =>
     {
-        var labels = Ordered(state, account, snapshot).Select(m => m.Label).ToList();
+        var labels = Ordered(next, account, snapshot).Select(m => m.Label).ToList();
         var index = labels.IndexOf(label);
         var other = index + direction;
         if (index >= 0 && other >= 0 && other < labels.Count) (labels[index], labels[other]) = (labels[other], labels[index]);
-        state.MetricOrder[account.Id] = labels;
+        next.MetricOrder[account.Id] = labels;
     });
 }
