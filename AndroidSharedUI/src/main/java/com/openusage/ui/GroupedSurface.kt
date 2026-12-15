@@ -1,4 +1,4 @@
-package com.openusage.mobile.ui
+package com.openusage.ui
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
