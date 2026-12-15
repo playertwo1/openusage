@@ -7,12 +7,13 @@ struct DashboardLiveRow: View {
     var onToggleResetDisplay: (() -> Void)?
 
     @Environment(\.reduceAnimations) private var reduceAnimations
+    @Environment(\.isPopoverVisible) private var isPopoverVisible
     @State private var hover = HoverPopoverState()
 
     var body: some View {
         Group {
             if line.data.resetsAt != nil || !line.data.expiriesAt.isEmpty {
-                TimelineView(.periodic(from: .now, by: 30)) { context in
+                TimelineView(VisibilityGatedPeriodicTimelineSchedule(isVisible: isPopoverVisible, interval: 30)) { context in
                     row(now: context.date)
                 }
             } else {
