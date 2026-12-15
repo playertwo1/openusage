@@ -198,7 +198,7 @@ public sealed class LanBridgeClient(int port = 18737, TimeSpan? timeout = null)
 }
 
 /// <summary>Router token in Windows Credential Manager (generic credential, current user). Never in files, logs or env.</summary>
-public static class CredentialStore
+public static partial class CredentialStore
 {
     public const string Target = "openusage:quota-router";
 
@@ -219,33 +219,43 @@ public static class CredentialStore
         var blob = Marshal.StringToCoTaskMemUni(token);
         try
         {
-            var cred = new CREDENTIAL
+            unsafe
             {
-                Type = 1, TargetName = Target, UserName = "quota-router", Persist = 2,
-                CredentialBlob = blob, CredentialBlobSize = (uint)(token.Length * 2)
-            };
-            if (!CredWrite(ref cred, 0)) throw new RouterException("credential_write_failed", "Não foi possível gravar no Credential Manager.");
+                fixed (char* target = Target)
+                fixed (char* user = "quota-router")
+                {
+                    var cred = new CREDENTIAL
+                    {
+                        Type = 1, TargetName = (IntPtr)target, UserName = (IntPtr)user, Persist = 2,
+                        CredentialBlob = blob, CredentialBlobSize = (uint)(token.Length * 2)
+                    };
+                    if (!CredWrite(&cred, 0)) throw new RouterException("credential_write_failed", "Não foi possível gravar no Credential Manager.");
+                }
+            }
         }
         finally { Marshal.ZeroFreeCoTaskMemUnicode(blob); }
     }
 
     public static bool Delete() => CredDelete(Target, 1, 0);
 
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    [StructLayout(LayoutKind.Sequential)]
     private struct CREDENTIAL
     {
-        public uint Flags; public uint Type; public string TargetName; public string? Comment;
+        public uint Flags; public uint Type; public IntPtr TargetName; public IntPtr Comment;
         public System.Runtime.InteropServices.ComTypes.FILETIME LastWritten;
         public uint CredentialBlobSize; public IntPtr CredentialBlob; public uint Persist;
-        public uint AttributeCount; public IntPtr Attributes; public string? TargetAlias; public string UserName;
+        public uint AttributeCount; public IntPtr Attributes; public IntPtr TargetAlias; public IntPtr UserName;
     }
 
-    [DllImport("advapi32.dll", EntryPoint = "CredReadW", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern bool CredRead(string target, uint type, uint flags, out IntPtr credential);
-    [DllImport("advapi32.dll", EntryPoint = "CredWriteW", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern bool CredWrite(ref CREDENTIAL credential, uint flags);
-    [DllImport("advapi32.dll", EntryPoint = "CredDeleteW", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern bool CredDelete(string target, uint type, uint flags);
-    [DllImport("advapi32.dll")]
-    private static extern void CredFree(IntPtr buffer);
+    [LibraryImport("advapi32.dll", EntryPoint = "CredReadW", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool CredRead(string target, uint type, uint flags, out IntPtr credential);
+    [LibraryImport("advapi32.dll", EntryPoint = "CredWriteW", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static unsafe partial bool CredWrite(CREDENTIAL* credential, uint flags);
+    [LibraryImport("advapi32.dll", EntryPoint = "CredDeleteW", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool CredDelete(string target, uint type, uint flags);
+    [LibraryImport("advapi32.dll")]
+    private static partial void CredFree(IntPtr buffer);
 }
