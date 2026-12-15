@@ -17,6 +17,7 @@ import com.openusage.companion.security.KeystoreSecretVault
 import com.openusage.companion.security.SecretVault
 import com.openusage.companion.widget.CompanionGlanceWidget
 import com.openusage.companion.work.CompanionRefreshWorker
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -189,7 +190,18 @@ class LiveCompanionRepository(
                     }
                     val sameHost = prev.isPaired && !prev.demoMode &&
                         (prev.hostId.isNotBlank() && prev.hostId == result.hostId || prev.hostUrl == validatedUrl)
-                    vault.saveToken(result.token)
+                    try {
+                        vault.saveToken(result.token)
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        _state.update {
+                            it.copy(
+                                isRefreshing = false,
+                                pairingError = "Não foi possível proteger a credencial no Android Keystore. Tente parear novamente.",
+                            )
+                        }
+                        return@launch
+                    }
                     if (!sameHost) {
                         alertEvaluator.clear()
                     }
@@ -285,7 +297,18 @@ class LiveCompanionRepository(
                     }
                     val sameHost = prev.isPaired && !prev.demoMode &&
                         (prev.hostId.isBlank() || prev.hostId == result.hostId)
-                    vault.saveBluetoothToken(result.token)
+                    try {
+                        vault.saveBluetoothToken(result.token)
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        _state.update {
+                            it.copy(
+                                isRefreshing = false,
+                                bluetoothError = "Não foi possível proteger a credencial Bluetooth no Android Keystore. Tente parear novamente.",
+                            )
+                        }
+                        return@launch
+                    }
                     if (!sameHost) {
                         alertEvaluator.clear()
                     }
