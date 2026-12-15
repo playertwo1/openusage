@@ -16,9 +16,13 @@ final class HoverPopoverState {
 
     private(set) var overInline = false
     @ObservationIgnored private var overDetail = false
-    @ObservationIgnored private var pinned = false
+    @ObservationIgnored private var detailPinned = false
+    @ObservationIgnored private var presentationPinned = false
     @ObservationIgnored private var showTask: Task<Void, Never>?
     @ObservationIgnored private var hideTask: Task<Void, Never>?
+
+    private var isPinned: Bool { detailPinned || presentationPinned }
+    var isPresentationPinned: Bool { presentationPinned }
 
     private let revealDelay: Duration
     private let hideGrace: Duration
@@ -39,10 +43,17 @@ final class HoverPopoverState {
         if inside { hideTask?.cancel(); hideTask = nil } else { scheduleHide() }
     }
 
+    func presentPinned() {
+        showTask?.cancel(); showTask = nil
+        hideTask?.cancel(); hideTask = nil
+        presentationPinned = true
+        isPresented = true
+    }
+
     func setPinned(_ active: Bool) {
-        guard pinned != active else { return }
-        pinned = active
-        if active { hideTask?.cancel(); hideTask = nil } else { scheduleHide() }
+        guard detailPinned != active else { return }
+        detailPinned = active
+        if isPinned { hideTask?.cancel(); hideTask = nil } else { scheduleHide() }
     }
 
     func dismiss() {
@@ -50,7 +61,8 @@ final class HoverPopoverState {
         hideTask?.cancel(); hideTask = nil
         overInline = false
         overDetail = false
-        pinned = false
+        detailPinned = false
+        presentationPinned = false
         isPresented = false
     }
 
@@ -67,14 +79,14 @@ final class HoverPopoverState {
     }
 
     private func scheduleHide() {
-        guard !pinned else { return }
+        guard !isPinned else { return }
         showTask?.cancel(); showTask = nil
         hideTask?.cancel()
         let delay = hideGrace
         hideTask = Task { [weak self] in
             try? await Task.sleep(for: delay)
             guard let self, !Task.isCancelled else { return }
-            if !overInline, !overDetail, !pinned { isPresented = false }
+            if !overInline, !overDetail, !isPinned { isPresented = false }
             hideTask = nil
         }
     }

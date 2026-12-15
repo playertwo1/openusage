@@ -21,8 +21,8 @@ interface SecretVault {
 
 /**
  * Stores the companion Bearer token encrypted with AES-256-GCM backed by AndroidKeyStore.
- * Never stores provider credentials. Falls back cleanly in Robolectric JVM tests where
- * AndroidKeyStore is absent.
+ * Never stores provider credentials or plaintext fallback tokens; fails closed when
+ * AndroidKeyStore encryption is unavailable.
  */
 class KeystoreSecretVault(context: Context) : SecretVault {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -40,20 +40,16 @@ class KeystoreSecretVault(context: Context) : SecretVault {
     }
 
     private fun saveSecret(cipherKey: String, fallbackKey: String, token: String) {
-        val encoded = runCatching { encryptWithKeystore(token) }.getOrNull()
-        if (encoded != null) {
-            prefs.edit().putString(cipherKey, encoded).remove(fallbackKey).apply()
-        } else {
-            prefs.edit().putString(fallbackKey, token).remove(cipherKey).apply()
-        }
+        val encoded = encryptWithKeystore(token)
+        prefs.edit().putString(cipherKey, encoded).remove(fallbackKey).apply()
     }
 
     private fun readSecret(cipherKey: String, fallbackKey: String): String? {
-        val cipherText = prefs.getString(cipherKey, null)
-        if (cipherText != null) {
-            return runCatching { decryptWithKeystore(cipherText) }.getOrNull()
+        if (prefs.contains(fallbackKey)) {
+            prefs.edit().remove(fallbackKey).apply()
         }
-        return prefs.getString(fallbackKey, null)
+        val cipherText = prefs.getString(cipherKey, null) ?: return null
+        return runCatching { decryptWithKeystore(cipherText) }.getOrNull()
     }
 
     override fun clear() {

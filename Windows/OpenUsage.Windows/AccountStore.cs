@@ -23,11 +23,13 @@ public sealed class AccountStore
 {
     public static readonly string DataDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenUsage.Windows");
     private readonly string path;
-    public AppState State { get; private set; }
+    private readonly object sync = new();
+    private volatile AppState state;
+    public AppState State => state;
     public AccountStore(string? directory = null)
     {
         path = Path.Combine(directory ?? DataDirectory, "accounts.dat");
-        State = File.Exists(path) ? Decode(File.ReadAllBytes(path)) : new AppState();
+        state = File.Exists(path) ? Decode(File.ReadAllBytes(path)) : new AppState();
     }
 
     private static AppState Decode(byte[] bytes)
@@ -60,7 +62,12 @@ public sealed class AccountStore
 
     public void Edit(Action<AppState> edit)
     {
-        var next = JsonSerializer.Deserialize<AppState>(JsonSerializer.Serialize(State))!;
+        lock (sync) EditLocked(edit);
+    }
+
+    private void EditLocked(Action<AppState> edit)
+    {
+        var next = JsonSerializer.Deserialize<AppState>(JsonSerializer.Serialize(state))!;
         edit(next);
         Validate(next);
         var plain = JsonSerializer.SerializeToUtf8Bytes(next);
@@ -68,16 +75,16 @@ public sealed class AccountStore
         try { encrypted = ProtectedData.Protect(plain, null, DataProtectionScope.CurrentUser); }
         finally { CryptographicOperations.ZeroMemory(plain); }
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var temporary = path + ".tmp";
+        var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
         try
         {
-            using (var file = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
+            using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 file.Write(encrypted);
                 file.Flush(flushToDisk: true);
             }
             File.Move(temporary, path, overwrite: true);
-            State = next;
+            state = next;
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
@@ -143,16 +150,22 @@ public sealed class AccountStore
     // Weekly readings as the provider reported them, kept only for the current week so daily use can be shown.
     public void RecordWeekly(Account account, UsageSnapshot snapshot, DateTimeOffset now)
     {
-        if (MetricPresentation.Window(snapshot.Metrics, true, m => m.ResetsAt.HasValue) is not { } weekly) return;
+        if (MetricPresentation.Window(snapshot.Metrics, true, m => m.ResetsAt.HasValue) is not { } weekly || weekly.Percent is not { } percent) return;
         var start = weekly.ResetsAt!.Value.AddDays(-7);
-        var current = State.History.GetValueOrDefault(account.Id)?.Where(s => s.At >= start).ToList() ?? [];
-        var last = current.LastOrDefault();
-        if (last is not null && last.Percent == weekly.Percent && now - last.At < TimeSpan.FromHours(6) && current.Count == State.History[account.Id].Count) return;
-        Edit(state => state.History[account.Id] = [.. current, new WeekSample(now, weekly.Percent!.Value)]);
+        lock (sync)
+        {
+            if (!state.Accounts.Any(a => a.Id == account.Id)) return;
+            var existing = state.History.GetValueOrDefault(account.Id);
+            var current = existing?.Where(s => s.At >= start).ToList() ?? [];
+            var last = current.LastOrDefault();
+            if (last is not null && last.Percent == weekly.Percent && now - last.At < TimeSpan.FromHours(6) && current.Count == existing!.Count) return;
+            EditLocked(next => next.History[account.Id] = [.. current, new WeekSample(now, weekly.Percent!.Value)]);
+        }
     }
-    public IEnumerable<Metric> Ordered(Account account, UsageSnapshot snapshot)
+    public IEnumerable<Metric> Ordered(Account account, UsageSnapshot snapshot) => Ordered(state, account, snapshot);
+    private static IEnumerable<Metric> Ordered(AppState currentState, Account account, UsageSnapshot snapshot)
     {
-        var saved = State.MetricOrder.GetValueOrDefault(account.Id) ?? [];
+        var saved = currentState.MetricOrder.GetValueOrDefault(account.Id) ?? [];
         return snapshot.Metrics.OrderBy(m => { var index = saved.IndexOf(m.Label); return index < 0 ? int.MaxValue : index; });
     }
     public void SetCompanionShared(Guid id, bool shared) => Edit(state =>
@@ -169,12 +182,12 @@ public sealed class AccountStore
         }
     });
 
-    public void MoveMetric(Account account, UsageSnapshot snapshot, string label, int direction) => Edit(state =>
+    public void MoveMetric(Account account, UsageSnapshot snapshot, string label, int direction) => Edit(next =>
     {
-        var labels = Ordered(account, snapshot).Select(m => m.Label).ToList();
+        var labels = Ordered(next, account, snapshot).Select(m => m.Label).ToList();
         var index = labels.IndexOf(label);
         var other = index + direction;
         if (index >= 0 && other >= 0 && other < labels.Count) (labels[index], labels[other]) = (labels[other], labels[index]);
-        state.MetricOrder[account.Id] = labels;
+        next.MetricOrder[account.Id] = labels;
     });
 }

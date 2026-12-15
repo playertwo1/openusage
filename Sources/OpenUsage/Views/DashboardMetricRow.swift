@@ -50,7 +50,7 @@ struct DashboardMetricRow: View {
         .padding(.horizontal, DashboardGrid.inset)
         .frame(height: DashboardGrid.rowHeight)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 
     /// A figure keeps the row's colour until it warns.
@@ -58,7 +58,7 @@ struct DashboardMetricRow: View {
         severity == .normal ? AnyShapeStyle(.primary) : AnyShapeStyle(Theme.severityColor(severity))
     }
 
-    static func expiryAccessibilityValue(_ severity: WidgetData.MeterSeverity) -> String? {
+    nonisolated static func expiryAccessibilityValue(_ severity: WidgetData.MeterSeverity) -> String? {
         switch severity {
         case .normal: nil
         case .warning: "a reset expires within 7 days"

@@ -36,11 +36,11 @@ import com.openusage.companion.model.AccountSnapshot
 import com.openusage.companion.model.LimitSnapshot
 import com.openusage.companion.ui.CompanionEvent
 import com.openusage.companion.ui.components.CompanionIconAction
-import com.openusage.companion.ui.components.GroupItemDivider
-import com.openusage.companion.ui.components.GroupedCard
 import com.openusage.companion.ui.components.TopBackAction
-import com.openusage.companion.ui.theme.CompanionTokens
-import com.openusage.companion.ui.theme.resolveProviderVisual
+import com.openusage.ui.CompanionTokens
+import com.openusage.ui.GroupItemDivider
+import com.openusage.ui.GroupedCard
+import com.openusage.ui.resolveProviderVisual
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

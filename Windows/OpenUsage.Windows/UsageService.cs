@@ -45,12 +45,10 @@ public sealed class UsageService(Api api, Func<DateTimeOffset>? clock = null)
                 ["X-Github-Api-Version"] = "2025-04-01"
             }, ct: ct)),
             ProviderKind.Grok => await Grok(credential, ct, accountId),
-            ProviderKind.Ollama => UsageMappers.Ollama(await api.GetAsync("https://ollama.com/api/balance", token, ct: ct),
-                await Hourly(kind, credential, "plan", () => api.SendAsync(HttpMethod.Post, "https://ollama.com/api/me", token, ct: ct), ct, accountId: accountId)),
+            ProviderKind.Ollama => await Ollama(credential, ct, accountId),
             ProviderKind.OpenCode => UsageMappers.OpenCode(await api.GetAsync("https://opencode.ai/zen/go/v1/usage", token, ct: ct)),
             ProviderKind.OpenRouter => await OpenRouter(token, ct),
-            ProviderKind.Zai => UsageMappers.Zai(await api.GetAsync("https://api.z.ai/api/monitor/usage/quota/limit", token, ct: ct),
-                await Hourly(kind, credential, "plan", () => api.GetAsync("https://api.z.ai/api/biz/subscription/list", token, ct: ct), ct, accountId: accountId)),
+            ProviderKind.Zai => await Zai(credential, ct, accountId),
             _ => throw new ProviderException("This Provider Is Not Supported.")
         };
     }
@@ -58,10 +56,14 @@ public sealed class UsageService(Api api, Func<DateTimeOffset>? clock = null)
     private async Task<UsageSnapshot> Claude(Credential credential, bool force, CancellationToken ct, Guid? accountId)
     {
         var token = credential.AccessToken;
-        var usage = await ClaudeRequest(credential, () => api.GetAsync("https://api.anthropic.com/api/oauth/usage", token, ClaudeHeaders, ct), accountId);
+        var usageTask = ClaudeRequest(credential, () => api.GetAsync("https://api.anthropic.com/api/oauth/usage", token, ClaudeHeaders, ct), accountId);
+        if (usageTask.IsFaulted) await usageTask;
+        var grantsTask = ReadClaudeGrantsAsync(credential, force, ct, accountId);
+        Observe(grantsTask);
+        var usage = await usageTask;
         claudeUsage[ClaudeKey(credential, accountId)] = usage;
         secondary.TryGetValue(CacheKey(ProviderKind.Claude, credential, "profile", accountId), out var profile);
-        var grants = await ReadClaudeGrantsAsync(credential, force, ct, accountId);
+        var grants = await grantsTask;
         return UsageMappers.Claude(usage, profile.Body, grants, Now());
     }
 
@@ -162,20 +164,51 @@ public sealed class UsageService(Api api, Func<DateTimeOffset>? clock = null)
     {
         var token = credential.AccessToken;
         var headers = new Dictionary<string, string> { ["X-XAI-Token-Auth"] = "xai-grok-cli" };
-        var usage = await api.GetAsync("https://cli-chat-proxy.grok.com/v1/billing?format=credits", token, headers, ct);
-        var settings = await Hourly(ProviderKind.Grok, credential, "plan", () => api.GetAsync("https://cli-chat-proxy.grok.com/v1/settings", token, headers, ct), ct, accountId: accountId);
+        var usageTask = api.GetAsync("https://cli-chat-proxy.grok.com/v1/billing?format=credits", token, headers, ct);
+        var settingsTask = Hourly(ProviderKind.Grok, credential, "plan", () => api.GetAsync("https://cli-chat-proxy.grok.com/v1/settings", token, headers, ct), ct, accountId: accountId);
+        Observe(settingsTask);
+        var usage = await usageTask;
+        var settings = await settingsTask;
         return UsageMappers.Grok(usage, settings);
+    }
+
+    private async Task<UsageSnapshot> Ollama(Credential credential, CancellationToken ct, Guid? accountId)
+    {
+        var token = credential.AccessToken;
+        var usageTask = api.GetAsync("https://ollama.com/api/balance", token, ct: ct);
+        var planTask = Hourly(ProviderKind.Ollama, credential, "plan", () => api.SendAsync(HttpMethod.Post, "https://ollama.com/api/me", token, ct: ct), ct, accountId: accountId);
+        Observe(planTask);
+        var usage = await usageTask;
+        var plan = await planTask;
+        return UsageMappers.Ollama(usage, plan);
+    }
+
+    private async Task<UsageSnapshot> Zai(Credential credential, CancellationToken ct, Guid? accountId)
+    {
+        var token = credential.AccessToken;
+        var usageTask = api.GetAsync("https://api.z.ai/api/monitor/usage/quota/limit", token, ct: ct);
+        var planTask = Hourly(ProviderKind.Zai, credential, "plan", () => api.GetAsync("https://api.z.ai/api/biz/subscription/list", token, ct: ct), ct, accountId: accountId);
+        Observe(planTask);
+        var usage = await usageTask;
+        var plan = await planTask;
+        return UsageMappers.Zai(usage, plan);
     }
 
     private async Task<UsageSnapshot> OpenRouter(string token, CancellationToken ct)
     {
         // Endpoint permissions differ by key type: one refusal must not hide the other endpoint's data.
-        JsonNode? credits = null, key = null;
-        Exception? first = null;
-        try { credits = await api.GetAsync("https://openrouter.ai/api/v1/credits", token, ct: ct); }
-        catch (Exception ex) when (!ct.IsCancellationRequested && ex is ProviderException or HttpRequestException or TaskCanceledException) { first = ex; }
-        try { key = await api.GetAsync("https://openrouter.ai/api/v1/key", token, ct: ct); }
-        catch (Exception ex) when (!ct.IsCancellationRequested && ex is ProviderException or HttpRequestException or TaskCanceledException) { first ??= ex; }
+        async Task<(JsonNode? Body, Exception? Error)> TryGet(string url)
+        {
+            try { return (await api.GetAsync(url, token, ct: ct), null); }
+            catch (Exception ex) when (!ct.IsCancellationRequested && ex is ProviderException or HttpRequestException or TaskCanceledException)
+            { return (null, ex); }
+        }
+        var creditsTask = TryGet("https://openrouter.ai/api/v1/credits");
+        var keyTask = TryGet("https://openrouter.ai/api/v1/key");
+        await Task.WhenAll(creditsTask, keyTask);
+        var (credits, creditsError) = creditsTask.Result;
+        var (key, keyError) = keyTask.Result;
+        var first = creditsError ?? keyError;
         if (credits is null && key is null) throw first ?? Json.Invalid();
         var result = UsageMappers.OpenRouter(credits, key);
         if (result.Metrics.Count == 0) throw first ?? Json.Invalid();
@@ -187,36 +220,48 @@ public sealed class UsageService(Api api, Func<DateTimeOffset>? clock = null)
         var token = credential.AccessToken;
         Task<JsonNode> Connect(string method) => api.SendAsync(HttpMethod.Post,
             "https://api2.cursor.sh/aiserver.v1.DashboardService/" + method, token, new { }, ConnectHeaders, ct);
-        var usage = await Connect("GetCurrentPeriodUsage");
+        var usageTask = Connect("GetCurrentPeriodUsage");
+        var planTask = Hourly(ProviderKind.Cursor, credential, "plan", () => Connect("GetPlanInfo"), ct, accountId: accountId);
+        Observe(planTask);
+        var usage = await usageTask;
         if (usage is not JsonObject) throw Json.Invalid();
         if (usage["planUsage"] is { } rawPlan && rawPlan is not JsonObject) throw Json.Invalid();
-        var plan = await Hourly(ProviderKind.Cursor, credential, "plan", () => Connect("GetPlanInfo"), ct, accountId: accountId);
+        var plan = await planTask;
         var isMerged = (plan as JsonObject)?["isMerged"].Bool() == true;
-        JsonNode? summary = null, requests = null, credits = null, stripe = null, grokBot = null, complatCredits = null, usageStatus = null;
         var session = CursorSession(token);
         var sessionHeaders = session is { } s
             ? new Dictionary<string, string> { ["Cookie"] = "WorkosCursorSessionToken=" + s.Session }
             : null;
-        if (sessionHeaders is not null)
-        {
-            summary = await Optional("Cursor Summary", () => api.GetAsync("https://cursor.com/api/usage-summary", headers: sessionHeaders, ct: ct), ct);
-            if (!isMerged && usage["planUsage"]?["limit"].Number() is null && usage["planUsage"]?["totalPercentUsed"].Number() is null)
-                requests = await Optional("Cursor Requests", () => api.GetAsync("https://cursor.com/api/usage?user=" + Uri.EscapeDataString(session!.Value.User), headers: sessionHeaders, ct: ct), ct);
-        }
+        Task<JsonNode?> summaryTask = sessionHeaders is not null
+            ? Optional("Cursor Summary", () => api.GetAsync("https://cursor.com/api/usage-summary", headers: sessionHeaders, ct: ct), ct)
+            : Task.FromResult<JsonNode?>(null);
+        Task<JsonNode?> requestsTask = sessionHeaders is not null && !isMerged
+            && usage["planUsage"]?["limit"].Number() is null && usage["planUsage"]?["totalPercentUsed"].Number() is null
+            ? Optional("Cursor Requests", () => api.GetAsync("https://cursor.com/api/usage?user=" + Uri.EscapeDataString(session!.Value.User), headers: sessionHeaders, ct: ct), ct)
+            : Task.FromResult<JsonNode?>(null);
+        Task<JsonNode?> complatCreditsTask, usageStatusTask, creditsTask, stripeTask, grokBotTask;
         if (isMerged)
         {
-            complatCredits = await Optional("Cursor Credit Balance", () => Connect("GetComplatCreditBalance"), ct);
-            if (sessionHeaders is not null)
-                usageStatus = await Optional("Cursor Usage Status", () => api.GetAsync("https://cursor.com/api/dashboard/v2/usage-status?scope=user", headers: sessionHeaders, ct: ct), ct);
+            complatCreditsTask = Optional("Cursor Credit Balance", () => Connect("GetComplatCreditBalance"), ct);
+            usageStatusTask = sessionHeaders is not null
+                ? Optional("Cursor Usage Status", () => api.GetAsync("https://cursor.com/api/dashboard/v2/usage-status?scope=user", headers: sessionHeaders, ct: ct), ct)
+                : Task.FromResult<JsonNode?>(null);
+            creditsTask = Task.FromResult<JsonNode?>(null);
+            stripeTask = Task.FromResult<JsonNode?>(null);
+            grokBotTask = Task.FromResult<JsonNode?>(null);
         }
         else
         {
-            credits = await Hourly(ProviderKind.Cursor, credential, "credits", () => Connect("GetCreditGrantsBalance"), ct, accountId: accountId);
-            if (sessionHeaders is not null)
-                stripe = await Hourly(ProviderKind.Cursor, credential, "stripe", () => api.GetAsync("https://cursor.com/api/auth/stripe", headers: sessionHeaders, ct: ct), ct, accountId: accountId);
-            grokBot = await Optional("Cursor Grok Bot", () => Connect("GetSandUsageStatus"), ct);
+            complatCreditsTask = Task.FromResult<JsonNode?>(null);
+            usageStatusTask = Task.FromResult<JsonNode?>(null);
+            creditsTask = Hourly(ProviderKind.Cursor, credential, "credits", () => Connect("GetCreditGrantsBalance"), ct, accountId: accountId);
+            stripeTask = sessionHeaders is not null
+                ? Hourly(ProviderKind.Cursor, credential, "stripe", () => api.GetAsync("https://cursor.com/api/auth/stripe", headers: sessionHeaders, ct: ct), ct, accountId: accountId)
+                : Task.FromResult<JsonNode?>(null);
+            grokBotTask = Optional("Cursor Grok Bot", () => Connect("GetSandUsageStatus"), ct);
         }
-        return UsageMappers.Cursor(usage, plan, credits, stripe, summary, requests, grokBot, isMerged, complatCredits, usageStatus);
+        await Task.WhenAll(summaryTask, requestsTask, creditsTask, stripeTask, grokBotTask, complatCreditsTask, usageStatusTask);
+        return UsageMappers.Cursor(usage, plan, creditsTask.Result, stripeTask.Result, summaryTask.Result, requestsTask.Result, grokBotTask.Result, isMerged, complatCreditsTask.Result, usageStatusTask.Result);
     }
 
     public static (string User, string Session)? CursorSession(string token)
@@ -332,5 +377,17 @@ public sealed class UsageService(Api api, Func<DateTimeOffset>? clock = null)
             AppLog.Error("Optional " + operation, ex);
             return null;
         }
+    }
+
+    private static void Observe(Task task)
+    {
+        if (task.IsCompleted)
+        {
+            if (task.IsFaulted) _ = task.Exception;
+            return;
+        }
+        _ = task.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 }

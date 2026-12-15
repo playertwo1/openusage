@@ -4,6 +4,7 @@ import SwiftUI
 struct PopoverFooter: View {
     @Environment(PopoverState.self) private var popover
     @Environment(WidgetDataStore.self) private var dataStore
+    @Environment(\.isPopoverVisible) private var isPopoverVisible
     let screen: PopoverScreen
     let horizontalPadding: CGFloat
 
@@ -110,11 +111,19 @@ struct PopoverFooter: View {
         .animation(Motion.spring, value: popover.pinNotice.value)
     }
 
+    private var nextRefreshAt: Date? {
+        dataStore.lastRefreshAt?.addingTimeInterval(RefreshSetting.interval)
+    }
+
     private var nextUpdateButton: some View {
         Button {
             refreshNow()
         } label: {
-            TimelineView(.periodic(from: .now, by: 1)) { context in
+            TimelineView(PopoverFooterTimelineSchedule(
+                isVisible: isPopoverVisible,
+                isUpdating: isUpdating,
+                nextRefreshAt: nextRefreshAt
+            )) { context in
                 HStack(spacing: 5) {
                     Text(updateStatusText(now: context.date))
                         .monospacedDigit()

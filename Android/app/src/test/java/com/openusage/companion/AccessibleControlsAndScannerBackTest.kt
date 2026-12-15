@@ -41,7 +41,7 @@ import com.openusage.companion.ui.settings.BluetoothPairingScreen
 import com.openusage.companion.ui.settings.FavoritesScreen
 import com.openusage.companion.ui.settings.SettingsScreen
 import com.openusage.companion.ui.theme.CompanionTheme
-import com.openusage.companion.ui.theme.CompanionTokens
+import com.openusage.ui.CompanionTokens
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test

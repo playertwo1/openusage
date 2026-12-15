@@ -44,8 +44,8 @@ import com.openusage.companion.model.SnapshotParseResult
 import com.openusage.companion.model.SnapshotParser
 import com.openusage.companion.model.SnapshotV1
 import com.openusage.companion.notifications.CompanionNotificationHelper
-import com.openusage.companion.ui.theme.CompanionTokens
-import com.openusage.companion.ui.theme.resolveProviderVisual
+import com.openusage.ui.CompanionTokens
+import com.openusage.ui.resolveProviderVisual
 import java.time.Instant
 import kotlin.math.roundToInt
 
