@@ -80,9 +80,13 @@ public sealed partial class DashboardView
             metricRow.Children.Add(Text(caption, 12, "Muted"));
             Put(metricRow, Cell(metric, null), 1); item.Children.Add(metricRow);
         }
-        if (session is null && weekly is null || status?.Error is not null)
+        if (status?.Error is string error)
         {
-            var message = Text(status?.Error ?? (snapshot is null ? AppStrings.Get("Dashboard.WaitingProviderData", display) : string.Join(" · ", snapshot.Metrics.Where(m => !store.IsHidden(account, m)).Select(m => m.Label + " " + MetricPresentation.Value(m, display)))), 12, status?.Error is null ? "Muted" : "Danger");
+            item.Children.Add(ErrorNotice(account, error, status.NeedsReauth, new W.Thickness(0, 4, 0, 0)));
+        }
+        else if (session is null && weekly is null)
+        {
+            var message = Text(snapshot is null ? AppStrings.Get("Dashboard.WaitingProviderData", display) : string.Join(" · ", snapshot.Metrics.Where(m => !store.IsHidden(account, m)).Select(m => m.Label + " " + MetricPresentation.Value(m, display))), 12, "Muted");
             message.TextWrapping = W.TextWrapping.Wrap; item.Children.Add(message);
         }
         else if (pace?.RunsOut == true) item.Children.Add(Text(AppStrings.Get("Dashboard.WeeklyAbovePace", display), 11, "Warning"));
