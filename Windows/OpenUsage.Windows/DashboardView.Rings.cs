@@ -65,11 +65,11 @@ public sealed partial class DashboardView
             badge.SetResourceReference(C.Border.BackgroundProperty, "AccentSoft"); Put(row, badge, 1);
         }
         var chevron = PresentationTheme.Icon(open ? "Up" : "Down", 16); chevron.Margin = new W.Thickness(8, 0, 0, 0); Put(row, chevron, 2);
-        var head = new C.Border { Child = row, Focusable = true, Cursor = W.Input.Cursors.Hand, ContextMenu = RowMenu(account) };
+        var head = new C.Button { Content = row, ContextMenu = RowMenu(account) };
+        head.SetResourceReference(StyleProperty, "HeaderButton");
         A.AutomationProperties.SetName(head, $"{account.Kind.Name()} {shown}");
-        void Toggle() { expanded = open ? null : account.Id; LayoutChanged?.Invoke(); }
-        head.MouseLeftButtonUp += (_, _) => Toggle();
-        head.KeyDown += (_, e) => { if (e.Key is W.Input.Key.Enter or W.Input.Key.Space) { Toggle(); e.Handled = true; } };
+        A.AutomationProperties.SetItemStatus(head, AppStrings.Get(open ? "Mini.Flyout.Expanded" : "Mini.Flyout.Collapsed", display));
+        head.Click += (_, _) => { expanded = open ? null : account.Id; LayoutChanged?.Invoke(); };
         item.Margin = new W.Thickness(12, 0, 12, 12);
         item.Children.Add(head);
         foreach (var (metric, caption) in new[] { (session, AppStrings.Get("Metric.Window.5h", display)), (weekly, AppStrings.Get("Metric.Window.Week", display)) })
