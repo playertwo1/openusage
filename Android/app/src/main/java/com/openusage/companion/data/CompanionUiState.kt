@@ -26,6 +26,13 @@ data class ResolvedFavoriteItem(
     val limit: LimitSnapshot?,
 )
 
+sealed interface ConnectionIssue {
+    data object MissingCredentials : ConnectionIssue
+    data class Revoked(val channel: ActiveChannel) : ConnectionIssue
+    data class UnpairedTransportMode(val mode: TransportMode) : ConnectionIssue
+    data class TransportError(val channel: ActiveChannel, val message: String) : ConnectionIssue
+}
+
 data class CompanionUiState(
     val activeScenario: SimulationScenario = SimulationScenario.VALID,
     val isPaired: Boolean = true,
@@ -39,9 +46,13 @@ data class CompanionUiState(
     val activeChannel: ActiveChannel = ActiveChannel.TAILSCALE,
     val connectionOnline: Boolean = true,
     val snapshot: SnapshotV1? = null,
+    val connectionIssue: ConnectionIssue? = null,
     val schemaWarning: String? = null,
     val pairingError: String? = null,
     val bluetoothError: String? = null,
+    val hasTailscaleToken: Boolean? = null,
+    val hasBluetoothToken: Boolean? = null,
+    val hasLanToken: Boolean? = null,
     val isScanningBluetooth: Boolean = false,
     val discoveredBluetoothHosts: List<DiscoveredBluetoothHost> = emptyList(),
     val transientNotice: String? = null,
@@ -57,6 +68,16 @@ data class CompanionUiState(
 
     val isTailscalePaired: Boolean
         get() = hostUrl.isNotBlank()
+
+    val isLanAvailable: Boolean
+        get() = hostId.isNotBlank() && (hasLanToken ?: (isTailscalePaired || isBluetoothPaired))
+
+    fun isTransportModeAvailable(mode: TransportMode): Boolean = when (mode) {
+        TransportMode.AUTO -> true
+        TransportMode.TAILSCALE -> isTailscalePaired && (hasTailscaleToken ?: true)
+        TransportMode.BLUETOOTH -> isBluetoothPaired && (hasBluetoothToken ?: true)
+        TransportMode.WIFI -> isLanAvailable
+    }
 
     val canonicalHostKey: String
         get() = hostId.ifBlank { hostUrl }

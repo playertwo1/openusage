@@ -170,15 +170,33 @@ fun SettingsScreen(
         }
 
         item(key = "transport-card") {
+            val activeModeAvailable = uiState.isTransportModeAvailable(uiState.transportMode)
+            LaunchedEffect(
+                uiState.transportMode,
+                uiState.isTailscalePaired,
+                uiState.isBluetoothPaired,
+                uiState.isLanAvailable,
+                uiState.hasTailscaleToken,
+                uiState.hasBluetoothToken,
+                uiState.hasLanToken,
+            ) {
+                if (uiState.transportMode != TransportMode.AUTO && !activeModeAvailable) {
+                    onEvent(CompanionEvent.SetTransportMode(TransportMode.AUTO))
+                }
+            }
             GroupedCard {
                 CompanionRadioGroup {
                     TransportMode.entries.forEachIndexed { index, mode ->
                         if (index > 0) GroupItemDivider()
+                        val available = uiState.isTransportModeAvailable(mode)
                         CompanionRadioRow(
                             title = mode.label,
+                            subtitle = if (available) null else "Não pareado",
                             selected = uiState.transportMode == mode,
+                            enabled = available,
                             onClick = { onEvent(CompanionEvent.SetTransportMode(mode)) },
                             minHeight = 52.dp,
+                            titleStyle = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.testTag("transport-${mode.name}"),
                         )
                     }
