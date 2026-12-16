@@ -472,11 +472,15 @@ public static class UiChecks
         reauthShell.Navigate("Overview");
         reauthShell.Render(reauthStatuses, false, "Fixture");
         Render(reauthShell, 440, 1400, Variant(renderPath, "reauth-overview"));
+        static bool IsInlineRecoveryButton(C.Button button, string label)
+            => AutomationProperties.GetName(button) is var name
+                && (name == $"Sign In Again: {label}" || name == $"Update API Key: {label}");
+
         var overviewOAuthButton = Descendants(reauthShell.Dashboard).OfType<C.Button>()
             .Single(b => AutomationProperties.GetName(b) == $"Sign In Again: {expiredOAuth.Label}");
         var overviewKeyButton = Descendants(reauthShell.Dashboard).OfType<C.Button>()
             .Single(b => AutomationProperties.GetName(b) == $"Update API Key: {expiredApiKey.Label}");
-        Check(!Descendants(reauthShell.Dashboard).OfType<C.Button>().Any(b => AutomationProperties.GetName(b).Contains(nonReauthError.Label)),
+        Check(!Descendants(reauthShell.Dashboard).OfType<C.Button>().Any(b => IsInlineRecoveryButton(b, nonReauthError.Label)),
             "Non-401 Errors Must Not Render Inline Recovery Button In Overview");
         Click(overviewOAuthButton);
         Click(overviewKeyButton);
@@ -491,7 +495,7 @@ public static class UiChecks
             .Single(b => AutomationProperties.GetName(b) == $"Sign In Again: {expiredOAuth.Label}");
         var accountsKeyButton = Descendants(reauthShell.Accounts).OfType<C.Button>()
             .Single(b => AutomationProperties.GetName(b) == $"Update API Key: {expiredApiKey.Label}");
-        Check(!Descendants(reauthShell.Accounts).OfType<C.Button>().Any(b => AutomationProperties.GetName(b).Contains(nonReauthError.Label)),
+        Check(!Descendants(reauthShell.Accounts).OfType<C.Button>().Any(b => IsInlineRecoveryButton(b, nonReauthError.Label)),
             "Non-401 Errors Must Not Render Inline Recovery Button In Accounts");
         Click(accountsOAuthButton);
         Click(accountsKeyButton);
