@@ -150,7 +150,7 @@ internal sealed class ReauthenticateForm : Form
         content.Children.Add(buttons);
 
         DialogSurface.Host(this, new C.ScrollViewer { Content = content, VerticalScrollBarVisibility = C.ScrollBarVisibility.Auto }, display);
-        FormClosing += (_, _) => CancelLifetime();
+        FormClosing += (_, _) => lifetime?.Cancel();
     }
 
     internal static bool IsDuplicateIdentity(AccountStore store, Account current, Credential replacement)
@@ -174,15 +174,7 @@ internal sealed class ReauthenticateForm : Form
             SetStatus(AppStrings.Get("AddAccount.InvalidApiKey", display), isError: true);
             return;
         }
-        CancellationTokenSource cts;
-        try
-        {
-            cts = CancellationTokenSource.CreateLinkedTokenSource(formLifetime.Token);
-        }
-        catch (ObjectDisposedException)
-        {
-            return;
-        }
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(formLifetime.Token);
         signingIn = cts;
         cts.CancelAfter(TimeSpan.FromMinutes(15));
         SetBusy(true);
@@ -229,19 +221,12 @@ internal sealed class ReauthenticateForm : Form
         status.SetResourceReference(C.TextBlock.ForegroundProperty, isError ? "Danger" : "Muted");
     }
 
-    private void CancelLifetime()
-    {
-        try { lifetime?.Cancel(); }
-        catch (ObjectDisposedException) { }
-    }
-
     protected override void Dispose(bool disposing)
     {
         if (disposing && Interlocked.Exchange(ref lifetime, null) is { } cts)
         {
-            try { cts.Cancel(); }
-            catch (ObjectDisposedException) { }
-            finally { cts.Dispose(); }
+            cts.Cancel();
+            cts.Dispose();
         }
         base.Dispose(disposing);
     }
