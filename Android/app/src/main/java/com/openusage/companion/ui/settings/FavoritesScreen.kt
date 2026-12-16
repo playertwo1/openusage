@@ -27,9 +27,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.openusage.companion.data.CompanionUiState
@@ -38,11 +35,12 @@ import com.openusage.companion.data.ResolvedFavoriteItem
 import com.openusage.companion.model.AccountSnapshot
 import com.openusage.companion.model.LimitSnapshot
 import com.openusage.companion.ui.CompanionEvent
-import com.openusage.companion.ui.components.GroupItemDivider
-import com.openusage.companion.ui.components.GroupedCard
+import com.openusage.companion.ui.components.CompanionIconAction
 import com.openusage.companion.ui.components.TopBackAction
-import com.openusage.companion.ui.theme.CompanionTokens
-import com.openusage.companion.ui.theme.resolveProviderVisual
+import com.openusage.ui.CompanionTokens
+import com.openusage.ui.GroupItemDivider
+import com.openusage.ui.GroupedCard
+import com.openusage.ui.resolveProviderVisual
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -312,61 +310,28 @@ private fun SelectedFavoriteRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            FavoriteActionButton(
+            CompanionIconAction(
                 symbol = "↑",
-                description = "Subir favorito ${index + 1}",
+                contentDescription = "Subir favorito ${index + 1}",
                 enabled = index > 0,
-                testTag = "fav-up-$index",
                 onClick = onMoveUp,
+                modifier = Modifier.testTag("fav-up-$index"),
             )
-            FavoriteActionButton(
+            CompanionIconAction(
                 symbol = "↓",
-                description = "Descer favorito ${index + 1}",
+                contentDescription = "Descer favorito ${index + 1}",
                 enabled = index < total - 1,
-                testTag = "fav-down-$index",
                 onClick = onMoveDown,
+                modifier = Modifier.testTag("fav-down-$index"),
             )
-            FavoriteActionButton(
+            CompanionIconAction(
                 symbol = "✕",
-                description = "Remover favorito ${index + 1}",
+                contentDescription = "Remover favorito ${index + 1}",
                 enabled = true,
-                testTag = "fav-remove-$index",
                 tint = CompanionTokens.DestructiveAccent,
                 onClick = onRemove,
+                modifier = Modifier.testTag("fav-remove-$index"),
             )
         }
-    }
-}
-
-@Composable
-private fun FavoriteActionButton(
-    symbol: String,
-    description: String,
-    enabled: Boolean,
-    testTag: String,
-    tint: androidx.compose.ui.graphics.Color = CompanionTokens.ActionAccent,
-    onClick: () -> Unit,
-) {
-    val color = if (enabled) tint else CompanionTokens.Divider
-    Row(
-        modifier = Modifier
-            .defaultMinSize(
-                minWidth = CompanionTokens.MinTouchTarget,
-                minHeight = CompanionTokens.MinTouchTarget,
-            )
-            .let { base ->
-                if (enabled) base.clickable(role = Role.Button, onClick = onClick) else base
-            }
-            .semantics { contentDescription = description }
-            .testTag(testTag),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
-    ) {
-        Text(
-            text = symbol,
-            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
-            color = color,
-            modifier = Modifier.clearAndSetSemantics {},
-        )
     }
 }

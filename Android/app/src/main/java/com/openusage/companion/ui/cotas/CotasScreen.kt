@@ -22,6 +22,9 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,6 +41,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.openusage.companion.data.ActiveChannel
 import com.openusage.companion.data.CompanionUiState
+import com.openusage.companion.data.ConnectionIssue
+import com.openusage.companion.data.TransportMode
 import com.openusage.companion.model.AccountSnapshot
 import com.openusage.companion.model.AccountSummaryQuota
 import com.openusage.companion.model.LimitStatus
@@ -45,13 +50,14 @@ import com.openusage.companion.model.ProviderAccountGroup
 import com.openusage.companion.model.SnapshotFormatting
 import com.openusage.companion.ui.CompanionEvent
 import com.openusage.companion.ui.components.BellIcon
+import com.openusage.companion.ui.components.CompanionTextAction
 import com.openusage.companion.ui.components.GearIcon
-import com.openusage.companion.ui.components.GroupItemDivider
-import com.openusage.companion.ui.components.GroupedCard
-import com.openusage.companion.ui.components.QuotaDotsIndicator
-import com.openusage.companion.ui.theme.CompanionTokens
-import com.openusage.companion.ui.theme.ProviderVisual
-import com.openusage.companion.ui.theme.resolveProviderVisual
+import com.openusage.ui.CompanionTokens
+import com.openusage.ui.GroupItemDivider
+import com.openusage.ui.GroupedCard
+import com.openusage.ui.ProviderVisual
+import com.openusage.ui.QuotaDotsIndicator
+import com.openusage.ui.resolveProviderVisual
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -63,6 +69,7 @@ fun CotasScreen(
     onOpenPairing: () -> Unit,
     onEvent: (CompanionEvent) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenBluetoothPairing: () -> Unit = {},
 ) {
     val safePadding = WindowInsets.safeDrawing.asPaddingValues()
     val snapshot = uiState.snapshot
@@ -207,6 +214,7 @@ fun CotasScreen(
                 onRetry = { onEvent(CompanionEvent.RetryConnection) },
                 onOpenSettings = onOpenSettings,
                 onOpenPairing = onOpenPairing,
+                onOpenBluetoothPairing = onOpenBluetoothPairing,
             )
         }
 
@@ -277,6 +285,7 @@ private fun ConnectionStatusSection(
     onRetry: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenPairing: () -> Unit,
+    onOpenBluetoothPairing: () -> Unit,
 ) {
     if (!uiState.isPaired) {
         GroupedCard {
@@ -312,59 +321,128 @@ private fun ConnectionStatusSection(
         return
     }
 
-    if (!uiState.connectionOnline) {
-        GroupedCard {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = "PC indisponível",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = CompanionTokens.WarningAccent,
+    val issue = uiState.connectionIssue
+    if (!uiState.connectionOnline || issue != null) {
+        val lastReadingLine = buildString {
+            append("Última leitura")
+            if (latestObservedText != null) {
+                append(" · às $latestObservedText")
+            }
+            if (dataAgeText != null) {
+                append(" ($dataAgeText)")
+            }
+            append(" · Dados desatualizados")
+        }
+
+        when (issue) {
+            ConnectionIssue.MissingCredentials -> {
+                val repairAction = if (uiState.isBluetoothPaired && !uiState.isTailscalePaired) {
+                    onOpenBluetoothPairing
+                } else {
+                    onOpenPairing
+                }
+                RecoveryStatusCard(
+                    title = "Reconexão necessária",
+                    body = "As credenciais deste celular não estão mais disponíveis. Pareie novamente para retomar a sincronização.",
+                    lastReadingLine = lastReadingLine,
+                    primaryLabel = "Parear novamente",
+                    primaryTag = "btn-repair-connection",
+                    onPrimaryClick = repairAction,
+                    onOpenSettings = onOpenSettings,
                 )
-                Text(
-                    text = buildString {
-                        append("Última leitura")
-                        if (latestObservedText != null) {
-                            append(" · às $latestObservedText")
-                        }
-                        if (dataAgeText != null) {
-                            append(" ($dataAgeText)")
-                        }
-                        append(" · Dados desatualizados")
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = CompanionTokens.TextSecondary,
+            }
+
+            is ConnectionIssue.Revoked -> {
+                val isBluetooth = issue.channel == ActiveChannel.BLUETOOTH
+                val body = if (isBluetooth) {
+                    "Bluetooth revogado ou não autorizado no Windows. Pareie este celular novamente para retomar a sincronização."
+                } else {
+                    "Dispositivo revogado ou não autorizado no Windows. Pareie este celular novamente para retomar a sincronização."
+                }
+                RecoveryStatusCard(
+                    title = "Reconexão necessária",
+                    body = body,
+                    lastReadingLine = lastReadingLine,
+                    primaryLabel = "Parear novamente",
+                    primaryTag = "btn-repair-connection",
+                    onPrimaryClick = if (isBluetooth) onOpenBluetoothPairing else onOpenPairing,
+                    onOpenSettings = onOpenSettings,
                 )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Row(
+            }
+
+            is ConnectionIssue.UnpairedTransportMode -> {
+                val (primaryLabel, primaryAction) = when (issue.mode) {
+                    TransportMode.BLUETOOTH -> "Parear Bluetooth" to onOpenBluetoothPairing
+                    TransportMode.TAILSCALE -> "Parear Tailscale" to onOpenPairing
+                    TransportMode.WIFI, TransportMode.AUTO -> "Abrir configurações" to onOpenSettings
+                }
+                RecoveryStatusCard(
+                    title = "Canal não pareado",
+                    body = "O canal ${issue.mode.label} não está pareado neste celular. Pareie este canal ou ajuste a conexão.",
+                    lastReadingLine = lastReadingLine,
+                    primaryLabel = primaryLabel,
+                    primaryTag = "btn-repair-connection",
+                    onPrimaryClick = primaryAction,
+                    onOpenSettings = onOpenSettings,
+                )
+            }
+
+            is ConnectionIssue.TransportError, null -> {
+                GroupedCard {
+                    Column(
                         modifier = Modifier
-                            .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
-                            .clickable(role = Role.Button, onClick = onRetry)
-                            .testTag("btn-retry-connection"),
-                        verticalAlignment = Alignment.CenterVertically,
+                            .padding(16.dp)
+                            .testTag("card-connection-status"),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = "Tentar novamente",
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = CompanionTokens.ActionAccent,
+                            text = "PC indisponível",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = CompanionTokens.WarningAccent,
                         )
-                    }
-                    Row(
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
-                            .clickable(role = Role.Button, onClick = onOpenSettings),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                        if (issue is ConnectionIssue.TransportError && issue.message.isNotBlank()) {
+                            Text(
+                                text = issue.message,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = CompanionTokens.TextPrimary,
+                            )
+                        }
                         Text(
-                            text = "Ver configurações de conexão",
+                            text = lastReadingLine,
                             style = MaterialTheme.typography.bodySmall,
                             color = CompanionTokens.TextSecondary,
                         )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                                    .clickable(role = Role.Button, onClick = onRetry)
+                                    .testTag("btn-retry-connection"),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "Tentar novamente",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = CompanionTokens.ActionAccent,
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                                    .clickable(role = Role.Button, onClick = onOpenSettings)
+                                    .testTag("btn-connection-settings"),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "Ver configurações de conexão",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = CompanionTokens.TextSecondary,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -412,13 +490,88 @@ private fun ConnectionStatusSection(
                     color = CompanionTokens.TextSecondary,
                 )
                 if (!uiState.demoMode) {
-                    Text(
+                    CompanionTextAction(
                         text = if (uiState.isRefreshing) "Atualizando…" else "Atualizar",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = CompanionTokens.ActionAccent,
-                        modifier = Modifier
-                            .clickable(enabled = !uiState.isRefreshing, role = Role.Button, onClick = onRetry)
-                            .testTag("btn-refresh-now"),
+                        enabled = !uiState.isRefreshing,
+                        onClick = onRetry,
+                        modifier = Modifier.testTag("btn-refresh-now"),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecoveryStatusCard(
+    title: String,
+    body: String,
+    lastReadingLine: String,
+    primaryLabel: String,
+    primaryTag: String,
+    onPrimaryClick: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    GroupedCard {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+                .testTag("card-connection-recovery"),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = CompanionTokens.WarningAccent,
+            )
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodyMedium,
+                color = CompanionTokens.TextPrimary,
+            )
+            Text(
+                text = lastReadingLine,
+                style = MaterialTheme.typography.bodySmall,
+                color = CompanionTokens.TextSecondary,
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Button(
+                    onClick = onPrimaryClick,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CompanionTokens.ActionAccent,
+                        contentColor = CompanionTokens.Background,
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                        .testTag(primaryTag),
+                ) {
+                    Text(
+                        text = primaryLabel,
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                        .clickable(role = Role.Button, onClick = onOpenSettings)
+                        .testTag("btn-connection-settings")
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        text = "Ver configurações de conexão",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CompanionTokens.TextSecondary,
                     )
                 }
             }

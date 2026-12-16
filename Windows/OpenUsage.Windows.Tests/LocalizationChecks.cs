@@ -70,6 +70,15 @@ public static class LocalizationChecks
         Check(alerts[1].Body.Contains("Semanal: restam 30%", StringComparison.Ordinal), $"Weekly alert body mismatch: {alerts[1].Body}");
         Check(alerts[0].Title == "Claude · Trabalho", "Provider and user account alias must remain preserved in alerts");
 
+        // 5b. Parameterized re-authentication strings in English and Brazilian Portuguese.
+        var enDisplay = new DisplayPreferences { Language = AppLanguage.En };
+        Check(AppStrings.Format("Reauth.HeadingOAuth", enDisplay, ProviderKind.Codex.Name()) == "Sign In Again to ChatGPT", "English OAuth reauth heading must format provider name");
+        Check(AppStrings.Format("Reauth.HeadingApiKey", enDisplay, ProviderKind.OpenRouter.Name()) == "Update OpenRouter API Key", "English API-key reauth heading must format provider name");
+        Check(AppStrings.Format("Reauth.HeadingOAuth", ptDisplay, ProviderKind.Codex.Name()) == "Entrar novamente em ChatGPT", "Portuguese OAuth reauth heading must format provider name");
+        Check(AppStrings.Format("Reauth.HeadingApiKey", ptDisplay, ProviderKind.OpenRouter.Name()) == "Atualizar chave de API de OpenRouter", "Portuguese API-key reauth heading must format provider name");
+        Check(AppStrings.Format("Reauth.DuplicateAccount", enDisplay, ProviderKind.Cursor.Name()).Contains("Cursor"), "English duplicate account error must format provider name");
+        Check(AppStrings.Format("Reauth.DuplicateAccount", ptDisplay, ProviderKind.Cursor.Name()).Contains("Cursor"), "Portuguese duplicate account error must format provider name");
+
         // 6. UI Settings check on STA thread: language options, pt-BR copy, and LaunchAtSignIn untouched.
         Exception? failure = null;
         var thread = new Thread(() =>

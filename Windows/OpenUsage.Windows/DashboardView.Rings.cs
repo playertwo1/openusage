@@ -58,11 +58,11 @@ public sealed partial class DashboardView
             badge.SetResourceReference(C.Border.BackgroundProperty, "AccentSoft"); Put(row, badge, 1);
         }
         var chevron = PresentationTheme.Icon(open ? "Up" : "Down", 16); chevron.Margin = new W.Thickness(8, 0, 0, 0); Put(row, chevron, 2);
-        var head = new C.Border { Child = row, Focusable = true, Cursor = W.Input.Cursors.Hand, ContextMenu = RowMenu(account) };
+        var head = new C.Button { Content = row, ContextMenu = RowMenu(account) };
+        head.SetResourceReference(StyleProperty, "HeaderButton");
         A.AutomationProperties.SetName(head, $"{account.Kind.Name()} {shown}");
-        void Toggle() { expanded = open ? null : account.Id; LayoutChanged?.Invoke(); }
-        head.MouseLeftButtonUp += (_, _) => Toggle();
-        head.KeyDown += (_, e) => { if (e.Key is W.Input.Key.Enter or W.Input.Key.Space) { Toggle(); e.Handled = true; } };
+        A.AutomationProperties.SetItemStatus(head, AppStrings.Get(open ? "Mini.Flyout.Expanded" : "Mini.Flyout.Collapsed", display));
+        head.Click += (_, _) => { expanded = open ? null : account.Id; LayoutChanged?.Invoke(); };
         item.Margin = new W.Thickness(12, 0, 12, 12);
         item.Children.Add(head);
         foreach (var (metric, caption) in new[] { (session, AppStrings.Get("Metric.Window.5h", display)), (weekly, AppStrings.Get("Metric.Window.Week", display)) })
@@ -71,37 +71,35 @@ public sealed partial class DashboardView
             var metricRow = Columns(new W.GridLength(68), new W.GridLength(1, W.GridUnitType.Star));
             metricRow.Margin = new W.Thickness(0, 3, 0, 9);
             metricRow.Children.Add(Text(caption, 12, "Muted"));
-            Put(metricRow, Cell(metric, null), 1); item.Children.Add(metricRow);
+            Put(metricRow, Cell(metric), 1); item.Children.Add(metricRow);
         }
-        if (session is null && weekly is null || status?.Error is not null)
+        if (status?.Error is string error)
         {
-            var message = Text(status?.Error ?? (snapshot is null ? AppStrings.Get("Dashboard.WaitingProviderData", display) : string.Join(" · ", snapshot.Metrics.Where(m => !store.IsHidden(account, m)).Select(m => m.Label + " " + MetricPresentation.Value(m, display)))), 12, status?.Error is null ? "Muted" : "Danger");
+            item.Children.Add(ErrorNotice(account, error, status.NeedsReauth, new W.Thickness(0, 4, 0, 0)));
+        }
+        else if (session is null && weekly is null)
+        {
+            var message = Text(snapshot is null ? AppStrings.Get("Dashboard.WaitingProviderData", display) : string.Join(" · ", snapshot.Metrics.Where(m => !store.IsHidden(account, m)).Select(m => m.Label + " " + MetricPresentation.Value(m, display))), 12, "Muted");
             message.TextWrapping = W.TextWrapping.Wrap; item.Children.Add(message);
         }
         else if (pace?.RunsOut == true) item.Children.Add(Text(AppStrings.Get("Dashboard.WeeklyAbovePace", display), 11, "Warning"));
-        if (open) item.Children.Add(Details(account, status, pace));
+        if (open) item.Children.Add(Details(pace));
         return item;
     }
 
     private string AccountName(Account account) => MetricPresentation.AccountName(account, store.State.Accounts, display.HideAccountNames, display);
 
-    // Bars keep their window colour; the value carries any pace or usage warning.
-    private W.UIElement Cell(Metric? metric, WeeklyPace? pace)
+    // Bars keep their window colour; the value carries any usage warning.
+    private W.UIElement Cell(Metric? metric)
     {
         if (metric is null || MetricPresentation.Fill(metric, display) is not double fill) { var none = Text("-", 12, "Muted"); none.HorizontalAlignment = W.HorizontalAlignment.Center; return none; }
-        var alert = MetricPresentation.Severity(metric.Percent, display, pace);
+        var alert = MetricPresentation.Severity(metric.Percent, display);
         var cell = Columns(new W.GridLength(1, W.GridUnitType.Star), new W.GridLength(88));
         cell.VerticalAlignment = W.VerticalAlignment.Center;
         var bar = new C.Grid { Height = 4, Margin = new W.Thickness(0, 0, 12, 0), VerticalAlignment = W.VerticalAlignment.Center };
         var track = new C.Border { CornerRadius = new W.CornerRadius(2) }; track.SetResourceReference(C.Border.BackgroundProperty, "Track"); bar.Children.Add(track);
         var fillBar = new C.Border { CornerRadius = new W.CornerRadius(2), HorizontalAlignment = W.HorizontalAlignment.Left }; fillBar.SetResourceReference(C.Border.BackgroundProperty, MetricPresentation.BaseTone(metric.Label)); bar.Children.Add(fillBar);
-        C.Border? tick = null;
-        if (pace is not null) { tick = new C.Border { Width = 2, Height = 7, CornerRadius = new W.CornerRadius(1), HorizontalAlignment = W.HorizontalAlignment.Left, VerticalAlignment = W.VerticalAlignment.Center }; tick.SetResourceReference(C.Border.BackgroundProperty, "Foreground"); bar.Children.Add(tick); }
-        bar.SizeChanged += (_, e) =>
-        {
-            fillBar.Width = e.NewSize.Width * Math.Clamp(fill, 0, 100) / 100;
-            if (tick is not null) tick.Margin = new W.Thickness(Math.Clamp(e.NewSize.Width * (display.Usage == UsageDisplay.Used ? pace!.Expected : 100 - pace!.Expected) / 100 - 1, 0, e.NewSize.Width - 2), 0, 0, 0);
-        };
+        bar.SizeChanged += (_, e) => fillBar.Width = e.NewSize.Width * Math.Clamp(fill, 0, 100) / 100;
         cell.Children.Add(bar);
         var value = new C.StackPanel { HorizontalAlignment = W.HorizontalAlignment.Right, VerticalAlignment = W.VerticalAlignment.Center };
         value.Children.Add(Text($"{fill:0}%", 14, alert, true));
@@ -139,7 +137,7 @@ public sealed partial class DashboardView
         track.SetResourceReference(S.Shape.StrokeProperty, "Track"); return track;
     }
 
-    private W.UIElement Details(Account account, AccountStatus? status, WeeklyPace? pace)
+    private W.UIElement Details(WeeklyPace? pace)
     {
         var panel = new C.Grid { Margin = new W.Thickness(0, 10, 0, 10) };
         panel.RowDefinitions.Add(new() { Height = W.GridLength.Auto });

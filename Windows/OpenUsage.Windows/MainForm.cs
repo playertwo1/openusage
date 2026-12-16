@@ -13,7 +13,8 @@ public sealed class MainForm : Form
     private readonly CompanionBridgeServer companionBridge;
     private readonly BluetoothCompanionServer bluetoothCompanion;
     private readonly LanCompanionServer lanCompanion;
-    private readonly Dictionary<Guid, CancellationTokenSource> activeRequests = [];
+    private readonly AccountRefreshCoordinator refreshCoordinator;
+    private readonly CoalescedRenderScheduler renderScheduler;
     private readonly ShellView shell;
     private DashboardView dashboard => shell.Dashboard;
     private DashboardView accounts => shell.Accounts;
@@ -36,9 +37,11 @@ public sealed class MainForm : Form
         this.store = store; this.api = api; this.background = background;
         statusText = AppStrings.Get("Status.RefreshesEveryFiveMinutes", store.State.Display);
         usage = new UsageService(api); login = new ProviderLogin(api);
+        renderScheduler = new CoalescedRenderScheduler(Render);
+        refreshCoordinator = new AccountRefreshCoordinator(store, usage, login, statuses, lifetime.Token, Notify, renderScheduler.RequestRender);
         Func<IReadOnlyDictionary<Guid, AccountStatus>> statusSnapshot = () => statuses.ToDictionary(
             kv => kv.Key,
-            kv => new AccountStatus { Snapshot = kv.Value.Snapshot, FetchedAt = kv.Value.FetchedAt, Error = kv.Value.Error, RetryAfter = kv.Value.RetryAfter });
+            kv => new AccountStatus { Snapshot = kv.Value.Snapshot, FetchedAt = kv.Value.FetchedAt, Error = kv.Value.Error, NeedsReauth = kv.Value.NeedsReauth, RetryAfter = kv.Value.RetryAfter });
         companionBridge = new CompanionBridgeServer(store, statusSnapshot);
         bluetoothCompanion = new BluetoothCompanionServer(store, statusSnapshot);
         lanCompanion = new LanCompanionServer(store, statusSnapshot);
@@ -149,19 +152,20 @@ public sealed class MainForm : Form
         var credentialUpdated = false;
         try
         {
-            using var dialog = new AddAccountForm(store, api, account);
-            if (dialog.ShowDialog(this) != DialogResult.OK || dialog.ReauthenticatedCredential is not { } credential) return;
+            using var dialog = new ReauthenticateForm(store, api, account);
+            if (dialog.ShowDialog(this) != DialogResult.OK || dialog.Result is not { } reauth) return;
             while (refreshing && !lifetime.IsCancellationRequested)
                 await Task.Delay(100, lifetime.Token);
             if (lifetime.IsCancellationRequested) return;
-            var latest = store.State.Accounts.FirstOrDefault(saved => saved.Id == account.Id)
-                ?? throw new ProviderException(AppStrings.Get("Main.AccountRemovedError", store.State.Display));
-            store.Replace(latest with { Credential = credential });
+            if (!store.State.Accounts.Any(saved => saved.Id == account.Id))
+                throw new ProviderException(AppStrings.Get("Main.AccountRemovedError", store.State.Display));
+            store.UpdateCredential(account.Id, reauth.Kind, reauth.Credential);
             credentialUpdated = true;
             store.Edit(state => state.RetryAfter.Remove(account.Id));
             if (statuses.TryGetValue(account.Id, out var state))
             {
                 state.Error = null;
+                state.NeedsReauth = false;
                 state.RetryAfter = null;
                 state.FetchedAt = null;
             }
@@ -205,7 +209,7 @@ public sealed class MainForm : Form
         {
             store.Remove(account.Id);
             usage.ForgetAccount(account.Id);
-            if (activeRequests.TryGetValue(account.Id, out var active)) active.Cancel();
+            refreshCoordinator.CancelAccount(account.Id);
             statuses.TryRemove(account.Id, out _);
             Render();
         }
@@ -220,63 +224,7 @@ public sealed class MainForm : Form
         refreshing = true; statusText = AppStrings.Get("Footer.Refreshing", store.State.Display); Render();
         try
         {
-            foreach (var original in store.State.Accounts.Where(account => onlyAccountId is null || account.Id == onlyAccountId).ToArray())
-            {
-                if (lifetime.IsCancellationRequested) break;
-                var account = store.State.Accounts.FirstOrDefault(a => a.Id == original.Id);
-                if (account is null) continue;
-                if (!statuses.TryGetValue(account.Id, out var state))
-                {
-                    statuses[account.Id] = state = new AccountStatus();
-                    if (store.State.RetryAfter.TryGetValue(account.Id, out var saved) && saved > DateTimeOffset.UtcNow)
-                    {
-                        state.RetryAfter = saved;
-                        state.Error = AppStrings.Format("Main.RateLimitWaiting", store.State.Display, saved.ToLocalTime().ToString("HH:mm", AppStrings.CultureFor(store.State.Display)));
-                    }
-                }
-                if (state.RetryAfter > DateTimeOffset.UtcNow) continue;
-                if (!force && state.FetchedAt > DateTimeOffset.UtcNow.AddMinutes(-5)) continue;
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-                activeRequests[account.Id] = timeout;
-                timeout.CancelAfter(TimeSpan.FromMinutes(2));
-                try
-                {
-                    var credential = account.Credential;
-                    string? renewalWarning = null;
-                    if (ProviderLogin.NeedsRefresh(account.Kind, credential, DateTimeOffset.UtcNow))
-                    {
-                        try { credential = await RenewAsync(account, timeout.Token); }
-                        catch (Exception error) when (account.Kind == ProviderKind.Cursor && credential.ExpiresAt > DateTimeOffset.UtcNow
-                            && !timeout.IsCancellationRequested && error is ProviderException or HttpRequestException or TaskCanceledException)
-                        {
-                            AppLog.Error("EarlyTokenRenewal", error, account.Id);
-                            renewalWarning = AppStrings.Get("Main.EarlyRenewalWarning", store.State.Display);
-                        }
-                    }
-                    UsageSnapshot snapshot;
-                    try { snapshot = await usage.FetchAsync(account.Kind, credential, timeout.Token, force, account.Id); }
-                    catch (ProviderException error) when (error.StatusCode == 401 && credential.RefreshToken is not null)
-                    {
-                        var latest = store.State.Accounts.FirstOrDefault(a => a.Id == account.Id);
-                        if (latest is null) continue;
-                        credential = await RenewAsync(latest, timeout.Token);
-                        snapshot = await usage.FetchAsync(account.Kind, credential, timeout.Token, force, account.Id);
-                    }
-                    if (!store.State.Accounts.Any(a => a.Id == account.Id)) continue;
-                    state.Snapshot = snapshot; state.FetchedAt = DateTimeOffset.UtcNow; state.Error = renewalWarning; state.RetryAfter = null;
-                    store.RecordWeekly(account, snapshot, DateTimeOffset.UtcNow);
-                    Notify(account, snapshot);
-                }
-                catch (Exception error)
-                {
-                    if (lifetime.IsCancellationRequested) break;
-                    AppLog.Error("Refresh", error, account.Id);
-                    state.Error = AppLog.Friendly(error, store.State.Display);
-                    if (error is ProviderException { StatusCode: 429 } limited) SaveBackoff(account, state, limited);
-                }
-                finally { activeRequests.Remove(account.Id); }
-                Render();
-            }
+            await refreshCoordinator.RefreshAsync(force, onlyAccountId);
         }
         finally
         {
@@ -299,50 +247,15 @@ public sealed class MainForm : Form
         refreshing = true;
         try
         {
-            foreach (var original in store.State.Accounts.Where(a => a.Kind == ProviderKind.Claude).ToArray())
-            {
-                var account = store.State.Accounts.FirstOrDefault(a => a.Id == original.Id);
-                if (account is null || !statuses.TryGetValue(account.Id, out var state) || state.RetryAfter > DateTimeOffset.UtcNow) continue;
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-                activeRequests[account.Id] = timeout;
-                timeout.CancelAfter(TimeSpan.FromMinutes(1));
-                try
-                {
-                    var snapshot = await usage.RefreshSecondaryAsync(account.Kind, account.Credential, timeout.Token, account.Id);
-                    if (snapshot is not null && store.State.Accounts.Any(a => a.Id == account.Id)) state.Snapshot = snapshot;
-                }
-                catch (Exception error)
-                {
-                    if (lifetime.IsCancellationRequested) break;
-                    AppLog.Error("SecondaryRefresh", error, account.Id);
-                    state.Error = AppLog.Friendly(error, store.State.Display);
-                    if (error is ProviderException { StatusCode: 429 } limited) SaveBackoff(account, state, limited);
-                }
-                finally { activeRequests.Remove(account.Id); }
-            }
+            await refreshCoordinator.RefreshSecondaryAsync();
         }
         finally { refreshing = false; if (!IsDisposed && !lifetime.IsCancellationRequested) Render(); }
     }
-    private void SaveBackoff(Account account, AccountStatus state, ProviderException error)
-    {
-        state.RetryAfter = error.RetryAfter ?? DateTimeOffset.UtcNow.AddMinutes(account.Kind == ProviderKind.Claude ? 60 : 5);
-        try
-        {
-            if (store.State.Accounts.Any(a => a.Id == account.Id)) store.Edit(s => s.RetryAfter[account.Id] = state.RetryAfter.Value);
-        }
-        catch (Exception saveError)
-        {
-            AppLog.Error("SaveBackoff", saveError, account.Id);
-            state.Error += AppStrings.Get("Main.BackoffSaveFailed", store.State.Display);
-        }
-    }
-    private async Task<Credential> RenewAsync(Account account, CancellationToken ct)
-    {
-        var credential = await login.RefreshAsync(account.Kind, account.Credential, ct);
-        var latest = store.State.Accounts.FirstOrDefault(a => a.Id == account.Id);
-        if (latest is not null) store.Replace(latest with { Credential = credential });
-        return credential;
-    }
+    internal static bool IsReauthError(Exception error) => error is ProviderException { RequiresReauth: true };
+    internal static string ErrorMessage(ProviderKind kind, Exception error, DisplayPreferences display)
+        => IsReauthError(error)
+            ? AppStrings.Get(kind.UsesApiKey() ? "Error.ReauthApiKey" : "Error.ReauthOAuth", display)
+            : AppLog.Friendly(error, display);
     private void Notify(Account account, UsageSnapshot snapshot)
     {
         foreach (var alert in alertTracker.Evaluate(store, account, snapshot, DateTimeOffset.UtcNow))
@@ -355,6 +268,7 @@ public sealed class MainForm : Form
     internal void Render()
     {
         if (IsDisposed) return;
+        renderScheduler.CancelPending();
         if (Visible)
         {
             pendingRender = false;
@@ -525,6 +439,7 @@ public sealed class MainForm : Form
         if (disposing)
         {
             Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
+            renderScheduler.Dispose();
             companionBridge.Dispose();
             bluetoothCompanion.Dispose();
             lanCompanion.Dispose();

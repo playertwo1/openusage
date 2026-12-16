@@ -22,12 +22,15 @@ public sealed record WeekSample(DateTimeOffset At, double Percent);
 public sealed class AccountStore
 {
     public static readonly string DataDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenUsage.Windows");
+    private readonly Lock gate = new();
     private readonly string path;
-    public AppState State { get; private set; }
+    private volatile AppState state;
+    public AppState State => state;
+    internal Action<int>? OnDiskWrite { get; set; }
     public AccountStore(string? directory = null)
     {
         path = Path.Combine(directory ?? DataDirectory, "accounts.dat");
-        State = File.Exists(path) ? Decode(File.ReadAllBytes(path)) : new AppState();
+        state = File.Exists(path) ? Decode(File.ReadAllBytes(path)) : new AppState();
     }
 
     private static AppState Decode(byte[] bytes)
@@ -60,26 +63,44 @@ public sealed class AccountStore
 
     public void Edit(Action<AppState> edit)
     {
-        var next = JsonSerializer.Deserialize<AppState>(JsonSerializer.Serialize(State))!;
+        lock (gate)
+        {
+            EditLocked(edit);
+        }
+    }
+
+    private void EditLocked(Action<AppState> edit)
+    {
+        var cloneBytes = JsonSerializer.SerializeToUtf8Bytes(state);
+        AppState next;
+        try { next = JsonSerializer.Deserialize<AppState>(cloneBytes)!; }
+        finally { CryptographicOperations.ZeroMemory(cloneBytes); }
         edit(next);
         Validate(next);
         var plain = JsonSerializer.SerializeToUtf8Bytes(next);
         byte[] encrypted;
         try { encrypted = ProtectedData.Protect(plain, null, DataProtectionScope.CurrentUser); }
         finally { CryptographicOperations.ZeroMemory(plain); }
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var temporary = path + ".tmp";
+        var directory = Path.GetDirectoryName(path)!;
+        Directory.CreateDirectory(directory);
+        var temporary = Path.Combine(directory, $"{Path.GetFileName(path)}.{Guid.NewGuid():N}.tmp");
         try
         {
-            using (var file = new FileStream(temporary, FileMode.Create, FileAccess.Write, FileShare.None))
+            using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 file.Write(encrypted);
                 file.Flush(flushToDisk: true);
             }
             File.Move(temporary, path, overwrite: true);
-            State = next;
+            state = next;
+            OnDiskWrite?.Invoke(Environment.CurrentManagedThreadId);
         }
-        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        finally
+        {
+            try { if (File.Exists(temporary)) File.Delete(temporary); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
     }
 
     public void Add(Account account) => Edit(state =>
@@ -102,6 +123,14 @@ public sealed class AccountStore
         var index = state.Accounts.FindIndex(a => a.Id == account.Id);
         if (index < 0) throw new InvalidOperationException("This Account Has Been Removed.");
         state.Accounts[index] = account;
+    });
+    public void UpdateCredential(Guid id, ProviderKind expectedKind, Credential credential) => Edit(state =>
+    {
+        var index = state.Accounts.FindIndex(a => a.Id == id);
+        if (index < 0) throw new InvalidOperationException("This Account Has Been Removed.");
+        if (state.Accounts[index].Kind != expectedKind)
+            throw new InvalidOperationException("The New Credential Does Not Match This Account's Provider.");
+        state.Accounts[index] = state.Accounts[index] with { Credential = credential };
     });
     public void Rename(Guid id, string label) => Edit(state =>
     {
@@ -143,18 +172,58 @@ public sealed class AccountStore
     // Weekly readings as the provider reported them, kept only for the current week so daily use can be shown.
     public void RecordWeekly(Account account, UsageSnapshot snapshot, DateTimeOffset now)
     {
-        if (MetricPresentation.Window(snapshot.Metrics, true, m => m.ResetsAt.HasValue) is not { } weekly) return;
+        if (MetricPresentation.Window(snapshot.Metrics, true, m => m.ResetsAt.HasValue) is not { } weekly || weekly.Percent is not { } percent) return;
         var start = weekly.ResetsAt!.Value.AddDays(-7);
-        var current = State.History.GetValueOrDefault(account.Id)?.Where(s => s.At >= start).ToList() ?? [];
-        var last = current.LastOrDefault();
-        if (last is not null && last.Percent == weekly.Percent && now - last.At < TimeSpan.FromHours(6) && current.Count == State.History[account.Id].Count) return;
-        Edit(state => state.History[account.Id] = [.. current, new WeekSample(now, weekly.Percent!.Value)]);
+        lock (gate)
+        {
+            if (!state.Accounts.Any(a => a.Id == account.Id)) return;
+            var existing = state.History.GetValueOrDefault(account.Id);
+            var current = existing?.Where(s => s.At >= start).ToList() ?? [];
+            var last = current.LastOrDefault();
+            if (last is not null && last.Percent == percent && now - last.At < TimeSpan.FromHours(6) && existing is not null && current.Count == existing.Count) return;
+            EditLocked(next => next.History[account.Id] = [.. current, new WeekSample(now, percent)]);
+        }
     }
-    public IEnumerable<Metric> Ordered(Account account, UsageSnapshot snapshot)
+
+    public void RecordWeeklyBatch(IEnumerable<(Account Account, UsageSnapshot Snapshot, DateTimeOffset At)> entries)
     {
-        var saved = State.MetricOrder.GetValueOrDefault(account.Id) ?? [];
+        var candidates = new List<(Guid AccountId, DateTimeOffset Start, DateTimeOffset At, double Percent)>();
+        foreach (var (account, snapshot, at) in entries)
+        {
+            if (MetricPresentation.Window(snapshot.Metrics, true, m => m.ResetsAt.HasValue) is { } weekly && weekly.Percent is { } percent)
+                candidates.Add((account.Id, weekly.ResetsAt!.Value.AddDays(-7), at, percent));
+        }
+        if (candidates.Count == 0) return;
+
+        lock (gate)
+        {
+            Dictionary<Guid, List<WeekSample>>? updates = null;
+            foreach (var (accountId, start, at, percent) in candidates)
+            {
+                if (!state.Accounts.Any(a => a.Id == accountId)) continue;
+                var existing = updates is not null && updates.TryGetValue(accountId, out var pending)
+                    ? pending
+                    : state.History.GetValueOrDefault(accountId);
+                var current = existing?.Where(s => s.At >= start).ToList() ?? [];
+                var last = current.LastOrDefault();
+                if (last is not null && last.Percent == percent && at - last.At < TimeSpan.FromHours(6) && existing is not null && current.Count == existing.Count) continue;
+                current.Add(new WeekSample(at, percent));
+                (updates ??= [])[accountId] = current;
+            }
+            if (updates is null) return;
+            EditLocked(next =>
+            {
+                foreach (var (accountId, samples) in updates)
+                    next.History[accountId] = samples;
+            });
+        }
+    }
+    private static IEnumerable<Metric> Ordered(AppState currentState, Account account, UsageSnapshot snapshot)
+    {
+        var saved = currentState.MetricOrder.GetValueOrDefault(account.Id) ?? [];
         return snapshot.Metrics.OrderBy(m => { var index = saved.IndexOf(m.Label); return index < 0 ? int.MaxValue : index; });
     }
+    public IEnumerable<Metric> Ordered(Account account, UsageSnapshot snapshot) => Ordered(State, account, snapshot);
     public void SetCompanionShared(Guid id, bool shared) => Edit(state =>
     {
         if (shared)
@@ -169,12 +238,12 @@ public sealed class AccountStore
         }
     });
 
-    public void MoveMetric(Account account, UsageSnapshot snapshot, string label, int direction) => Edit(state =>
+    public void MoveMetric(Account account, UsageSnapshot snapshot, string label, int direction) => Edit(next =>
     {
-        var labels = Ordered(account, snapshot).Select(m => m.Label).ToList();
+        var labels = Ordered(next, account, snapshot).Select(m => m.Label).ToList();
         var index = labels.IndexOf(label);
         var other = index + direction;
         if (index >= 0 && other >= 0 && other < labels.Count) (labels[index], labels[other]) = (labels[other], labels[index]);
-        state.MetricOrder[account.Id] = labels;
+        next.MetricOrder[account.Id] = labels;
     });
 }

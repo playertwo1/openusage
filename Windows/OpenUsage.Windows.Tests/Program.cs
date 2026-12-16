@@ -23,17 +23,55 @@ try
     var claudeIdentity = new Credential("claude-access", "claude-refresh", Extras: new() { ["account_identity"] = "claude-account/organization-one" });
     var identifiedClaude = b with { Credential = claudeIdentity };
     store.Replace(identifiedClaude);
-    store.Edit(state => state.Hidden.Add(AccountStore.MetricKey(b.Id, "Weekly")));
+    store.Edit(state =>
+    {
+        state.Pins[AccountStore.MetricKey(b.Id, "Session")] = true;
+        state.Hidden.Add(AccountStore.MetricKey(b.Id, "Weekly"));
+        state.MetricOrder[b.Id] = ["Weekly", "Session"];
+        state.History[b.Id] = [new WeekSample(DateTimeOffset.UtcNow.AddHours(-2), 18)];
+    });
+    store.SetCompanionShared(b.Id, true);
+    var savedCompanionId = store.State.Companion.AccountIds[b.Id];
     var duplicateClaude = new Account(Guid.NewGuid(), ProviderKind.Claude, "Other Claude", new Credential(
         "other-access", Extras: new() { ["account_identity"] = "claude-account/organization-two" }));
     store.Add(duplicateClaude);
-    Check(!AddAccountForm.IsDuplicateClaudeIdentity(store, identifiedClaude, claudeIdentity), "Claude Re-Login Must Allow The Same Account Identity");
-    Check(AddAccountForm.IsDuplicateClaudeIdentity(store, identifiedClaude, duplicateClaude.Credential), "Claude Re-Login Must Reject Another Existing Account Identity");
+    Check(!ReauthenticateForm.IsDuplicateIdentity(store, identifiedClaude, claudeIdentity), "Re-Login Must Allow The Same Account Identity");
+    Check(ReauthenticateForm.IsDuplicateIdentity(store, identifiedClaude, duplicateClaude.Credential), "Re-Login Must Reject Another Existing Account Identity");
+    foreach (var oauthKind in new[] { ProviderKind.Claude, ProviderKind.Codex, ProviderKind.Cursor, ProviderKind.Antigravity, ProviderKind.Copilot, ProviderKind.Grok })
+    {
+        var dupStore = new AccountStore(Path.Combine(directory, "dup-" + oauthKind));
+        var first = new Account(Guid.NewGuid(), oauthKind, "First", new Credential("t1", Extras: new() { ["account_identity"] = "id-one" }));
+        var second = new Account(Guid.NewGuid(), oauthKind, "Second", new Credential("t2", Extras: new() { ["account_identity"] = "id-two" }));
+        var otherKind = oauthKind == ProviderKind.Claude ? ProviderKind.Codex : ProviderKind.Claude;
+        var unrelated = new Account(Guid.NewGuid(), otherKind, "Other", new Credential("t3", Extras: new() { ["account_identity"] = "id-three" }));
+        dupStore.Add(first); dupStore.Add(second); dupStore.Add(unrelated);
+        Check(!ReauthenticateForm.IsDuplicateIdentity(dupStore, first, first.Credential), $"{oauthKind} Re-Login Must Allow Own Identity");
+        Check(ReauthenticateForm.IsDuplicateIdentity(dupStore, first, second.Credential), $"{oauthKind} Re-Login Must Reject Duplicate Identity");
+        Check(!ReauthenticateForm.IsDuplicateIdentity(dupStore, first, unrelated.Credential), $"{oauthKind} Re-Login Must Not Collide With Other Providers");
+    }
     var refreshedClaude = claudeIdentity with { AccessToken = "claude-new-access", RefreshToken = "claude-new-refresh" };
-    store.Replace(identifiedClaude with { Credential = refreshedClaude });
-    Check(store.State.Accounts.Any(account => account.Id == b.Id && account.Label == b.Label && account.Credential.AccessToken == "claude-new-access"), "Claude Re-Login Must Keep The Existing Account Card");
-    Check(store.State.Hidden.Contains(AccountStore.MetricKey(b.Id, "Weekly")), "Claude Re-Login Must Keep Display Preferences");
-    store.Edit(state => state.Hidden.Remove(AccountStore.MetricKey(b.Id, "Weekly")));
+    try
+    {
+        store.UpdateCredential(b.Id, ProviderKind.Codex, refreshedClaude);
+        throw new Exception("Mismatched Provider Kind Credential Update Accepted");
+    }
+    catch (InvalidOperationException) { }
+    Check(store.State.Accounts.First(account => account.Id == b.Id).Credential.AccessToken == "claude-access", "Mismatched Provider Kind Must Not Mutate Stored Credential");
+    store.UpdateCredential(b.Id, ProviderKind.Claude, refreshedClaude);
+    Check(store.State.Accounts.Any(account => account.Id == b.Id && account.Label == b.Label && account.Credential.AccessToken == "claude-new-access"), "UpdateCredential Must Keep The Existing Account Card");
+    Check(store.State.Pins[AccountStore.MetricKey(b.Id, "Session")], "UpdateCredential Must Keep Pins");
+    Check(store.State.Hidden.Contains(AccountStore.MetricKey(b.Id, "Weekly")), "UpdateCredential Must Keep Hidden Metrics");
+    Check(store.State.MetricOrder[b.Id].SequenceEqual(["Weekly", "Session"]), "UpdateCredential Must Keep Metric Order");
+    Check(store.State.History[b.Id].Count == 1, "UpdateCredential Must Keep History");
+    Check(store.State.Companion.SharedAccounts.Contains(b.Id) && store.State.Companion.AccountIds[b.Id] == savedCompanionId, "UpdateCredential Must Keep Companion Sharing");
+    store.Edit(state =>
+    {
+        state.Pins.Remove(AccountStore.MetricKey(b.Id, "Session"));
+        state.Hidden.Remove(AccountStore.MetricKey(b.Id, "Weekly"));
+        state.MetricOrder.Remove(b.Id);
+        state.History.Remove(b.Id);
+    });
+    store.SetCompanionShared(b.Id, false);
     Check(store.IsPinned(a, new Metric("Session", 10)), "Existing Codex Pin Default");
     Check(!store.IsPinned(a, new Metric("Spark", 10)), "Other Metrics Must Not Be Pinned By Default");
     Check(new[] { 60d, 50, 45, 40, 31, 30, 20, 10, 0 }.Select(MainForm.AlertLevel).SequenceEqual(new[] { 100, 50, 50, 40, 40, 30, 20, 10, 10 }), "Low Usage Alerts Must Fire At 50, 40, 30, 20 And 10 Percent Remaining");
@@ -102,10 +140,103 @@ try
     Check(upgraded.State.Accounts.First(x => x.Id == c.Id).Credential.RefreshToken == "rotated-refresh", "Display Upgrade Must Preserve Saved Tokens");
     File.WriteAllBytes(Path.Combine(directory, "accounts.dat"), [1, 2, 3]);
     try { _ = new AccountStore(directory); throw new Exception("Corruption Silently Accepted"); } catch (CryptographicException) { }
+
+    var concurrentDir = Path.Combine(directory, "concurrent");
+    Directory.CreateDirectory(concurrentDir);
+    var concurrentStore = new AccountStore(concurrentDir);
+    var weeklyAccount = new Account(Guid.NewGuid(), ProviderKind.Codex, "Weekly Worker", new Credential("weekly-token"));
+    var replaceAccountA = new Account(Guid.NewGuid(), ProviderKind.Claude, "Replace A", new Credential("replace-a-0"));
+    var replaceAccountB = new Account(Guid.NewGuid(), ProviderKind.Cursor, "Replace B", new Credential("replace-b-0"));
+    var removedAccount = new Account(Guid.NewGuid(), ProviderKind.Codex, "Removed Worker", new Credential("removed-token"));
+    concurrentStore.Add(weeklyAccount);
+    concurrentStore.Add(replaceAccountA);
+    concurrentStore.Add(replaceAccountB);
+    concurrentStore.Add(removedAccount);
+    concurrentStore.Remove(removedAccount.Id);
+
+    var weekStart = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+    var weekReset = weekStart.AddDays(7);
+    const int editWorkers = 4;
+    const int editsPerWorker = 15;
+    const int weeklySamples = 20;
+    const int replaceIterations = 20;
+    using var startGate = new ManualResetEventSlim(false);
+    var concurrentTasks = new List<Task>();
+
+    for (var worker = 0; worker < editWorkers; worker++)
+    {
+        var workerId = worker;
+        concurrentTasks.Add(Task.Run(() =>
+        {
+            startGate.Wait();
+            for (var i = 0; i < editsPerWorker; i++)
+            {
+                var key = $"concurrent-{workerId}/{i}";
+                concurrentStore.Edit(s => s.Hidden.Add(key));
+            }
+        }));
+    }
+
+    concurrentTasks.Add(Task.Run(() =>
+    {
+        startGate.Wait();
+        for (var i = 0; i < weeklySamples; i++)
+        {
+            var sampleTime = weekStart.AddHours(i * 6);
+            var snapshot = new UsageSnapshot("Pro", [new("Weekly", i * 4, ResetsAt: weekReset)]);
+            concurrentStore.RecordWeekly(weeklyAccount, snapshot, sampleTime);
+        }
+    }));
+
+    concurrentTasks.Add(Task.Run(() =>
+    {
+        startGate.Wait();
+        for (var i = 1; i <= replaceIterations; i++)
+            concurrentStore.Replace(replaceAccountA with { Credential = new Credential($"replace-a-{i}") });
+    }));
+
+    concurrentTasks.Add(Task.Run(() =>
+    {
+        startGate.Wait();
+        for (var i = 1; i <= replaceIterations; i++)
+            concurrentStore.Replace(replaceAccountB with { Credential = new Credential($"replace-b-{i}") });
+    }));
+
+    concurrentTasks.Add(Task.Run(() =>
+    {
+        startGate.Wait();
+        var snapshot = new UsageSnapshot("Pro", [new("Weekly", 50, ResetsAt: weekReset)]);
+        for (var i = 0; i < 10; i++)
+            concurrentStore.RecordWeekly(removedAccount, snapshot, weekStart.AddHours(i * 6));
+    }));
+
+    startGate.Set();
+    Task.WhenAll(concurrentTasks).GetAwaiter().GetResult();
+
+    var metricSnapshot = new UsageSnapshot("Pro", [new("Session", 10), new("Weekly", 20), new("Sonnet", 30)]);
+    concurrentStore.MoveMetric(weeklyAccount, metricSnapshot, "Sonnet", -1);
+    Check(Directory.GetFiles(concurrentDir, "*.tmp").Length == 0, "Concurrent Edits Must Not Leave Temporary Files Behind");
+
+    var reloadedConcurrent = new AccountStore(concurrentDir);
+    for (var worker = 0; worker < editWorkers; worker++)
+        for (var i = 0; i < editsPerWorker; i++)
+            Check(reloadedConcurrent.State.Hidden.Contains($"concurrent-{worker}/{i}"), $"Concurrent Edit Lost Key concurrent-{worker}/{i}");
+    Check(reloadedConcurrent.State.History.TryGetValue(weeklyAccount.Id, out var recordedWeekly) && recordedWeekly.Count == weeklySamples,
+        $"Concurrent RecordWeekly Must Retain All {weeklySamples} Samples");
+    Check(!reloadedConcurrent.State.History.ContainsKey(removedAccount.Id), "RecordWeekly Must Not Re-Add History For Removed Accounts");
+    Check(reloadedConcurrent.State.Accounts.First(x => x.Id == replaceAccountA.Id).Credential.AccessToken == $"replace-a-{replaceIterations}",
+        "Concurrent Replace Must Retain Final Account A Credential");
+    Check(reloadedConcurrent.State.Accounts.First(x => x.Id == replaceAccountB.Id).Credential.AccessToken == $"replace-b-{replaceIterations}",
+        "Concurrent Replace Must Retain Final Account B Credential");
+    Check(reloadedConcurrent.Ordered(weeklyAccount, metricSnapshot).Select(m => m.Label).SequenceEqual(new[] { "Session", "Sonnet", "Weekly" }),
+        "MoveMetric Must Persist Updated Metric Order");
+
     if (args.Length == 2 && args[0] == "--window") { UiChecks.WindowSmoke(directory, args[1]); return; }
     LoginChecks.Run();
     Check(WindowsIntegration.IsStartupApproved(null) && WindowsIntegration.IsStartupApproved([2, 0, 0]) && !WindowsIntegration.IsStartupApproved([3, 0, 0]) && !WindowsIntegration.IsStartupApproved([7]), "Launch At Sign-In Must Report Off When Disabled In Windows Startup Apps");
     UsageChecks.Run();
+    StorageConcurrencyChecks.Run(directory);
+    RefreshConcurrencyChecks.Run(directory);
     CompanionChecks.Run(directory);
     BluetoothCompanionChecks.Run(directory);
     LanCompanionChecks.Run(directory);

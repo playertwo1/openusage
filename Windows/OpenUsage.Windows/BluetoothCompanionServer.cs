@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -175,16 +174,18 @@ public sealed class WinRtBluetoothPeripheralHost : IBluetoothPeripheralHost
             Func<BluetoothSessionContext, byte[], CancellationToken, Task<BluetoothControlReply>>? localHandler;
             GattLocalCharacteristic? localControl;
             GattLocalCharacteristic? localData;
-            CancellationToken hostToken;
+            CancellationTokenSource? transferCts = null;
             lock (gate)
             {
                 localHandler = handler;
                 localControl = controlCharacteristic;
                 localData = dataCharacteristic;
-                hostToken = hostCts?.Token ?? CancellationToken.None;
+                if (localHandler is not null && localControl is not null && localData is not null)
+                    transferCts = TryCreateLinkedTransferCtsLocked();
             }
 
-            if (localHandler is null || localControl is null || localData is null)
+            using var linkedTransferCts = transferCts;
+            if (localHandler is null || localControl is null || localData is null || linkedTransferCts is null)
             {
                 if (request.Option == GattWriteOption.WriteWithResponse)
                     request.RespondWithProtocolError(GattProtocolError.RequestNotSupported);
@@ -200,15 +201,14 @@ public sealed class WinRtBluetoothPeripheralHost : IBluetoothPeripheralHost
             var sessionId = args.Session.DeviceId?.Id ?? "winrt-session";
             var ctx = new BluetoothSessionContext(sessionId, mtu, isProtected);
 
-            using var transferCts = CancellationTokenSource.CreateLinkedTokenSource(hostToken);
-            transferCts.CancelAfter(TransferTimeout);
-            var reply = await localHandler(ctx, payload, transferCts.Token);
+            linkedTransferCts.CancelAfter(TransferTimeout);
+            var reply = await localHandler(ctx, payload, linkedTransferCts.Token);
 
-            await NotifyClientAsync(localControl, args.Session, reply.ControlPayload, transferCts.Token);
+            await NotifyClientAsync(localControl, args.Session, reply.ControlPayload, linkedTransferCts.Token);
             foreach (var frame in reply.DataFrames)
             {
-                transferCts.Token.ThrowIfCancellationRequested();
-                await NotifyClientAsync(localData, args.Session, frame, transferCts.Token);
+                linkedTransferCts.Token.ThrowIfCancellationRequested();
+                await NotifyClientAsync(localData, args.Session, frame, linkedTransferCts.Token);
             }
         }
         catch (OperationCanceledException) { }
@@ -216,6 +216,23 @@ public sealed class WinRtBluetoothPeripheralHost : IBluetoothPeripheralHost
         {
             AppLog.Error("BluetoothGattWrite", ex);
         }
+    }
+
+    private CancellationTokenSource? TryCreateLinkedTransferCtsLocked()
+    {
+        if (hostCts is null || hostCts.IsCancellationRequested)
+            return null;
+        return CancellationTokenSource.CreateLinkedTokenSource(hostCts.Token);
+    }
+
+    internal void AttachHostCtsForTest(CancellationTokenSource cts)
+    {
+        lock (gate) hostCts = cts;
+    }
+
+    internal CancellationTokenSource? TryCreateTransferCtsForTest()
+    {
+        lock (gate) return TryCreateLinkedTransferCtsLocked();
     }
 
     private static async Task NotifyClientAsync(
@@ -249,19 +266,15 @@ public sealed class BluetoothCompanionServer : IDisposable
     public const int MaxPayloadBytes = 256 * 1024;
     public const int ChunkHeaderBytes = 12;
     public const int DefaultMtu = 517;
-    private const int MaxPairFailures = 5;
-    private static readonly TimeSpan PairTtl = TimeSpan.FromMinutes(5);
 
     private readonly AccountStore store;
     private readonly Func<IReadOnlyDictionary<Guid, AccountStatus>> statusProvider;
     private readonly IBluetoothPeripheralHost host;
     private readonly Func<DateTimeOffset> clock;
+    private readonly CompanionPairingSession pairing;
     private readonly object gate = new();
 
     private bool initialPassReady;
-    private string? pendingCode;
-    private DateTimeOffset pendingExpiresAt;
-    private int failedAttempts;
     private uint snapshotVersion;
     private BluetoothAvailability lastAvailability = new(true, null);
 
@@ -275,6 +288,12 @@ public sealed class BluetoothCompanionServer : IDisposable
         this.statusProvider = statusProvider;
         this.host = host ?? new WinRtBluetoothPeripheralHost();
         this.clock = clock ?? (() => DateTimeOffset.UtcNow);
+        pairing = new CompanionPairingSession(
+            this.store,
+            this.clock,
+            "bluetooth",
+            c => c.BluetoothEnabled,
+            "Bluetooth Sharing Disabled.");
     }
 
     public bool IsAdvertising => host.IsAdvertising;
@@ -292,28 +311,13 @@ public sealed class BluetoothCompanionServer : IDisposable
         return result;
     }
 
-    public (string Code, DateTimeOffset ExpiresAt) StartPairing()
-    {
-        var code = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6", CultureInfo.InvariantCulture);
-        var expires = clock().Add(PairTtl);
-        lock (gate)
-        {
-            pendingCode = code;
-            pendingExpiresAt = expires;
-            failedAttempts = 0;
-        }
-        return (code, expires);
-    }
+    public (string Code, DateTimeOffset ExpiresAt) StartPairing() => pairing.StartPairing();
 
     public async Task<BluetoothAvailability> SyncAsync(CancellationToken ct = default)
     {
         if (!store.State.Companion.BluetoothEnabled)
         {
-            lock (gate)
-            {
-                pendingCode = null;
-                failedAttempts = 0;
-            }
+            pairing.Reset();
             await host.StopAdvertisingAsync();
             return LastAvailability;
         }
@@ -342,11 +346,7 @@ public sealed class BluetoothCompanionServer : IDisposable
 
     public Task StopAsync()
     {
-        lock (gate)
-        {
-            pendingCode = null;
-            failedAttempts = 0;
-        }
+        pairing.Reset();
         return host.StopAdvertisingAsync();
     }
 
@@ -401,39 +401,18 @@ public sealed class BluetoothCompanionServer : IDisposable
             : new string(rawLabel.Where(ch => !char.IsControl(ch)).Take(48).ToArray()).Trim();
         if (string.IsNullOrEmpty(sanitizedLabel)) sanitizedLabel = "Android";
 
-        lock (gate)
+        var result = pairing.CompletePairing(code, sanitizedLabel);
+        if (!result.Succeeded)
         {
-            if (failedAttempts >= MaxPairFailures)
-                return ErrorReply("pair", "too_many_attempts");
-            if (pendingCode is null || clock() > pendingExpiresAt)
+            var error = result.Failure switch
             {
-                pendingCode = null;
-                return ErrorReply("pair", "code_expired");
-            }
-            var expected = Encoding.UTF8.GetBytes(pendingCode);
-            var actual = Encoding.UTF8.GetBytes(code);
-            if (expected.Length != actual.Length || !CryptographicOperations.FixedTimeEquals(expected, actual))
-            {
-                failedAttempts++;
-                if (failedAttempts >= MaxPairFailures) pendingCode = null;
-                return ErrorReply("pair", failedAttempts >= MaxPairFailures ? "too_many_attempts" : "invalid_code");
-            }
-            pendingCode = null;
-            failedAttempts = 0;
+                CompanionPairingFailure.TooManyAttempts => "too_many_attempts",
+                CompanionPairingFailure.CodeExpired => "code_expired",
+                _ => "invalid_code",
+            };
+            return ErrorReply("pair", error);
         }
-
-        var rawToken = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32))
-            .TrimEnd('=').Replace('+', '-').Replace('/', '_');
-        var tokenHash = CompanionBridgeServer.HashToken(rawToken);
-        var device = new CompanionDevice("dev-" + Guid.NewGuid().ToString("N")[..12], tokenHash, clock(), "bluetooth", sanitizedLabel);
-        var hostId = "";
-        store.Edit(state =>
-        {
-            if (!state.Companion.BluetoothEnabled) throw new InvalidOperationException("Bluetooth Sharing Disabled.");
-            hostId = state.Companion.EnsureHostId();
-            state.Companion.PairedDevices.Add(device);
-        });
-        return OkControlReply(new { ok = true, op = "pair", hostId, deviceId = device.Id, token = rawToken });
+        return OkControlReply(new { ok = true, op = "pair", hostId = result.HostId, deviceId = result.DeviceId, token = result.Token });
     }
 
     private BluetoothControlReply HandleSnapshot(BluetoothSessionContext session, JsonObject root, CancellationToken ct)

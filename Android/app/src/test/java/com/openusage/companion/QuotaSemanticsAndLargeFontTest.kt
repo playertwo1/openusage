@@ -24,8 +24,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.openusage.companion.data.SimulatedCompanionRepository
 import com.openusage.companion.ui.CompanionApp
 import com.openusage.companion.ui.CompanionViewModel
-import com.openusage.companion.ui.components.QuotaFilledDotsFractionKey
 import com.openusage.companion.ui.theme.CompanionTheme
+import com.openusage.ui.QuotaFilledDotsFractionKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule

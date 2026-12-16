@@ -78,9 +78,21 @@ public static class UiChecks
             widget.Render(new Dictionary<Guid, AccountStatus>(), "Fixture");
             var host = widget.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single();
             var view = (MiniWidgetView)host.Child;
-            void Press() => ((C.Border)view.Content).RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(
-                System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left)
-                { RoutedEvent = UIElement.MouseLeftButtonDownEvent });
+            void Press()
+            {
+                if (view.Content is C.Button button)
+                {
+                    var args = new System.Windows.Input.MouseButtonEventArgs(
+                        System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left)
+                        { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent };
+                    button.RaiseEvent(args);
+                    Check(args.Handled, "Mouse Press On Collapsed Icon Pill Must Be Handled By Drag Handler");
+                    return;
+                }
+                ((C.Border)view.Content).RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(
+                    System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left)
+                    { RoutedEvent = UIElement.MouseLeftButtonDownEvent });
+            }
             Press();
             Check(!toggleStore.State.Display.MiniCollapsed, "Clicking The Icon Pill Must Expand The Widget");
             Check(widget.Width > widget.Height, "Expansion Must Resize The Visible Widget Without A Refresh");
@@ -181,18 +193,29 @@ public static class UiChecks
         shell.Dashboard.LayoutChanged += () => { shell.RefreshPreferences(); shell.Render(statuses, false, "Updated just now"); };
         Render(shell, 440, 700, null);
         shell.Measure(new System.Windows.Size(440, double.PositiveInfinity));
-        var open = Descendants(shell).OfType<C.Border>().First(b => AutomationProperties.GetName(b) == "ChatGPT Personal");
-        open.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left) { RoutedEvent = UIElement.MouseLeftButtonUpEvent });
+        var open = Descendants(shell).OfType<C.Button>().First(b => AutomationProperties.GetName(b) == "ChatGPT Personal");
+        Check(open.Focusable && open.IsTabStop && ReferenceEquals(open.FocusVisualStyle, shell.TryFindResource("FocusRing")),
+            "Overview Account Header Must Be A Focusable Button With FocusRing");
+        Check(open.ContextMenu is not null, "Overview Account Header Must Preserve Its Row Context Menu");
+        Check(AutomationProperties.GetItemStatus(open) == "Expanded", "Initially Expanded Overview Header Must Report Expanded ItemStatus");
+        var secondHeader = Descendants(shell).OfType<C.Button>().First(b => AutomationProperties.GetName(b) == "Claude Work");
+        Check(secondHeader.Focusable && secondHeader.IsTabStop && ReferenceEquals(secondHeader.FocusVisualStyle, shell.TryFindResource("FocusRing")),
+            "Every Overview Account Header Must Be A Focusable Button With FocusRing");
+        Check(AutomationProperties.GetItemStatus(secondHeader) == "Collapsed", "Collapsed Overview Header Must Report Collapsed ItemStatus");
+        Click(open);
         shell.Measure(new System.Windows.Size(440, double.PositiveInfinity));
         var collapsedHeight = shell.MeasureContentHeight(440);
-        open = Descendants(shell).OfType<C.Border>().First(b => AutomationProperties.GetName(b) == "ChatGPT Personal");
-        open.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left) { RoutedEvent = UIElement.MouseLeftButtonUpEvent });
+        open = Descendants(shell).OfType<C.Button>().First(b => AutomationProperties.GetName(b) == "ChatGPT Personal");
+        Check(AutomationProperties.GetItemStatus(open) == "Collapsed", "Collapsing An Overview Header Must Update ItemStatus To Collapsed");
+        Click(open);
         shell.Measure(new System.Windows.Size(440, double.PositiveInfinity));
         Check(shell.MeasureContentHeight(440) > collapsedHeight, "Opening A Chart Must Increase The Natural Window Height");
+        open = Descendants(shell).OfType<C.Button>().First(b => AutomationProperties.GetName(b) == "ChatGPT Personal");
+        Check(AutomationProperties.GetItemStatus(open) == "Expanded", "Re-Expanding An Overview Header Must Update ItemStatus To Expanded");
         Render(shell, 440, shell.MeasureContentHeight(440), renderPath);
         Check(Descendants(shell).OfType<C.TextBlock>().Any(t => t.Text == "23%"), "Usage Values Must Render");
         Check(Descendants(shell).OfType<C.TextBlock>().Any(t => t.Text == "Weekly Pace"), "Expanding A Row Must Show The Weekly Pace");
-        Check(Descendants(shell).OfType<C.Border>().Count(b => AutomationProperties.GetName(b).Contains(" Personal") || AutomationProperties.GetName(b).Contains(" Work")) == 2, "Every Account Must Have One Row");
+        Check(Descendants(shell).OfType<C.Button>().Count(b => AutomationProperties.GetName(b).Contains(" Personal") || AutomationProperties.GetName(b).Contains(" Work")) == 2, "Every Account Must Have One Row");
         var card = Descendants(shell).OfType<C.Border>().First(b => AutomationProperties.GetName(b) == "Accounts");
         Check(card.ActualWidth >= 370, "Account List Must Fill Available Width");
         Click(Descendants(shell).OfType<C.Button>().First(b => Equals(b.Content, "Remaining")));
@@ -218,8 +241,11 @@ public static class UiChecks
         iconPill.Render(miniRows, store.State.Display, MiniDockEdges.Left);
         iconPill.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
         Check(iconPill.DesiredSize.Height > iconPill.DesiredSize.Width, "A Side Icon Pill Must Turn Vertical");
-        var sidePill = Descendants(iconPill).OfType<C.Border>().Single(b => AutomationProperties.GetName(b).StartsWith("Expand Mini Widget"));
-        Check(sidePill.CornerRadius.TopLeft == 0 && sidePill.CornerRadius.BottomLeft == 0 && sidePill.BorderThickness.Left == 0,
+        var sidePill = Descendants(iconPill).OfType<C.Button>().Single(b => AutomationProperties.GetName(b).StartsWith("Expand Mini Widget"));
+        Check(sidePill.Focusable && sidePill.IsTabStop && ReferenceEquals(sidePill.FocusVisualStyle, iconPill.TryFindResource("FocusRing")),
+            "Collapsed Icon Pill Must Be A Focusable Button With FocusRing");
+        var sideChrome = Descendants(sidePill).OfType<C.Border>().First();
+        Check(sideChrome.CornerRadius.TopLeft == 0 && sideChrome.CornerRadius.BottomLeft == 0 && sidePill.BorderThickness.Left == 0,
             "A Side Icon Pill Must Meet The Screen Edge Without A Gap");
         Render(iconPill, iconPill.DesiredSize.Width, iconPill.DesiredSize.Height, Variant(renderPath, "mini-icons-side"));
         store.Edit(s => s.Display.MiniCollapsed = false);
@@ -240,14 +266,27 @@ public static class UiChecks
         Check(flyoutOpenRequested, "Clicking Flyout Open App Button Must Trigger OpenRequested");
         flyout.Measure(new System.Windows.Size(402, double.PositiveInfinity));
         var closedFlyoutHeight = flyout.DesiredSize.Height;
-        Click(Descendants(flyout).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == $"Weekly Chart {codex.Id}"));
+        var codexFlyoutButton = Descendants(flyout).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Weekly Chart Personal");
+        Check(!Descendants(flyout).OfType<C.Button>().Any(b => AutomationProperties.GetName(b).Contains(codex.Id.ToString(), StringComparison.OrdinalIgnoreCase) || AutomationProperties.GetName(b).Contains(claude.Id.ToString(), StringComparison.OrdinalIgnoreCase)),
+            "Flyout Row Accessible Names Must Never Expose Account GUIDs");
+        Check(AutomationProperties.GetItemStatus(codexFlyoutButton) == "Collapsed", "Collapsed Flyout Row Must Report Collapsed ItemStatus");
+        Click(codexFlyoutButton);
         Render(flyout, 402, 420, null);
         flyout.Measure(new System.Windows.Size(402, double.PositiveInfinity));
         Check(flyout.DesiredSize.Height > closedFlyoutHeight && Descendants(flyout).OfType<C.Canvas>().Any(c => AutomationProperties.GetName(c).StartsWith("Weekly pace chart:")), "Clicking A Flyout Account Must Expand Its Real Weekly Chart");
+        Check(AutomationProperties.GetItemStatus(Descendants(flyout).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Weekly Chart Personal")) == "Expanded", "Expanded Flyout Row Must Report Expanded ItemStatus");
         Render(flyout, 402, flyout.DesiredSize.Height, Variant(renderPath, "flyout-chart"));
-        Click(Descendants(flyout).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == $"Weekly Chart {claude.Id}"));
+        Click(Descendants(flyout).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Weekly Chart Work"));
         Render(flyout, 402, 420, null);
         Check(!Descendants(flyout).OfType<C.Canvas>().Any(c => AutomationProperties.GetName(c).StartsWith("Weekly pace chart:")) && Descendants(flyout).OfType<C.TextBlock>().Any(t => t.Text.StartsWith("No weekly window with")), "A Second Account Must Replace The Open Chart And Explain Missing Reset Data");
+        store.Edit(s => s.Display.HideAccountNames = true);
+        flyout.Render(store, miniRows, DateTimeOffset.UtcNow, "Refreshes every five minutes");
+        Render(flyout, 420, 220, null);
+        Check(Descendants(flyout).OfType<C.Button>().Count(b => AutomationProperties.GetName(b) == "Weekly Chart Account 1") == 2,
+            "Flyout Row Accessible Names Must Use Anonymized Labels When HideAccountNames Is Enabled");
+        Check(!Descendants(flyout).OfType<C.Button>().Any(b => AutomationProperties.GetName(b).Contains("Personal") || AutomationProperties.GetName(b).Contains("Work") || AutomationProperties.GetName(b).Contains(codex.Id.ToString(), StringComparison.OrdinalIgnoreCase)),
+            "Flyout Row Accessible Names Must Hide Real Account Names And GUIDs When HideAccountNames Is Enabled");
+        store.Edit(s => s.Display.HideAccountNames = false);
         var balance = new Metric("Balance", 12, Unit: "usd");
         Check(MetricPresentation.Value(balance, store.State.Display) == balance.Display, "Balance Must Not Be Reversed Or Estimated");
         Check(MetricPresentation.Value(new("Cost", 12, 20, "usd"), store.State.Display) == "$8.00 left", "Bounded Usage Can Show Remaining");
@@ -264,13 +303,41 @@ public static class UiChecks
         pill.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
         Render(pill, pill.DesiredSize.Width, pill.DesiredSize.Height, Variant(renderPath, "mini-icons-accounts"));
         Check(Descendants(pill).OfType<C.Viewbox>().Count() == 2 && !Descendants(pill).OfType<C.TextBlock>().Any(), "Provider Icon Mode Must Show Marks Without Usage Text");
-        var iconPillBorder = Descendants(pill).OfType<C.Border>().Single(b => AutomationProperties.GetName(b).StartsWith("Expand Mini Widget"));
+        var iconPillButton = Descendants(pill).OfType<C.Button>().Single(b => AutomationProperties.GetName(b).StartsWith("Expand Mini Widget"));
+        Check(iconPillButton.Focusable && iconPillButton.IsTabStop && ReferenceEquals(iconPillButton.FocusVisualStyle, pill.TryFindResource("FocusRing")),
+            "Collapsed Icon Pill Must Be A Focusable Button With FocusRing");
         var pillHovered = false; pill.HoverStarted += () => pillHovered = true;
-        iconPillBorder.RaiseEvent(new System.Windows.Input.MouseEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0) { RoutedEvent = System.Windows.Input.Mouse.MouseEnterEvent });
+        iconPillButton.RaiseEvent(new System.Windows.Input.MouseEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0) { RoutedEvent = System.Windows.Input.Mouse.MouseEnterEvent });
         Check(pillHovered, "Hovering The Icon Pill Must Request The Usage Panel");
+        var pressCount = 0; var collapseCount = 0;
+        pill.PressStarted += () => pressCount++;
+        pill.CollapseRequested += () => collapseCount++;
+        var mouseDown = new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left) { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent };
+        iconPillButton.RaiseEvent(mouseDown);
+        Check(pressCount == 1 && mouseDown.Handled && collapseCount == 0 && store.State.Display.MiniCollapsed,
+            "Mouse Press On Icon Pill Must Trigger Drag Handling Without Double-Toggling Via Click");
         using (var inputSource = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("Fixture Input")))
-            iconPillBorder.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, inputSource, 0, System.Windows.Input.Key.Enter) { RoutedEvent = UIElement.KeyDownEvent });
-        Check(!store.State.Display.MiniCollapsed, "The Icon Pill Must Expand With Keyboard Activation");
+        {
+            iconPillButton.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, inputSource, 0, System.Windows.Input.Key.Enter) { RoutedEvent = UIElement.KeyDownEvent });
+            Check(!store.State.Display.MiniCollapsed && collapseCount == 1, "The Icon Pill Must Expand With Enter Activation");
+            store.Edit(s => s.Display.MiniCollapsed = true);
+            pill.Render(miniRows, store.State.Display, MiniDockEdges.Top);
+            pill.UpdateLayout();
+            pill.InvalidateMeasure();
+            pill.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+            iconPillButton = Descendants(pill).OfType<C.Button>().Single(b => AutomationProperties.GetName(b).StartsWith("Expand Mini Widget"));
+            iconPillButton.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, inputSource, 0, System.Windows.Input.Key.Space) { RoutedEvent = UIElement.KeyDownEvent });
+            iconPillButton.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, inputSource, 0, System.Windows.Input.Key.Space) { RoutedEvent = UIElement.KeyUpEvent });
+            Check(!store.State.Display.MiniCollapsed && collapseCount == 2, "The Icon Pill Must Expand With Space Activation");
+            store.Edit(s => s.Display.MiniCollapsed = true);
+            pill.Render(miniRows, store.State.Display, MiniDockEdges.Top);
+            pill.UpdateLayout();
+            pill.InvalidateMeasure();
+            pill.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+            iconPillButton = Descendants(pill).OfType<C.Button>().Single(b => AutomationProperties.GetName(b).StartsWith("Expand Mini Widget"));
+            Click(iconPillButton);
+            Check(!store.State.Display.MiniCollapsed && collapseCount == 3, "The Icon Pill Must Expand With UIA Click Invocation");
+        }
         shell.Navigate("Settings"); Render(shell, 440, 700, Variant(renderPath, "settings"));
         var resetTimes = Descendants(shell).OfType<C.ComboBox>().Single(c => AutomationProperties.GetName(c) == "Reset Times");
         resetTimes.SelectedIndex = 1;
@@ -343,14 +410,163 @@ public static class UiChecks
             var icon = PresentationTheme.ProviderIcon(kind, 24); PresentationTheme.Apply(icon, store.State.Display);
             Render(icon, 24, 24, null);
         }
-        var foreground = ((SolidColorBrush)PresentationTheme.Brush(shell, "Danger")).Color;
-        var background = ((SolidColorBrush)PresentationTheme.Brush(shell, "Surface")).Color;
-        Check(Contrast(foreground, background) >= 4.5, "Account Error Text Must Meet 4.5:1 Contrast");
+        CheckThemeContrast(ColorTheme.Light);
+        CheckThemeContrast(ColorTheme.Dark);
         foreach (var account in store.State.Accounts.ToArray()) store.Remove(account.Id);
         store.Edit(s => { s.Display.TextSize = 100; s.Display.Theme = ColorTheme.Light; });
         shell.RefreshPreferences(); shell.Render(statuses, false, "No accounts yet"); Render(shell, 440, 600, Variant(renderPath, "empty"));
         Check(Descendants(shell.Dashboard).OfType<C.Button>().Any(b => Equals(b.Content, "Add Account")), "Empty View Must Offer Account Setup");
+        CheckReauthenticationAndInlineRecovery(directory, renderPath);
         CheckSettingsConfirmationsAndAccessibility(directory);
+    }
+
+    private static void CheckReauthenticationAndInlineRecovery(string directory, string? renderPath)
+    {
+        var reauthStore = new AccountStore(Path.Combine(directory, "reauth"));
+        reauthStore.Edit(s => { s.Display.Theme = ColorTheme.Light; s.Display.Language = AppLanguage.En; });
+        var accountsByKind = new Dictionary<ProviderKind, Account>();
+        foreach (var kind in Enum.GetValues<ProviderKind>())
+        {
+            var account = new Account(Guid.NewGuid(), kind, $"{kind.Name()} Profile", new Credential($"token-{kind}"));
+            reauthStore.Add(account);
+            accountsByKind[kind] = account;
+        }
+
+        // 1. AccountMenu exposes Sign In Again (OAuth) or Update API Key (API key) for all ten providers.
+        var reauthShell = new ShellView(reauthStore, false);
+        var reauthStatuses = accountsByKind.Values.ToDictionary(
+            a => a.Id,
+            a => new AccountStatus { Snapshot = new("Pro", [new("Session", 23), new("Weekly", 64)]), FetchedAt = DateTimeOffset.UtcNow });
+        reauthShell.Navigate("Accounts");
+        reauthShell.Render(reauthStatuses, false, "Fixture");
+        Render(reauthShell, 440, 1200, null);
+        var accountActionButtons = Descendants(reauthShell.Accounts).OfType<C.Button>()
+            .Where(b => AutomationProperties.GetName(b) == "Account Actions").ToArray();
+        Check(accountActionButtons.Length == Enum.GetValues<ProviderKind>().Length, "Every Provider Account Must Have An Account Actions Menu");
+        var menuTriggered = new List<Account>();
+        reauthShell.Accounts.SignInAgainRequested += account => menuTriggered.Add(account);
+        for (var i = 0; i < reauthStore.State.Accounts.Count; i++)
+        {
+            var account = reauthStore.State.Accounts[i];
+            var expectedHeader = account.Kind.UsesApiKey() ? "Update API Key" : "Sign In Again";
+            var menuItems = accountActionButtons[i].ContextMenu.Items.OfType<C.MenuItem>().ToArray();
+            var reauthItem = menuItems.SingleOrDefault(m => Equals(m.Header, expectedHeader));
+            Check(reauthItem is not null, $"AccountMenu For {account.Kind} Must Include '{expectedHeader}'");
+            reauthItem!.RaiseEvent(new RoutedEventArgs(C.MenuItem.ClickEvent));
+            Check(menuTriggered.Last().Id == account.Id, $"AccountMenu Re-Auth For {account.Kind} Must Target The Selected Account");
+        }
+
+        // 2. Inline 401 recovery button in both Overview and Accounts views.
+        var expiredOAuth = accountsByKind[ProviderKind.Codex];
+        var expiredApiKey = accountsByKind[ProviderKind.OpenRouter];
+        var nonReauthError = accountsByKind[ProviderKind.Claude];
+        reauthStatuses[expiredOAuth.Id].Error = AppStrings.Get("Error.ReauthOAuth", reauthStore.State.Display);
+        reauthStatuses[expiredOAuth.Id].NeedsReauth = true;
+        reauthStatuses[expiredApiKey.Id].Error = AppStrings.Get("Error.ReauthApiKey", reauthStore.State.Display);
+        reauthStatuses[expiredApiKey.Id].NeedsReauth = true;
+        reauthStatuses[nonReauthError.Id].Error = AppStrings.Get("Error.HttpRequest", reauthStore.State.Display);
+        reauthStatuses[nonReauthError.Id].NeedsReauth = false;
+
+        var overviewTriggered = new List<Account>();
+        reauthShell.Dashboard.SignInAgainRequested += account => overviewTriggered.Add(account);
+        reauthShell.Navigate("Overview");
+        reauthShell.Render(reauthStatuses, false, "Fixture");
+        Render(reauthShell, 440, 1400, Variant(renderPath, "reauth-overview"));
+        static bool IsInlineRecoveryButton(C.Button button, string label)
+            => AutomationProperties.GetName(button) is var name
+                && (name == $"Sign In Again: {label}" || name == $"Update API Key: {label}");
+
+        var overviewOAuthButton = Descendants(reauthShell.Dashboard).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == $"Sign In Again: {expiredOAuth.Label}");
+        var overviewKeyButton = Descendants(reauthShell.Dashboard).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == $"Update API Key: {expiredApiKey.Label}");
+        Check(!Descendants(reauthShell.Dashboard).OfType<C.Button>().Any(b => IsInlineRecoveryButton(b, nonReauthError.Label)),
+            "Non-401 Errors Must Not Render Inline Recovery Button In Overview");
+        Click(overviewOAuthButton);
+        Click(overviewKeyButton);
+        Check(overviewTriggered.Select(a => a.Id).SequenceEqual([expiredOAuth.Id, expiredApiKey.Id]),
+            "Overview Inline Recovery Buttons Must Fire SignInAgainRequested For The Target Account");
+
+        menuTriggered.Clear();
+        reauthShell.Navigate("Accounts");
+        reauthShell.Render(reauthStatuses, false, "Fixture");
+        Render(reauthShell, 440, 1400, Variant(renderPath, "reauth-accounts"));
+        var accountsOAuthButton = Descendants(reauthShell.Accounts).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == $"Sign In Again: {expiredOAuth.Label}");
+        var accountsKeyButton = Descendants(reauthShell.Accounts).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == $"Update API Key: {expiredApiKey.Label}");
+        Check(!Descendants(reauthShell.Accounts).OfType<C.Button>().Any(b => IsInlineRecoveryButton(b, nonReauthError.Label)),
+            "Non-401 Errors Must Not Render Inline Recovery Button In Accounts");
+        Click(accountsOAuthButton);
+        Click(accountsKeyButton);
+        Check(menuTriggered.Select(a => a.Id).SequenceEqual([expiredOAuth.Id, expiredApiKey.Id]),
+            "Accounts Inline Recovery Buttons Must Fire SignInAgainRequested For The Target Account");
+
+        // 3. Dedicated ReauthenticateForm: read-only identity, localization (En & PtBr), and retry immutability.
+        var attempts = 0;
+        using (var oauthDialog = new ReauthenticateForm(reauthStore, expiredOAuth, (kind, _, _) =>
+        {
+            Check(kind == ProviderKind.Codex, "ReauthenticateForm Must Always Sign In Using The Locked ProviderKind");
+            attempts++;
+            if (attempts == 1) return Task.FromException<LoginResult>(new OperationCanceledException());
+            if (attempts == 2) return Task.FromException<LoginResult>(new ProviderException("Temporary network failure."));
+            return Task.FromResult(new LoginResult("Ignored Label", new Credential("fresh-oauth-token", "fresh-refresh")));
+        }))
+        {
+            var surface = (FrameworkElement)oauthDialog.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
+            Render(surface, 420, 320, Variant(renderPath, "reauth-oauth"));
+            Check(!Descendants(surface).OfType<C.ComboBox>().Any(), "ReauthenticateForm Must Not Include A Provider ComboBox");
+            Check(!Descendants(surface).OfType<C.TextBox>().Any(), "ReauthenticateForm Must Not Include An Editable Account Name Input");
+            Check(Descendants(surface).OfType<C.TextBlock>().Any(t => t.Text == "Sign In Again to ChatGPT"), "OAuth ReauthenticateForm Must Show Localized Provider Heading");
+            Check(Descendants(surface).OfType<C.Border>().Any(b => AutomationProperties.GetName(b) == $"ChatGPT · {expiredOAuth.Label}"), "ReauthenticateForm Must Render Locked Summary Row");
+
+            oauthDialog.SubmitAsync().GetAwaiter().GetResult();
+            Check(oauthDialog.Result is null && !oauthDialog.IsDisposed, "Cancelled Sign-In Must Keep ReauthenticateForm Open For Retry");
+            var retryButton = Descendants(surface).OfType<C.Button>().Single(b => Equals(b.Content, "Sign In Again"));
+            Check(retryButton.IsEnabled && !Descendants(surface).OfType<C.ComboBox>().Any(), "Cancelled Sign-In Must Re-Enable Action Button Without Unlocking Provider");
+
+            oauthDialog.SubmitAsync().GetAwaiter().GetResult();
+            Check(oauthDialog.Result is null && retryButton.IsEnabled, "Failed Sign-In Must Keep Target Immutable And Allow Retry");
+
+            oauthDialog.SubmitAsync().GetAwaiter().GetResult();
+            Check(oauthDialog.Result is { Kind: ProviderKind.Codex, Credential.AccessToken: "fresh-oauth-token" },
+                "Retrying Inside ReauthenticateForm Must Return Typed ProviderKind And Credential");
+        }
+
+        // API-key ReauthenticateForm in Brazilian Portuguese + validation & retry.
+        reauthStore.Edit(s => s.Display.Language = AppLanguage.PtBr);
+        using (var apiKeyApi = new Api())
+        using (var apiKeyDialog = new ReauthenticateForm(reauthStore, apiKeyApi, expiredApiKey))
+        {
+            var surface = (FrameworkElement)apiKeyDialog.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
+            Render(surface, 420, 420, Variant(renderPath, "reauth-apikey-ptbr"));
+            Check(!Descendants(surface).OfType<C.ComboBox>().Any(), "API-Key ReauthenticateForm Must Not Include A Provider ComboBox");
+            Check(!Descendants(surface).OfType<C.TextBox>().Any(), "API-Key ReauthenticateForm Must Not Include An Editable Account Name Input");
+            Check(Descendants(surface).OfType<C.TextBlock>().Any(t => t.Text == "Atualizar chave de API de OpenRouter"), "API-Key ReauthenticateForm Must Localize Heading In pt-BR");
+
+            var keyBox = Descendants(surface).OfType<C.PasswordBox>().Single();
+            keyBox.Password = "   ";
+            apiKeyDialog.SubmitAsync().GetAwaiter().GetResult();
+            Check(apiKeyDialog.Result is null && keyBox.IsEnabled, "Invalid API Key Must Show Error And Allow Retry");
+
+            keyBox.Password = "sk-or-v1-updated-key";
+            apiKeyDialog.SubmitAsync().GetAwaiter().GetResult();
+            Check(apiKeyDialog.Result is { Kind: ProviderKind.OpenRouter, Credential.AccessToken: "sk-or-v1-updated-key" },
+                "Valid API Key Update Must Return Typed ProviderKind And New Credential");
+        }
+
+        // 4. Contrast >= 4.5:1 for error text on Raised banner and OnAccent on Accent in both light and dark themes.
+        foreach (var theme in new[] { ColorTheme.Light, ColorTheme.Dark })
+        {
+            var probe = new C.Border();
+            PresentationTheme.Apply(probe, new DisplayPreferences { Theme = theme });
+            var danger = ((SolidColorBrush)PresentationTheme.Brush(probe, "Danger")).Color;
+            var raised = ((SolidColorBrush)PresentationTheme.Brush(probe, "Raised")).Color;
+            var accent = ((SolidColorBrush)PresentationTheme.Brush(probe, "Accent")).Color;
+            var onAccent = ((SolidColorBrush)PresentationTheme.Brush(probe, "OnAccent")).Color;
+            Check(Contrast(danger, raised) >= 4.5, $"{theme} Danger Text On Inline Banner Must Meet 4.5:1 Contrast");
+            Check(Contrast(onAccent, accent) >= 4.5, $"{theme} Primary Recovery Button Must Meet 4.5:1 Contrast");
+        }
     }
 
     private static void CheckSettingsConfirmationsAndAccessibility(string directory)
@@ -483,6 +699,36 @@ public static class UiChecks
     }
     private static string? Variant(string? path, string suffix) => path is null ? null : Path.Combine(Path.GetDirectoryName(path)!, Path.GetFileNameWithoutExtension(path) + "-" + suffix + ".png");
     private static void Click(C.Button button) => button.RaiseEvent(new RoutedEventArgs(P.ButtonBase.ClickEvent));
+    private static void CheckThemeContrast(ColorTheme theme)
+    {
+        var host = new C.Border();
+        PresentationTheme.Apply(host, new DisplayPreferences { Theme = theme });
+        (string Foreground, string Background)[] pairs =
+        [
+            ("Foreground", "Background"),
+            ("Foreground", "Surface"),
+            ("Foreground", "Raised"),
+            ("Foreground", "AccentSoft"),
+            ("Muted", "Background"),
+            ("Muted", "Surface"),
+            ("Muted", "Raised"),
+            ("Accent", "Background"),
+            ("Accent", "Surface"),
+            ("Accent", "AccentSoft"),
+            ("OnAccent", "Accent"),
+            ("Warning", "Surface"),
+            ("Danger", "Surface"),
+            ("Success", "Surface")
+        ];
+        foreach (var (foregroundKey, backgroundKey) in pairs)
+        {
+            var foreground = ((SolidColorBrush)PresentationTheme.Brush(host, foregroundKey)).Color;
+            var background = ((SolidColorBrush)PresentationTheme.Brush(host, backgroundKey)).Color;
+            var ratio = Contrast(foreground, background);
+            Check(ratio >= 4.5, $"{theme} Theme {foregroundKey} On {backgroundKey} Contrast {ratio:0.00}:1 Must Meet 4.5:1");
+        }
+    }
+
     private static double Contrast(System.Windows.Media.Color a, System.Windows.Media.Color b)
     {
         static double Linear(byte value) { var channel = value / 255d; return channel <= .04045 ? channel / 12.92 : Math.Pow((channel + .055) / 1.055, 2.4); }

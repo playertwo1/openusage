@@ -15,4 +15,5 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "OpenUsageCompanion"
+includeBuild("../AndroidSharedUI")
 include(":app")
