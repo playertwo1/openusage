@@ -49,15 +49,24 @@ internal sealed class AccountRefreshCoordinator
         }
     }
 
-    public Task RefreshAsync(bool force = false, Guid? onlyAccountId = null)
+    public async Task RefreshAsync(bool force = false, Guid? onlyAccountId = null)
     {
+        var uiContext = SynchronizationContext.Current;
         var candidates = store.State.Accounts
             .Where(account => onlyAccountId is null || account.Id == onlyAccountId)
             .ToArray();
+        var weeklyBatch = new ConcurrentQueue<(Account Account, UsageSnapshot Snapshot, DateTimeOffset At)>();
         var tasks = new Task[candidates.Length];
         for (var i = 0; i < candidates.Length; i++)
-            tasks[i] = RefreshAccountAsync(candidates[i], force);
-        return Task.WhenAll(tasks);
+            tasks[i] = RefreshAccountAsync(candidates[i], force, uiContext, weeklyBatch);
+        await Task.WhenAll(tasks).ConfigureAwait(false);
+        if (!weeklyBatch.IsEmpty && !lifetimeToken.IsCancellationRequested)
+        {
+            if (uiContext is not null && SynchronizationContext.Current == uiContext)
+                await Task.Run(() => FlushWeeklyBatch(weeklyBatch)).ConfigureAwait(false);
+            else
+                FlushWeeklyBatch(weeklyBatch);
+        }
     }
 
     public Task RefreshSecondaryAsync()
@@ -71,7 +80,11 @@ internal sealed class AccountRefreshCoordinator
         return Task.WhenAll(tasks);
     }
 
-    private async Task RefreshAccountAsync(Account original, bool force)
+    private async Task RefreshAccountAsync(
+        Account original,
+        bool force,
+        SynchronizationContext? uiContext,
+        ConcurrentQueue<(Account Account, UsageSnapshot Snapshot, DateTimeOffset At)> weeklyBatch)
     {
         if (lifetimeToken.IsCancellationRequested) return;
         var account = store.State.Accounts.FirstOrDefault(a => a.Id == original.Id);
@@ -97,7 +110,7 @@ internal sealed class AccountRefreshCoordinator
             string? renewalWarning = null;
             if (ProviderLogin.NeedsRefresh(account.Kind, credential, clock()))
             {
-                try { credential = await RenewAsync(account, timeout.Token); }
+                try { credential = await RenewAsync(account, timeout.Token).ConfigureAwait(false); }
                 catch (Exception error) when (account.Kind == ProviderKind.Cursor && credential.ExpiresAt > clock()
                     && !timeout.IsCancellationRequested && error is ProviderException or HttpRequestException or TaskCanceledException)
                 {
@@ -106,36 +119,43 @@ internal sealed class AccountRefreshCoordinator
                 }
             }
             UsageSnapshot snapshot;
-            try { snapshot = await usage.FetchAsync(account.Kind, credential, timeout.Token, force, account.Id); }
+            try { snapshot = await usage.FetchAsync(account.Kind, credential, timeout.Token, force, account.Id).ConfigureAwait(false); }
             catch (ProviderException error) when (error.StatusCode == 401 && credential.RefreshToken is not null)
             {
                 var latest = store.State.Accounts.FirstOrDefault(a => a.Id == account.Id);
                 if (latest is null) return;
-                credential = await RenewAsync(latest, timeout.Token);
-                snapshot = await usage.FetchAsync(account.Kind, credential, timeout.Token, force, account.Id);
+                credential = await RenewAsync(latest, timeout.Token).ConfigureAwait(false);
+                snapshot = await usage.FetchAsync(account.Kind, credential, timeout.Token, force, account.Id).ConfigureAwait(false);
             }
             if (!store.State.Accounts.Any(a => a.Id == account.Id)) return;
             var completedAt = clock();
             state.Snapshot = snapshot;
             state.FetchedAt = completedAt;
             state.Error = renewalWarning;
+            state.NeedsReauth = false;
             state.RetryAfter = null;
-            store.RecordWeekly(account, snapshot, completedAt);
-            onNotify(account, snapshot);
+            if (MetricPresentation.Window(snapshot.Metrics, true, m => m.ResetsAt.HasValue)?.Percent is not null)
+                weeklyBatch.Enqueue((account, snapshot, completedAt));
+            await InvokeOnContextAsync(uiContext, () => onNotify(account, snapshot), lifetimeToken).ConfigureAwait(false);
         }
         catch (Exception error)
         {
             if (lifetimeToken.IsCancellationRequested) return;
             if (error is OperationCanceledException && !store.State.Accounts.Any(a => a.Id == account.Id)) return;
             AppLog.Error("Refresh", error, account.Id);
-            state.Error = AppLog.Friendly(error, store.State.Display);
+            state.Error = MainForm.ErrorMessage(account.Kind, error, store.State.Display);
+            state.NeedsReauth = MainForm.IsReauthError(error);
             if (error is ProviderException { StatusCode: 429 } limited) SaveBackoff(account, state, limited);
         }
         finally
         {
             activeRequests.TryRemove(new KeyValuePair<Guid, CancellationTokenSource>(account.Id, timeout));
         }
-        if (!lifetimeToken.IsCancellationRequested) onRender();
+        if (!lifetimeToken.IsCancellationRequested)
+        {
+            try { await InvokeOnContextAsync(uiContext, onRender, lifetimeToken).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (lifetimeToken.IsCancellationRequested) { }
+        }
     }
 
     private async Task RefreshSecondaryAccountAsync(Account original)
@@ -148,7 +168,7 @@ internal sealed class AccountRefreshCoordinator
         timeout.CancelAfter(secondaryTimeout);
         try
         {
-            var snapshot = await usage.RefreshSecondaryAsync(account.Kind, account.Credential, timeout.Token, account.Id);
+            var snapshot = await usage.RefreshSecondaryAsync(account.Kind, account.Credential, timeout.Token, account.Id).ConfigureAwait(false);
             if (snapshot is not null && store.State.Accounts.Any(a => a.Id == account.Id)) state.Snapshot = snapshot;
         }
         catch (Exception error)
@@ -156,7 +176,8 @@ internal sealed class AccountRefreshCoordinator
             if (lifetimeToken.IsCancellationRequested) return;
             if (error is OperationCanceledException && !store.State.Accounts.Any(a => a.Id == account.Id)) return;
             AppLog.Error("SecondaryRefresh", error, account.Id);
-            state.Error = AppLog.Friendly(error, store.State.Display);
+            state.Error = MainForm.ErrorMessage(account.Kind, error, store.State.Display);
+            state.NeedsReauth = MainForm.IsReauthError(error);
             if (error is ProviderException { StatusCode: 429 } limited) SaveBackoff(account, state, limited);
         }
         finally
@@ -165,12 +186,59 @@ internal sealed class AccountRefreshCoordinator
         }
     }
 
+    private void FlushWeeklyBatch(ConcurrentQueue<(Account Account, UsageSnapshot Snapshot, DateTimeOffset At)> weeklyBatch)
+    {
+        try
+        {
+            store.RecordWeeklyBatch(weeklyBatch);
+        }
+        catch (Exception error)
+        {
+            AppLog.Error("RecordWeeklyBatch", error);
+        }
+    }
+
+    private static async Task InvokeOnContextAsync(SynchronizationContext? context, Action action, CancellationToken ct)
+    {
+        if (context is null || SynchronizationContext.Current == context)
+        {
+            action();
+            return;
+        }
+        var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var registration = ct.CanBeCanceled ? ct.Register(() => tcs.TrySetCanceled(ct)) : default;
+        context.Post(_ =>
+        {
+            if (ct.IsCancellationRequested)
+            {
+                tcs.TrySetCanceled(ct);
+                return;
+            }
+            try
+            {
+                action();
+                tcs.TrySetResult();
+            }
+            catch (Exception ex)
+            {
+                tcs.TrySetException(ex);
+            }
+        }, null);
+        await tcs.Task.ConfigureAwait(false);
+    }
+
     private void SaveBackoff(Account account, AccountStatus state, ProviderException error)
     {
         state.RetryAfter = error.RetryAfter ?? clock().AddMinutes(account.Kind == ProviderKind.Claude ? 60 : 5);
         try
         {
-            if (store.State.Accounts.Any(a => a.Id == account.Id)) store.Edit(s => s.RetryAfter[account.Id] = state.RetryAfter.Value);
+            if (store.State.Accounts.Any(a => a.Id == account.Id))
+            {
+                store.Edit(s =>
+                {
+                    if (s.Accounts.Any(a => a.Id == account.Id)) s.RetryAfter[account.Id] = state.RetryAfter.Value;
+                });
+            }
         }
         catch (Exception saveError)
         {
@@ -181,9 +249,8 @@ internal sealed class AccountRefreshCoordinator
 
     private async Task<Credential> RenewAsync(Account account, CancellationToken ct)
     {
-        var credential = await login.RefreshAsync(account.Kind, account.Credential, ct);
-        var latest = store.State.Accounts.FirstOrDefault(a => a.Id == account.Id);
-        if (latest is not null) store.Replace(latest with { Credential = credential });
+        var credential = await login.RefreshAsync(account.Kind, account.Credential, ct).ConfigureAwait(false);
+        if (store.State.Accounts.Any(a => a.Id == account.Id)) store.UpdateCredential(account.Id, account.Kind, credential);
         return credential;
     }
 }

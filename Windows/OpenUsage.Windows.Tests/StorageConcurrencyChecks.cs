@@ -14,6 +14,7 @@ public static class StorageConcurrencyChecks
         RunConcurrentMutations(rootDir);
         RunFailedEditChecks(rootDir);
         RunRecordWeeklyDeduplicationAndMoveMetric(rootDir);
+        RunRecordWeeklyBatchChecks(rootDir);
         RunConcurrentAppLogRotation(rootDir);
     }
 
@@ -169,6 +170,58 @@ public static class StorageConcurrencyChecks
         // MoveMetric computes order from cloned state
         store.MoveMetric(account, snapshot, "Weekly", -1);
         Check(store.State.MetricOrder[account.Id].SequenceEqual(["Weekly", "Session", "Sonnet"]), "MoveMetric must reorder metrics using cloned state");
+
+        // RecordWeekly must not re-add history for a removed account
+        store.Remove(account.Id);
+        store.RecordWeekly(account, snapshot, t0.AddHours(14));
+        Check(!store.State.History.ContainsKey(account.Id), "RecordWeekly must ignore removed accounts");
+    }
+
+    private static void RunRecordWeeklyBatchChecks(string rootDir)
+    {
+        var dir = Path.Combine(rootDir, "weekly-batch-store");
+        Directory.CreateDirectory(dir);
+        var store = new AccountStore(dir);
+        var a1 = new Account(Guid.NewGuid(), ProviderKind.Codex, "Batch-1", new Credential("batch-token-1"));
+        var a2 = new Account(Guid.NewGuid(), ProviderKind.Claude, "Batch-2", new Credential("batch-token-2"));
+        var removed = new Account(Guid.NewGuid(), ProviderKind.OpenCode, "Batch-Removed", new Credential("batch-token-removed"));
+        store.Add(a1);
+        store.Add(a2);
+        store.Add(removed);
+        store.Remove(removed.Id);
+
+        var writes = 0;
+        store.OnDiskWrite = _ => Interlocked.Increment(ref writes);
+
+        var t0 = DateTimeOffset.Parse("2026-12-01T10:00:00Z");
+        var snap1 = new UsageSnapshot("Pro", [new("Weekly", 30, ResetsAt: t0.AddDays(5))]);
+        var snap2 = new UsageSnapshot("Max", [new("Weekly", 55, ResetsAt: t0.AddDays(5))]);
+        var nonWeekly = new UsageSnapshot("Pro", [new("Session", 15, ResetsAt: t0.AddHours(4))]);
+
+        store.RecordWeeklyBatch([(a1, snap1, t0), (a2, snap2, t0), (removed, snap1, t0), (a1, nonWeekly, t0)]);
+        Check(writes == 1, $"RecordWeeklyBatch must persist multiple accounts in 1 disk write, saw {writes}");
+        Check(store.State.History[a1.Id].Count == 1 && store.State.History[a1.Id][0].Percent == 30, "Batch must record a1 weekly sample");
+        Check(store.State.History[a2.Id].Count == 1 && store.State.History[a2.Id][0].Percent == 55, "Batch must record a2 weekly sample");
+        Check(!store.State.History.ContainsKey(removed.Id), "RecordWeeklyBatch must skip removed accounts");
+        Check(Directory.GetFiles(dir, "*.tmp").Length == 0, "RecordWeeklyBatch must leave no orphan .tmp files");
+
+        var accountsPath = Path.Combine(dir, "accounts.dat");
+        var sentinelTime = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(accountsPath, sentinelTime);
+        writes = 0;
+
+        // Same percentages within 6 hours must skip disk write entirely
+        store.RecordWeeklyBatch([(a1, snap1, t0.AddHours(2)), (a2, snap2, t0.AddHours(2))]);
+        Check(writes == 0 && File.GetLastWriteTimeUtc(accountsPath) == sentinelTime,
+            "RecordWeeklyBatch must skip disk write when all samples deduplicate");
+
+        // Past 6 hours for a1 only must write once and update only a1
+        store.RecordWeeklyBatch([(a1, snap1, t0.AddHours(7)), (a2, snap2, t0.AddHours(2))]);
+        Check(writes == 1 && File.GetLastWriteTimeUtc(accountsPath) > sentinelTime,
+            "RecordWeeklyBatch must write once when at least one account has a new sample");
+        Check(store.State.History[a1.Id].Count == 2 && store.State.History[a2.Id].Count == 1,
+            "RecordWeeklyBatch must append only for accounts past deduplication window");
+        Check(Directory.GetFiles(dir, "*.tmp").Length == 0, "RecordWeeklyBatch must leave no orphan .tmp files after update");
     }
 
     private static void RunConcurrentAppLogRotation(string rootDir)

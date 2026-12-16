@@ -9,6 +9,7 @@ public sealed class AccountStatus
     public UsageSnapshot? Snapshot { get; set; }
     public DateTimeOffset? FetchedAt { get; set; }
     public string? Error { get; set; }
+    public bool NeedsReauth { get; set; }
     public DateTimeOffset? RetryAfter { get; set; }
 }
 
@@ -24,8 +25,10 @@ public sealed partial class DashboardView : C.UserControl
     private readonly C.ScrollViewer scroll;
     private AccountStore store = null!;
     private DisplayPreferences display = new();
+    internal int MeasureContentHeightCount { get; private set; }
     public double MeasureContentHeight(double width)
     {
+        MeasureContentHeightCount++;
         groups.Measure(new W.Size(Math.Max(1, width - 44), double.PositiveInfinity));
         return groups.DesiredSize.Height + 22;
     }
@@ -57,16 +60,61 @@ public sealed partial class DashboardView : C.UserControl
         }));
         button.SetResourceReference(ForegroundProperty, pinned ? "Accent" : "Muted"); return button;
     }
+    private static string ReauthActionLabel(ProviderKind kind, DisplayPreferences display)
+        => AppStrings.Get(kind.UsesApiKey() ? "Dashboard.Menu.UpdateApiKey" : "Dashboard.Menu.SignInAgain", display);
+
     private C.ContextMenu AccountMenu(Account account)
     {
         var menu = Menu();
         Item(menu, AppStrings.Get("Dashboard.Menu.RenameAccount", display), () => RenameRequested?.Invoke(account));
         Item(menu, AppStrings.Get("Dashboard.Menu.MoveAccountUp", display), () => Save(() => store.MoveAccount(account.Id, -1)));
         Item(menu, AppStrings.Get("Dashboard.Menu.MoveAccountDown", display), () => Save(() => store.MoveAccount(account.Id, 1)));
-        if (account.Kind == ProviderKind.Claude) Item(menu, AppStrings.Get("Dashboard.Menu.SignInAgain", display), () => SignInAgainRequested?.Invoke(account));
+        Item(menu, ReauthActionLabel(account.Kind, display), () => SignInAgainRequested?.Invoke(account));
         menu.Items.Add(new C.Separator());
         Item(menu, AppStrings.Get("Dashboard.Menu.RemoveAccount", display), () => RemoveRequested?.Invoke(account));
         return menu;
+    }
+
+    private W.UIElement ErrorNotice(Account account, string error, bool needsReauth, W.Thickness margin)
+    {
+        if (!needsReauth)
+        {
+            var plain = Text(error, 11, "Danger");
+            plain.TextWrapping = W.TextWrapping.Wrap;
+            plain.Margin = margin;
+            return plain;
+        }
+        var row = Columns(new W.GridLength(1, W.GridUnitType.Star), W.GridLength.Auto);
+        var message = Text(error, 11, "Danger");
+        message.TextWrapping = W.TextWrapping.Wrap;
+        message.Margin = new W.Thickness(0, 0, 10, 0);
+        row.Children.Add(message);
+
+        var actionLabel = ReauthActionLabel(account.Kind, display);
+        var recover = new C.Button
+        {
+            Content = actionLabel,
+            FontSize = 11,
+            Padding = new W.Thickness(10, 5, 10, 5),
+            MinHeight = 26,
+            VerticalAlignment = W.VerticalAlignment.Center
+        };
+        recover.SetResourceReference(StyleProperty, "PrimaryButton");
+        A.AutomationProperties.SetName(recover, AppStrings.Format("Dashboard.ReauthActionA11y", display, actionLabel, account.Label));
+        recover.Click += (_, _) => SignInAgainRequested?.Invoke(account);
+        Put(row, recover, 1);
+
+        var banner = new C.Border
+        {
+            CornerRadius = new W.CornerRadius(8),
+            BorderThickness = new W.Thickness(1),
+            Padding = new W.Thickness(10, 8, 10, 8),
+            Margin = margin,
+            Child = row
+        };
+        banner.SetResourceReference(C.Border.BackgroundProperty, "Raised");
+        banner.SetResourceReference(C.Border.BorderBrushProperty, "Border");
+        return banner;
     }
     private C.ContextMenu MetricMenu(Account account, UsageSnapshot snapshot, Metric metric)
     {

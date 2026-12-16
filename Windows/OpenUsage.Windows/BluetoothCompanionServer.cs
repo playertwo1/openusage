@@ -174,16 +174,18 @@ public sealed class WinRtBluetoothPeripheralHost : IBluetoothPeripheralHost
             Func<BluetoothSessionContext, byte[], CancellationToken, Task<BluetoothControlReply>>? localHandler;
             GattLocalCharacteristic? localControl;
             GattLocalCharacteristic? localData;
-            CancellationToken hostToken;
+            CancellationTokenSource? transferCts = null;
             lock (gate)
             {
                 localHandler = handler;
                 localControl = controlCharacteristic;
                 localData = dataCharacteristic;
-                hostToken = hostCts?.Token ?? CancellationToken.None;
+                if (localHandler is not null && localControl is not null && localData is not null)
+                    transferCts = TryCreateLinkedTransferCtsLocked();
             }
 
-            if (localHandler is null || localControl is null || localData is null)
+            using var linkedTransferCts = transferCts;
+            if (localHandler is null || localControl is null || localData is null || linkedTransferCts is null)
             {
                 if (request.Option == GattWriteOption.WriteWithResponse)
                     request.RespondWithProtocolError(GattProtocolError.RequestNotSupported);
@@ -199,15 +201,14 @@ public sealed class WinRtBluetoothPeripheralHost : IBluetoothPeripheralHost
             var sessionId = args.Session.DeviceId?.Id ?? "winrt-session";
             var ctx = new BluetoothSessionContext(sessionId, mtu, isProtected);
 
-            using var transferCts = CancellationTokenSource.CreateLinkedTokenSource(hostToken);
-            transferCts.CancelAfter(TransferTimeout);
-            var reply = await localHandler(ctx, payload, transferCts.Token);
+            linkedTransferCts.CancelAfter(TransferTimeout);
+            var reply = await localHandler(ctx, payload, linkedTransferCts.Token);
 
-            await NotifyClientAsync(localControl, args.Session, reply.ControlPayload, transferCts.Token);
+            await NotifyClientAsync(localControl, args.Session, reply.ControlPayload, linkedTransferCts.Token);
             foreach (var frame in reply.DataFrames)
             {
-                transferCts.Token.ThrowIfCancellationRequested();
-                await NotifyClientAsync(localData, args.Session, frame, transferCts.Token);
+                linkedTransferCts.Token.ThrowIfCancellationRequested();
+                await NotifyClientAsync(localData, args.Session, frame, linkedTransferCts.Token);
             }
         }
         catch (OperationCanceledException) { }
@@ -215,6 +216,23 @@ public sealed class WinRtBluetoothPeripheralHost : IBluetoothPeripheralHost
         {
             AppLog.Error("BluetoothGattWrite", ex);
         }
+    }
+
+    private CancellationTokenSource? TryCreateLinkedTransferCtsLocked()
+    {
+        if (hostCts is null || hostCts.IsCancellationRequested)
+            return null;
+        return CancellationTokenSource.CreateLinkedTokenSource(hostCts.Token);
+    }
+
+    internal void AttachHostCtsForTest(CancellationTokenSource cts)
+    {
+        lock (gate) hostCts = cts;
+    }
+
+    internal CancellationTokenSource? TryCreateTransferCtsForTest()
+    {
+        lock (gate) return TryCreateLinkedTransferCtsLocked();
     }
 
     private static async Task NotifyClientAsync(

@@ -77,17 +77,16 @@ public sealed class MiniWidgetView : C.UserControl
                     : new W.Thickness(0, 0, i + 1 < providers.Length ? 10 : 0, 0);
                 icons.Children.Add(icon);
             }
-            var iconPill = new C.Border
+            var iconPill = new C.Button
             {
-                CornerRadius = DockRadius(dockedEdges), BorderThickness = DockBorder(dockedEdges),
-                Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0, 0, 0)),
+                Tag = DockRadius(dockedEdges), BorderThickness = DockBorder(dockedEdges),
                 Padding = iconPillVertical ? new W.Thickness(8, 12, 8, 12) : new W.Thickness(12, 8, 12, 8),
-                Child = icons, Focusable = true, Cursor = W.Input.Cursors.Hand
+                Content = icons
             };
-            iconPill.SetResourceReference(C.Border.BorderBrushProperty, "Border");
-            iconPill.MouseLeftButtonDown += (_, _) => PressStarted?.Invoke();
+            iconPill.SetResourceReference(StyleProperty, "PillButton");
+            iconPill.PreviewMouseLeftButtonDown += (_, e) => { if (PressStarted is not null) { PressStarted.Invoke(); e.Handled = true; } };
+            iconPill.Click += (_, _) => CollapseRequested?.Invoke();
             iconPill.MouseEnter += (_, _) => HoverStarted?.Invoke();
-            iconPill.KeyDown += (_, e) => { if (e.Key is W.Input.Key.Enter or W.Input.Key.Space) { CollapseRequested?.Invoke(); e.Handled = true; } };
             A.AutomationProperties.SetName(iconPill, providers.Length == 0 ? AppStrings.Get("Mini.ExpandA11y", display)
                 : AppStrings.Format("Mini.ExpandWithProvidersA11y", display, string.Join(", ", providers.Select(kind => kind.Name()))));
             Content = iconPill; return;
@@ -241,14 +240,15 @@ public sealed class MiniFlyoutView : C.UserControl
         if (first is not null && MetricPresentation.Fill(first, display) is double outer && outer > 0) ring.Children.Add(DashboardView.Arc(22, 9, 2.5, outer, MetricPresentation.BaseTone(first.Label)));
         if (!single) { ring.Children.Add(DashboardView.Track(5, 2.5)); if (MetricPresentation.Fill(row.Weekly!, display) is double inner && inner > 0) ring.Children.Add(DashboardView.Arc(22, 5, 2.5, inner, "Swk")); }
         grid.Children.Add(ring);
-        var name = MiniParts.Text(MetricPresentation.AccountName(row.Account, store.State.Accounts, display.HideAccountNames, display), 12, "Foreground", true); name.Margin = new W.Thickness(8, 0, 4, 0); Put(grid, name, 1);
+        var accountName = MetricPresentation.AccountName(row.Account, store.State.Accounts, display.HideAccountNames, display);
+        var name = MiniParts.Text(accountName, 12, "Foreground", true); name.Margin = new W.Thickness(8, 0, 4, 0); Put(grid, name, 1);
         Put(grid, Value(row.Session, display, MetricPresentation.Severity(row.Session?.Percent, display)), 2);
         Put(grid, Value(row.Weekly, display, MetricPresentation.Severity(row.Weekly?.Percent, display, row.Pace)), 3);
         var verdict = MiniParts.Text(row.Pace is null ? (row.Session is not null ? AppStrings.Get("Metric.Window.5hLabel", display) : "") : row.Pace.FormatVerdict(display), 11, row.Pace is null ? "Muted" : row.Pace.RunsOut ? "Warning" : "Success"); verdict.HorizontalAlignment = W.HorizontalAlignment.Right; Put(grid, verdict, 4);
         var host = new C.StackPanel(); host.Children.Add(Rule());
         var button = new C.Button { Content = grid, Padding = new W.Thickness(0), MinHeight = 34, HorizontalContentAlignment = W.HorizontalAlignment.Stretch };
         button.SetResourceReference(StyleProperty, "QuietButton");
-        A.AutomationProperties.SetName(button, AppStrings.Format("Mini.Flyout.WeeklyChartA11y", display, row.Account.Id));
+        A.AutomationProperties.SetName(button, AppStrings.Format("Mini.Flyout.WeeklyChartA11y", display, accountName));
         A.AutomationProperties.SetItemStatus(button, AppStrings.Get(expanded == row.Account.Id ? "Mini.Flyout.Expanded" : "Mini.Flyout.Collapsed", display));
         button.Click += (_, _) => toggle(); host.Children.Add(button);
         if (expanded == row.Account.Id)

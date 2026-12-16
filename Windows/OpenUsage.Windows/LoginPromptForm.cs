@@ -55,5 +55,23 @@ internal sealed class LoginPromptForm : Form
         try { WindowsIntegration.OpenUrl(url); }
         catch (Exception error) { AppLog.Error("OpenBrowser", error); MessageBox.Show(this, AppStrings.Get("LoginPrompt.BrowserError", display), AppStrings.Get("LoginPrompt.BrowserErrorTitle", display)); }
     }
+    internal static Task<string?> PromptAsync(Form owner, LoginPrompt prompt, DisplayPreferences display, CancellationToken ct)
+    {
+        if (ct.IsCancellationRequested || owner.IsDisposed) return Task.FromCanceled<string?>(ct.IsCancellationRequested ? ct : new CancellationToken(true));
+        var completion = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void ShowPrompt()
+        {
+            if (owner.IsDisposed || ct.IsCancellationRequested) { completion.TrySetCanceled(ct); return; }
+            var form = new LoginPromptForm(prompt, ct, display); form.Show(owner); _ = FinishAsync();
+            async Task FinishAsync()
+            {
+                try { completion.TrySetResult(await form.Result); }
+                catch (OperationCanceledException) { completion.TrySetCanceled(ct); }
+                finally { if (!form.IsDisposed) form.Close(); form.Dispose(); }
+            }
+        }
+        if (owner.InvokeRequired) owner.BeginInvoke(ShowPrompt); else ShowPrompt();
+        return completion.Task;
+    }
     protected override void Dispose(bool disposing) { if (disposing) registration.Dispose(); base.Dispose(disposing); }
 }

@@ -14,22 +14,20 @@ internal sealed class AddAccountForm : Form
     private readonly C.Button signIn;
     private readonly ProviderLogin login;
     private readonly AccountStore store;
-    private readonly Account? reauthenticating;
     private CancellationTokenSource? signingIn;
     private readonly CancellationTokenSource lifetime = new();
-    public Credential? ReauthenticatedCredential { get; private set; }
 
-    public AddAccountForm(AccountStore store, Api api, Account? reauthenticating = null)
+    public AddAccountForm(AccountStore store, Api api)
     {
-        this.store = store; this.reauthenticating = reauthenticating; login = new ProviderLogin(api);
+        this.store = store; login = new ProviderLogin(api);
         var display = store.State.Display;
         string S(string key) => AppStrings.Get(key, display);
-        Text = S(reauthenticating is null ? "AddAccount.Title" : "AddAccount.TitleReauth"); AutoScaleMode = AutoScaleMode.Dpi;
+        Text = S("AddAccount.Title"); AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(430, 470); FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false; MinimizeBox = false; StartPosition = FormStartPosition.CenterParent;
         var content = new C.StackPanel { Margin = new W.Thickness(24) };
-        var heading = DialogSurface.Text(S(reauthenticating is null ? "AddAccount.Heading" : "AddAccount.HeadingReauth"), 21); heading.FontWeight = W.FontWeights.SemiBold; content.Children.Add(heading);
-        content.Children.Add(DialogSurface.Text(S(reauthenticating is null ? "AddAccount.Subtitle" : "AddAccount.SubtitleReauth"), 12, true));
+        var heading = DialogSurface.Text(S("AddAccount.Heading"), 21); heading.FontWeight = W.FontWeights.SemiBold; content.Children.Add(heading);
+        content.Children.Add(DialogSurface.Text(S("AddAccount.Subtitle"), 12, true));
         content.Children.Add(DialogSurface.Text(S("AddAccount.Provider"), 12));
         provider.SetResourceReference(W.FrameworkElement.StyleProperty, "Choice"); A.SetName(provider, S("AddAccount.Provider"));
         foreach (var kind in Enum.GetValues<ProviderKind>())
@@ -52,29 +50,13 @@ internal sealed class AddAccountForm : Form
         provider.SelectionChanged += (_, _) =>
         {
             keyBlock.Visibility = Selected.UsesApiKey() ? W.Visibility.Visible : W.Visibility.Collapsed;
-            signIn.Content = reauthenticating is not null ? S("AddAccount.TitleReauth") : Selected.UsesApiKey() ? S("AddAccount.Title") : S("AddAccount.SignIn");
-            status.Text = reauthenticating is not null
-                ? S("AddAccount.StatusReauth")
-                : Selected.UsesApiKey() ? S("AddAccount.StatusApiKey") : S("AddAccount.StatusBrowser");
+            signIn.Content = Selected.UsesApiKey() ? S("AddAccount.Title") : S("AddAccount.SignIn");
+            status.Text = Selected.UsesApiKey() ? S("AddAccount.StatusApiKey") : S("AddAccount.StatusBrowser");
         };
-        provider.SelectedIndex = reauthenticating is null
-            ? 0
-            : Enumerable.Range(0, provider.Items.Count).First(index => ((ProviderKind)((C.ComboBoxItem)provider.Items[index]).Tag) == reauthenticating.Kind);
-        if (reauthenticating is not null)
-        {
-            provider.IsEnabled = false;
-            label.Text = reauthenticating.Label;
-            label.IsEnabled = false;
-        }
+        provider.SelectedIndex = 0;
         FormClosing += (_, _) => lifetime.Cancel();
     }
     private ProviderKind Selected => (ProviderKind)((C.ComboBoxItem)provider.SelectedItem).Tag;
-    internal static bool IsDuplicateClaudeIdentity(AccountStore store, Account current, Credential replacement)
-    {
-        var identity = replacement.Extras?.GetValueOrDefault("account_identity");
-        return identity is not null && store.State.Accounts.Any(account => account.Id != current.Id
-            && account.Kind == ProviderKind.Claude && account.Credential.Extras?.GetValueOrDefault("account_identity") == identity);
-    }
 
     private async Task SignInAsync()
     {
@@ -86,41 +68,15 @@ internal sealed class AddAccountForm : Form
         provider.IsEnabled = signIn.IsEnabled = key.IsEnabled = label.IsEnabled = false; status.Text = AppStrings.Get("AddAccount.Connecting", display);
         try
         {
-            var result = kind.UsesApiKey() ? new LoginResult(kind.Name() + " Account", new Credential(key.Password.Trim())) : await login.SignInAsync(kind, PromptAsync, signingIn.Token);
+            var result = kind.UsesApiKey() ? new LoginResult(kind.Name() + " Account", new Credential(key.Password.Trim())) : await login.SignInAsync(kind, (prompt, ct) => LoginPromptForm.PromptAsync(this, prompt, store.State.Display, ct), signingIn.Token);
             signingIn.Token.ThrowIfCancellationRequested();
-            if (reauthenticating is not null)
-            {
-                if (IsDuplicateClaudeIdentity(store, reauthenticating, result.Credential))
-                    throw new ProviderException(AppStrings.Get("AddAccount.DuplicateClaude", display));
-                ReauthenticatedCredential = result.Credential;
-            }
-            else
-            {
-                var name = string.IsNullOrWhiteSpace(label.Text) ? result.Label : label.Text.Trim();
-                store.Add(new Account(Guid.NewGuid(), kind, name, result.Credential));
-            }
+            var name = string.IsNullOrWhiteSpace(label.Text) ? result.Label : label.Text.Trim();
+            store.Add(new Account(Guid.NewGuid(), kind, name, result.Credential));
             DialogResult = DialogResult.OK; Close();
         }
         catch (OperationCanceledException) { if (!IsDisposed) status.Text = AppStrings.Get("AddAccount.Cancelled", display); }
         catch (Exception error) { AppLog.Error("SignIn", error); if (!IsDisposed) status.Text = AppLog.Friendly(error, display); }
         finally { signingIn.Dispose(); signingIn = null; if (!IsDisposed) provider.IsEnabled = signIn.IsEnabled = key.IsEnabled = label.IsEnabled = true; }
-    }
-    private Task<string?> PromptAsync(LoginPrompt prompt, CancellationToken ct)
-    {
-        if (ct.IsCancellationRequested || IsDisposed) return Task.FromCanceled<string?>(ct.IsCancellationRequested ? ct : new CancellationToken(true));
-        var completion = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        void ShowPrompt()
-        {
-            if (IsDisposed || ct.IsCancellationRequested) { completion.TrySetCanceled(ct); return; }
-            var form = new LoginPromptForm(prompt, ct, store.State.Display); form.Show(this); _ = FinishAsync();
-            async Task FinishAsync()
-            {
-                try { completion.TrySetResult(await form.Result); }
-                catch (OperationCanceledException) { completion.TrySetCanceled(ct); }
-                finally { if (!form.IsDisposed) form.Close(); form.Dispose(); }
-            }
-        }
-        if (InvokeRequired) BeginInvoke(ShowPrompt); else ShowPrompt(); return completion.Task;
     }
     protected override void Dispose(bool disposing)
     {
