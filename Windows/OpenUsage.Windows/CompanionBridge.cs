@@ -365,7 +365,7 @@ public sealed class CompanionBridgeServer : IDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException)
         {
-            AppLog.Error("CompanionBridgePairSave", ex);
+            AppLog.Error("CompanionBridgePair", ex);
             return (500, """{"error":"storage_error"}""");
         }
         if (!result.Succeeded)

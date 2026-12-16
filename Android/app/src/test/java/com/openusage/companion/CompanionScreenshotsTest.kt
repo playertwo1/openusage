@@ -124,4 +124,57 @@ class CompanionScreenshotsTest {
             assertTrue("Expected non-empty screenshot ${spec.fileName}", target.exists() && target.length() > 0)
         }
     }
+
+    @Test
+    fun captureCredentialRecoveryAndTransportGuardScreenshots() {
+        val repo = SimulatedCompanionRepository.fromContext(composeRule.activity)
+        repo.selectScenario(SimulationScenario.OFFLINE_STALE)
+        val revokedState = repo.state.value.copy(
+            connectionOnline = false,
+            connectionIssue = com.openusage.companion.data.ConnectionIssue.Revoked(
+                com.openusage.companion.data.ActiveChannel.TAILSCALE,
+            ),
+            schemaWarning = null,
+        )
+        val settingsState = repo.state.value.copy(
+            demoMode = false,
+            hostUrl = "https://seu-pc.sua-rede.ts.net",
+            hostId = "",
+            bluetoothDeviceAddress = "",
+            hasTailscaleToken = true,
+            hasBluetoothToken = false,
+            hasLanToken = false,
+        )
+
+        var activeRoute by mutableStateOf<CompanionRoute>(CompanionRoute.Cotas)
+        var activeState by mutableStateOf(revokedState)
+
+        composeRule.setContent {
+            CompanionTheme {
+                key(activeRoute) {
+                    Box(modifier = Modifier.size(412.dp, 915.dp)) {
+                        CompanionApp(
+                            uiState = activeState,
+                            onEvent = {},
+                            initialRoute = activeRoute,
+                        )
+                    }
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        val recoveryTarget = outputFile("07-reconexao-necessaria.png")
+        composeRule.onRoot().captureRoboImage(recoveryTarget)
+        assertTrue(recoveryTarget.exists() && recoveryTarget.length() > 0)
+
+        composeRule.runOnUiThread {
+            activeState = settingsState
+            activeRoute = CompanionRoute.Settings
+        }
+        composeRule.waitForIdle()
+        val settingsTarget = outputFile("08-ajustes-canais-nao-pareados.png")
+        composeRule.onRoot().captureRoboImage(settingsTarget)
+        assertTrue(settingsTarget.exists() && settingsTarget.length() > 0)
+    }
 }
