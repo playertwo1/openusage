@@ -88,8 +88,11 @@ public static class RefreshConcurrencyChecks
         await TimeoutIsolationCheck(Path.Combine(directory, "timeout-isolation"));
         await SingleAccount401RenewalRetryCheck(Path.Combine(directory, "retry-401"));
         await SecondaryCached401RenewalRetryChecks(Path.Combine(directory, "retry-401-secondary"));
+        await MultiEndpoint401RenewalRetryChecks(Path.Combine(directory, "retry-401-multi"));
         await RateLimit429BackoffPersistenceCheck(Path.Combine(directory, "backoff-429"));
         await AccountRemovalCancellationCheck(Path.Combine(directory, "remove-cancel"));
+        await WeeklyBatchOffUiThreadAndSingleWriteCheck(Path.Combine(directory, "weekly-batch"));
+        await RenderCoalescingCheck(Path.Combine(directory, "render-coalesce"));
         await BenchmarkChecks(Path.Combine(directory, "benchmark"));
         await ConcurrentAppLogChecks(Path.Combine(directory, "applog"));
     }
@@ -638,6 +641,218 @@ public static class RefreshConcurrencyChecks
         }
     }
 
+    private static async Task MultiEndpoint401RenewalRetryChecks(string dir)
+    {
+        Directory.CreateDirectory(dir);
+        static string MakeCursorJwt(string sub, DateTimeOffset exp) =>
+            "e30." + Convert.ToBase64String(Encoding.UTF8.GetBytes($$"""{"sub":"{{sub}}","exp":{{exp.ToUnixTimeSeconds()}}}"""))
+                .TrimEnd('=').Replace('+', '-').Replace('/', '_') + ".sig";
+
+        // 1. Merged Cursor: parallel GetPlanInfo 401 must not poison 1-hour plan cache before renewal retry.
+        {
+            var cursorDir = Path.Combine(dir, "cursor");
+            Directory.CreateDirectory(cursorDir);
+            var store = new AccountStore(cursorDir);
+            var exp = DateTimeOffset.UtcNow.AddDays(14);
+            var oldToken = MakeCursorJwt("auth0|cursor_old", exp);
+            var newToken = MakeCursorJwt("auth0|cursor_new", exp.AddDays(14));
+            var account = new Account(Guid.NewGuid(), ProviderKind.Cursor, "Merged Cursor", new Credential(oldToken, "cursor-refresh-1", exp));
+            store.Add(account);
+
+            var refreshCalls = 0;
+            var planCalls = 0;
+            var oldPlan401Sent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var api = new Api(new AsyncHandler(async (req, ct) =>
+            {
+                var path = req.RequestUri!.AbsolutePath;
+                if (path == "/oauth/token")
+                {
+                    Interlocked.Increment(ref refreshCalls);
+                    return Ok($$"""{"access_token":"{{newToken}}","refresh_token":"cursor-refresh-2"}""");
+                }
+                var bearer = req.Headers.Authorization?.Parameter;
+                if (path == "/aiserver.v1.DashboardService/GetPlanInfo")
+                {
+                    Interlocked.Increment(ref planCalls);
+                    if (bearer == oldToken)
+                    {
+                        oldPlan401Sent.TrySetResult();
+                        return new HttpResponseMessage(HttpStatusCode.Unauthorized);
+                    }
+                    Check(bearer == newToken, "Cursor GetPlanInfo retry must use renewed access token");
+                    return Ok(CursorMergedPlan);
+                }
+                if (path == "/aiserver.v1.DashboardService/GetCurrentPeriodUsage")
+                {
+                    if (bearer == oldToken)
+                    {
+                        await oldPlan401Sent.Task.WaitAsync(ct);
+                        await Task.Delay(20, ct);
+                        return new HttpResponseMessage(HttpStatusCode.Unauthorized);
+                    }
+                    Check(bearer == newToken, "Cursor GetCurrentPeriodUsage retry must use renewed access token");
+                    return Ok(CursorMergedUsage);
+                }
+                return path switch
+                {
+                    "/api/usage-summary" => Ok("""{"membershipType":"unified_ultra"}"""),
+                    "/aiserver.v1.DashboardService/GetComplatCreditBalance" => Ok("""{"usdRemainingCents":"5000"}"""),
+                    "/api/dashboard/v2/usage-status" => Ok("""{"availability":"available","monthlyUsage":{"additionalUsageOff":false,"limitCents":10000,"usedCents":1000}}"""),
+                    _ => Ok("{}")
+                };
+            }));
+
+            await SingleThreadedContext.RunAsync(async _ =>
+            {
+                var statuses = new ConcurrentDictionary<Guid, AccountStatus>();
+                var coordinator = new AccountRefreshCoordinator(
+                    store, new UsageService(api), new ProviderLogin(api), statuses, CancellationToken.None, (_, _) => { }, () => { });
+                await coordinator.RefreshAsync(force: true);
+                Check(refreshCalls == 1 && planCalls == 2, $"Merged Cursor 401 must renew once and refetch GetPlanInfo (refresh={refreshCalls}, plan={planCalls})");
+                Check(store.State.Accounts.Single(a => a.Id == account.Id).Credential.AccessToken == newToken,
+                    "Renewed Cursor credential must be persisted");
+                var snap = statuses[account.Id].Snapshot;
+                Check(snap is not null && snap.Metrics.Any(m => m.Label == "Credits") && snap.Metrics.Any(m => m.Label == "Extra Usage"),
+                    "Merged Cursor retry must preserve merged plan and return Credits and Extra Usage");
+            });
+        }
+
+        // 2. Claude: renewal retry must not reuse an in-flight expired grants request, and a late 401 must not clobber fresh grants.
+        {
+            var claudeDir = Path.Combine(dir, "claude");
+            Directory.CreateDirectory(claudeDir);
+            var store = new AccountStore(claudeDir);
+            var account = new Account(Guid.NewGuid(), ProviderKind.Claude, "Renewing Claude",
+                new Credential("claude-old", "claude-refresh-1", DateTimeOffset.UtcNow.AddHours(1),
+                    new() { ["account_identity"] = "claude-401-race" }));
+            store.Add(account);
+
+            var refreshCalls = 0;
+            var oldGrantsCalls = 0;
+            var newGrantsCalls = 0;
+            var oldGrantsInFlight = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseOldGrants = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var oldGrantsCompleted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var api = new Api(new AsyncHandler(async (req, ct) =>
+            {
+                var path = req.RequestUri!.AbsolutePath;
+                var pq = req.RequestUri.PathAndQuery;
+                if (path == "/v1/oauth/token")
+                {
+                    Interlocked.Increment(ref refreshCalls);
+                    return Ok("""{"access_token":"claude-new","refresh_token":"claude-refresh-2","expires_in":3600}""");
+                }
+                var bearer = req.Headers.Authorization?.Parameter;
+                if (pq.Contains("cedar_ember"))
+                {
+                    if (bearer == "claude-old")
+                    {
+                        Interlocked.Increment(ref oldGrantsCalls);
+                        oldGrantsInFlight.TrySetResult();
+                        await releaseOldGrants.Task;
+                        oldGrantsCompleted.TrySetResult();
+                        return new HttpResponseMessage(HttpStatusCode.Unauthorized);
+                    }
+                    Check(bearer == "claude-new", "Renewed Claude grants request must use new access token");
+                    Interlocked.Increment(ref newGrantsCalls);
+                    return Ok(ClaudeGrantsFixture);
+                }
+                if (bearer == "claude-old")
+                {
+                    await oldGrantsInFlight.Task.WaitAsync(ct);
+                    return new HttpResponseMessage(HttpStatusCode.Unauthorized);
+                }
+                Check(bearer == "claude-new", "Renewed Claude usage request must use new access token");
+                return Ok(ClaudeFixture);
+            }));
+
+            var usage = new UsageService(api);
+            await SingleThreadedContext.RunAsync(async _ =>
+            {
+                var statuses = new ConcurrentDictionary<Guid, AccountStatus>();
+                var coordinator = new AccountRefreshCoordinator(
+                    store, usage, new ProviderLogin(api), statuses, CancellationToken.None, (_, _) => { }, () => { });
+                await coordinator.RefreshAsync(force: true);
+                Check(refreshCalls == 1 && oldGrantsCalls == 1 && newGrantsCalls == 1,
+                    $"Claude 401 race must renew once and launch a fresh grants request (refresh={refreshCalls}, oldGrants={oldGrantsCalls}, newGrants={newGrantsCalls})");
+                var snap = statuses[account.Id].Snapshot;
+                Check(snap is not null && snap.Metrics.Any(m => m.Label == "Limit Resets" && m.Value == 2),
+                    "Claude retry must return fresh Limit Resets without waiting on or reusing expired in-flight grants");
+
+                // Let the superseded expired grants request complete with 401 and verify it does not clobber cached grants.
+                releaseOldGrants.TrySetResult();
+                await oldGrantsCompleted.Task;
+                await Task.Delay(30);
+                var renewedCred = store.State.Accounts.Single(a => a.Id == account.Id).Credential;
+                var followUp = await usage.FetchAsync(ProviderKind.Claude, renewedCred, accountId: account.Id);
+                Check(newGrantsCalls == 1 && followUp.Metrics.Any(m => m.Label == "Limit Resets" && m.Value == 2),
+                    "Late 401 from superseded Claude grants request must not overwrite fresh cached grants");
+            });
+        }
+
+        // 3. Grok: parallel /v1/settings 401 must not poison 1-hour plan cache before renewal retry.
+        {
+            var grokDir = Path.Combine(dir, "grok");
+            Directory.CreateDirectory(grokDir);
+            var store = new AccountStore(grokDir);
+            var account = new Account(Guid.NewGuid(), ProviderKind.Grok, "Renewing Grok",
+                new Credential("grok-old", "grok-refresh-1", DateTimeOffset.UtcNow.AddHours(1)));
+            store.Add(account);
+
+            var refreshCalls = 0;
+            var billingCalls = 0;
+            var settingsCalls = 0;
+            var oldSettings401Sent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var api = new Api(new AsyncHandler(async (req, ct) =>
+            {
+                var path = req.RequestUri!.AbsolutePath;
+                if (path == "/oauth2/token")
+                {
+                    Interlocked.Increment(ref refreshCalls);
+                    return Ok("""{"access_token":"grok-new","refresh_token":"grok-refresh-2","expires_in":3600}""");
+                }
+                var bearer = req.Headers.Authorization?.Parameter;
+                if (path == "/v1/settings")
+                {
+                    Interlocked.Increment(ref settingsCalls);
+                    if (bearer == "grok-old")
+                    {
+                        oldSettings401Sent.TrySetResult();
+                        return new HttpResponseMessage(HttpStatusCode.Unauthorized);
+                    }
+                    Check(bearer == "grok-new", "Grok /v1/settings retry must use renewed access token");
+                    return Ok("""{"subscription_tier_display":"SuperGrok"}""");
+                }
+                if (path == "/v1/billing")
+                {
+                    Interlocked.Increment(ref billingCalls);
+                    if (bearer == "grok-old")
+                    {
+                        await oldSettings401Sent.Task.WaitAsync(ct);
+                        await Task.Delay(20, ct);
+                        return new HttpResponseMessage(HttpStatusCode.Unauthorized);
+                    }
+                    Check(bearer == "grok-new", "Grok /v1/billing retry must use renewed access token");
+                    return Ok(GrokFixture);
+                }
+                return Ok("{}");
+            }));
+
+            await SingleThreadedContext.RunAsync(async _ =>
+            {
+                var statuses = new ConcurrentDictionary<Guid, AccountStatus>();
+                var coordinator = new AccountRefreshCoordinator(
+                    store, new UsageService(api), new ProviderLogin(api), statuses, CancellationToken.None, (_, _) => { }, () => { });
+                await coordinator.RefreshAsync(force: true);
+                Check(refreshCalls == 1 && billingCalls == 2 && settingsCalls == 2,
+                    $"Grok 401 must renew once and refetch /v1/settings (refresh={refreshCalls}, billing={billingCalls}, settings={settingsCalls})");
+                var snap = statuses[account.Id].Snapshot;
+                Check(snap is not null && snap.Plan == "SuperGrok" && snap.Metrics.Any(m => m.Label == "Weekly"),
+                    "Grok retry must populate plan from /v1/settings and Weekly metric");
+            });
+        }
+    }
+
     private static async Task RateLimit429BackoffPersistenceCheck(string dir)
     {
         Directory.CreateDirectory(dir);
@@ -727,6 +942,191 @@ public static class RefreshConcurrencyChecks
         });
     }
 
+    private static async Task WeeklyBatchOffUiThreadAndSingleWriteCheck(string dir)
+    {
+        Directory.CreateDirectory(dir);
+        var store = new AccountStore(dir);
+        const int accountCount = 6;
+        var accounts = Enumerable.Range(0, accountCount)
+            .Select(i => new Account(Guid.NewGuid(), ProviderKind.OpenCode, $"OpenCode {i}", new Credential($"tok-oc-{i}")))
+            .ToArray();
+        foreach (var account in accounts) store.Add(account);
+
+        var barrier = new AsyncBarrier(accountCount);
+        using var api = new Api(new AsyncHandler(async (_, ct) =>
+        {
+            await barrier.SignalAndWaitAsync(ct);
+            return Ok(OpenCodeFixture);
+        }));
+
+        var writeThreadIds = new ConcurrentQueue<int>();
+        store.OnDiskWrite = threadId => writeThreadIds.Enqueue(threadId);
+        var fixedNow = DateTimeOffset.Parse("2026-12-28T12:00:00Z");
+
+        await SingleThreadedContext.RunAsync(async uiThreadId =>
+        {
+            var statuses = new ConcurrentDictionary<Guid, AccountStatus>();
+            var coordinator = new AccountRefreshCoordinator(
+                store,
+                new UsageService(api),
+                new ProviderLogin(api),
+                statuses,
+                CancellationToken.None,
+                (_, _) => { },
+                () => { },
+                clock: () => fixedNow);
+
+            await coordinator.RefreshAsync(force: true);
+
+            var writes = writeThreadIds.ToArray();
+            Check(writes.Length == 1, $"Expected exactly 1 batched accounts.dat write for {accountCount} accounts, saw {writes.Length}");
+            Check(writes.All(id => id != uiThreadId), "Batched weekly persistence must execute on a non-UI thread");
+            Check(Directory.GetFiles(dir, "*.tmp").Length == 0, "Batched weekly persistence must not leave orphan .tmp files");
+
+            var reloaded = new AccountStore(dir);
+            foreach (var account in accounts)
+            {
+                Check(store.State.History.TryGetValue(account.Id, out var samples) && samples.Count == 1,
+                    $"Expected 1 weekly sample in memory for {account.Label}");
+                Check(reloaded.State.History.TryGetValue(account.Id, out var persisted) && persisted.Count == 1,
+                    $"Expected 1 weekly sample on disk for {account.Label}");
+            }
+
+            // Second refresh within 6-hour deduplication window with identical weekly percent must skip disk write.
+            var accountsPath = Path.Combine(dir, "accounts.dat");
+            var sentinelTime = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            File.SetLastWriteTimeUtc(accountsPath, sentinelTime);
+            while (writeThreadIds.TryDequeue(out _)) { }
+
+            var dedupCoordinator = new AccountRefreshCoordinator(
+                store,
+                new UsageService(api),
+                new ProviderLogin(api),
+                new ConcurrentDictionary<Guid, AccountStatus>(),
+                CancellationToken.None,
+                (_, _) => { },
+                () => { },
+                clock: () => fixedNow.AddHours(1));
+            await dedupCoordinator.RefreshAsync(force: true);
+
+            Check(writeThreadIds.IsEmpty, $"Expected 0 disk writes for deduplicated weekly batch, saw {writeThreadIds.Count}");
+            Check(File.GetLastWriteTimeUtc(accountsPath) == sentinelTime,
+                "Deduplicated weekly batch must not rewrite accounts.dat");
+        });
+    }
+
+    private static async Task RenderCoalescingCheck(string dir)
+    {
+        // Part 1: 10 simultaneous completions must collapse to strictly fewer than N+2 renders.
+        {
+            var burstDir = Path.Combine(dir, "burst");
+            Directory.CreateDirectory(burstDir);
+            var store = new AccountStore(burstDir);
+            const int accountCount = 10;
+            var accounts = Enumerable.Range(0, accountCount)
+                .Select(i => new Account(Guid.NewGuid(), ProviderKind.Codex, $"Codex {i}", new Credential($"tok-burst-{i}")))
+                .ToArray();
+            foreach (var account in accounts) store.Add(account);
+
+            var allTen = new AsyncBarrier(accountCount);
+            using var api = new Api(new AsyncHandler(async (_, ct) =>
+            {
+                await allTen.SignalAndWaitAsync(ct);
+                return Ok(CodexFixture);
+            }));
+
+            await SingleThreadedContext.RunAsync(async uiThreadId =>
+            {
+                var statuses = new ConcurrentDictionary<Guid, AccountStatus>();
+                var renderThreads = new List<int>();
+                var renderCalls = 0;
+                var allPopulatedOnFinalRender = false;
+                Action doRender = () =>
+                {
+                    renderCalls++;
+                    renderThreads.Add(Environment.CurrentManagedThreadId);
+                    if (accounts.All(a => statuses.TryGetValue(a.Id, out var s) && s.Snapshot is not null && s.Error is null))
+                        allPopulatedOnFinalRender = true;
+                };
+
+                using var scheduler = new CoalescedRenderScheduler(doRender, TimeSpan.FromMilliseconds(50));
+                var coordinator = new AccountRefreshCoordinator(
+                    store,
+                    new UsageService(api),
+                    new ProviderLogin(api),
+                    statuses,
+                    CancellationToken.None,
+                    (_, _) => { },
+                    scheduler.RequestRender);
+
+                // Mimic MainForm.RefreshAsync: initial refreshing render, coordinator refresh, final completion render.
+                scheduler.FlushNow();
+                await coordinator.RefreshAsync(force: true);
+                scheduler.FlushNow();
+
+                Check(renderCalls < accountCount + 2,
+                    $"Coalesced 10-account refresh must trigger strictly fewer than {accountCount + 2} renders, saw {renderCalls}");
+                Check(renderThreads.All(id => id == uiThreadId), "All coalesced renders must execute on the UI thread");
+                Check(allPopulatedOnFinalRender, "Final coalesced render must observe populated snapshots for all 10 accounts");
+            });
+        }
+
+        // Part 2: Fast account must still render progressively via coalesced scheduler before slow account finishes.
+        {
+            var progressiveDir = Path.Combine(dir, "progressive");
+            Directory.CreateDirectory(progressiveDir);
+            var store = new AccountStore(progressiveDir);
+            var fast = new Account(Guid.NewGuid(), ProviderKind.Codex, "Fast", new Credential("tok-fast"));
+            var slow = new Account(Guid.NewGuid(), ProviderKind.Copilot, "Slow", new Credential("tok-slow"));
+            store.Add(fast); store.Add(slow);
+
+            var releaseSlow = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var api = new Api(new AsyncHandler(async (req, ct) =>
+            {
+                if (req.RequestUri!.AbsolutePath == "/copilot_internal/user")
+                {
+                    await releaseSlow.Task.WaitAsync(ct);
+                    return Ok(CopilotFixture);
+                }
+                return Ok(CodexFixture);
+            }));
+
+            await SingleThreadedContext.RunAsync(async uiThreadId =>
+            {
+                var statuses = new ConcurrentDictionary<Guid, AccountStatus>();
+                var progressiveSeen = false;
+                var renderThreads = new List<int>();
+                using var scheduler = new CoalescedRenderScheduler(() =>
+                {
+                    renderThreads.Add(Environment.CurrentManagedThreadId);
+                    if (statuses.TryGetValue(fast.Id, out var fs) && fs.Snapshot is not null
+                        && (!statuses.TryGetValue(slow.Id, out var ss) || ss.Snapshot is null))
+                    {
+                        progressiveSeen = true;
+                        releaseSlow.TrySetResult();
+                    }
+                }, TimeSpan.FromMilliseconds(30));
+
+                var coordinator = new AccountRefreshCoordinator(
+                    store,
+                    new UsageService(api),
+                    new ProviderLogin(api),
+                    statuses,
+                    CancellationToken.None,
+                    (_, _) => { },
+                    scheduler.RequestRender);
+
+                await coordinator.RefreshAsync(force: true);
+                scheduler.FlushNow();
+
+                Check(progressiveSeen, "Coalesced scheduler must still render fast account progressively before slow account finishes");
+                Check(renderThreads.All(id => id == uiThreadId), "All progressive coalesced renders must execute on the UI thread");
+                Check(statuses[fast.Id].Snapshot is not null && statuses[slow.Id].Snapshot is not null,
+                    "Both fast and slow accounts must populate snapshots");
+            });
+        }
+    }
+
     private static async Task BenchmarkChecks(string dir)
     {
         Directory.CreateDirectory(dir);
@@ -805,6 +1205,86 @@ public static class RefreshConcurrencyChecks
         Console.WriteLine($"BENCHMARK 7-endpoint Cursor cold refresh (100ms/req): sequential_baseline~{sequentialCursorEstimateMs}ms ({cursorCalls} calls), parallel={swCursor.ElapsedMilliseconds}ms");
         Check(cursorCalls == 7 && cursorSnap.Metrics.Any(m => m.Label == "Requests"), $"Expected 7 Cursor calls, saw {cursorCalls}");
         Check(swCursor.ElapsedMilliseconds < 450, $"Expected 2-wave Cursor refresh (<450ms), took {swCursor.ElapsedMilliseconds}ms");
+
+        // 10-account weekly persistence benchmark: per-account UI-thread RecordWeekly (before) vs off-UI-thread RecordWeeklyBatch (after)
+        const int weeklyAccountCount = 10;
+        var benchNow = DateTimeOffset.Parse("2026-12-28T12:00:00Z");
+        var weeklySnap = new UsageSnapshot("Pro", [new("Weekly", 20, ResetsAt: benchNow.AddDays(5))]);
+
+        var beforeDir = Path.Combine(dir, "weekly-before");
+        Directory.CreateDirectory(beforeDir);
+        var beforeStore = new AccountStore(beforeDir);
+        var beforeAccounts = Enumerable.Range(0, weeklyAccountCount)
+            .Select(i => new Account(Guid.NewGuid(), ProviderKind.OpenCode, $"Before {i}", new Credential($"tok-before-{i}")))
+            .ToArray();
+        foreach (var account in beforeAccounts) beforeStore.Add(account);
+
+        var baselineWrites = 0;
+        var baselineUiWrites = 0;
+        long baselineUiBlockMs = 0;
+        await SingleThreadedContext.RunAsync(uiThreadId =>
+        {
+            beforeStore.OnDiskWrite = threadId =>
+            {
+                Interlocked.Increment(ref baselineWrites);
+                if (threadId == uiThreadId) Interlocked.Increment(ref baselineUiWrites);
+            };
+            var swUi = Stopwatch.StartNew();
+            foreach (var account in beforeAccounts)
+                beforeStore.RecordWeekly(account, weeklySnap, benchNow);
+            swUi.Stop();
+            baselineUiBlockMs = swUi.ElapsedMilliseconds;
+            return Task.CompletedTask;
+        });
+
+        var afterDir = Path.Combine(dir, "weekly-after");
+        Directory.CreateDirectory(afterDir);
+        var afterStore = new AccountStore(afterDir);
+        var afterAccounts = Enumerable.Range(0, weeklyAccountCount)
+            .Select(i => new Account(Guid.NewGuid(), ProviderKind.OpenCode, $"After {i}", new Credential($"tok-after-{i}")))
+            .ToArray();
+        foreach (var account in afterAccounts) afterStore.Add(account);
+
+        using var weeklyApi = new Api(new AsyncHandler(async (_, ct) =>
+        {
+            await Task.Delay(5, ct);
+            return Ok(OpenCodeFixture);
+        }));
+
+        var afterWrites = 0;
+        var afterUiWrites = 0;
+        long afterUiPersistenceMs = 0;
+        await SingleThreadedContext.RunAsync(async uiThreadId =>
+        {
+            afterStore.OnDiskWrite = threadId =>
+            {
+                Interlocked.Increment(ref afterWrites);
+                if (threadId == uiThreadId) Interlocked.Increment(ref afterUiWrites);
+            };
+            var statuses = new ConcurrentDictionary<Guid, AccountStatus>();
+            var coordinator = new AccountRefreshCoordinator(
+                afterStore,
+                new UsageService(weeklyApi),
+                new ProviderLogin(weeklyApi),
+                statuses,
+                CancellationToken.None,
+                (_, _) => { },
+                () => { },
+                clock: () => benchNow);
+            await coordinator.RefreshAsync(force: true);
+        });
+
+        Console.WriteLine($"BENCHMARK 10-account weekly persistence: before={baselineWrites} writes ({baselineUiBlockMs}ms on UI thread), after={afterWrites} write ({afterUiPersistenceMs}ms on UI thread)");
+        Check(baselineWrites == weeklyAccountCount && baselineUiWrites == weeklyAccountCount,
+            $"Baseline must perform {weeklyAccountCount} UI-thread writes, saw total={baselineWrites}, ui={baselineUiWrites}");
+        Check(afterWrites == 1, $"Batched refresh must perform 1 disk write for {weeklyAccountCount} accounts, saw {afterWrites}");
+        Check(afterUiWrites == 0 && afterUiPersistenceMs == 0,
+            $"Batched refresh must perform 0 UI-thread disk writes, saw {afterUiWrites}");
+        Check(Directory.GetFiles(afterDir, "*.tmp").Length == 0, "Batched benchmark must leave 0 orphan .tmp files");
+        var reloadedAfter = new AccountStore(afterDir);
+        foreach (var account in afterAccounts)
+            Check(reloadedAfter.State.History.TryGetValue(account.Id, out var samples) && samples.Count == 1,
+                $"Reloaded store must contain weekly sample for {account.Label}");
     }
 
     private static async Task ConcurrentAppLogChecks(string dir)

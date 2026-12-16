@@ -49,8 +49,9 @@ a Management key. Multiple accounts per provider are supported.
 
 OAuth tokens are renewed automatically when due. Cursor renews seven days early, matching Swift,
 because its access JWT also becomes its next refresh token. A failed early renewal keeps a still-valid
-token usable and displays an account-specific warning. For Claude, open the account actions menu and
-choose **Sign In Again** to refresh its sign-in without removing the account.
+token usable and displays an account-specific warning. For any account, open its actions menu—or use
+the inline button on an expired card—and choose **Sign In Again** (OAuth) or **Update API Key** to
+refresh credentials without removing the account.
 
 Provider response mapping and metric defaults follow the current Swift edition. All metrics start
 shown. Providers keep insertion order; a new account goes after its provider's existing accounts.

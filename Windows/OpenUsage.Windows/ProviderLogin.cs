@@ -74,7 +74,7 @@ public sealed partial class ProviderLogin(Api api)
             default: return credential;
         }
         var data = await api.SendAsync(HttpMethod.Post, url, body: body, ct: ct);
-        if (data["shouldLogout"].Bool() == true) throw new ProviderException("Your Sign-In Has Expired. Sign In Again.");
+        if (data["shouldLogout"].Bool() == true) throw new ProviderException("Your Sign-In Has Expired. Sign In Again.", requiresReauth: true);
         var token = Token(data, credential);
         if (kind == ProviderKind.Cursor)
             token = token with { RefreshToken = data["refresh_token"].Text() ?? token.AccessToken, ExpiresAt = Jwt(token.AccessToken)?["exp"].Date() };

@@ -210,11 +210,15 @@ public sealed class UsageService(Api api, Func<DateTimeOffset>? clock = null)
 
     private string ClaudeKey(Credential credential, Guid? accountId = null)
     {
-        var key = credential.Extras?.GetValueOrDefault("account_identity")
-            ?? (accountId is Guid id ? "acct:" + id.ToString("N") : CacheKey(ProviderKind.Claude, credential, "identity"));
-        if (accountId is Guid trackedId)
-            claudeAccountKeys.GetOrAdd(trackedId, static _ => new ConcurrentDictionary<string, byte>(StringComparer.Ordinal)).TryAdd(key, 0);
-        return key;
+        string key;
+        if (accountId is Guid id)
+        {
+            key = "acct:" + id.ToString("N");
+            claudeAccountKeys.GetOrAdd(id, static _ => new ConcurrentDictionary<string, byte>(StringComparer.Ordinal)).TryAdd(key, 0);
+            return key;
+        }
+        var identity = credential.Extras?.GetValueOrDefault("account_identity");
+        return !string.IsNullOrEmpty(identity) ? identity : CacheKey(ProviderKind.Claude, credential, "identity");
     }
 
     private async Task<JsonNode> ClaudeRequest(Credential credential, Func<Task<JsonNode>> request, Guid? accountId = null)
@@ -456,6 +460,14 @@ public sealed class UsageService(Api api, Func<DateTimeOffset>? clock = null)
         var body = await Optional(kind + " " + name, request, ct, propagateRateLimit);
         var kept = body ?? entry.Body;
         PruneExpiredSecondary(now);
+        if (body is null)
+        {
+            var stored = secondary.AddOrUpdate(
+                key,
+                _ => (now, kept),
+                (_, current) => current.At >= now ? current : (now, kept));
+            return stored.Body;
+        }
         secondary[key] = (now, kept);
         return kept;
     }
