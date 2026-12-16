@@ -235,8 +235,8 @@ try
     LoginChecks.Run();
     Check(WindowsIntegration.IsStartupApproved(null) && WindowsIntegration.IsStartupApproved([2, 0, 0]) && !WindowsIntegration.IsStartupApproved([3, 0, 0]) && !WindowsIntegration.IsStartupApproved([7]), "Launch At Sign-In Must Report Off When Disabled In Windows Startup Apps");
     UsageChecks.Run();
-    RefreshConcurrencyChecks.Run(directory);
     StorageConcurrencyChecks.Run(directory);
+    RefreshConcurrencyChecks.Run(directory);
     CompanionChecks.Run(directory);
     BluetoothCompanionChecks.Run(directory);
     LanCompanionChecks.Run(directory);
@@ -244,6 +244,7 @@ try
     var uiDirectory = Path.Combine(directory, "ui");
     Directory.CreateDirectory(uiDirectory);
     UiChecks.Run(uiDirectory, args.Length == 2 && args[0] == "--render" ? args[1] : null);
+    PerformanceChecks.Run(uiDirectory);
     Console.WriteLine("PASS: Storage, Ordering, Credential Protection, OAuth, Usage And Rendered UI Regression Checks");
 }
 finally

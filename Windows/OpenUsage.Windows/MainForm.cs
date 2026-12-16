@@ -14,6 +14,7 @@ public sealed class MainForm : Form
     private readonly BluetoothCompanionServer bluetoothCompanion;
     private readonly LanCompanionServer lanCompanion;
     private readonly AccountRefreshCoordinator refreshCoordinator;
+    private readonly CoalescedRenderScheduler renderScheduler;
     private readonly ShellView shell;
     private DashboardView dashboard => shell.Dashboard;
     private DashboardView accounts => shell.Accounts;
@@ -28,13 +29,16 @@ public sealed class MainForm : Form
     private bool hotkeyRegistered;
     private MiniWidgetForm? mini;
     private readonly bool background;
+    private bool pendingRender;
+    internal bool HasPendingRender => pendingRender;
 
     public MainForm(AccountStore store, Api api, bool background = false)
     {
         this.store = store; this.api = api; this.background = background;
         statusText = AppStrings.Get("Status.RefreshesEveryFiveMinutes", store.State.Display);
         usage = new UsageService(api); login = new ProviderLogin(api);
-        refreshCoordinator = new AccountRefreshCoordinator(store, usage, login, statuses, lifetime.Token, Notify, Render);
+        renderScheduler = new CoalescedRenderScheduler(Render);
+        refreshCoordinator = new AccountRefreshCoordinator(store, usage, login, statuses, lifetime.Token, Notify, renderScheduler.RequestRender);
         Func<IReadOnlyDictionary<Guid, AccountStatus>> statusSnapshot = () => statuses.ToDictionary(
             kv => kv.Key,
             kv => new AccountStatus { Snapshot = kv.Value.Snapshot, FetchedAt = kv.Value.FetchedAt, Error = kv.Value.Error, NeedsReauth = kv.Value.NeedsReauth, RetryAfter = kv.Value.RetryAfter });
@@ -105,6 +109,7 @@ public sealed class MainForm : Form
             if (!exiting && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); }
             else { AppLog.Event($"Exit reason={e.CloseReason} requested={exiting}"); lifetime.Cancel(); }
         };
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
         Render();
     }
 
@@ -125,7 +130,7 @@ public sealed class MainForm : Form
 
     private void FitContent()
     {
-        if (IsDisposed) return;
+        if (IsDisposed || !Visible) return;
         var area = Screen.FromRectangle(Bounds).WorkingArea;
         var scale = DeviceDpi / 96d;
         var height = ContentHeight(shell.MeasureContentHeight(Math.Max(1, ClientSize.Width - Padding.Horizontal) / scale), scale, area.Height - 16);
@@ -260,10 +265,19 @@ public sealed class MainForm : Form
         }
     }
     internal static int AlertLevel(double remaining) => UsageAlertTracker.AlertLevel(remaining);
-    private void Render()
+    internal void Render()
     {
         if (IsDisposed) return;
-        shell.Render(statuses, refreshing, statusText);
+        renderScheduler.CancelPending();
+        if (Visible)
+        {
+            pendingRender = false;
+            shell.Render(statuses, refreshing, statusText);
+        }
+        else
+        {
+            pendingRender = true;
+        }
         SyncMini();
         foreach (ToolStripItem item in trayMenu.Items.Cast<ToolStripItem>().ToList()) item.Dispose();
         trayMenu.Items.Clear();
@@ -306,10 +320,42 @@ public sealed class MainForm : Form
     private void ShowPanel()
     {
         Show(); WindowState = FormWindowState.Normal;
+        FlushPendingRender();
         var area = Screen.FromPoint(Cursor.Position).WorkingArea;
         Location = new Point(Math.Max(area.Left, area.Right - Width - 12), Math.Max(area.Top, area.Bottom - Height - 12));
         FitContent();
         Activate();
+    }
+    private void FlushPendingRender()
+    {
+        if (IsDisposed || !Visible || !pendingRender) return;
+        pendingRender = false;
+        shell.Render(statuses, refreshing, statusText);
+        ApplyAppearance();
+    }
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        if (Visible) FlushPendingRender();
+    }
+    private void OnUserPreferenceChanged(object? sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
+    {
+        PresentationTheme.InvalidateSystemThemeCache();
+        if (IsDisposed) return;
+        if (!IsHandleCreated) { pendingRender = true; return; }
+        BeginInvoke(() =>
+        {
+            if (IsDisposed) return;
+            if (Visible)
+            {
+                shell.Render(statuses, refreshing, statusText);
+                ApplyAppearance();
+            }
+            else
+            {
+                pendingRender = true;
+            }
+        });
     }
     protected override void OnHandleCreated(EventArgs e)
     {
@@ -392,6 +438,8 @@ public sealed class MainForm : Form
     {
         if (disposing)
         {
+            Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
+            renderScheduler.Dispose();
             companionBridge.Dispose();
             bluetoothCompanion.Dispose();
             lanCompanion.Dispose();

@@ -14,7 +14,7 @@ internal sealed class ReauthenticateForm : Form
     private readonly C.TextBlock status;
     private readonly C.Button actionButton;
     private CancellationTokenSource? signingIn;
-    private readonly CancellationTokenSource lifetime = new();
+    private CancellationTokenSource? lifetime = new();
 
     public (ProviderKind Kind, Credential Credential)? Result { get; private set; }
 
@@ -150,7 +150,7 @@ internal sealed class ReauthenticateForm : Form
         content.Children.Add(buttons);
 
         DialogSurface.Host(this, new C.ScrollViewer { Content = content, VerticalScrollBarVisibility = C.ScrollBarVisibility.Auto }, display);
-        FormClosing += (_, _) => lifetime.Cancel();
+        FormClosing += (_, _) => lifetime?.Cancel();
     }
 
     internal static bool IsDuplicateIdentity(AccountStore store, Account current, Credential replacement)
@@ -166,7 +166,7 @@ internal sealed class ReauthenticateForm : Form
 
     private async Task SubmitCoreAsync()
     {
-        if (signingIn is not null) return;
+        if (signingIn is not null || IsDisposed || lifetime is not { } formLifetime) return;
         var display = store.State.Display;
         var usesApiKey = account.Kind.UsesApiKey();
         if (usesApiKey && !AccountStore.ValidSecret(key?.Password.Trim()))
@@ -174,16 +174,17 @@ internal sealed class ReauthenticateForm : Form
             SetStatus(AppStrings.Get("AddAccount.InvalidApiKey", display), isError: true);
             return;
         }
-        signingIn = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-        signingIn.CancelAfter(TimeSpan.FromMinutes(15));
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(formLifetime.Token);
+        signingIn = cts;
+        cts.CancelAfter(TimeSpan.FromMinutes(15));
         SetBusy(true);
         SetStatus(AppStrings.Get("AddAccount.Connecting", display), isError: false);
         try
         {
             var loginResult = usesApiKey
                 ? new LoginResult(account.Label, new Credential(key!.Password.Trim()))
-                : await signInAsync(account.Kind, (prompt, ct) => LoginPromptForm.PromptAsync(this, prompt, store.State.Display, ct), signingIn.Token);
-            signingIn.Token.ThrowIfCancellationRequested();
+                : await signInAsync(account.Kind, (prompt, ct) => LoginPromptForm.PromptAsync(this, prompt, store.State.Display, ct), cts.Token);
+            cts.Token.ThrowIfCancellationRequested();
             if (!usesApiKey && IsDuplicateIdentity(store, account, loginResult.Credential))
                 throw new ProviderException(AppStrings.Format("Reauth.DuplicateAccount", display, account.Kind.Name()));
             Result = (account.Kind, loginResult.Credential);
@@ -201,8 +202,8 @@ internal sealed class ReauthenticateForm : Form
         }
         finally
         {
-            signingIn.Dispose();
             signingIn = null;
+            cts.Dispose();
             if (!IsDisposed) SetBusy(false);
         }
     }
@@ -222,10 +223,10 @@ internal sealed class ReauthenticateForm : Form
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing)
+        if (disposing && Interlocked.Exchange(ref lifetime, null) is { } cts)
         {
-            lifetime.Cancel();
-            lifetime.Dispose();
+            cts.Cancel();
+            cts.Dispose();
         }
         base.Dispose(disposing);
     }

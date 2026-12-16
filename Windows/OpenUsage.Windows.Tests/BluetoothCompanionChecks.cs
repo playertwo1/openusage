@@ -228,5 +228,73 @@ public static class BluetoothCompanionChecks
         store.Edit(s => s.Companion.BluetoothEnabled = false);
         await ble.SyncAsync();
         Check(!ble.IsAdvertising, "Disabling Bluetooth stops GATT advertising");
+
+        await CheckWinRtPeripheralHostCtsLifecycleAsync();
+    }
+
+    private static async Task CheckWinRtPeripheralHostCtsLifecycleAsync()
+    {
+        using var host = new WinRtBluetoothPeripheralHost();
+
+        Check(host.TryCreateTransferCtsForTest() is null, "Transfer CTS must be null when host is not advertising");
+
+        var preCanceled = new CancellationTokenSource();
+        preCanceled.Cancel();
+        host.AttachHostCtsForTest(preCanceled);
+        Check(host.TryCreateTransferCtsForTest() is null, "Transfer CTS must be null when hostCts is already canceled");
+        await host.StopAdvertisingAsync();
+
+        var disposedExceptions = 0;
+        var unexpectedExceptions = 0;
+        for (var round = 0; round < 50; round++)
+        {
+            host.AttachHostCtsForTest(new CancellationTokenSource());
+            using var startGate = new ManualResetEventSlim(false);
+            var linkedTokens = new System.Collections.Concurrent.ConcurrentBag<CancellationTokenSource>();
+
+            var linkWorkers = Enumerable.Range(0, 4).Select(worker => Task.Run(() =>
+            {
+                _ = worker;
+                startGate.Wait();
+                for (var i = 0; i < 40; i++)
+                {
+                    try
+                    {
+                        var cts = host.TryCreateTransferCtsForTest();
+                        if (cts is not null)
+                        {
+                            _ = cts.Token.IsCancellationRequested;
+                            linkedTokens.Add(cts);
+                        }
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        Interlocked.Increment(ref disposedExceptions);
+                    }
+                    catch
+                    {
+                        Interlocked.Increment(ref unexpectedExceptions);
+                    }
+                }
+            })).ToArray();
+
+            var stopTask = Task.Run(async () =>
+            {
+                startGate.Wait();
+                await host.StopAdvertisingAsync();
+            });
+
+            startGate.Set();
+            await Task.WhenAll(linkWorkers.Append(stopTask));
+
+            foreach (var cts in linkedTokens)
+            {
+                Check(cts.IsCancellationRequested, "Linked transfer CTS must be canceled after StopAdvertisingAsync");
+                cts.Dispose();
+            }
+        }
+
+        Check(disposedExceptions == 0, $"Concurrent stop during write produced {disposedExceptions} ObjectDisposedException(s)");
+        Check(unexpectedExceptions == 0, $"Concurrent stop during write produced {unexpectedExceptions} unexpected exception(s)");
     }
 }

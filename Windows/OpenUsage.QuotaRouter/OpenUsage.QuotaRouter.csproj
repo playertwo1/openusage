@@ -4,6 +4,7 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>OpenUsage.QuotaRouter</AssemblyName>
     <RootNamespace>OpenUsage.QuotaRouter</RootNamespace>
     <Version>0.1.0</Version>
