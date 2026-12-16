@@ -9,6 +9,8 @@ final class AccountProviderRuntime: ProviderRuntime {
     let now: () -> Date
     var planRead = SecondaryRead<String>()
     var planBodyRead = SecondaryRead<Data>()
+    var cursorStripeRead = SecondaryRead<Data>()
+    var cursorCreditsRead = SecondaryRead<Data>()
     var codexResetCreditsRead = SecondaryRead<HTTPResponse>()
     var claude: ClaudeAccountState
     var codexMatchedCreditIDs: [String: String] = [:]
@@ -36,6 +38,8 @@ final class AccountProviderRuntime: ProviderRuntime {
     func forgetHourlyReads() {
         planRead.forget()
         planBodyRead.forget()
+        cursorStripeRead.forget()
+        cursorCreditsRead.forget()
         codexResetCreditsRead.forget()
         claude.forcedReadsPending = true
     }
@@ -232,9 +236,19 @@ final class AccountProviderRuntime: ProviderRuntime {
         case failed(Error)
     }
 
-    private func openRouterEndpoint(_ call: () async throws -> HTTPResponse) async -> OpenRouterEndpoint {
+    nonisolated private static func fetchOpenRouter(
+        _ call: @Sendable () async throws -> HTTPResponse
+    ) async -> Result<HTTPResponse, any Error> {
         do {
-            let response = try await call()
+            return .success(try await call())
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    private func openRouterEndpoint(_ result: Result<HTTPResponse, any Error>) -> OpenRouterEndpoint {
+        do {
+            let response = try result.get()
             if ProviderError.isAuthFailure(response) { return .keyRejected }
             try ProviderError.requireSuccess(response, kind: .openrouter)
             guard let data = OpenRouterUsageMapper.dataObject(response.body) else {
@@ -249,8 +263,10 @@ final class AccountProviderRuntime: ProviderRuntime {
     private func refreshOpenRouter(_ credential: AccountCredential) async throws -> ProviderUsage {
         guard case .apiKey(let key) = credential else { throw ProviderError.invalidResponse }
         let client = OpenRouterUsageClient(http: http)
-        let credits = await openRouterEndpoint { try await client.fetchCredits(apiKey: key) }
-        let keyInfo = await openRouterEndpoint { try await client.fetchKey(apiKey: key) }
+        async let creditsResult = Self.fetchOpenRouter { try await client.fetchCredits(apiKey: key) }
+        async let keyInfoResult = Self.fetchOpenRouter { try await client.fetchKey(apiKey: key) }
+        let credits = openRouterEndpoint(await creditsResult)
+        let keyInfo = openRouterEndpoint(await keyInfoResult)
         var lines: [MetricLine] = []
         var plan: String?
         if case .data(let data) = credits {

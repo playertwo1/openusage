@@ -1,7 +1,7 @@
 import Foundation
 
 @MainActor
-protocol ProviderRuntime: AnyObject {
+protocol ProviderRuntime: AnyObject, Sendable {
     var provider: Provider { get }
     var widgetDescriptors: [WidgetDescriptor] { get }
 

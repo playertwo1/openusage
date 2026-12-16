@@ -19,23 +19,65 @@ enum PopoverKey {
 ///
 /// None of these act while a text field is editing (an inline account rename, a sign-in field) or the
 /// Settings shortcut recorder is capturing: the key goes to the field, so Return commits and Esc
-/// cancels there instead.
+/// cancels there instead. Unmodified Return also yields whenever an interactive control or focusable
+/// view has keyboard focus, so Full Keyboard Access users can activate focused controls with Return.
 struct PopoverKeyReader: NSViewRepresentable {
+    var focusResetTrigger: PopoverScreen? = nil
     var onKey: @MainActor (PopoverKey) -> Bool
+
+    @MainActor
+    static func shouldIntercept(
+        _ key: PopoverKey,
+        firstResponder: NSResponder?,
+        in window: NSWindow,
+        isRecordingShortcut: Bool = ShortcutRecorderField.isRecordingActive
+    ) -> Bool {
+        if isRecordingShortcut || firstResponder is NSText {
+            return false
+        }
+        guard key == .return else { return true }
+        guard let firstResponder, firstResponder !== window else { return true }
+        if firstResponder is NSControl {
+            return false
+        }
+        if let view = firstResponder as? NSView, view.canBecomeKeyView || view.acceptsFirstResponder {
+            return false
+        }
+        return true
+    }
+
+    @MainActor
+    static func clearFocus(in window: NSWindow?) {
+        guard let window, window.firstResponder !== window else { return }
+        window.makeFirstResponder(nil)
+    }
 
     func makeNSView(context: Context) -> NSView {
         let view = MonitorView()
         view.reader = self
+        view.syncFocusResetTrigger(focusResetTrigger, clearOnChange: false)
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
-        (nsView as? MonitorView)?.reader = self
+        guard let view = nsView as? MonitorView else { return }
+        view.reader = self
+        view.syncFocusResetTrigger(focusResetTrigger, clearOnChange: true)
     }
 
     final class MonitorView: NSView {
         var reader: PopoverKeyReader?
         private var monitor: Any?
+        private var lastFocusResetTrigger: PopoverScreen?
+
+        func syncFocusResetTrigger(_ trigger: PopoverScreen?, clearOnChange: Bool) {
+            guard let trigger else { return }
+            let changed = lastFocusResetTrigger != nil && lastFocusResetTrigger != trigger
+            lastFocusResetTrigger = trigger
+            if clearOnChange && changed {
+                PopoverKeyReader.clearFocus(in: window)
+            }
+        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -57,7 +99,7 @@ struct PopoverKeyReader: NSViewRepresentable {
                 let consumed = MainActor.assumeIsolated { () -> Bool in
                     guard let self, let reader = self.reader, let window = self.window, window.isVisible else { return false }
                     guard eventWindow === window else { return false }
-                    if window.firstResponder is NSText || ShortcutRecorderField.isRecordingActive {
+                    guard PopoverKeyReader.shouldIntercept(key, firstResponder: window.firstResponder, in: window) else {
                         return false
                     }
                     if reader.onKey(key) { return true }

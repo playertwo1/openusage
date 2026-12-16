@@ -111,8 +111,11 @@ public sealed partial class ShellView : WpfUserControl
         Navigate("Overview");
     }
 
+    internal int RenderCount { get; private set; }
+
     public void Render(IReadOnlyDictionary<Guid, AccountStatus> statuses, bool refreshing, string statusText)
     {
+        RenderCount++;
         ApplyAppearance();
         ApplyLocalizedChrome();
         this.statuses = statuses;
@@ -259,7 +262,7 @@ public sealed partial class ShellView : WpfUserControl
     private void ApplyAppearance()
     {
         var display = store.State.Display;
-        var signature = $"{display.Theme}:{PresentationTheme.IsDark(display)}:{display.TextSize}";
+        var signature = $"{display.Theme}:{PresentationTheme.IsDark(display)}:{SystemParameters.HighContrast}:{display.TextSize}";
         if (appearance == signature) return;
         PresentationTheme.Apply(this, display);
         var scale = display.TextSize / 100d;

@@ -45,6 +45,9 @@ import androidx.compose.ui.unit.dp
 import com.openusage.mobile.core.Account
 import com.openusage.mobile.core.Metric
 import com.openusage.mobile.core.WeeklyRenewals
+import com.openusage.ui.CompanionTokens
+import com.openusage.ui.QuotaDotsIndicator
+import com.openusage.ui.resolveProviderVisual
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

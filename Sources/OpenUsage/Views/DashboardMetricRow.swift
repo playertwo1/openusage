@@ -20,7 +20,7 @@ struct DashboardMetricRow: View {
             switch model.mark {
             case .bar(let fill, let severity, let value, let reset, let flame):
                 UsageMeterBar(fill: fill, severity: severity)
-                    .hoverTooltip(paceTooltip)
+                    .hoverTooltip(paceTooltip, accessibilityHint: false)
                 HStack(spacing: Theme.Spacing.xxs) {
                     if flame {
                         Image(systemName: "flame.fill")
@@ -50,7 +50,16 @@ struct DashboardMetricRow: View {
         .padding(.horizontal, DashboardGrid.inset)
         .frame(height: DashboardGrid.rowHeight)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
+        .accessibilityValue(Self.paceAccessibilityValue(for: model.mark, paceTooltip: paceTooltip) ?? "")
+    }
+
+    nonisolated static func paceAccessibilityValue(
+        for mark: DashboardRowModel.Mark,
+        paceTooltip: String?
+    ) -> String? {
+        guard case .bar = mark, let paceTooltip, !paceTooltip.isEmpty else { return nil }
+        return paceTooltip
     }
 
     /// A figure keeps the row's colour until it warns.
@@ -58,7 +67,7 @@ struct DashboardMetricRow: View {
         severity == .normal ? AnyShapeStyle(.primary) : AnyShapeStyle(Theme.severityColor(severity))
     }
 
-    static func expiryAccessibilityValue(_ severity: WidgetData.MeterSeverity) -> String? {
+    nonisolated static func expiryAccessibilityValue(_ severity: WidgetData.MeterSeverity) -> String? {
         switch severity {
         case .normal: nil
         case .warning: "a reset expires within 7 days"

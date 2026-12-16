@@ -56,12 +56,23 @@ public static class CompanionChecks
         for (var i = 0; i < 4; i++)
         {
             var bad = await http.PostAsync("/companion/v1/pair", new StringContent("""{"code":"000000"}""", Encoding.UTF8, "application/json"));
-            Check(bad.StatusCode == HttpStatusCode.Unauthorized, "Invalid code returns 401");
+            var badJson = JsonNode.Parse(await bad.Content.ReadAsStringAsync())!;
+            Check(bad.StatusCode == HttpStatusCode.Unauthorized && badJson["error"]!.GetValue<string>() == "invalid_code", "Invalid code returns 401 invalid_code");
         }
         var locked = await http.PostAsync("/companion/v1/pair", new StringContent("""{"code":"000000"}""", Encoding.UTF8, "application/json"));
-        Check(locked.StatusCode == HttpStatusCode.TooManyRequests, "Fifth failure returns 429 lockout");
+        var lockedJson = JsonNode.Parse(await locked.Content.ReadAsStringAsync())!;
+        Check(locked.StatusCode == HttpStatusCode.TooManyRequests && lockedJson["error"]!.GetValue<string>() == "too_many_attempts", "Fifth failure returns 429 too_many_attempts");
         var afterLock = await http.PostAsync("/companion/v1/pair", new StringContent($"{{\"code\":\"{firstCode}\"}}", Encoding.UTF8, "application/json"));
-        Check(afterLock.StatusCode == HttpStatusCode.TooManyRequests, "Locked-out pairing rejects even the original code");
+        var afterLockJson = JsonNode.Parse(await afterLock.Content.ReadAsStringAsync())!;
+        Check(afterLock.StatusCode == HttpStatusCode.TooManyRequests && afterLockJson["error"]!.GetValue<string>() == "too_many_attempts", "Locked-out pairing rejects even the original code with too_many_attempts");
+
+        // Stop clears pending pairing code and lockout state
+        var (stoppedCode, _) = bridge.StartPairing();
+        bridge.Stop();
+        bridge.Sync();
+        var afterStop = await http.PostAsync("/companion/v1/pair", new StringContent($"{{\"code\":\"{stoppedCode}\"}}", Encoding.UTF8, "application/json"));
+        var afterStopJson = JsonNode.Parse(await afterStop.Content.ReadAsStringAsync())!;
+        Check(afterStop.StatusCode == HttpStatusCode.Unauthorized && afterStopJson["error"]!.GetValue<string>() == "code_expired", "Stopping bridge clears pending pairing code");
 
         // Expired code check
         var (expiredCode, _) = bridge.StartPairing();
@@ -184,6 +195,41 @@ public static class CompanionChecks
         store.Edit(s => s.Companion.Enabled = false);
         bridge.Sync();
         Check(!bridge.IsListening, "Disabling companion closes the loopback listener");
+
+        // Simulated storage failure during pairing logs error and returns HTTP 500 storage_error
+        var errDir = Path.Combine(rootDir, "companion-storage-error");
+        var errLogDir = Path.Combine(rootDir, "companion-storage-error-log");
+        Directory.CreateDirectory(errDir);
+        Directory.CreateDirectory(errLogDir);
+        var errPort = FreePort();
+        var errStore = new AccountStore(errDir);
+        errStore.Edit(s => { s.Companion.Enabled = true; s.Companion.Port = errPort; });
+        using (var errBridge = new CompanionBridgeServer(errStore, () => statuses, () => now))
+        {
+            errBridge.Sync();
+            var (errCode, _) = errBridge.StartPairing();
+            var errAccountsPath = Path.Combine(errDir, "accounts.dat");
+            File.Delete(errAccountsPath);
+            Directory.CreateDirectory(errAccountsPath);
+            AppLog.LogDirectoryOverride = errLogDir;
+            try
+            {
+                using var errHttp = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{errPort}") };
+                var errResp = await errHttp.PostAsync("/companion/v1/pair", new StringContent($"{{\"code\":\"{errCode}\"}}", Encoding.UTF8, "application/json"));
+                var errBody = await errResp.Content.ReadAsStringAsync();
+                Check(errResp.StatusCode == HttpStatusCode.InternalServerError && errBody == """{"error":"storage_error"}""",
+                    $"Storage failure during pairing must return HTTP 500 storage_error (got {(int)errResp.StatusCode}: {errBody})");
+            }
+            finally
+            {
+                AppLog.LogDirectoryOverride = null;
+            }
+            Check(errStore.State.Companion.PairedDevices.Count == 0, "Failed pairing must not retain paired device in memory");
+            Check(Directory.GetFiles(errDir, "*.tmp").Length == 0, "Failed pairing must not leave orphan .tmp files");
+            var errLogPath = Path.Combine(errLogDir, "errors.log");
+            Check(File.Exists(errLogPath) && File.ReadAllText(errLogPath).Contains("CompanionBridgePair", StringComparison.Ordinal),
+                "Failed pairing must log a CompanionBridgePair error entry");
+        }
 
         // Tailscale Serve discovery + pairing payload checks
         var serveSample = """

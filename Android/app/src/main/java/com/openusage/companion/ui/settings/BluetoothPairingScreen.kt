@@ -7,11 +7,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
@@ -25,26 +23,25 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.openusage.companion.data.CompanionUiState
 import com.openusage.companion.ui.CompanionEvent
-import com.openusage.companion.ui.components.GroupItemDivider
-import com.openusage.companion.ui.components.GroupedCard
+import com.openusage.companion.ui.components.CompanionRadioGroup
+import com.openusage.companion.ui.components.CompanionRadioRow
 import com.openusage.companion.ui.components.TopBackAction
-import com.openusage.companion.ui.theme.CompanionTokens
+import com.openusage.ui.CompanionTokens
+import com.openusage.ui.GroupItemDivider
+import com.openusage.ui.GroupedCard
 
 @Composable
 fun BluetoothPairingScreen(
@@ -150,34 +147,22 @@ fun BluetoothPairingScreen(
                         )
                     }
 
-                    uiState.discoveredBluetoothHosts.forEachIndexed { index, host ->
-                        if (index > 0) GroupItemDivider()
-                        val selected = selectedAddress == host.address
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 52.dp)
-                                .clickable(role = Role.RadioButton) {
-                                    selectedAddress = host.address
-                                    selectedName = host.displayName
-                                }
-                                .padding(vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = host.displayName,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = CompanionTokens.TextPrimary,
-                                )
-                                Text(
-                                    text = "Confirme o código e o Host ID no OpenUsage Windows",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = CompanionTokens.TextSecondary,
+                    if (uiState.discoveredBluetoothHosts.isNotEmpty()) {
+                        CompanionRadioGroup {
+                            uiState.discoveredBluetoothHosts.forEachIndexed { index, host ->
+                                if (index > 0) GroupItemDivider()
+                                CompanionRadioRow(
+                                    title = host.displayName,
+                                    subtitle = "Confirme o código e o Host ID no OpenUsage Windows",
+                                    selected = selectedAddress == host.address,
+                                    onClick = {
+                                        selectedAddress = host.address
+                                        selectedName = host.displayName
+                                    },
+                                    minHeight = 52.dp,
+                                    contentPadding = PaddingValues(vertical = 8.dp),
                                 )
                             }
-                            RadioButton(selected = selected, onClick = null)
                         }
                     }
 
