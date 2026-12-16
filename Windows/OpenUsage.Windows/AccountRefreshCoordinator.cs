@@ -168,7 +168,18 @@ internal sealed class AccountRefreshCoordinator
         timeout.CancelAfter(secondaryTimeout);
         try
         {
-            var snapshot = await usage.RefreshSecondaryAsync(account.Kind, account.Credential, timeout.Token, account.Id).ConfigureAwait(false);
+            var credential = account.Credential;
+            if (ProviderLogin.NeedsRefresh(account.Kind, credential, clock()))
+                credential = await RenewAsync(account, timeout.Token).ConfigureAwait(false);
+            UsageSnapshot? snapshot;
+            try { snapshot = await usage.RefreshSecondaryAsync(account.Kind, credential, timeout.Token, account.Id).ConfigureAwait(false); }
+            catch (ProviderException error) when (error.StatusCode == 401 && credential.RefreshToken is not null)
+            {
+                var latest = store.State.Accounts.FirstOrDefault(a => a.Id == account.Id);
+                if (latest is null) return;
+                credential = await RenewAsync(latest, timeout.Token).ConfigureAwait(false);
+                snapshot = await usage.RefreshSecondaryAsync(account.Kind, credential, timeout.Token, account.Id).ConfigureAwait(false);
+            }
             if (snapshot is not null && store.State.Accounts.Any(a => a.Id == account.Id)) state.Snapshot = snapshot;
         }
         catch (Exception error)
