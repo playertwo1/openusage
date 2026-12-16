@@ -57,6 +57,7 @@ class MainViewModel(
     val signIn: StateFlow<SignInState> = signInState.asStateFlow()
 
     private var signInJob: Job? = null
+    private var pendingTargetAccountId: String? = null
     private var pastes = Channel<String>(Channel.CONFLATED)
 
     fun refreshAll() {
@@ -108,17 +109,25 @@ class MainViewModel(
         resumed.value = value
     }
 
-    fun startSignIn(provider: Provider) = beginLogin(provider, device = login.supportsDevice(provider))
+    fun startSignIn(provider: Provider) = beginLogin(provider, device = login.supportsDevice(provider), targetAccountId = null)
 
-    private fun beginLogin(provider: Provider, device: Boolean) {
+    fun reauthenticate(account: Account) =
+        beginLogin(account.provider, device = login.supportsDevice(account.provider), targetAccountId = account.id)
+
+    fun retrySignIn(provider: Provider) =
+        beginLogin(provider, device = login.supportsDevice(provider), targetAccountId = pendingTargetAccountId)
+
+    private fun beginLogin(provider: Provider, device: Boolean, targetAccountId: String? = null) {
         cancelSignIn()
+        pendingTargetAccountId = targetAccountId
         signInState.value = SignInState.Working(provider)
         pastes = Channel(Channel.CONFLATED)
         signInJob = viewModelScope.launch {
             try {
                 val result = if (device) deviceSignIn(provider) else browserSignIn(provider)
                 signInState.value = SignInState.Working(provider)
-                val account = repository.add(provider, result)
+                val account = repository.add(provider, result, targetAccountId = targetAccountId)
+                pendingTargetAccountId = null
                 signInState.value = SignInState.Idle
                 repository.refresh(account.id)
             } catch (error: ProviderException) {
@@ -133,9 +142,9 @@ class MainViewModel(
         }
     }
 
-    fun useDeviceCode(provider: Provider) = beginLogin(provider, device = true)
+    fun useDeviceCode(provider: Provider) = beginLogin(provider, device = true, targetAccountId = pendingTargetAccountId)
 
-    fun useBrowser() = beginLogin(Provider.CODEX, device = false)
+    fun useBrowser() = beginLogin(Provider.CODEX, device = false, targetAccountId = pendingTargetAccountId)
 
     fun submitPastedCode(text: String) {
         pastes.trySend(text)
@@ -144,6 +153,7 @@ class MainViewModel(
     fun cancelSignIn() {
         signInJob?.cancel()
         signInJob = null
+        pendingTargetAccountId = null
         signInState.value = SignInState.Idle
     }
 
