@@ -87,6 +87,37 @@ final class SecondaryReadCadenceTests: XCTestCase {
         XCTAssertEqual(counts.perHour[CursorUsageClient.planURL.path], 1)
     }
 
+    func testCursorReadsStripeAndCreditsHourlyAndReReadsOnForcedRefresh() async throws {
+        let token = "e30." + Data(#"{"sub":"auth0|user_fake"}"#.utf8).base64EncodedString()
+            .replacingOccurrences(of: "=", with: "") + ".sig"
+        let credential = AccountCredential.oauth(OAuthTokens(
+            accessToken: token, refreshToken: "refresh", expiresAt: start.addingTimeInterval(30 * 86_400)
+        ))
+        let handler: @Sendable (HTTPRequest) -> HTTPResponse = { request in
+            switch request.url {
+            case CursorUsageClient.stripeURL:
+                return Self.ok(#"{"customerBalance":-1500}"#)
+            case CursorUsageClient.creditsURL:
+                return Self.ok(#"{"hasCreditGrants":true,"totalCents":5000,"usedCents":1000}"#)
+            case CursorUsageClient.planURL:
+                return Self.ok(#"{"planInfo":{"planName":"Pro"}}"#)
+            default:
+                return Self.ok(#"{"planUsage":{"limit":40000,"remaining":30000,"totalPercentUsed":25},"enabled":true}"#)
+            }
+        }
+        let counts = try await hourOfRefreshes(.cursor, credential: credential, handler: handler)
+        XCTAssertEqual(counts.perHour[CursorUsageClient.usageURL.path], 12)
+        XCTAssertEqual(counts.perHour[CursorUsageClient.planURL.path], 1)
+        XCTAssertEqual(counts.perHour[CursorUsageClient.stripeURL.path], 1)
+        XCTAssertEqual(counts.perHour[CursorUsageClient.creditsURL.path], 1)
+        XCTAssertEqual(counts.nextHour[CursorUsageClient.stripeURL.path], 1, "stripe read again once the hour is up")
+        XCTAssertEqual(counts.nextHour[CursorUsageClient.creditsURL.path], 1, "credits read again once the hour is up")
+
+        let forced = try await passThenForcedRefresh(.cursor, credential: credential, handler: handler)
+        XCTAssertEqual(forced.map { $0[CursorUsageClient.stripeURL.path] }, [1, 2])
+        XCTAssertEqual(forced.map { $0[CursorUsageClient.creditsURL.path] }, [1, 2])
+    }
+
     func testAntigravityReadsCodeAssistHourly() async throws {
         let counts = try await hourOfRefreshes(.antigravity, credential: .oauth(OAuthTokens(accessToken: "token"))) { request in
             request.url.path.hasSuffix(AntigravityUsageClient.loadCodeAssistPath)

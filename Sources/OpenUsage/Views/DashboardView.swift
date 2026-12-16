@@ -41,7 +41,7 @@ struct DashboardView: View {
                 AddAccountSheet(flow: AddAccountFlow(store: container.accounts))
             }
             .background(
-                PopoverKeyReader { key in
+                PopoverKeyReader(focusResetTrigger: popover.screen) { key in
                     switch key {
                     case .escape:
                         return popover.back()
@@ -170,6 +170,7 @@ struct DashboardView: View {
                         pageWidth: PanelMetrics.width
                     ))
                     .allowsHitTesting(popover.screen == .settings)
+                    .disabled(Self.isSettingsOverlayDisabled(pages: pages))
                     .accessibilityHidden(popover.screen != .settings)
             }
         }
@@ -204,6 +205,10 @@ struct DashboardView: View {
 
     static func settingsChromeIsVisible(pages: [PopoverScreen]) -> Bool {
         pages.contains(.settings)
+    }
+
+    static func isSettingsOverlayDisabled(pages: [PopoverScreen]) -> Bool {
+        !settingsChromeIsVisible(pages: pages)
     }
 
     private var isSliding: Bool {

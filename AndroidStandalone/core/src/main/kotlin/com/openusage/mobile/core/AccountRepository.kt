@@ -2,9 +2,12 @@ package com.openusage.mobile.core
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -65,10 +68,15 @@ class AccountRepository(
         emptyList()
     }
 
-    private suspend fun save(accounts: List<Account>) {
+    private suspend fun save(accounts: List<Account>, onCommitted: () -> Unit = {}) {
+        currentCoroutineContext().ensureActive()
         val encoded = LenientJson.encodeToString(StoredAccounts.serializer(), StoredAccounts(accounts = accounts))
-        withContext(ioDispatcher) { store.write(encoded) }
-        state.value = accounts
+        withContext(NonCancellable) {
+            withContext(ioDispatcher) { store.write(encoded) }
+            state.value = accounts
+            onCommitted()
+        }
+        currentCoroutineContext().ensureActive()
     }
 
     /** Adds a signed-in account at the bottom. Signing in to an account already in the list replaces its sign-in. */
@@ -80,20 +88,27 @@ class AccountRepository(
         }
         val account = existing?.copy(label = result.label, credential = result.credential, lastError = null, retryAfterMillis = null)
             ?: Account(UUID.randomUUID().toString(), provider, result.label, result.credential)
-        save(if (existing != null) current.map { if (it.id == existing.id) account else it } else current + account)
-        if (existing != null) {
-            credentialGenerations[existing.id] = (credentialGenerations[existing.id] ?: 0L) + 1L
-            usage.forgetAccount(existing.id)
-        }
+        save(
+            if (existing != null) current.map { if (it.id == existing.id) account else it } else current + account,
+            onCommitted = {
+                if (existing != null) {
+                    credentialGenerations[existing.id] = (credentialGenerations[existing.id] ?: 0L) + 1L
+                    usage.forgetAccount(existing.id)
+                }
+            },
+        )
         account
     }
 
     suspend fun remove(id: String) = mutex.withLock {
-        save(state.value.filterNot { it.id == id })
-        refreshLocks.remove(id)
-        credentialGenerations.remove(id)
-        usage.forgetAccount(id)
-        Unit
+        save(
+            state.value.filterNot { it.id == id },
+            onCommitted = {
+                refreshLocks.remove(id)
+                credentialGenerations.remove(id)
+                usage.forgetAccount(id)
+            },
+        )
     }
 
     /** Refreshes every account in parallel; one account's failure shows on its card only. */
