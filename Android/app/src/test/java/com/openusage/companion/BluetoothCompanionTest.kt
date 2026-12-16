@@ -1,5 +1,11 @@
 package com.openusage.companion
 
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.openusage.companion.data.ActiveChannel
@@ -7,6 +13,7 @@ import com.openusage.companion.data.CompanionSqliteStore
 import com.openusage.companion.data.FavoriteMetricRef
 import com.openusage.companion.data.LiveCompanionRepository
 import com.openusage.companion.data.TransportMode
+import com.openusage.companion.network.AndroidBleGattTransport
 import com.openusage.companion.network.BleSnapshotManifest
 import com.openusage.companion.network.BleSnapshotReassembler
 import com.openusage.companion.network.BluetoothCompanionClient
@@ -22,10 +29,13 @@ import com.openusage.companion.network.HttpResponseData
 import com.openusage.companion.network.ReassemblyResult
 import com.openusage.companion.security.SecretVault
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -34,11 +44,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowBluetoothGatt
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.time.Instant
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -358,5 +377,185 @@ class BluetoothCompanionTest {
         assertTrue(repo.state.value.connectionOnline)
         assertEquals(2, repo.state.value.snapshot?.accounts?.count { it.provider == "claude" })
         assertEquals(3, repo.state.value.snapshot?.accounts?.count { it.provider == "antigravity" })
+    }
+
+    @Implements(BluetoothGatt::class)
+    class CountingShadowBluetoothGatt : ShadowBluetoothGatt() {
+        @Implementation
+        override fun close() {
+            closeCount.incrementAndGet()
+            super.close()
+        }
+
+        companion object {
+            val closeCount = AtomicInteger(0)
+        }
+    }
+
+    @Test
+    fun androidBleGattTransportFailsFastWhenConnectGattReturnsNull() = runBlocking {
+        val transport = AndroidBleGattTransport(context)
+        val adapter = (context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
+        val device = adapter.getRemoteDevice("AA:BB:CC:DD:EE:FF")
+        val startedAtMs = System.currentTimeMillis()
+        var failure: Throwable? = null
+        try {
+            withTimeout(10_000L) {
+                transport.executeGattExchange(device, """{"op":"pair"}""".toByteArray()) { _, _ -> null }
+            }
+        } catch (t: Throwable) {
+            failure = t
+        }
+        val elapsedMs = System.currentTimeMillis() - startedAtMs
+        assertTrue("Expected IllegalStateException, got $failure", failure is IllegalStateException)
+        assertTrue("Expected fast failure without waiting for timeout, took ${elapsedMs}ms", elapsedMs < 2_000L)
+    }
+
+    @Test
+    @Config(sdk = [34], shadows = [CountingShadowBluetoothGatt::class])
+    fun androidBleGattTransportClosesGattImmediatelyWhenCancelledBeforeConnectReturns() = runBlocking {
+        CountingShadowBluetoothGatt.closeCount.set(0)
+        val transport = AndroidBleGattTransport(context)
+        val adapter = (context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
+        val device = adapter.getRemoteDevice("AA:BB:CC:DD:EE:01")
+        val gatt = ShadowBluetoothGatt.newInstance(device)
+        val enteredConnect = CountDownLatch(1)
+        val allowConnectReturn = CountDownLatch(1)
+
+        val job = async(Dispatchers.Default) {
+            transport.executeGattExchange(device, """{"op":"pair"}""".toByteArray()) { _, _ ->
+                enteredConnect.countDown()
+                assertTrue(allowConnectReturn.await(5, TimeUnit.SECONDS))
+                gatt
+            }
+        }
+
+        assertTrue(enteredConnect.await(5, TimeUnit.SECONDS))
+        job.cancel()
+        allowConnectReturn.countDown()
+
+        var cancelled = false
+        try {
+            job.await()
+        } catch (_: CancellationException) {
+            cancelled = true
+        }
+        assertTrue(cancelled)
+        assertTrue((Shadows.shadowOf(gatt) as ShadowBluetoothGatt).isClosed)
+        assertEquals(1, CountingShadowBluetoothGatt.closeCount.get())
+    }
+
+    @Test
+    @Config(sdk = [34], shadows = [CountingShadowBluetoothGatt::class])
+    fun androidBleGattTransportSynchronizesConcurrentCallbacksAndClosesGattAtMostOnce() = runBlocking {
+        val transport = AndroidBleGattTransport(context)
+        val adapter = (context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
+        val device = adapter.getRemoteDevice("AA:BB:CC:DD:EE:02")
+        Shadows.shadowOf(device).setBondState(BluetoothDevice.BOND_BONDED)
+
+        val controlChar = BluetoothGattCharacteristic(
+            BluetoothCompanionProtocol.CONTROL_CHAR_UUID,
+            BluetoothGattCharacteristic.PROPERTY_WRITE or BluetoothGattCharacteristic.PROPERTY_NOTIFY,
+            BluetoothGattCharacteristic.PERMISSION_WRITE,
+        )
+        val dataChar = BluetoothGattCharacteristic(
+            BluetoothCompanionProtocol.DATA_CHAR_UUID,
+            BluetoothGattCharacteristic.PROPERTY_READ or BluetoothGattCharacteristic.PROPERTY_NOTIFY,
+            BluetoothGattCharacteristic.PERMISSION_READ,
+        )
+        val manifestBytes = """{"ok":true,"op":"snapshot","totalChunks":4}""".toByteArray(Charsets.UTF_8)
+        val pool = Executors.newFixedThreadPool(4)
+
+        try {
+            repeat(25) { round ->
+                supervisorScope {
+                    CountingShadowBluetoothGatt.closeCount.set(0)
+                    val gatt = ShadowBluetoothGatt.newInstance(device)
+                    val callbackDeferred = CompletableDeferred<BluetoothGattCallback>()
+
+                    val job = async(Dispatchers.Default) {
+                        transport.executeGattExchange(device, """{"op":"snapshot"}""".toByteArray()) { _, cb ->
+                            callbackDeferred.complete(cb)
+                            gatt
+                        }
+                    }
+
+                    val callback = callbackDeferred.await()
+                    val startLatch = CountDownLatch(1)
+                    val doneLatch = CountDownLatch(4)
+                    val threadError = AtomicReference<Throwable?>(null)
+
+                    pool.execute {
+                        try {
+                            startLatch.await()
+                            repeat(4) { idx ->
+                                callback.onCharacteristicChanged(gatt, dataChar, byteArrayOf(idx.toByte()))
+                            }
+                        } catch (t: Throwable) {
+                            threadError.compareAndSet(null, t)
+                        } finally {
+                            doneLatch.countDown()
+                        }
+                    }
+                    pool.execute {
+                        try {
+                            startLatch.await()
+                            callback.onCharacteristicChanged(gatt, controlChar, manifestBytes)
+                        } catch (t: Throwable) {
+                            threadError.compareAndSet(null, t)
+                        } finally {
+                            doneLatch.countDown()
+                        }
+                    }
+                    pool.execute {
+                        try {
+                            startLatch.await()
+                            callback.onConnectionStateChange(
+                                gatt,
+                                BluetoothGatt.GATT_SUCCESS,
+                                BluetoothProfile.STATE_DISCONNECTED,
+                            )
+                        } catch (t: Throwable) {
+                            threadError.compareAndSet(null, t)
+                        } finally {
+                            doneLatch.countDown()
+                        }
+                    }
+                    pool.execute {
+                        try {
+                            startLatch.await()
+                            if (round % 2 == 0) {
+                                job.cancel()
+                            } else {
+                                callback.onCharacteristicChanged(gatt, dataChar, byteArrayOf(99))
+                            }
+                        } catch (t: Throwable) {
+                            threadError.compareAndSet(null, t)
+                        } finally {
+                            doneLatch.countDown()
+                        }
+                    }
+
+                    startLatch.countDown()
+                    assertTrue(doneLatch.await(5, TimeUnit.SECONDS))
+                    val outcome = runCatching { job.await() }
+                    if (outcome.isSuccess) {
+                        val exchange = outcome.getOrThrow()
+                        assertTrue(exchange.isEncryptedAndAuthenticated)
+                    } else {
+                        val err = outcome.exceptionOrNull()
+                        assertTrue(
+                            "Unexpected error in round $round: $err",
+                            err is CancellationException || err is IllegalStateException,
+                        )
+                    }
+
+                    assertEquals("Unexpected callback thread error: ${threadError.get()}", null, threadError.get())
+                    assertEquals("BluetoothGatt must be closed exactly once in round $round", 1, CountingShadowBluetoothGatt.closeCount.get())
+                }
+            }
+        } finally {
+            pool.shutdownNow()
+        }
     }
 }

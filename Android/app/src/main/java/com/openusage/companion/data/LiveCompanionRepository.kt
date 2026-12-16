@@ -6,12 +6,9 @@ import com.openusage.companion.model.SnapshotParser
 import com.openusage.companion.network.AndroidBleGattTransport
 import com.openusage.companion.network.BluetoothCompanionClient
 import com.openusage.companion.network.BluetoothPairResult
-import com.openusage.companion.network.BluetoothSnapshotResult
 import com.openusage.companion.network.CompanionApiClient
 import com.openusage.companion.network.LanCompanionClient
-import com.openusage.companion.network.LanSnapshotResult
 import com.openusage.companion.network.PairResult
-import com.openusage.companion.network.RemoteSnapshotResult
 import com.openusage.companion.notifications.CompanionNotificationHelper
 import com.openusage.companion.security.KeystoreSecretVault
 import com.openusage.companion.security.SecretVault
@@ -55,6 +52,12 @@ class LiveCompanionRepository(
     private val closed = AtomicBoolean(false)
     private val alertEvaluator = AlertEvaluator()
     private val refreshInFlight = AtomicBoolean(false)
+    private val snapshotFetcher = CompanionSnapshotFetcher(
+        vault = vault,
+        api = api,
+        lanClient = lanClient,
+        bluetoothClient = bluetoothClient,
+    )
     private val _state: MutableStateFlow<CompanionUiState>
     override val state: StateFlow<CompanionUiState>
 
@@ -65,6 +68,7 @@ class LiveCompanionRepository(
             ?.let { SnapshotParser.parse(it) as? SnapshotParseResult.Success }
             ?.snapshot
         val hasPerm = CompanionNotificationHelper.hasPermission(appContext)
+        val credentials = snapshotFetcher.inspectCredentials()
         _state = MutableStateFlow(
             CompanionUiState(
                 isPaired = persisted.isPaired,
@@ -77,6 +81,9 @@ class LiveCompanionRepository(
                 activeChannel = ActiveChannel.LAST_READING,
                 connectionOnline = false,
                 snapshot = parsedSnapshot,
+                hasTailscaleToken = credentials.hasTailscaleToken,
+                hasBluetoothToken = credentials.hasBluetoothToken,
+                hasLanToken = credentials.hasLanToken,
                 alertPrefs = AlertPreferences(
                     alertsEnabled = persisted.alertsEnabled,
                     enable5hWindow = persisted.enable5hWindow,
@@ -133,9 +140,13 @@ class LiveCompanionRepository(
                 activeChannel = if (online) ActiveChannel.TAILSCALE else ActiveChannel.LAST_READING,
                 connectionOnline = online,
                 snapshot = parsed,
+                connectionIssue = null,
                 schemaWarning = null,
                 pairingError = null,
                 bluetoothError = null,
+                hasTailscaleToken = true,
+                hasBluetoothToken = false,
+                hasLanToken = false,
                 transientNotice = null,
                 favorites = favorites,
                 alertHistory = (newAlerts + prev.alertHistory).distinctBy { it.id }.take(20),
@@ -205,6 +216,7 @@ class LiveCompanionRepository(
                     if (!sameHost) {
                         alertEvaluator.clear()
                     }
+                    val credentials = snapshotFetcher.inspectCredentials()
                     _state.update {
                         it.copy(
                             isPaired = true,
@@ -213,8 +225,12 @@ class LiveCompanionRepository(
                             hostId = result.hostId.ifBlank { it.hostId },
                             activeChannel = ActiveChannel.TAILSCALE,
                             connectionOnline = true,
+                            connectionIssue = null,
                             pairingError = null,
                             schemaWarning = null,
+                            hasTailscaleToken = credentials.hasTailscaleToken,
+                            hasBluetoothToken = credentials.hasBluetoothToken,
+                            hasLanToken = credentials.hasLanToken,
                             transientNotice = "Conectado ao OpenUsage Windows.",
                             isRefreshing = false,
                         )
@@ -312,6 +328,7 @@ class LiveCompanionRepository(
                     if (!sameHost) {
                         alertEvaluator.clear()
                     }
+                    val credentials = snapshotFetcher.inspectCredentials()
                     _state.update {
                         it.copy(
                             isPaired = true,
@@ -321,13 +338,18 @@ class LiveCompanionRepository(
                             bluetoothHostLabel = hostLabel.ifBlank { "Notebook Windows" },
                             activeChannel = ActiveChannel.BLUETOOTH,
                             connectionOnline = true,
+                            connectionIssue = null,
                             bluetoothError = null,
                             schemaWarning = null,
+                            hasTailscaleToken = credentials.hasTailscaleToken,
+                            hasBluetoothToken = credentials.hasBluetoothToken,
+                            hasLanToken = credentials.hasLanToken,
                             transientNotice = "Bluetooth pareado (${result.hostId}).",
                             isRefreshing = false,
                         )
                     }
                     persistConfig()
+                    scheduleWork()
                     withContext(mainDispatcher) { onSuccess() }
                     refreshNowInternal()
                 }
@@ -350,13 +372,30 @@ class LiveCompanionRepository(
 
     override fun clearBluetoothPairing() {
         vault.clearBluetoothToken()
+        val credentials = snapshotFetcher.inspectCredentials()
         _state.update { prev ->
-            val stillHasTailscale = prev.hostUrl.isNotBlank() && !vault.readToken().isNullOrBlank()
+            val stillHasTailscale = prev.hostUrl.isNotBlank() && credentials.hasTailscaleToken
+            val updatedMode = when (prev.transportMode) {
+                TransportMode.BLUETOOTH -> TransportMode.AUTO
+                TransportMode.WIFI -> if (prev.hostId.isNotBlank() && credentials.hasLanToken) prev.transportMode else TransportMode.AUTO
+                else -> prev.transportMode
+            }
             prev.copy(
                 bluetoothDeviceAddress = "",
                 bluetoothHostLabel = "",
                 bluetoothError = null,
                 isPaired = stillHasTailscale,
+                transportMode = updatedMode,
+                hasTailscaleToken = credentials.hasTailscaleToken,
+                hasBluetoothToken = credentials.hasBluetoothToken,
+                hasLanToken = credentials.hasLanToken,
+                connectionIssue = if (prev.connectionIssue is ConnectionIssue.Revoked &&
+                    prev.connectionIssue.channel == ActiveChannel.BLUETOOTH
+                ) {
+                    null
+                } else {
+                    prev.connectionIssue
+                },
                 activeChannel = if (prev.activeChannel == ActiveChannel.BLUETOOTH) {
                     ActiveChannel.LAST_READING
                 } else {
@@ -383,12 +422,17 @@ class LiveCompanionRepository(
                 hostId = "",
                 bluetoothDeviceAddress = "",
                 bluetoothHostLabel = "",
+                transportMode = TransportMode.AUTO,
                 activeChannel = ActiveChannel.LAST_READING,
                 connectionOnline = false,
                 snapshot = null,
+                connectionIssue = null,
                 schemaWarning = null,
                 pairingError = null,
                 bluetoothError = null,
+                hasTailscaleToken = false,
+                hasBluetoothToken = false,
+                hasLanToken = false,
                 discoveredBluetoothHosts = emptyList(),
                 alertHistory = emptyList(),
                 favorites = emptyList(),
@@ -423,104 +467,53 @@ class LiveCompanionRepository(
     private suspend fun refreshNowInternal() {
         val current = _state.value
         if (!current.isPaired || current.demoMode) return
-        val hasBle = current.bluetoothDeviceAddress.isNotBlank() && bluetoothClient != null && !vault.readBluetoothToken().isNullOrBlank()
-        val hasTailscale = current.hostUrl.isNotBlank() && !vault.readToken().isNullOrBlank()
-        val lanTokens = listOfNotNull(vault.readBluetoothToken(), vault.readToken()).filter { it.isNotBlank() }
-        val hasLan = lanClient != null && current.hostId.isNotBlank() && lanTokens.isNotEmpty()
-        if (!hasBle && !hasTailscale && !hasLan) {
-            _state.update {
-                it.copy(
-                    connectionOnline = false,
-                    activeChannel = ActiveChannel.LAST_READING,
-                    schemaWarning = "Credencial ausente. Conecte este celular novamente.",
-                )
-            }
-            return
-        }
         if (!refreshInFlight.compareAndSet(false, true)) return
-        _state.update { it.copy(isRefreshing = true) }
+        _state.update {
+            it.copy(
+                isRefreshing = true,
+                connectionIssue = null,
+                schemaWarning = null,
+            )
+        }
         try {
             val now = clock()
-            val channels = when (current.transportMode) {
-                TransportMode.AUTO -> listOfNotNull(
-                    ActiveChannel.WIFI.takeIf { hasLan },
-                    ActiveChannel.BLUETOOTH.takeIf { hasBle },
-                    ActiveChannel.TAILSCALE.takeIf { hasTailscale },
-                )
-                TransportMode.BLUETOOTH -> listOfNotNull(ActiveChannel.BLUETOOTH.takeIf { hasBle })
-                TransportMode.TAILSCALE -> listOfNotNull(ActiveChannel.TAILSCALE.takeIf { hasTailscale })
-                TransportMode.WIFI -> listOfNotNull(ActiveChannel.WIFI.takeIf { hasLan })
-            }
+            val outcome = snapshotFetcher.fetch(
+                SnapshotFetchRequest(
+                    hostUrl = current.hostUrl,
+                    hostId = current.hostId,
+                    bluetoothDeviceAddress = current.bluetoothDeviceAddress,
+                    transportMode = current.transportMode,
+                    allowBluetooth = true,
+                ),
+            )
 
-            var handled = false
-            var lastWarning: String? = null
-            var lastNotice: String? = null
-            var lastBleError: String? = null
-
-            for (channel in channels) {
-                if (channel == ActiveChannel.WIFI) {
-                    // LAN errors are unauthenticated, so they never mark the phone as revoked.
-                    when (val lanRes = lanClient!!.fetchSnapshot(current.hostId, lanTokens)) {
-                        is LanSnapshotResult.Success -> {
-                            applyRemoteSnapshot(lanRes.rawJson, ActiveChannel.WIFI, now)
-                            handled = true
-                            break
-                        }
-                        LanSnapshotResult.WarmingUp -> lastNotice = "OpenUsage Windows ainda iniciando coleta."
-                        else -> Unit
+            when (outcome) {
+                is SnapshotFetchOutcome.Success -> {
+                    _state.update {
+                        it.copy(
+                            hasTailscaleToken = outcome.credentials.hasTailscaleToken,
+                            hasBluetoothToken = outcome.credentials.hasBluetoothToken,
+                            hasLanToken = outcome.credentials.hasLanToken,
+                        )
                     }
-                } else if (channel == ActiveChannel.BLUETOOTH) {
-                    val bleToken = vault.readBluetoothToken().orEmpty()
-                    when (val bleRes = bluetoothClient!!.fetchSnapshot(current.bluetoothDeviceAddress, bleToken, current.hostId)) {
-                        is BluetoothSnapshotResult.Success -> {
-                            applyRemoteSnapshot(bleRes.rawJson, ActiveChannel.BLUETOOTH, now)
-                            handled = true
-                            break
-                        }
-                        BluetoothSnapshotResult.Unauthorized -> {
-                            lastBleError = "Bluetooth revogado ou não autorizado no Windows."
-                            lastWarning = lastBleError
-                        }
-                        BluetoothSnapshotResult.WarmingUp -> {
-                            lastNotice = "OpenUsage Windows ainda iniciando coleta."
-                        }
-                        is BluetoothSnapshotResult.HostMismatch -> {
-                            lastBleError = "Identidade Bluetooth não corresponde ao notebook pareado."
-                            lastWarning = lastBleError
-                        }
-                        is BluetoothSnapshotResult.Error -> {
-                            lastBleError = bleRes.message
-                        }
-                    }
-                } else if (channel == ActiveChannel.TAILSCALE) {
-                    val token = vault.readToken().orEmpty()
-                    when (val remote = api.fetchSnapshot(current.hostUrl, token)) {
-                        is RemoteSnapshotResult.Success -> {
-                            applyRemoteSnapshot(remote.rawJson, ActiveChannel.TAILSCALE, now)
-                            handled = true
-                            break
-                        }
-                        RemoteSnapshotResult.Unauthorized -> {
-                            lastWarning = "Dispositivo revogado ou não autorizado. Pareie novamente."
-                        }
-                        RemoteSnapshotResult.WarmingUp -> {
-                            lastNotice = "OpenUsage Windows ainda iniciando coleta."
-                        }
-                        is RemoteSnapshotResult.Error -> Unit
-                    }
+                    applyRemoteSnapshot(outcome.rawJson, outcome.channel, now)
                 }
-            }
 
-            if (!handled) {
-                _state.update {
-                    it.copy(
-                        now = now,
-                        connectionOnline = false,
-                        activeChannel = ActiveChannel.LAST_READING,
-                        bluetoothError = lastBleError,
-                        schemaWarning = lastWarning ?: it.schemaWarning,
-                        transientNotice = lastNotice ?: it.transientNotice,
-                    )
+                is SnapshotFetchOutcome.Failure -> {
+                    _state.update {
+                        it.copy(
+                            now = now,
+                            connectionOnline = false,
+                            activeChannel = ActiveChannel.LAST_READING,
+                            connectionIssue = outcome.issue,
+                            schemaWarning = null,
+                            bluetoothError = outcome.bluetoothError,
+                            hasTailscaleToken = outcome.credentials.hasTailscaleToken,
+                            hasBluetoothToken = outcome.credentials.hasBluetoothToken,
+                            hasLanToken = outcome.credentials.hasLanToken,
+                            transientNotice = outcome.notice ?: it.transientNotice,
+                        )
+                    }
                 }
             }
             updateWidgets()
@@ -550,6 +543,7 @@ class LiveCompanionRepository(
                         now = now,
                         activeChannel = channel,
                         connectionOnline = true,
+                        connectionIssue = null,
                         schemaWarning = null,
                         bluetoothError = if (channel == ActiveChannel.BLUETOOTH) null else current.bluetoothError,
                         alertHistory = commit.alertHistory,

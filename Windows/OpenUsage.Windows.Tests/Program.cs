@@ -23,17 +23,55 @@ try
     var claudeIdentity = new Credential("claude-access", "claude-refresh", Extras: new() { ["account_identity"] = "claude-account/organization-one" });
     var identifiedClaude = b with { Credential = claudeIdentity };
     store.Replace(identifiedClaude);
-    store.Edit(state => state.Hidden.Add(AccountStore.MetricKey(b.Id, "Weekly")));
+    store.Edit(state =>
+    {
+        state.Pins[AccountStore.MetricKey(b.Id, "Session")] = true;
+        state.Hidden.Add(AccountStore.MetricKey(b.Id, "Weekly"));
+        state.MetricOrder[b.Id] = ["Weekly", "Session"];
+        state.History[b.Id] = [new WeekSample(DateTimeOffset.UtcNow.AddHours(-2), 18)];
+    });
+    store.SetCompanionShared(b.Id, true);
+    var savedCompanionId = store.State.Companion.AccountIds[b.Id];
     var duplicateClaude = new Account(Guid.NewGuid(), ProviderKind.Claude, "Other Claude", new Credential(
         "other-access", Extras: new() { ["account_identity"] = "claude-account/organization-two" }));
     store.Add(duplicateClaude);
-    Check(!AddAccountForm.IsDuplicateClaudeIdentity(store, identifiedClaude, claudeIdentity), "Claude Re-Login Must Allow The Same Account Identity");
-    Check(AddAccountForm.IsDuplicateClaudeIdentity(store, identifiedClaude, duplicateClaude.Credential), "Claude Re-Login Must Reject Another Existing Account Identity");
+    Check(!ReauthenticateForm.IsDuplicateIdentity(store, identifiedClaude, claudeIdentity), "Re-Login Must Allow The Same Account Identity");
+    Check(ReauthenticateForm.IsDuplicateIdentity(store, identifiedClaude, duplicateClaude.Credential), "Re-Login Must Reject Another Existing Account Identity");
+    foreach (var oauthKind in new[] { ProviderKind.Claude, ProviderKind.Codex, ProviderKind.Cursor, ProviderKind.Antigravity, ProviderKind.Copilot, ProviderKind.Grok })
+    {
+        var dupStore = new AccountStore(Path.Combine(directory, "dup-" + oauthKind));
+        var first = new Account(Guid.NewGuid(), oauthKind, "First", new Credential("t1", Extras: new() { ["account_identity"] = "id-one" }));
+        var second = new Account(Guid.NewGuid(), oauthKind, "Second", new Credential("t2", Extras: new() { ["account_identity"] = "id-two" }));
+        var otherKind = oauthKind == ProviderKind.Claude ? ProviderKind.Codex : ProviderKind.Claude;
+        var unrelated = new Account(Guid.NewGuid(), otherKind, "Other", new Credential("t3", Extras: new() { ["account_identity"] = "id-three" }));
+        dupStore.Add(first); dupStore.Add(second); dupStore.Add(unrelated);
+        Check(!ReauthenticateForm.IsDuplicateIdentity(dupStore, first, first.Credential), $"{oauthKind} Re-Login Must Allow Own Identity");
+        Check(ReauthenticateForm.IsDuplicateIdentity(dupStore, first, second.Credential), $"{oauthKind} Re-Login Must Reject Duplicate Identity");
+        Check(!ReauthenticateForm.IsDuplicateIdentity(dupStore, first, unrelated.Credential), $"{oauthKind} Re-Login Must Not Collide With Other Providers");
+    }
     var refreshedClaude = claudeIdentity with { AccessToken = "claude-new-access", RefreshToken = "claude-new-refresh" };
-    store.Replace(identifiedClaude with { Credential = refreshedClaude });
-    Check(store.State.Accounts.Any(account => account.Id == b.Id && account.Label == b.Label && account.Credential.AccessToken == "claude-new-access"), "Claude Re-Login Must Keep The Existing Account Card");
-    Check(store.State.Hidden.Contains(AccountStore.MetricKey(b.Id, "Weekly")), "Claude Re-Login Must Keep Display Preferences");
-    store.Edit(state => state.Hidden.Remove(AccountStore.MetricKey(b.Id, "Weekly")));
+    try
+    {
+        store.UpdateCredential(b.Id, ProviderKind.Codex, refreshedClaude);
+        throw new Exception("Mismatched Provider Kind Credential Update Accepted");
+    }
+    catch (InvalidOperationException) { }
+    Check(store.State.Accounts.First(account => account.Id == b.Id).Credential.AccessToken == "claude-access", "Mismatched Provider Kind Must Not Mutate Stored Credential");
+    store.UpdateCredential(b.Id, ProviderKind.Claude, refreshedClaude);
+    Check(store.State.Accounts.Any(account => account.Id == b.Id && account.Label == b.Label && account.Credential.AccessToken == "claude-new-access"), "UpdateCredential Must Keep The Existing Account Card");
+    Check(store.State.Pins[AccountStore.MetricKey(b.Id, "Session")], "UpdateCredential Must Keep Pins");
+    Check(store.State.Hidden.Contains(AccountStore.MetricKey(b.Id, "Weekly")), "UpdateCredential Must Keep Hidden Metrics");
+    Check(store.State.MetricOrder[b.Id].SequenceEqual(["Weekly", "Session"]), "UpdateCredential Must Keep Metric Order");
+    Check(store.State.History[b.Id].Count == 1, "UpdateCredential Must Keep History");
+    Check(store.State.Companion.SharedAccounts.Contains(b.Id) && store.State.Companion.AccountIds[b.Id] == savedCompanionId, "UpdateCredential Must Keep Companion Sharing");
+    store.Edit(state =>
+    {
+        state.Pins.Remove(AccountStore.MetricKey(b.Id, "Session"));
+        state.Hidden.Remove(AccountStore.MetricKey(b.Id, "Weekly"));
+        state.MetricOrder.Remove(b.Id);
+        state.History.Remove(b.Id);
+    });
+    store.SetCompanionShared(b.Id, false);
     Check(store.IsPinned(a, new Metric("Session", 10)), "Existing Codex Pin Default");
     Check(!store.IsPinned(a, new Metric("Spark", 10)), "Other Metrics Must Not Be Pinned By Default");
     Check(new[] { 60d, 50, 45, 40, 31, 30, 20, 10, 0 }.Select(MainForm.AlertLevel).SequenceEqual(new[] { 100, 50, 50, 40, 40, 30, 20, 10, 10 }), "Low Usage Alerts Must Fire At 50, 40, 30, 20 And 10 Percent Remaining");
@@ -197,8 +235,8 @@ try
     LoginChecks.Run();
     Check(WindowsIntegration.IsStartupApproved(null) && WindowsIntegration.IsStartupApproved([2, 0, 0]) && !WindowsIntegration.IsStartupApproved([3, 0, 0]) && !WindowsIntegration.IsStartupApproved([7]), "Launch At Sign-In Must Report Off When Disabled In Windows Startup Apps");
     UsageChecks.Run();
-    RefreshConcurrencyChecks.Run(directory);
     StorageConcurrencyChecks.Run(directory);
+    RefreshConcurrencyChecks.Run(directory);
     CompanionChecks.Run(directory);
     BluetoothCompanionChecks.Run(directory);
     LanCompanionChecks.Run(directory);
@@ -206,6 +244,7 @@ try
     var uiDirectory = Path.Combine(directory, "ui");
     Directory.CreateDirectory(uiDirectory);
     UiChecks.Run(uiDirectory, args.Length == 2 && args[0] == "--render" ? args[1] : null);
+    PerformanceChecks.Run(uiDirectory);
     Console.WriteLine("PASS: Storage, Ordering, Credential Protection, OAuth, Usage And Rendered UI Regression Checks");
 }
 finally

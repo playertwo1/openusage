@@ -33,7 +33,7 @@ public sealed class Api : IDisposable
         if (!response.IsSuccessStatusCode && !(allowOAuthError && response.StatusCode == HttpStatusCode.BadRequest))
             throw new ProviderException(response.StatusCode switch
             {
-                HttpStatusCode.Unauthorized => "Your Sign-In Has Expired. Remove This Account And Sign In Again.",
+                HttpStatusCode.Unauthorized => "Your Sign-In Has Expired. Sign In Again Or Update Your API Key To Keep Your Settings.",
                 HttpStatusCode.Forbidden => "The Provider Denied Access. Check The Account's Plan And Permissions.",
                 HttpStatusCode.TooManyRequests => "The Provider Is Rate Limiting Requests. Try Again Later.",
                 _ => $"The Provider Returned HTTP {(int)response.StatusCode}. Try Again Later."
