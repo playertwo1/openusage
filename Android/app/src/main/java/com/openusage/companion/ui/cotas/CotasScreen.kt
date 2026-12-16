@@ -50,6 +50,7 @@ import com.openusage.companion.model.ProviderAccountGroup
 import com.openusage.companion.model.SnapshotFormatting
 import com.openusage.companion.ui.CompanionEvent
 import com.openusage.companion.ui.components.BellIcon
+import com.openusage.companion.ui.components.CompanionTextAction
 import com.openusage.companion.ui.components.GearIcon
 import com.openusage.ui.CompanionTokens
 import com.openusage.ui.GroupItemDivider
@@ -489,13 +490,11 @@ private fun ConnectionStatusSection(
                     color = CompanionTokens.TextSecondary,
                 )
                 if (!uiState.demoMode) {
-                    Text(
+                    CompanionTextAction(
                         text = if (uiState.isRefreshing) "Atualizando…" else "Atualizar",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = CompanionTokens.ActionAccent,
-                        modifier = Modifier
-                            .clickable(enabled = !uiState.isRefreshing, role = Role.Button, onClick = onRetry)
-                            .testTag("btn-refresh-now"),
+                        enabled = !uiState.isRefreshing,
+                        onClick = onRetry,
+                        modifier = Modifier.testTag("btn-refresh-now"),
                     )
                 }
             }

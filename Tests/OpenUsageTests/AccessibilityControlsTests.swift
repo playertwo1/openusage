@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import OpenUsage
 
@@ -54,4 +55,86 @@ final class AccessibilityControlsTests: XCTestCase {
         XCTAssertNil(LayoutStore.adjacentID(in: ids, for: "b", offset: 0))
         XCTAssertNil(LayoutStore.adjacentID(in: ids, for: "missing", offset: 1))
     }
+
+    func testPopoverKeyReaderYieldsReturnForControlsAndInterceptsWhenIdle() {
+        let panel = MenuBarPanel(contentRect: NSRect(x: 0, y: 0, width: 320, height: 240))
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 100, height: 40))
+        let button = NSButton(title: "Toggle", target: nil, action: nil)
+        let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 120, height: 26), pullsDown: false)
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 100, height: 24))
+        let focusableView = FocusableTestView(frame: NSRect(x: 0, y: 0, width: 80, height: 24))
+
+        XCTAssertTrue(PopoverKeyReader.shouldIntercept(.return, firstResponder: nil, in: panel, isRecordingShortcut: false))
+        XCTAssertTrue(PopoverKeyReader.shouldIntercept(.return, firstResponder: panel, in: panel, isRecordingShortcut: false))
+        XCTAssertTrue(PopoverKeyReader.shouldIntercept(.return, firstResponder: container, in: panel, isRecordingShortcut: false))
+
+        XCTAssertFalse(PopoverKeyReader.shouldIntercept(.return, firstResponder: button, in: panel, isRecordingShortcut: false))
+        XCTAssertFalse(PopoverKeyReader.shouldIntercept(.return, firstResponder: popup, in: panel, isRecordingShortcut: false))
+        XCTAssertFalse(PopoverKeyReader.shouldIntercept(.return, firstResponder: textView, in: panel, isRecordingShortcut: false))
+        XCTAssertFalse(PopoverKeyReader.shouldIntercept(.return, firstResponder: focusableView, in: panel, isRecordingShortcut: false))
+        XCTAssertFalse(PopoverKeyReader.shouldIntercept(.return, firstResponder: nil, in: panel, isRecordingShortcut: true))
+    }
+
+    func testPopoverKeyReaderRoutesEscapeAcrossResponderStates() {
+        let panel = MenuBarPanel(contentRect: NSRect(x: 0, y: 0, width: 320, height: 240))
+        let button = NSButton(title: "Toggle", target: nil, action: nil)
+        let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 120, height: 26), pullsDown: false)
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 100, height: 24))
+        let focusableView = FocusableTestView(frame: NSRect(x: 0, y: 0, width: 80, height: 24))
+
+        XCTAssertTrue(PopoverKeyReader.shouldIntercept(.escape, firstResponder: nil, in: panel, isRecordingShortcut: false))
+        XCTAssertTrue(PopoverKeyReader.shouldIntercept(.escape, firstResponder: panel, in: panel, isRecordingShortcut: false))
+        XCTAssertTrue(PopoverKeyReader.shouldIntercept(.escape, firstResponder: button, in: panel, isRecordingShortcut: false))
+        XCTAssertTrue(PopoverKeyReader.shouldIntercept(.escape, firstResponder: popup, in: panel, isRecordingShortcut: false))
+        XCTAssertTrue(PopoverKeyReader.shouldIntercept(.escape, firstResponder: focusableView, in: panel, isRecordingShortcut: false))
+
+        XCTAssertFalse(PopoverKeyReader.shouldIntercept(.escape, firstResponder: textView, in: panel, isRecordingShortcut: false))
+        XCTAssertFalse(PopoverKeyReader.shouldIntercept(.escape, firstResponder: nil, in: panel, isRecordingShortcut: true))
+    }
+
+    func testPopoverKeyReaderClearFocusResetsWindowFirstResponder() {
+        let panel = MenuBarPanel(contentRect: NSRect(x: 0, y: 0, width: 320, height: 240))
+        let focusableView = FocusableTestView(frame: NSRect(x: 0, y: 0, width: 80, height: 24))
+        panel.contentView?.addSubview(focusableView)
+
+        XCTAssertTrue(panel.makeFirstResponder(focusableView))
+        XCTAssertIdentical(panel.firstResponder, focusableView)
+
+        PopoverKeyReader.clearFocus(in: panel)
+        XCTAssertIdentical(panel.firstResponder, panel)
+    }
+
+    func testSettingsOverlayIsDisabledWhenParkedAndEnabledWhileVisibleOrSliding() {
+        XCTAssertFalse(DashboardView.isSettingsOverlayDisabled(pages: [.settings]))
+        XCTAssertFalse(DashboardView.isSettingsOverlayDisabled(pages: [.dashboard, .settings]))
+        XCTAssertFalse(DashboardView.isSettingsOverlayDisabled(pages: [.accounts, .settings]))
+
+        XCTAssertTrue(DashboardView.isSettingsOverlayDisabled(pages: [.dashboard]))
+        XCTAssertTrue(DashboardView.isSettingsOverlayDisabled(pages: [.accounts]))
+        XCTAssertTrue(DashboardView.isSettingsOverlayDisabled(pages: [.dashboard, .accounts]))
+    }
+
+    func testHoverTooltipAccessibilityHintRespectsOptOutFlag() {
+        XCTAssertEqual(HoverTooltips.accessibilityHint(for: "Refresh now (⌘R)", enabled: true), "Refresh now (⌘R)")
+        XCTAssertNil(HoverTooltips.accessibilityHint(for: "Back", enabled: false))
+        XCTAssertNil(HoverTooltips.accessibilityHint(for: "", enabled: true))
+        XCTAssertNil(HoverTooltips.accessibilityHint(for: nil, enabled: true))
+    }
+
+    func testDashboardMetricRowExposesPaceTooltipForBarRowsOnly() {
+        let bar = DashboardRowModel.Mark.bar(fill: 0.6, severity: .warning, value: "60%", reset: "2h", flame: false)
+        let value = DashboardRowModel.Mark.value("2 available", severity: .normal)
+
+        XCTAssertEqual(
+            DashboardMetricRow.paceAccessibilityValue(for: bar, paceTooltip: "~92% used at reset"),
+            "~92% used at reset"
+        )
+        XCTAssertNil(DashboardMetricRow.paceAccessibilityValue(for: bar, paceTooltip: nil))
+        XCTAssertNil(DashboardMetricRow.paceAccessibilityValue(for: bar, paceTooltip: ""))
+        XCTAssertNil(DashboardMetricRow.paceAccessibilityValue(for: value, paceTooltip: "~92% used at reset"))
+    }
+}
+
+private final class FocusableTestView: NSView {
+    override var acceptsFirstResponder: Bool { true }
 }

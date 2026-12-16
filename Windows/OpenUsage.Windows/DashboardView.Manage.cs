@@ -45,7 +45,7 @@ public sealed partial class DashboardView
         var more = IconButton("More", AppStrings.Get("Dashboard.AccountActionsA11y", display), () => { }); more.ContextMenu = AccountMenu(account); more.Margin = new W.Thickness(6, 0, 0, 0);
         more.Click += (_, _) => { more.ContextMenu.PlacementTarget = more; more.ContextMenu.IsOpen = true; }; Put(head, more, 2);
         list.Children.Add(head);
-        if (status?.Error is string error) { var notice = Text(error, 11, "Danger"); notice.TextWrapping = W.TextWrapping.Wrap; notice.Margin = new W.Thickness(12, 0, 12, 8); list.Children.Add(notice); }
+        if (status?.Error is string error) list.Children.Add(ErrorNotice(account, error, status.NeedsReauth, new W.Thickness(12, 0, 12, 8)));
         if (status?.Snapshot is UsageSnapshot snapshot)
             foreach (var metric in store.Ordered(account, snapshot)) { list.Children.Add(Line()); list.Children.Add(MetricLine(account, snapshot, metric)); }
         else { list.Children.Add(Line()); var waiting = Text(status?.RetryAfter > DateTimeOffset.UtcNow ? AppStrings.Get("Dashboard.WaitingRateLimitLong", display) : AppStrings.Get("Dashboard.FetchingUsage", display), 11, "Muted"); waiting.Margin = new W.Thickness(12, 8, 12, 8); list.Children.Add(waiting); }

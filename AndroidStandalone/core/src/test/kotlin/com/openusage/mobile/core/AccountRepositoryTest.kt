@@ -2,6 +2,7 @@ package com.openusage.mobile.core
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -12,6 +13,8 @@ import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class AccountRepositoryTest {
     private val codexUsage = """{"rate_limit":{"primary_window":{"used_percent":7,"limit_window_seconds":18000}}}"""
@@ -398,5 +401,243 @@ class AccountRepositoryTest {
         // Removing the account must also clear its cached hourly profile.
         repo.remove(account.id)
         assertEquals(0, usage.hourlyCacheSize)
+    }
+
+    @Test
+    fun cancellingAddMidWriteStillCommitsStateGenerationAndUsageCache() = runTest {
+        val refreshStarted = CountDownLatch(1)
+        val releaseRefresh = CountDownLatch(1)
+        val writeStarted = CountDownLatch(1)
+        val releaseWrite = CountDownLatch(1)
+        val blockNextWrite = AtomicBoolean(false)
+        val store = object : SecretStore {
+            @Volatile var value: String? = null
+            override fun read(): String? = value
+            override fun write(text: String) {
+                if (blockNextWrite.compareAndSet(true, false)) {
+                    writeStarted.countDown()
+                    assertTrue(releaseWrite.await(5, TimeUnit.SECONDS))
+                }
+                value = text
+            }
+        }
+        var usageCalls = 0
+        val http = FakeHttp()
+            .on("https://api.anthropic.com/api/oauth/usage") {
+                usageCalls++
+                if (usageCalls == 1) {
+                    HttpResponse(200, """{"five_hour":{"utilization":12}}""")
+                } else {
+                    refreshStarted.countDown()
+                    assertTrue(releaseRefresh.await(5, TimeUnit.SECONDS))
+                    HttpResponse(429, "")
+                }
+            }
+            .on(
+                ProviderLogin.CLAUDE_PROFILE,
+                body = """{"organization":{"organization_type":"claude_max","rate_limit_tier":"default_claude_max_5x"}}""",
+            )
+        val api = ProviderApi(http)
+        val usage = UsageService(api) { 10_000_000L }
+        val repo = AccountRepository(store, ProviderLogin(api) { 10_000_000L }, usage, clock = { 10_000_000L })
+
+        val identity = mapOf(Credential.IDENTITY to "claude-user")
+        val credential = Credential("tok-1", extras = identity)
+        val account = repo.add(Provider.CLAUDE, LoginResult("c", credential))
+        repo.refresh(account.id)
+        assertEquals(1, usage.hourlyCacheSize)
+
+        // Start a refresh with the same credential that will fail with 429 after re-sign-in completes.
+        val staleRefresh = launch(Dispatchers.Default) { repo.refresh(account.id) }
+        assertTrue(refreshStarted.await(5, TimeUnit.SECONDS))
+
+        blockNextWrite.set(true)
+        val addJob = launch(Dispatchers.Default) {
+            repo.add(Provider.CLAUDE, LoginResult("c-updated", credential))
+        }
+        assertTrue(writeStarted.await(5, TimeUnit.SECONDS))
+        addJob.cancel()
+        releaseWrite.countDown()
+        addJob.join()
+
+        assertTrue(addJob.isCancelled)
+        assertEquals("c-updated", repo.accounts.value.single().label)
+        assertEquals("c-updated", repository(FakeHttp(), store).accounts.value.single().label)
+        assertEquals(0, usage.hourlyCacheSize)
+
+        // Releasing the stale 429 refresh must be discarded because credentialGenerations was bumped.
+        releaseRefresh.countDown()
+        staleRefresh.join()
+        val afterStale = repo.accounts.value.single()
+        assertNull(afterStale.lastError)
+        assertNull(afterStale.retryAfterMillis)
+    }
+
+    @Test
+    fun cancellingRemoveMidWriteStillCommitsStateAndClearsUsageCache() = runTest {
+        val writeStarted = CountDownLatch(1)
+        val releaseWrite = CountDownLatch(1)
+        val blockNextWrite = AtomicBoolean(false)
+        val store = object : SecretStore {
+            @Volatile var value: String? = null
+            override fun read(): String? = value
+            override fun write(text: String) {
+                if (blockNextWrite.compareAndSet(true, false)) {
+                    writeStarted.countDown()
+                    assertTrue(releaseWrite.await(5, TimeUnit.SECONDS))
+                }
+                value = text
+            }
+        }
+        val http = FakeHttp()
+            .on("https://api.anthropic.com/api/oauth/usage", body = """{"five_hour":{"utilization":12}}""")
+            .on(
+                ProviderLogin.CLAUDE_PROFILE,
+                body = """{"organization":{"organization_type":"claude_max","rate_limit_tier":"default_claude_max_5x"}}""",
+            )
+        val api = ProviderApi(http)
+        val usage = UsageService(api) { 10_000_000L }
+        val repo = AccountRepository(store, ProviderLogin(api) { 10_000_000L }, usage, clock = { 10_000_000L })
+
+        val account = repo.add(Provider.CLAUDE, LoginResult("c", Credential("tok-1")))
+        repo.refresh(account.id)
+        assertEquals(1, usage.hourlyCacheSize)
+
+        blockNextWrite.set(true)
+        val removeJob = launch(Dispatchers.Default) { repo.remove(account.id) }
+        assertTrue(writeStarted.await(5, TimeUnit.SECONDS))
+        removeJob.cancel()
+        releaseWrite.countDown()
+        removeJob.join()
+
+        assertTrue(removeJob.isCancelled)
+        assertEquals(emptyList<Account>(), repo.accounts.value)
+        assertEquals(emptyList<Account>(), repository(FakeHttp(), store).accounts.value)
+        assertEquals(0, usage.hourlyCacheSize)
+    }
+
+    @Test
+    fun cancellingRefreshMidWriteStillCommitsRotatedTokenAndSkipsAlerts() = runTest {
+        val writeStarted = CountDownLatch(1)
+        val releaseWrite = CountDownLatch(1)
+        val blockNextWrite = AtomicBoolean(false)
+        val store = object : SecretStore {
+            @Volatile var value: String? = null
+            override fun read(): String? = value
+            override fun write(text: String) {
+                if (blockNextWrite.compareAndSet(true, false)) {
+                    writeStarted.countDown()
+                    assertTrue(releaseWrite.await(5, TimeUnit.SECONDS))
+                }
+                value = text
+            }
+        }
+        var used = 85
+        var now = 10_000_000L
+        val http = FakeHttp()
+            .on(ProviderLogin.CODEX_TOKEN, body = """{"access_token":"fresh","refresh_token":"fresh-r","expires_in":3600}""")
+            .on("https://chatgpt.com/backend-api/wham/usage") {
+                HttpResponse(200, """{"rate_limit":{"primary_window":{"used_percent":$used,"limit_window_seconds":18000,"reset_at":20000}}}""")
+            }
+        val fired = mutableListOf<Int>()
+        val api = ProviderApi(http)
+        val repo = AccountRepository(
+            store,
+            ProviderLogin(api) { now },
+            UsageService(api) { now },
+            clock = { now },
+            onAlerts = { _, alerts -> fired += alerts.map { it.threshold } },
+        )
+
+        val account = repo.add(Provider.CODEX, LoginResult("c", Credential("stale", "old-r", now + 600_000L)))
+        repo.refresh(account.id)
+        assertEquals(emptyList<Int>(), fired)
+
+        now += 600_000L
+        used = 96
+        blockNextWrite.set(true)
+        val refreshJob = launch(Dispatchers.Default) { repo.refresh(account.id) }
+        assertTrue(writeStarted.await(5, TimeUnit.SECONDS))
+        refreshJob.cancel()
+        releaseWrite.countDown()
+        refreshJob.join()
+
+        assertTrue(refreshJob.isCancelled)
+        val inMemory = repo.accounts.value.single()
+        val onDisk = repository(FakeHttp(), store).accounts.value.single()
+        assertEquals("fresh", inMemory.credential.accessToken)
+        assertEquals("fresh-r", inMemory.credential.refreshToken)
+        assertEquals(96.0, inMemory.lastSnapshot!!.metrics.single().value, 0.0)
+        assertEquals(inMemory.credential, onDisk.credential)
+        assertEquals(96.0, onDisk.lastSnapshot!!.metrics.single().value, 0.0)
+        assertEquals(emptyList<Int>(), fired)
+    }
+
+    @Test
+    fun preCancelledCoroutineSkipsStoreWrite() = runTest {
+        val writes = AtomicInteger(0)
+        val store = object : SecretStore {
+            @Volatile var value: String? = null
+            override fun read(): String? = value
+            override fun write(text: String) {
+                writes.incrementAndGet()
+                value = text
+            }
+        }
+        val repo = repository(FakeHttp(), store)
+        val account = repo.add(Provider.CODEX, LoginResult("c", Credential("tok")))
+        assertEquals(1, writes.get())
+
+        val cancelledJob = launch {
+            coroutineContext.cancel()
+            repo.remove(account.id)
+        }
+        cancelledJob.join()
+
+        assertTrue(cancelledJob.isCancelled)
+        assertEquals(1, writes.get())
+        assertEquals(listOf(account.id), repo.accounts.value.map { it.id })
+    }
+
+    @Test
+    fun writeExceptionLeavesAccountsAndCachesUnchanged() = runTest {
+        val failWrites = AtomicBoolean(false)
+        val store = object : SecretStore {
+            @Volatile var value: String? = null
+            override fun read(): String? = value
+            override fun write(text: String) {
+                if (failWrites.get()) throw IllegalStateException("disk full")
+                value = text
+            }
+        }
+        val http = FakeHttp()
+            .on("https://api.anthropic.com/api/oauth/usage", body = """{"five_hour":{"utilization":12}}""")
+            .on(
+                ProviderLogin.CLAUDE_PROFILE,
+                body = """{"organization":{"organization_type":"claude_max","rate_limit_tier":"default_claude_max_5x"}}""",
+            )
+        val api = ProviderApi(http)
+        val usage = UsageService(api) { 10_000_000L }
+        val repo = AccountRepository(store, ProviderLogin(api) { 10_000_000L }, usage, clock = { 10_000_000L })
+
+        val identity = mapOf(Credential.IDENTITY to "claude-user")
+        val account = repo.add(Provider.CLAUDE, LoginResult("c", Credential("tok-1", extras = identity)))
+        repo.refresh(account.id)
+        assertEquals(1, usage.hourlyCacheSize)
+
+        failWrites.set(true)
+        val addError = runCatching {
+            repo.add(Provider.CLAUDE, LoginResult("c2", Credential("tok-2", extras = identity)))
+        }.exceptionOrNull()
+        assertTrue(addError is IllegalStateException)
+        assertEquals("tok-1", repo.accounts.value.single().credential.accessToken)
+        assertEquals("tok-1", repository(FakeHttp(), store).accounts.value.single().credential.accessToken)
+        assertEquals(1, usage.hourlyCacheSize)
+
+        val removeError = runCatching { repo.remove(account.id) }.exceptionOrNull()
+        assertTrue(removeError is IllegalStateException)
+        assertEquals(account.id, repo.accounts.value.single().id)
+        assertEquals(account.id, repository(FakeHttp(), store).accounts.value.single().id)
+        assertEquals(1, usage.hourlyCacheSize)
     }
 }

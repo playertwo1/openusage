@@ -157,14 +157,36 @@ final class WidgetDataStore {
     }
 
     func refreshHourlyReads() async {
-        for id in registry.providers.map(\.id) {
+        let eligible: [(id: String, provider: ProviderRuntime, snapshot: ProviderSnapshot)] = registry.providers.compactMap { entry in
+            let id = entry.id
             guard let provider = providersByID[id], inFlight[id] == nil, let snapshot = snapshots[id],
                   backoffs[id]?.holds(at: now(), forced: false) != true
-            else { continue }
-            guard let updated = await provider.refreshHourlyReads(of: snapshot),
-                  providersByID[id] === provider, snapshots[id] == snapshot
-            else { continue }
-            snapshots[id] = updated
+            else { return nil }
+            return (id, provider, snapshot)
+        }
+        guard !eligible.isEmpty else { return }
+
+        var didChange = false
+        await withTaskGroup(of: (Int, ProviderSnapshot)?.self) { group in
+            for (index, entry) in eligible.enumerated() {
+                let provider = entry.provider
+                let snapshot = entry.snapshot
+                group.addTask { @MainActor in
+                    guard let updated = await provider.refreshHourlyReads(of: snapshot) else { return nil }
+                    return (index, updated)
+                }
+            }
+            for await result in group {
+                guard let (index, updated) = result else { continue }
+                let entry = eligible[index]
+                guard providersByID[entry.id] === entry.provider,
+                      snapshots[entry.id] == entry.snapshot
+                else { continue }
+                snapshots[entry.id] = updated
+                didChange = true
+            }
+        }
+        if didChange {
             cache.save(snapshots)
         }
     }

@@ -117,13 +117,13 @@ struct AccountStatus {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(Theme.notice)
-                .hoverTooltip(notice)
+                .hoverTooltip(notice, accessibilityHint: false)
                 .accessibilityLabel(notice)
         } else if let staleness {
             Image(systemName: "clock")
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(.tertiary)
-                .hoverTooltip(staleness)
+                .hoverTooltip(staleness, accessibilityHint: false)
                 .accessibilityLabel(staleness)
         }
     }
