@@ -155,6 +155,7 @@ fun MainScreen(
                                         account = account,
                                         now = now,
                                         onRefresh = { viewModel.refresh(account) },
+                                        onReauthenticate = { viewModel.reauthenticate(account) },
                                         onRemove = { removing = account },
                                         isRefreshing = account.id in refreshingAccountIds,
                                     )
@@ -190,7 +191,7 @@ fun MainScreen(
             state = signIn,
             onPaste = viewModel::submitPastedCode,
             onUseDeviceCode = viewModel::useDeviceCode,
-            onRetry = viewModel::startSignIn,
+            onRetry = viewModel::retrySignIn,
             onUseBrowser = viewModel::useBrowser,
             onCancel = viewModel::cancelSignIn,
         )
