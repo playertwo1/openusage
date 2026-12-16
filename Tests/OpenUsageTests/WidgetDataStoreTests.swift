@@ -1,4 +1,5 @@
 import XCTest
+import os
 @testable import OpenUsage
 
 @MainActor
@@ -395,6 +396,77 @@ final class WidgetDataStoreTests: XCTestCase {
     }
 
 
+    func testRefreshHourlyReadsStartsProvidersConcurrentlyAndBatchesCacheSave() async {
+        let suite = "\(type(of: self)).hourly.\(UUID().uuidString)"
+        let countingDefaults = CountingUserDefaults(suiteName: suite)!
+        countingDefaults.removePersistentDomain(forName: suite)
+        addTeardownBlock { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+
+        let ids = ["first", "second", "third"]
+        let runtimes = ids.map { id in
+            let provider = Provider(id: id, kind: .claude)
+            let initial = ProviderSnapshot(
+                providerID: id,
+                displayName: provider.displayName,
+                lines: [.progress(label: "Session", used: 10, limit: 100, format: .percent)]
+            )
+            let updated = ProviderSnapshot(
+                providerID: id,
+                displayName: provider.displayName,
+                plan: "Pro",
+                lines: [.progress(label: "Session", used: 10, limit: 100, format: .percent)]
+            )
+            return SuspendedHourlyProviderRuntime(provider: provider, initialSnapshot: initial, hourlySnapshot: updated)
+        }
+        let cache = ProviderSnapshotCache(userDefaults: countingDefaults, storageKey: "snapshots")
+        let store = WidgetDataStore.forTesting(runtimes, cache: cache, defaults: isolatedDefaults())
+        await store.refreshAll()
+
+        let writesBefore = countingDefaults.setObjectCount
+        let hourlyTask = Task { await store.refreshHourlyReads() }
+        for _ in 0..<1_000 where runtimes.contains(where: { !$0.didStartHourlyRead }) {
+            await Task.yield()
+        }
+
+        XCTAssertTrue(runtimes.allSatisfy(\.didStartHourlyRead), "all eligible providers start hourly reads before any finishes")
+
+        for runtime in runtimes { runtime.completeHourlyRead() }
+        await hourlyTask.value
+
+        XCTAssertEqual(countingDefaults.setObjectCount - writesBefore, 1, "hourly read pass persists all updates in one write")
+        let persisted = cache.load()
+        for id in ids {
+            XCTAssertEqual(store.snapshots[id]?.plan, "Pro")
+            XCTAssertEqual(persisted[id]?.plan, "Pro")
+        }
+    }
+
+    func testRefreshHourlyReadsSkipsCacheSaveWhenNoProviderUpdates() async {
+        let suite = "\(type(of: self)).hourlyNoop.\(UUID().uuidString)"
+        let countingDefaults = CountingUserDefaults(suiteName: suite)!
+        countingDefaults.removePersistentDomain(forName: suite)
+        addTeardownBlock { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+
+        let runtimes = ["first", "second"].map { id in
+            let provider = Provider(id: id, kind: .claude)
+            let initial = ProviderSnapshot(providerID: id, displayName: provider.displayName, lines: [])
+            return SuspendedHourlyProviderRuntime(provider: provider, initialSnapshot: initial, hourlySnapshot: nil)
+        }
+        let cache = ProviderSnapshotCache(userDefaults: countingDefaults, storageKey: "snapshots")
+        let store = WidgetDataStore.forTesting(runtimes, cache: cache, defaults: isolatedDefaults())
+        await store.refreshAll()
+
+        let writesBefore = countingDefaults.setObjectCount
+        let hourlyTask = Task { await store.refreshHourlyReads() }
+        for _ in 0..<1_000 where runtimes.contains(where: { !$0.didStartHourlyRead }) {
+            await Task.yield()
+        }
+        for runtime in runtimes { runtime.completeHourlyRead() }
+        await hourlyTask.value
+
+        XCTAssertEqual(countingDefaults.setObjectCount - writesBefore, 0)
+    }
+
     private func makeRuntime(_ id: String) -> (Provider, StubRuntime) {
         let provider = Provider(id: id, kind: .codex)
         return (
@@ -435,5 +507,47 @@ private final class SuspendedProviderRuntime: ProviderRuntime {
     func complete() {
         continuation?.resume(returning: .success(snapshot))
         continuation = nil
+    }
+}
+
+@MainActor
+private final class SuspendedHourlyProviderRuntime: ProviderRuntime {
+    let provider: Provider
+    let widgetDescriptors: [WidgetDescriptor] = []
+    private let initialSnapshot: ProviderSnapshot
+    private let hourlySnapshot: ProviderSnapshot?
+    private(set) var didStartHourlyRead = false
+    private var hourlyContinuation: CheckedContinuation<ProviderSnapshot?, Never>?
+
+    init(provider: Provider, initialSnapshot: ProviderSnapshot, hourlySnapshot: ProviderSnapshot?) {
+        self.provider = provider
+        self.initialSnapshot = initialSnapshot
+        self.hourlySnapshot = hourlySnapshot
+    }
+
+    func refresh() async -> Result<ProviderSnapshot, RefreshFailure> {
+        .success(initialSnapshot)
+    }
+
+    func refreshHourlyReads(of snapshot: ProviderSnapshot) async -> ProviderSnapshot? {
+        didStartHourlyRead = true
+        return await withCheckedContinuation { continuation in
+            self.hourlyContinuation = continuation
+        }
+    }
+
+    func completeHourlyRead() {
+        hourlyContinuation?.resume(returning: hourlySnapshot)
+        hourlyContinuation = nil
+    }
+}
+
+private final class CountingUserDefaults: UserDefaults, @unchecked Sendable {
+    private let countLock = OSAllocatedUnfairLock(initialState: 0)
+    var setObjectCount: Int { countLock.withLock { $0 } }
+
+    override func set(_ value: Any?, forKey defaultName: String) {
+        countLock.withLock { $0 += 1 }
+        super.set(value, forKey: defaultName)
     }
 }

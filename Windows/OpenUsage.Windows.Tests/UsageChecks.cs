@@ -225,6 +225,8 @@ public static class UsageChecks
         await CursorUnifiedChecks();
         await ClaudeResetGrantsChecks();
         await SecondaryCacheStabilityChecks();
+        await SecondaryAndGrants401NoCachePoisoningChecks();
+        await ClaudeForgetAccountWithIdentityChecks();
         await ClaudeForgetAccountChecks();
     }
 
@@ -268,6 +270,82 @@ public static class UsageChecks
         svc.ForgetAccount(accountA);
         await svc.FetchAsync(ProviderKind.Ollama, new Credential("re-signed-token"), accountId: accountA);
         Check(planCalls == 4, "ForgetAccount drops the account's secondary cache so a re-sign-in refetches the plan");
+
+        // HTTP 401 must skip caching in Hourly, while HTTP 500 keeps the 1-hour cooldown.
+        var errorClock = DateTimeOffset.Parse("2026-12-01T16:00:00Z");
+        var unauthCalls = 0;
+        var serverErrCalls = 0;
+        var raceCalls = 0;
+        var slowStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSlow500 = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var errorApi = new Api(new AsyncHandler(async (request, _) =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            var bearer = request.Headers.Authorization?.Parameter;
+            if (path == "/api/me")
+            {
+                if (bearer is "unauth-v1" or "unauth-v2")
+                {
+                    unauthCalls++;
+                    return bearer == "unauth-v1"
+                        ? new(HttpStatusCode.Unauthorized)
+                        : new(HttpStatusCode.OK) { Content = new StringContent("""{"plan":"Pro"}""") };
+                }
+                if (bearer == "err500-tok")
+                {
+                    serverErrCalls++;
+                    return serverErrCalls == 1
+                        ? new(HttpStatusCode.InternalServerError)
+                        : new(HttpStatusCode.OK) { Content = new StringContent("""{"plan":"Max"}""") };
+                }
+                if (bearer == "race-slow")
+                {
+                    raceCalls++;
+                    slowStarted.TrySetResult();
+                    await releaseSlow500.Task;
+                    return new(HttpStatusCode.InternalServerError);
+                }
+                if (bearer == "race-fast")
+                {
+                    raceCalls++;
+                    return new(HttpStatusCode.OK) { Content = new StringContent("""{"plan":"Pro"}""") };
+                }
+            }
+            return new(HttpStatusCode.OK) { Content = new StringContent(OllamaFixture) };
+        }));
+
+        var errorSvc = new UsageService(errorApi, () => errorClock);
+        var accountUnauth = Guid.NewGuid();
+        try
+        {
+            await errorSvc.FetchAsync(ProviderKind.Ollama, new Credential("unauth-v1"), accountId: accountUnauth);
+            throw new Exception("Initial 401 secondary response unexpectedly succeeded");
+        }
+        catch (ProviderException ex) when (ex.StatusCode == 401) { }
+        Check(unauthCalls == 1, "Initial 401 secondary response propagates without caching");
+        var afterRenew = await errorSvc.FetchAsync(ProviderKind.Ollama, new Credential("unauth-v2"), accountId: accountUnauth);
+        Check(unauthCalls == 2 && afterRenew.Plan == "Pro", "HTTP 401 in Hourly must skip caching so immediate retry succeeds");
+
+        var account500 = Guid.NewGuid();
+        var after500 = await errorSvc.FetchAsync(ProviderKind.Ollama, new Credential("err500-tok"), accountId: account500);
+        Check(serverErrCalls == 1 && after500.Plan is null, "Initial 500 secondary response returns null");
+        errorClock = errorClock.AddMinutes(5);
+        var duringCooldown = await errorSvc.FetchAsync(ProviderKind.Ollama, new Credential("err500-tok"), accountId: account500);
+        Check(serverErrCalls == 1 && duringCooldown.Plan is null, "HTTP 500 in Hourly must keep the 1-hour cooldown");
+        errorClock = errorClock.AddHours(1);
+        var afterCooldown = await errorSvc.FetchAsync(ProviderKind.Ollama, new Credential("err500-tok"), accountId: account500);
+        Check(serverErrCalls == 2 && afterCooldown.Plan == "Max", "HTTP 500 cooldown expires after 1 hour");
+
+        var accountRace = Guid.NewGuid();
+        var slowTask = errorSvc.FetchAsync(ProviderKind.Ollama, new Credential("race-slow"), accountId: accountRace);
+        await slowStarted.Task;
+        errorClock = errorClock.AddSeconds(1);
+        var fastSnap = await errorSvc.FetchAsync(ProviderKind.Ollama, new Credential("race-fast"), accountId: accountRace);
+        Check(fastSnap.Plan == "Pro", "Newer secondary fetch populates cache");
+        releaseSlow500.TrySetResult();
+        await slowTask;
+        var postRace = await errorSvc.FetchAsync(ProviderKind.Ollama, new Credential("race-fast"), accountId: accountRace);
+        Check(raceCalls == 2 && postRace.Plan == "Pro", "Slow non-401 failure must not overwrite a newer secondary cache entry");
     }
 
     private static async Task ClaudeForgetAccountChecks()
@@ -489,6 +567,310 @@ public static class UsageChecks
         gate.SetResult();
         var results = await Task.WhenAll(t1, t2);
         Check(concurrentGrantsCalls == 1 && results.All(r => Row(r, "Limit Resets").Value == 2), "Concurrent Claude callers share a single in-flight grants read");
+
+        // HTTP 401 on grants must not stamp AskedAt (both cold and after a prior expired answer).
+        var unauthClock = DateTimeOffset.Parse("2026-12-01T18:00:00Z");
+        var unauthGrantsCalls = 0;
+        var unauthAccountId = Guid.NewGuid();
+        using var unauthGrantsApi = new Api(new Handler(request =>
+        {
+            var pq = request.RequestUri!.PathAndQuery;
+            var bearer = request.Headers.Authorization?.Parameter;
+            if (pq.Contains("cedar_ember"))
+            {
+                unauthGrantsCalls++;
+                return bearer switch
+                {
+                    "tok-expired-1" or "tok-expired-2" => new(HttpStatusCode.Unauthorized),
+                    "tok-fresh-1" => new(HttpStatusCode.OK) { Content = new StringContent(grantsTwo) },
+                    _ => new(HttpStatusCode.OK) { Content = new StringContent(grantsOne) }
+                };
+            }
+            return new(HttpStatusCode.OK) { Content = new StringContent(ClaudeFixture) };
+        }));
+        var unauthGrantsSvc = new UsageService(unauthGrantsApi, () => unauthClock);
+        try
+        {
+            await unauthGrantsSvc.FetchAsync(ProviderKind.Claude, new Credential("tok-expired-1"), accountId: unauthAccountId);
+            throw new Exception("Cold 401 grants read unexpectedly succeeded");
+        }
+        catch (ProviderException ex) when (ex.StatusCode == 401) { }
+        Check(unauthGrantsCalls == 1, "Cold 401 grants read propagates 401 without stamping AskedAt");
+        var afterCold401 = await unauthGrantsSvc.FetchAsync(ProviderKind.Claude, new Credential("tok-fresh-1"), accountId: unauthAccountId);
+        Check(unauthGrantsCalls == 2 && Row(afterCold401, "Limit Resets").Value == 2, "HTTP 401 grants read must not stamp AskedAt so immediate retry succeeds");
+        unauthClock = unauthClock.AddHours(1).AddMinutes(1);
+        try
+        {
+            await unauthGrantsSvc.FetchAsync(ProviderKind.Claude, new Credential("tok-expired-2"), accountId: unauthAccountId);
+            throw new Exception("Expired-cache 401 grants read unexpectedly succeeded");
+        }
+        catch (ProviderException ex) when (ex.StatusCode == 401) { }
+        Check(unauthGrantsCalls == 3, "Expired-cache 401 grants read propagates 401 without stamping AskedAt");
+        var afterStale401 = await unauthGrantsSvc.FetchAsync(ProviderKind.Claude, new Credential("tok-fresh-2"), accountId: unauthAccountId);
+        Check(unauthGrantsCalls == 4 && Row(afterStale401, "Limit Resets").Value == 1, "Immediate retry after expired-cache 401 fetches updated grants");
+    }
+
+    private static async Task SecondaryAndGrants401NoCachePoisoningChecks()
+    {
+        var now = DateTimeOffset.Parse("2026-12-01T16:00:00Z");
+        const string grantsTwo = """{"cedar_ember":{"eligible":true,"grants":[{"id":"w","resets_left":2,"ends_at":"2099-01-01T00:00:00Z"}]}}""";
+        const string profileJson = """{"organization":{"organization_type":"claude_max","rate_limit_tier":"default_claude_max_5x"}}""";
+
+        // 1. RefreshSecondaryAsync (Claude profile) 401 must propagate and must not poison secondary cache.
+        {
+            var profileCalls = 0;
+            using var api = new Api(new Handler(request =>
+            {
+                var pq = request.RequestUri!.PathAndQuery;
+                var tok = request.Headers.Authorization?.Parameter;
+                if (pq == "/api/oauth/profile")
+                {
+                    profileCalls++;
+                    return tok == "expired-profile-tok"
+                        ? new(HttpStatusCode.Unauthorized)
+                        : new(HttpStatusCode.OK) { Content = new StringContent(profileJson) };
+                }
+                if (pq.Contains("cedar_ember"))
+                    return new(HttpStatusCode.OK) { Content = new StringContent(grantsTwo) };
+                return new(HttpStatusCode.OK) { Content = new StringContent(ClaudeFixture) };
+            }));
+            var svc = new UsageService(api, () => now);
+            var accountId = Guid.NewGuid();
+            var expiredCred = new Credential("expired-profile-tok", Extras: new() { ["account_identity"] = "claude-prof-401/org" });
+            await svc.FetchAsync(ProviderKind.Claude, expiredCred, accountId: accountId);
+            try
+            {
+                await svc.RefreshSecondaryAsync(ProviderKind.Claude, expiredCred, accountId: accountId);
+                throw new Exception("RefreshSecondaryAsync 401 unexpectedly succeeded");
+            }
+            catch (ProviderException ex) when (ex.StatusCode == 401) { }
+            Check(svc.SecondaryCacheCount == 0, "RefreshSecondaryAsync 401 must not poison secondary cache");
+            var renewed = await svc.RefreshSecondaryAsync(ProviderKind.Claude, expiredCred with { AccessToken = "fresh-profile-tok" }, accountId: accountId);
+            Check(profileCalls == 2 && renewed?.Plan == "Max 5x", "RefreshSecondaryAsync retry with renewed token must populate Claude profile plan");
+        }
+
+        // 2. Claude grants 401 must not set AskedAt and slow expired grants must be detached/canceled on 401 or token change.
+        {
+            var expiredGrantsStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var expiredGrantsCanceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var grantsCalls = 0;
+            using var api = new Api(new AsyncHandler(async (request, ct) =>
+            {
+                var pq = request.RequestUri!.PathAndQuery;
+                var tok = request.Headers.Authorization?.Parameter;
+                if (pq.Contains("cedar_ember"))
+                {
+                    Interlocked.Increment(ref grantsCalls);
+                    if (tok == "old-claude-tok")
+                    {
+                        expiredGrantsStarted.TrySetResult();
+                        try { await Task.Delay(TimeSpan.FromSeconds(10), ct); }
+                        catch (OperationCanceledException)
+                        {
+                            expiredGrantsCanceled.TrySetResult();
+                            throw;
+                        }
+                        return new(HttpStatusCode.Unauthorized);
+                    }
+                    return new(HttpStatusCode.OK) { Content = new StringContent(grantsTwo) };
+                }
+                if (tok == "old-claude-tok")
+                {
+                    await expiredGrantsStarted.Task.WaitAsync(ct);
+                    return new(HttpStatusCode.Unauthorized);
+                }
+                return new(HttpStatusCode.OK) { Content = new StringContent(ClaudeFixture) };
+            }));
+            var svc = new UsageService(api, () => now);
+            var accountId = Guid.NewGuid();
+            var oldCred = new Credential("old-claude-tok", Extras: new() { ["account_identity"] = "claude-grants-401/org" });
+            try
+            {
+                await svc.FetchAsync(ProviderKind.Claude, oldCred, accountId: accountId);
+                throw new Exception("Claude expired token unexpectedly succeeded");
+            }
+            catch (ProviderException ex) when (ex.StatusCode == 401) { }
+
+            var retried = await svc.FetchAsync(ProviderKind.Claude, oldCred with { AccessToken = "new-claude-tok" }, accountId: accountId);
+            await expiredGrantsCanceled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Check(grantsCalls == 2 && Row(retried, "Limit Resets").Value == 2,
+                "Slow expired Claude grants must be detached/canceled and retry must populate Limit Resets immediately");
+        }
+
+        // 2b. A retry passing a different access token while an older grants request is still in flight must detach/cancel the stale flight.
+        {
+            var oldGrantsStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var oldGrantsCanceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var grantsCalls = 0;
+            using var api = new Api(new AsyncHandler(async (request, ct) =>
+            {
+                var pq = request.RequestUri!.PathAndQuery;
+                var tok = request.Headers.Authorization?.Parameter;
+                if (pq.Contains("cedar_ember"))
+                {
+                    Interlocked.Increment(ref grantsCalls);
+                    if (tok == "stale-grants-tok")
+                    {
+                        oldGrantsStarted.TrySetResult();
+                        try { await Task.Delay(TimeSpan.FromSeconds(10), ct); }
+                        catch (OperationCanceledException)
+                        {
+                            oldGrantsCanceled.TrySetResult();
+                            throw;
+                        }
+                    }
+                    return new(HttpStatusCode.OK) { Content = new StringContent(grantsTwo) };
+                }
+                return new(HttpStatusCode.OK) { Content = new StringContent(ClaudeFixture) };
+            }));
+            var svc = new UsageService(api, () => now);
+            var accountId = Guid.NewGuid();
+            var staleCred = new Credential("stale-grants-tok", Extras: new() { ["account_identity"] = "claude-token-swap/org" });
+            var staleTask = svc.FetchAsync(ProviderKind.Claude, staleCred, accountId: accountId);
+            await oldGrantsStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var fresh = await svc.FetchAsync(ProviderKind.Claude, staleCred with { AccessToken = "fresh-grants-tok" }, accountId: accountId);
+            await oldGrantsCanceled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            try { await staleTask; }
+            catch (OperationCanceledException) { }
+            Check(grantsCalls == 2 && Row(fresh, "Limit Resets").Value == 2,
+                "Retry with a different access token must detach/cancel stale in-flight grants instead of joining it");
+        }
+
+        // 3. Isolated 401 on Claude grants (when usage returns 200) must propagate 401 and not set AskedAt.
+        {
+            var grantsCalls = 0;
+            using var api = new Api(new Handler(request =>
+            {
+                var pq = request.RequestUri!.PathAndQuery;
+                var tok = request.Headers.Authorization?.Parameter;
+                if (pq.Contains("cedar_ember"))
+                {
+                    grantsCalls++;
+                    return tok == "grants-only-401-old"
+                        ? new(HttpStatusCode.Unauthorized)
+                        : new(HttpStatusCode.OK) { Content = new StringContent(grantsTwo) };
+                }
+                return new(HttpStatusCode.OK) { Content = new StringContent(ClaudeFixture) };
+            }));
+            var svc = new UsageService(api, () => now);
+            var accountId = Guid.NewGuid();
+            try
+            {
+                await svc.FetchAsync(ProviderKind.Claude, new Credential("grants-only-401-old"), accountId: accountId);
+                throw new Exception("Claude grants-only 401 unexpectedly succeeded");
+            }
+            catch (ProviderException ex) when (ex.StatusCode == 401) { }
+
+            var retried = await svc.FetchAsync(ProviderKind.Claude, new Credential("grants-only-401-new"), accountId: accountId);
+            Check(grantsCalls == 2 && Row(retried, "Limit Resets").Value == 2,
+                "Isolated Claude grants 401 must not set AskedAt and retry must fetch fresh grants");
+        }
+
+        // 4. Non-401 secondary failure (HTTP 500) must still keep last known cached body and not fail primary card.
+        {
+            var planFail = false;
+            var clockTime = now;
+            using var api = new Api(new Handler(request =>
+            {
+                if (request.RequestUri!.AbsolutePath == "/api/me")
+                    return planFail
+                        ? new(HttpStatusCode.InternalServerError)
+                        : new(HttpStatusCode.OK) { Content = new StringContent("""{"plan":"Pro"}""") };
+                return new(HttpStatusCode.OK) { Content = new StringContent(OllamaFixture) };
+            }));
+            var svc = new UsageService(api, () => clockTime);
+            var accountId = Guid.NewGuid();
+            var initial = await svc.FetchAsync(ProviderKind.Ollama, new Credential("ollama-500-tok"), accountId: accountId);
+            Check(initial.Plan == "Pro", "Initial Ollama plan populated");
+            planFail = true;
+            clockTime = clockTime.AddHours(1).AddMinutes(1);
+            var after500 = await svc.FetchAsync(ProviderKind.Ollama, new Credential("ollama-500-tok"), accountId: accountId);
+            Check(after500.Plan == "Pro" && Row(after500, "Session").Value == 20,
+                "Non-401 secondary failure must keep last known cached plan and not fail primary usage");
+        }
+    }
+
+    private static async Task ClaudeForgetAccountWithIdentityChecks()
+    {
+        var now = DateTimeOffset.Parse("2026-12-01T18:00:00Z");
+        const string grantsTwo = """{"cedar_ember":{"eligible":true,"grants":[{"id":"w","resets_left":2,"ends_at":"2099-01-01T00:00:00Z"}]}}""";
+        const string profileJson = """{"organization":{"organization_type":"claude_max","rate_limit_tier":"default_claude_max_5x"}}""";
+
+        var usageCalls = 0;
+        var grantsCalls = 0;
+        var return429 = false;
+        var holdGrants = false;
+        var inFlightGrantsStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var inFlightGrantsCanceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        using var api = new Api(new AsyncHandler(async (request, ct) =>
+        {
+            var pq = request.RequestUri!.PathAndQuery;
+            if (pq == "/api/oauth/profile")
+                return new(HttpStatusCode.OK) { Content = new StringContent(profileJson) };
+            if (pq.Contains("cedar_ember"))
+            {
+                Interlocked.Increment(ref grantsCalls);
+                if (holdGrants)
+                {
+                    inFlightGrantsStarted.TrySetResult();
+                    try { await Task.Delay(TimeSpan.FromSeconds(10), ct); }
+                    catch (OperationCanceledException)
+                    {
+                        inFlightGrantsCanceled.TrySetResult();
+                        throw;
+                    }
+                }
+                return new(HttpStatusCode.OK) { Content = new StringContent(grantsTwo) };
+            }
+            Interlocked.Increment(ref usageCalls);
+            if (return429) return new(HttpStatusCode.TooManyRequests);
+            return new(HttpStatusCode.OK) { Content = new StringContent(ClaudeFixture) };
+        }));
+
+        var svc = new UsageService(api, () => now);
+        var accountId = Guid.NewGuid();
+        var cred = new Credential("claude-id-tok", Extras: new() { ["account_identity"] = "user-uuid/org-uuid" });
+
+        // Populate claudeUsage and claudeGrants under account_identity key.
+        var first = await svc.FetchAsync(ProviderKind.Claude, cred, accountId: accountId);
+        Check(Row(first, "Limit Resets").Value == 2 && grantsCalls == 1, "Initial identified Claude fetch populates usage and grants");
+        var secondaryBefore = await svc.RefreshSecondaryAsync(ProviderKind.Claude, cred, accountId: accountId);
+        Check(secondaryBefore?.Plan == "Max 5x", "RefreshSecondaryAsync sees cached claudeUsage before ForgetAccount");
+
+        // Evict via ForgetAccount(accountId): must clear claudeUsage and claudeGrants keyed by account_identity.
+        svc.ForgetAccount(accountId);
+        var secondaryAfter = await svc.RefreshSecondaryAsync(ProviderKind.Claude, cred, accountId: accountId);
+        Check(secondaryAfter is null, "ForgetAccount must evict claudeUsage for Claude account with account_identity");
+
+        var afterForget = await svc.FetchAsync(ProviderKind.Claude, cred, accountId: accountId);
+        Check(grantsCalls == 2 && Row(afterForget, "Limit Resets").Value == 2,
+            "ForgetAccount must evict claudeGrants for Claude account with account_identity");
+
+        // Trigger 429 backoff under account_identity key, then evict via ForgetAccount(accountId).
+        return429 = true;
+        var callsBefore429 = usageCalls;
+        try { await svc.FetchAsync(ProviderKind.Claude, cred, accountId: accountId); throw new Exception("429 unexpectedly succeeded"); }
+        catch (ProviderException ex) when (ex.StatusCode == 429) { }
+        try { await svc.FetchAsync(ProviderKind.Claude, cred, accountId: accountId); throw new Exception("Cached 429 unexpectedly succeeded"); }
+        catch (ProviderException ex) when (ex.StatusCode == 429) { }
+        Check(usageCalls == callsBefore429 + 1, "429 backoff blocks immediate retry before ForgetAccount");
+
+        return429 = false;
+        svc.ForgetAccount(accountId);
+        var afterBackoffForget = await svc.FetchAsync(ProviderKind.Claude, cred, accountId: accountId);
+        Check(usageCalls == callsBefore429 + 2 && Row(afterBackoffForget, "Session").Value == 15,
+            "ForgetAccount must evict claudeBackoff for Claude account with account_identity");
+
+        // ForgetAccount must also cancel an in-flight grants task for evicted keys.
+        svc.ForgetAccount(accountId);
+        holdGrants = true;
+        var inFlightFetch = svc.FetchAsync(ProviderKind.Claude, cred, accountId: accountId);
+        await inFlightGrantsStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        svc.ForgetAccount(accountId);
+        await inFlightGrantsCanceled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        try { await inFlightFetch; }
+        catch (OperationCanceledException) { }
     }
 
     private sealed class Handler(Func<HttpRequestMessage, HttpResponseMessage> reply) : HttpMessageHandler

@@ -105,6 +105,7 @@ fun CompanionApp(
                 onOpenAlerts = { navigateTo(CompanionRoute.Alerts) },
                 onOpenSettings = { navigateTo(CompanionRoute.Settings) },
                 onOpenPairing = { navigateTo(CompanionRoute.Pairing) },
+                onOpenBluetoothPairing = { navigateTo(CompanionRoute.BluetoothPairing) },
                 onEvent = onEvent,
                 modifier = modifier,
             )

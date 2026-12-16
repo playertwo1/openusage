@@ -18,8 +18,8 @@ import SwiftUI
 /// tooltip from the status-item controller's hide path.
 
 extension View {
-    func hoverTooltip(_ text: String?) -> some View {
-        modifier(HoverTooltipModifier(text: text))
+    func hoverTooltip(_ text: String?, accessibilityHint: Bool = true) -> some View {
+        modifier(HoverTooltipModifier(text: text, includeAccessibilityHint: accessibilityHint))
     }
 }
 
@@ -54,6 +54,7 @@ private struct TooltipAnchorView: NSViewRepresentable {
 
 private struct HoverTooltipModifier: ViewModifier {
     let text: String?
+    let includeAccessibilityHint: Bool
     @State private var id = UUID()
     @State private var anchor = TooltipAnchor()
     @State private var isHovering = false
@@ -63,10 +64,10 @@ private struct HoverTooltipModifier: ViewModifier {
         return text
     }
 
+    @ViewBuilder
     func body(content: Content) -> some View {
-        content
+        let hovered = content
             .background { if resolved != nil { TooltipAnchorView(anchor: anchor) } }
-            .accessibilityHint(resolved ?? "")
             .onContinuousHover { phase in
                 switch phase {
                 case .active:
@@ -82,6 +83,11 @@ private struct HoverTooltipModifier: ViewModifier {
                 isHovering = false
                 TooltipPresenter.shared.exit(id: id)
             }
+        if includeAccessibilityHint {
+            hovered.accessibilityHint(HoverTooltips.accessibilityHint(for: text, enabled: true) ?? "")
+        } else {
+            hovered
+        }
     }
 
     private func syncPresenter() {
@@ -267,6 +273,11 @@ private final class TooltipPresenter {
 enum HoverTooltips {
     static func dismissAll() { TooltipPresenter.shared.dismissAll() }
     static var visibleText: String? { TooltipPresenter.shared.shownText }
+
+    nonisolated static func accessibilityHint(for text: String?, enabled: Bool) -> String? {
+        guard enabled, let text, !text.isEmpty else { return nil }
+        return text
+    }
 }
 
 private final class NonKeyPanel: NSPanel {
