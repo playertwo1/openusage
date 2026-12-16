@@ -239,6 +239,8 @@ public static class UiChecks
             "Collapsed Mini Must Show One Provider Icon Per Provider Without Text");
         Render(iconPill, iconPill.DesiredSize.Width, iconPill.DesiredSize.Height, Variant(renderPath, "mini-icons"));
         iconPill.Render(miniRows, store.State.Display, MiniDockEdges.Left);
+        iconPill.UpdateLayout();
+        iconPill.InvalidateMeasure();
         iconPill.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
         Check(iconPill.DesiredSize.Height > iconPill.DesiredSize.Width, "A Side Icon Pill Must Turn Vertical");
         var sidePill = Descendants(iconPill).OfType<C.Button>().Single(b => AutomationProperties.GetName(b).StartsWith("Expand Mini Widget"));
@@ -322,6 +324,8 @@ public static class UiChecks
             Check(!store.State.Display.MiniCollapsed && collapseCount == 1, "The Icon Pill Must Expand With Enter Activation");
             store.Edit(s => s.Display.MiniCollapsed = true);
             pill.Render(miniRows, store.State.Display, MiniDockEdges.Top);
+            pill.UpdateLayout();
+            pill.InvalidateMeasure();
             pill.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
             iconPillButton = Descendants(pill).OfType<C.Button>().Single(b => AutomationProperties.GetName(b).StartsWith("Expand Mini Widget"));
             iconPillButton.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, inputSource, 0, System.Windows.Input.Key.Space) { RoutedEvent = UIElement.KeyDownEvent });
@@ -329,6 +333,8 @@ public static class UiChecks
             Check(!store.State.Display.MiniCollapsed && collapseCount == 2, "The Icon Pill Must Expand With Space Activation");
             store.Edit(s => s.Display.MiniCollapsed = true);
             pill.Render(miniRows, store.State.Display, MiniDockEdges.Top);
+            pill.UpdateLayout();
+            pill.InvalidateMeasure();
             pill.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
             iconPillButton = Descendants(pill).OfType<C.Button>().Single(b => AutomationProperties.GetName(b).StartsWith("Expand Mini Widget"));
             Click(iconPillButton);
