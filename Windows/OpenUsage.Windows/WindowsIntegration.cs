@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 
 namespace OpenUsage.Windows;
 
-internal static class WindowsIntegration
+internal static partial class WindowsIntegration
 {
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     // Settings → Apps → Startup and Task Manager record their on/off switch here, separately from Run.
@@ -54,17 +54,17 @@ internal static class WindowsIntegration
         var rounded = 2;
         _ = DwmSetWindowAttribute(handle, 33, ref rounded, sizeof(int));
     }
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
-    [DllImport("user32.dll")]
+    [LibraryImport("dwmapi.dll")]
+    private static partial int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
+    [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    internal static extern bool ReleaseCapture();
-    [DllImport("user32.dll")]
-    internal static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
-    [DllImport("user32.dll", SetLastError = true)]
+    internal static partial bool ReleaseCapture();
+    [LibraryImport("user32.dll", EntryPoint = "SendMessageW")]
+    internal static partial IntPtr SendMessage(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+    [LibraryImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    internal static extern bool RegisterHotKey(IntPtr window, int id, uint modifiers, uint key);
-    [DllImport("user32.dll", SetLastError = true)]
+    internal static partial bool RegisterHotKey(IntPtr window, int id, uint modifiers, uint key);
+    [LibraryImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
-    internal static extern bool UnregisterHotKey(IntPtr window, int id);
+    internal static partial bool UnregisterHotKey(IntPtr window, int id);
 }

@@ -15,48 +15,133 @@ namespace OpenUsage.Windows;
 
 public static partial class PresentationTheme
 {
-    public static bool IsDark(DisplayPreferences display)
+    internal enum ThemeMode
     {
-        if (SystemParameters.HighContrast) return SystemColors.WindowColor.R < 128;
-        if (display.Theme != ColorTheme.System) return display.Theme == ColorTheme.Dark;
+        Light,
+        Dark,
+        HighContrast
+    }
+
+    private static readonly object CacheLock = new();
+    private static readonly Dictionary<ThemeMode, ResourceDictionary> ThemeCache = [];
+    private static readonly FontFamily DefaultFont = new("Segoe UI Variable, Segoe UI");
+    private static readonly (string Key, string Hex)[] DarkColors =
+    [
+        ("Background", "#000000"), ("Surface", "#000000"), ("Raised", "#141414"),
+        ("Foreground", "#F4F4F6"), ("Muted", "#A9ABB5"), ("Border", "#242424"),
+        ("Accent", "#9A78FF"), ("OnAccent", "#1B0A26"), ("AccentSoft", "#2A1E3B"), ("Warning", "#FF985A"),
+        ("Danger", "#FF453A"), ("Success", "#30D158"), ("Track", "#242424"),
+        ("S5h", "#9A78FF"), ("Swk", "#36D98B")
+    ];
+    private static readonly (string Key, string Hex)[] LightColors =
+    [
+        ("Background", "#FCFCFD"), ("Surface", "#F2F2F5"), ("Raised", "#FFFFFF"),
+        ("Foreground", "#202127"), ("Muted", "#64656D"), ("Border", "#E0E1E6"),
+        ("Accent", "#9B30D0"), ("OnAccent", "#FFFFFF"), ("AccentSoft", "#F3E8FB"), ("Warning", "#945700"),
+        ("Danger", "#C73A33"), ("Success", "#1C7842"), ("Track", "#DDE0E5"),
+        ("S5h", "#9B30D0"), ("Swk", "#087F48")
+    ];
+    private static bool? cachedSystemDark;
+
+    internal static Func<bool> SystemDarkReader { get; set; } = ReadSystemDarkFromRegistry;
+    internal static int RegistryReadCount { get; private set; }
+    internal static int XamlParseCount { get; private set; }
+
+    static PresentationTheme()
+    {
+        SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+    }
+
+    private static void OnUserPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e)
+        => InvalidateSystemThemeCache();
+
+    internal static void InvalidateSystemThemeCache()
+    {
+        lock (CacheLock)
+        {
+            cachedSystemDark = null;
+            ThemeCache.Remove(ThemeMode.HighContrast);
+        }
+    }
+
+    private static bool ReadSystemDarkFromRegistry()
+    {
         using var settings = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
         return settings?.GetValue("AppsUseLightTheme") is int value && value == 0;
     }
 
-    public static void Apply(FrameworkElement root, DisplayPreferences display)
+    private static bool IsSystemDark()
     {
-        var dark = IsDark(display);
-        var resources = (ResourceDictionary)XamlReader.Parse(Styles);
-        var colors = dark ? new Dictionary<string, string>
+        lock (CacheLock)
         {
-            ["Background"] = "#000000", ["Surface"] = "#000000", ["Raised"] = "#141414",
-            ["Foreground"] = "#F4F4F6", ["Muted"] = "#A9ABB5", ["Border"] = "#242424",
-            ["Accent"] = "#9A78FF", ["OnAccent"] = "#1B0A26", ["AccentSoft"] = "#3A2A4D", ["Warning"] = "#FF985A",
-            ["Danger"] = "#FF453A", ["Success"] = "#30D158", ["Track"] = "#242424",
-            ["S5h"] = "#9A78FF", ["Swk"] = "#36D98B"
-        } : new Dictionary<string, string>
-        {
-            ["Background"] = "#FCFCFD", ["Surface"] = "#F2F2F5", ["Raised"] = "#FFFFFF",
-            ["Foreground"] = "#202127", ["Muted"] = "#64656D", ["Border"] = "#E0E1E6",
-            ["Accent"] = "#9B30D0", ["OnAccent"] = "#FFFFFF", ["AccentSoft"] = "#F3E8FB", ["Warning"] = "#A96500",
-            ["Danger"] = "#C73A33", ["Success"] = "#22824B", ["Track"] = "#DDE0E5",
-            ["S5h"] = "#9B30D0", ["Swk"] = "#087F48"
-        };
-        foreach (var (key, value) in colors)
-        {
-            var brush = new SolidColorBrush((Color)System.Windows.Media.ColorConverter.ConvertFromString(value));
-            brush.Freeze();
-            resources[key] = brush;
+            if (cachedSystemDark is bool cached) return cached;
+            RegistryReadCount++;
+            var dark = SystemDarkReader();
+            cachedSystemDark = dark;
+            return dark;
         }
-        if (SystemParameters.HighContrast)
+    }
+
+    public static bool IsDark(DisplayPreferences display)
+    {
+        if (SystemParameters.HighContrast) return SystemColors.WindowColor.R < 128;
+        if (display.Theme != ColorTheme.System) return display.Theme == ColorTheme.Dark;
+        return IsSystemDark();
+    }
+
+    internal static ThemeMode ResolveMode(DisplayPreferences display)
+    {
+        if (SystemParameters.HighContrast) return ThemeMode.HighContrast;
+        return IsDark(display) ? ThemeMode.Dark : ThemeMode.Light;
+    }
+
+    private static ResourceDictionary GetResources(ThemeMode mode)
+    {
+        lock (CacheLock)
+        {
+            if (ThemeCache.TryGetValue(mode, out var cached)) return cached;
+            var resources = BuildResources(mode);
+            ThemeCache[mode] = resources;
+            return resources;
+        }
+    }
+
+    private static ResourceDictionary BuildResources(ThemeMode mode)
+    {
+        var resources = (ResourceDictionary)XamlReader.Parse(Styles);
+        XamlParseCount++;
+        if (mode == ThemeMode.HighContrast)
         {
             foreach (var key in new[] { "Background", "Surface", "Raised", "AccentSoft" }) resources[key] = SystemColors.WindowBrush;
             foreach (var key in new[] { "Foreground", "Muted", "Border", "Track" }) resources[key] = SystemColors.WindowTextBrush;
             foreach (var key in new[] { "Accent", "Success", "Warning", "Danger", "S5h", "Swk" }) resources[key] = SystemColors.HighlightBrush;
             resources["OnAccent"] = SystemColors.HighlightTextBrush;
         }
-        root.Resources = resources;
-        root.SetValue(TextElement.FontFamilyProperty, new FontFamily("Segoe UI Variable, Segoe UI"));
+        else
+        {
+            var colors = mode == ThemeMode.Dark ? DarkColors : LightColors;
+            foreach (var (key, value) in colors)
+            {
+                var brush = new SolidColorBrush((Color)System.Windows.Media.ColorConverter.ConvertFromString(value));
+                brush.Freeze();
+                resources[key] = brush;
+            }
+        }
+        foreach (var value in resources.Values)
+            if (value is Style style) style.Seal();
+        return resources;
+    }
+
+    public static void Apply(FrameworkElement root, DisplayPreferences display)
+    {
+        var resources = GetResources(ResolveMode(display));
+        if (root.Resources.MergedDictionaries.Count != 1 || !ReferenceEquals(root.Resources.MergedDictionaries[0], resources))
+        {
+            var wrapper = new ResourceDictionary();
+            wrapper.MergedDictionaries.Add(resources);
+            root.Resources = wrapper;
+        }
+        root.SetValue(TextElement.FontFamilyProperty, DefaultFont);
         root.SetValue(TextElement.FontSizeProperty, 13d);
         root.SetResourceReference(TextElement.ForegroundProperty, "Foreground");
         root.UseLayoutRounding = true;
@@ -123,6 +208,37 @@ public static partial class PresentationTheme
             <Style.Triggers><Trigger Property="Tag" Value="selected">
               <Setter Property="Background" Value="{DynamicResource Raised}" /><Setter Property="FontWeight" Value="SemiBold" />
             </Trigger></Style.Triggers>
+          </Style>
+          <Style x:Key="HeaderButton" TargetType="Button" BasedOn="{StaticResource QuietButton}">
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Stretch" />
+          </Style>
+          <Style x:Key="PillButton" TargetType="Button">
+            <Setter Property="Foreground" Value="{DynamicResource Foreground}" />
+            <Setter Property="Background" Value="{DynamicResource Surface}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource Border}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
+            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+              <Border x:Name="chrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                      BorderThickness="{TemplateBinding BorderThickness}"
+                      CornerRadius="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}, TargetNullValue=14, FallbackValue=14}"
+                      Padding="{TemplateBinding Padding}">
+                <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+              </Border>
+              <ControlTemplate.Triggers>
+                <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45" /></Trigger>
+              </ControlTemplate.Triggers>
+            </ControlTemplate></Setter.Value></Setter>
           </Style>
           <Style x:Key="Choice" TargetType="ComboBox">
             <Setter Property="Foreground" Value="{DynamicResource Foreground}" />

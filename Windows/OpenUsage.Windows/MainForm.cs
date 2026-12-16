@@ -29,6 +29,8 @@ public sealed class MainForm : Form
     private bool hotkeyRegistered;
     private MiniWidgetForm? mini;
     private readonly bool background;
+    private bool pendingRender;
+    internal bool HasPendingRender => pendingRender;
 
     public MainForm(AccountStore store, Api api, bool background = false)
     {
@@ -39,7 +41,7 @@ public sealed class MainForm : Form
         refreshCoordinator = new AccountRefreshCoordinator(store, usage, login, statuses, lifetime.Token, Notify, renderScheduler.RequestRender);
         Func<IReadOnlyDictionary<Guid, AccountStatus>> statusSnapshot = () => statuses.ToDictionary(
             kv => kv.Key,
-            kv => new AccountStatus { Snapshot = kv.Value.Snapshot, FetchedAt = kv.Value.FetchedAt, Error = kv.Value.Error, RetryAfter = kv.Value.RetryAfter });
+            kv => new AccountStatus { Snapshot = kv.Value.Snapshot, FetchedAt = kv.Value.FetchedAt, Error = kv.Value.Error, NeedsReauth = kv.Value.NeedsReauth, RetryAfter = kv.Value.RetryAfter });
         companionBridge = new CompanionBridgeServer(store, statusSnapshot);
         bluetoothCompanion = new BluetoothCompanionServer(store, statusSnapshot);
         lanCompanion = new LanCompanionServer(store, statusSnapshot);
@@ -107,6 +109,7 @@ public sealed class MainForm : Form
             if (!exiting && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); }
             else { AppLog.Event($"Exit reason={e.CloseReason} requested={exiting}"); lifetime.Cancel(); }
         };
+        Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
         Render();
     }
 
@@ -127,7 +130,7 @@ public sealed class MainForm : Form
 
     private void FitContent()
     {
-        if (IsDisposed) return;
+        if (IsDisposed || !Visible) return;
         var area = Screen.FromRectangle(Bounds).WorkingArea;
         var scale = DeviceDpi / 96d;
         var height = ContentHeight(shell.MeasureContentHeight(Math.Max(1, ClientSize.Width - Padding.Horizontal) / scale), scale, area.Height - 16);
@@ -149,19 +152,20 @@ public sealed class MainForm : Form
         var credentialUpdated = false;
         try
         {
-            using var dialog = new AddAccountForm(store, api, account);
-            if (dialog.ShowDialog(this) != DialogResult.OK || dialog.ReauthenticatedCredential is not { } credential) return;
+            using var dialog = new ReauthenticateForm(store, api, account);
+            if (dialog.ShowDialog(this) != DialogResult.OK || dialog.Result is not { } reauth) return;
             while (refreshing && !lifetime.IsCancellationRequested)
                 await Task.Delay(100, lifetime.Token);
             if (lifetime.IsCancellationRequested) return;
-            var latest = store.State.Accounts.FirstOrDefault(saved => saved.Id == account.Id)
-                ?? throw new ProviderException(AppStrings.Get("Main.AccountRemovedError", store.State.Display));
-            store.Replace(latest with { Credential = credential });
+            if (!store.State.Accounts.Any(saved => saved.Id == account.Id))
+                throw new ProviderException(AppStrings.Get("Main.AccountRemovedError", store.State.Display));
+            store.UpdateCredential(account.Id, reauth.Kind, reauth.Credential);
             credentialUpdated = true;
             store.Edit(state => state.RetryAfter.Remove(account.Id));
             if (statuses.TryGetValue(account.Id, out var state))
             {
                 state.Error = null;
+                state.NeedsReauth = false;
                 state.RetryAfter = null;
                 state.FetchedAt = null;
             }
@@ -247,6 +251,11 @@ public sealed class MainForm : Form
         }
         finally { refreshing = false; if (!IsDisposed && !lifetime.IsCancellationRequested) Render(); }
     }
+    internal static bool IsReauthError(Exception error) => error is ProviderException { RequiresReauth: true };
+    internal static string ErrorMessage(ProviderKind kind, Exception error, DisplayPreferences display)
+        => IsReauthError(error)
+            ? AppStrings.Get(kind.UsesApiKey() ? "Error.ReauthApiKey" : "Error.ReauthOAuth", display)
+            : AppLog.Friendly(error, display);
     private void Notify(Account account, UsageSnapshot snapshot)
     {
         foreach (var alert in alertTracker.Evaluate(store, account, snapshot, DateTimeOffset.UtcNow))
@@ -256,11 +265,19 @@ public sealed class MainForm : Form
         }
     }
     internal static int AlertLevel(double remaining) => UsageAlertTracker.AlertLevel(remaining);
-    private void Render()
+    internal void Render()
     {
         if (IsDisposed) return;
         renderScheduler.CancelPending();
-        shell.Render(statuses, refreshing, statusText);
+        if (Visible)
+        {
+            pendingRender = false;
+            shell.Render(statuses, refreshing, statusText);
+        }
+        else
+        {
+            pendingRender = true;
+        }
         SyncMini();
         foreach (ToolStripItem item in trayMenu.Items.Cast<ToolStripItem>().ToList()) item.Dispose();
         trayMenu.Items.Clear();
@@ -303,10 +320,42 @@ public sealed class MainForm : Form
     private void ShowPanel()
     {
         Show(); WindowState = FormWindowState.Normal;
+        FlushPendingRender();
         var area = Screen.FromPoint(Cursor.Position).WorkingArea;
         Location = new Point(Math.Max(area.Left, area.Right - Width - 12), Math.Max(area.Top, area.Bottom - Height - 12));
         FitContent();
         Activate();
+    }
+    private void FlushPendingRender()
+    {
+        if (IsDisposed || !Visible || !pendingRender) return;
+        pendingRender = false;
+        shell.Render(statuses, refreshing, statusText);
+        ApplyAppearance();
+    }
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        if (Visible) FlushPendingRender();
+    }
+    private void OnUserPreferenceChanged(object? sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
+    {
+        PresentationTheme.InvalidateSystemThemeCache();
+        if (IsDisposed) return;
+        if (!IsHandleCreated) { pendingRender = true; return; }
+        BeginInvoke(() =>
+        {
+            if (IsDisposed) return;
+            if (Visible)
+            {
+                shell.Render(statuses, refreshing, statusText);
+                ApplyAppearance();
+            }
+            else
+            {
+                pendingRender = true;
+            }
+        });
     }
     protected override void OnHandleCreated(EventArgs e)
     {
@@ -389,6 +438,7 @@ public sealed class MainForm : Form
     {
         if (disposing)
         {
+            Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
             renderScheduler.Dispose();
             companionBridge.Dispose();
             bluetoothCompanion.Dispose();

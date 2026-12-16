@@ -170,6 +170,11 @@ public static class StorageConcurrencyChecks
         // MoveMetric computes order from cloned state
         store.MoveMetric(account, snapshot, "Weekly", -1);
         Check(store.State.MetricOrder[account.Id].SequenceEqual(["Weekly", "Session", "Sonnet"]), "MoveMetric must reorder metrics using cloned state");
+
+        // RecordWeekly must not re-add history for a removed account
+        store.Remove(account.Id);
+        store.RecordWeekly(account, snapshot, t0.AddHours(14));
+        Check(!store.State.History.ContainsKey(account.Id), "RecordWeekly must ignore removed accounts");
     }
 
     private static void RunRecordWeeklyBatchChecks(string rootDir)

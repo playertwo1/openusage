@@ -19,7 +19,6 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.ParcelUuid
 import androidx.core.content.ContextCompat
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
@@ -124,26 +123,37 @@ class AndroidBleGattTransport(
 
     @SuppressLint("MissingPermission")
     @Suppress("DEPRECATION")
-    private suspend fun executeGattExchange(
+    internal suspend fun executeGattExchange(
         device: BluetoothDevice,
         controlWrite: ByteArray,
+        connectGatt: (BluetoothDevice, BluetoothGattCallback) -> BluetoothGatt? = { dev, cb ->
+            dev.connectGatt(appContext, false, cb, BluetoothDevice.TRANSPORT_LE)
+        },
     ): BluetoothControlExchange = suspendCancellableCoroutine { cont ->
-        val controlPayload = CompletableDeferred<ByteArray>()
+        val stateLock = Any()
+        var controlPayload: ByteArray? = null
         val dataFrames = mutableListOf<ByteArray>()
         var expectedChunks = 0
         var finished = false
         var gattRef: BluetoothGatt? = null
 
         fun finishSuccess(control: ByteArray) {
-            if (finished) return
-            finished = true
+            val snapshotFrames: List<ByteArray>
+            val gattToClose: BluetoothGatt?
+            synchronized(stateLock) {
+                if (finished) return
+                finished = true
+                snapshotFrames = dataFrames.toList()
+                gattToClose = gattRef
+                gattRef = null
+            }
             val encrypted = device.bondState == BluetoothDevice.BOND_BONDED
-            runCatching { gattRef?.close() }
+            runCatching { gattToClose?.close() }
             if (cont.isActive) {
                 cont.resume(
                     BluetoothControlExchange(
                         controlPayload = control,
-                        dataFrames = dataFrames.toList(),
+                        dataFrames = snapshotFrames,
                         isEncryptedAndAuthenticated = encrypted,
                     ),
                 )
@@ -151,9 +161,14 @@ class AndroidBleGattTransport(
         }
 
         fun finishFailure(error: Throwable) {
-            if (finished) return
-            finished = true
-            runCatching { gattRef?.close() }
+            val gattToClose: BluetoothGatt?
+            synchronized(stateLock) {
+                if (finished) return
+                finished = true
+                gattToClose = gattRef
+                gattRef = null
+            }
+            runCatching { gattToClose?.close() }
             if (cont.isActive) {
                 cont.resumeWithException(error)
             }
@@ -197,15 +212,19 @@ class AndroidBleGattTransport(
                     return
                 }
                 if (newState == BluetoothProfile.STATE_CONNECTED) {
+                    if (synchronized(stateLock) { finished }) return
                     if (!gatt.requestMtu(BluetoothCompanionProtocol.DEFAULT_MTU)) {
                         gatt.discoverServices()
                     }
-                } else if (newState == BluetoothProfile.STATE_DISCONNECTED && !finished) {
-                    finishFailure(IllegalStateException("Conexão Bluetooth encerrada antes do fim da leitura."))
+                } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    if (!synchronized(stateLock) { finished }) {
+                        finishFailure(IllegalStateException("Conexão Bluetooth encerrada antes do fim da leitura."))
+                    }
                 }
             }
 
             override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int) {
+                if (synchronized(stateLock) { finished }) return
                 gatt.discoverServices()
             }
 
@@ -215,15 +234,24 @@ class AndroidBleGattTransport(
                     return
                 }
                 val service = gatt.getService(BluetoothCompanionProtocol.SERVICE_UUID)
-                controlChar = service?.getCharacteristic(BluetoothCompanionProtocol.CONTROL_CHAR_UUID)
-                dataChar = service?.getCharacteristic(BluetoothCompanionProtocol.DATA_CHAR_UUID)
-                val ctrl = controlChar
-                if (ctrl == null || dataChar == null) {
+                val discoveredControl = service?.getCharacteristic(BluetoothCompanionProtocol.CONTROL_CHAR_UUID)
+                val discoveredData = service?.getCharacteristic(BluetoothCompanionProtocol.DATA_CHAR_UUID)
+                if (discoveredControl == null || discoveredData == null) {
                     finishFailure(IllegalStateException("Serviço GATT do OpenUsage indisponível neste notebook."))
                     return
                 }
-                step = 1
-                if (!enableNotify(gatt, ctrl)) {
+                val shouldEnable = synchronized(stateLock) {
+                    if (finished) {
+                        false
+                    } else {
+                        controlChar = discoveredControl
+                        dataChar = discoveredData
+                        step = 1
+                        true
+                    }
+                }
+                if (!shouldEnable) return
+                if (!enableNotify(gatt, discoveredControl)) {
                     finishFailure(IllegalStateException("Falha ao assinar canal de controle Bluetooth."))
                 }
             }
@@ -233,16 +261,32 @@ class AndroidBleGattTransport(
                     finishFailure(IllegalStateException("Falha na autenticação/assinatura GATT (status $status)."))
                     return
                 }
-                if (step == 1) {
-                    step = 2
-                    val data = dataChar ?: return
-                    if (!enableNotify(gatt, data)) {
-                        finishFailure(IllegalStateException("Falha ao assinar canal de dados Bluetooth."))
+                var nextAction = 0
+                var targetChar: BluetoothGattCharacteristic? = null
+                synchronized(stateLock) {
+                    if (finished) return
+                    if (step == 1) {
+                        step = 2
+                        targetChar = dataChar
+                        nextAction = 1
+                    } else if (step == 2) {
+                        step = 3
+                        targetChar = controlChar
+                        nextAction = 2
                     }
-                } else if (step == 2) {
-                    step = 3
-                    val ctrl = controlChar ?: return
-                    writeControl(gatt, ctrl)
+                }
+                when (nextAction) {
+                    1 -> {
+                        val data = targetChar ?: return
+                        if (!enableNotify(gatt, data)) {
+                            finishFailure(IllegalStateException("Falha ao assinar canal de dados Bluetooth."))
+                        }
+                    }
+
+                    2 -> {
+                        val ctrl = targetChar ?: return
+                        writeControl(gatt, ctrl)
+                    }
                 }
             }
 
@@ -265,30 +309,80 @@ class AndroidBleGattTransport(
             private fun handleNotify(characteristic: BluetoothGattCharacteristic, value: ByteArray) {
                 when (characteristic.uuid) {
                     BluetoothCompanionProtocol.CONTROL_CHAR_UUID -> {
-                        val parsed = runCatching { JSONObject(String(value, Charsets.UTF_8)) }.getOrNull()
+                        val copy = value.copyOf()
+                        val parsed = runCatching { JSONObject(String(copy, Charsets.UTF_8)) }.getOrNull()
                         val ok = parsed?.optBoolean("ok", false) == true
                         val op = parsed?.optString("op", "")
-                        expectedChunks = if (ok && op == "snapshot") parsed.optInt("totalChunks", 0) else 0
-                        controlPayload.complete(value)
-                        if (expectedChunks <= 0 || dataFrames.size >= expectedChunks) {
-                            finishSuccess(value)
+                        val parsedExpectedChunks = if (ok && op == "snapshot") parsed.optInt("totalChunks", 0) else 0
+                        val completedControl = synchronized(stateLock) {
+                            if (finished) {
+                                null
+                            } else {
+                                expectedChunks = parsedExpectedChunks
+                                if (controlPayload == null) {
+                                    controlPayload = copy
+                                }
+                                if (expectedChunks <= 0 || dataFrames.size >= expectedChunks) {
+                                    controlPayload
+                                } else {
+                                    null
+                                }
+                            }
+                        }
+                        if (completedControl != null) {
+                            finishSuccess(completedControl)
                         }
                     }
 
                     BluetoothCompanionProtocol.DATA_CHAR_UUID -> {
-                        dataFrames.add(value.copyOf())
-                        if (controlPayload.isCompleted && expectedChunks > 0 && dataFrames.size >= expectedChunks) {
-                            finishSuccess(controlPayload.getCompleted())
+                        val copy = value.copyOf()
+                        val completedControl = synchronized(stateLock) {
+                            if (finished) {
+                                null
+                            } else {
+                                dataFrames.add(copy)
+                                val ctrl = controlPayload
+                                if (ctrl != null && expectedChunks > 0 && dataFrames.size >= expectedChunks) {
+                                    ctrl
+                                } else {
+                                    null
+                                }
+                            }
+                        }
+                        if (completedControl != null) {
+                            finishSuccess(completedControl)
                         }
                     }
                 }
             }
         }
 
-        gattRef = device.connectGatt(appContext, false, callback, BluetoothDevice.TRANSPORT_LE)
         cont.invokeOnCancellation {
-            finished = true
-            runCatching { gattRef?.close() }
+            val gattToClose = synchronized(stateLock) {
+                if (finished) return@synchronized null
+                finished = true
+                val gatt = gattRef
+                gattRef = null
+                gatt
+            }
+            runCatching { gattToClose?.close() }
+        }
+
+        val connectedGatt = connectGatt(device, callback)
+        if (connectedGatt == null) {
+            finishFailure(IllegalStateException("Falha ao iniciar conexão Bluetooth."))
+            return@suspendCancellableCoroutine
+        }
+        val shouldCloseImmediately = synchronized(stateLock) {
+            if (finished) {
+                true
+            } else {
+                gattRef = connectedGatt
+                false
+            }
+        }
+        if (shouldCloseImmediately) {
+            runCatching { connectedGatt.close() }
         }
     }
 }
