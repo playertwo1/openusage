@@ -1,9 +1,6 @@
 package com.openusage.companion.ui.settings
 
 import android.Manifest
-import android.content.pm.PackageManager
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -37,13 +34,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import com.openusage.companion.BuildConfig
 import com.openusage.companion.data.CompanionUiState
 import com.openusage.companion.data.SimulationScenario
@@ -54,7 +49,9 @@ import com.openusage.companion.ui.CompanionEvent
 import com.openusage.companion.ui.components.CompanionRadioGroup
 import com.openusage.companion.ui.components.CompanionRadioRow
 import com.openusage.companion.ui.components.CompanionSwitchRow
+import com.openusage.companion.ui.components.PermissionStatus
 import com.openusage.companion.ui.components.TopBackAction
+import com.openusage.companion.ui.components.rememberRuntimePermissionState
 import com.openusage.ui.CompanionTokens
 import com.openusage.ui.GroupItemDivider
 import com.openusage.ui.GroupedCard
@@ -374,7 +371,6 @@ fun PairingScreen(
     prefilledCode: String? = null,
     onPrefillConsumed: () -> Unit = {},
 ) {
-    val context = LocalContext.current
     val safePadding = WindowInsets.safeDrawing.asPaddingValues()
     val urlValidator = remember { CompanionApiClient() }
     var hostInput by rememberSaveable {
@@ -392,16 +388,23 @@ fun PairingScreen(
         }
     }
 
-    val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        if (granted) {
+    val cameraPermission = rememberRuntimePermissionState(
+        permission = Manifest.permission.CAMERA,
+        onGranted = {
             scannerError = null
             showScanner = true
-        } else {
-            scannerError = "Permissão de câmera negada. Você pode digitar o endereço e o código manualmente."
-        }
-    }
+        },
+        onResult = { result ->
+            scannerError = when (result) {
+                PermissionStatus.Granted -> null
+                PermissionStatus.RetryableDenied ->
+                    "Permissão de câmera negada. Você pode digitar o endereço e o código manualmente."
+                PermissionStatus.PermanentlyDenied ->
+                    "O Android bloqueou novos pedidos de câmera. Abra os ajustes do app para permitir a câmera ou digite o endereço e o código manualmente."
+                PermissionStatus.NotRequested -> scannerError
+            }
+        },
+    )
 
     if (showScanner) {
         QrScannerOverlay(
@@ -471,18 +474,7 @@ fun PairingScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     OutlinedButton(
-                        onClick = {
-                            val hasCamera = ContextCompat.checkSelfPermission(
-                                context,
-                                Manifest.permission.CAMERA,
-                            ) == PackageManager.PERMISSION_GRANTED
-                            if (hasCamera) {
-                                scannerError = null
-                                showScanner = true
-                            } else {
-                                permissionLauncher.launch(Manifest.permission.CAMERA)
-                            }
-                        },
+                        onClick = { cameraPermission.request() },
                         border = BorderStroke(1.dp, CompanionTokens.ActionAccent),
                         colors = ButtonDefaults.outlinedButtonColors(
                             contentColor = CompanionTokens.ActionAccent,
@@ -503,6 +495,24 @@ fun PairingScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = CompanionTokens.WarningAccent,
                         )
+                    }
+                    if (cameraPermission.isPermanentlyDenied) {
+                        OutlinedButton(
+                            onClick = { cameraPermission.openAppSettings() },
+                            border = BorderStroke(1.dp, CompanionTokens.WarningAccent),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = CompanionTokens.WarningAccent,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                                .testTag("btn-camera-open-settings"),
+                        ) {
+                            Text(
+                                text = "Abrir ajustes",
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                        }
                     }
                     OutlinedTextField(
                         value = hostInput,

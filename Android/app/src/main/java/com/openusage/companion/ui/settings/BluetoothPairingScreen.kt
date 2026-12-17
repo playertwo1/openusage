@@ -1,10 +1,7 @@
 package com.openusage.companion.ui.settings
 
 import android.Manifest
-import android.content.pm.PackageManager
 import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -27,18 +24,19 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import com.openusage.companion.data.CompanionUiState
 import com.openusage.companion.ui.CompanionEvent
 import com.openusage.companion.ui.components.CompanionRadioGroup
 import com.openusage.companion.ui.components.CompanionRadioRow
+import com.openusage.companion.ui.components.PermissionStatus
 import com.openusage.companion.ui.components.TopBackAction
+import com.openusage.companion.ui.components.rememberRuntimePermissionsState
 import com.openusage.ui.CompanionTokens
 import com.openusage.ui.GroupItemDivider
 import com.openusage.ui.GroupedCard
@@ -51,42 +49,37 @@ fun BluetoothPairingScreen(
     onEvent: (CompanionEvent) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
     val safePadding = WindowInsets.safeDrawing.asPaddingValues()
     var selectedAddress by rememberSaveable { mutableStateOf(uiState.bluetoothDeviceAddress) }
     var selectedName by rememberSaveable { mutableStateOf(uiState.bluetoothHostLabel) }
     var codeInput by rememberSaveable { mutableStateOf("") }
     var permissionMessage by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val requiredPermissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        arrayOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
-    } else {
-        emptyArray()
-    }
-
-    val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions(),
-    ) { grants ->
-        val allGranted = requiredPermissions.all { perm -> grants[perm] == true }
-        if (allGranted) {
-            permissionMessage = null
-            onEvent(CompanionEvent.ScanBluetoothHosts)
+    val requiredPermissions = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
         } else {
-            permissionMessage = "Permissão de dispositivos próximos recusada. O Tailscale continua funcionando normalmente."
+            emptyList()
         }
     }
 
-    fun requestScanWithPermissions() {
-        val missing = requiredPermissions.any { perm ->
-            ContextCompat.checkSelfPermission(context, perm) != PackageManager.PERMISSION_GRANTED
-        }
-        if (missing) {
-            permissionLauncher.launch(requiredPermissions)
-        } else {
+    val bluetoothPermissions = rememberRuntimePermissionsState(
+        permissions = requiredPermissions,
+        onGranted = {
             permissionMessage = null
             onEvent(CompanionEvent.ScanBluetoothHosts)
-        }
-    }
+        },
+        onResult = { result ->
+            permissionMessage = when (result) {
+                PermissionStatus.Granted -> null
+                PermissionStatus.RetryableDenied ->
+                    "Permissão de dispositivos próximos recusada. O Tailscale continua funcionando normalmente."
+                PermissionStatus.PermanentlyDenied ->
+                    "O Android bloqueou novos pedidos de dispositivos próximos. Abra os ajustes do app para liberar o Bluetooth. O Tailscale continua funcionando normalmente."
+                PermissionStatus.NotRequested -> permissionMessage
+            }
+        },
+    )
 
     LazyColumn(
         modifier = modifier
@@ -124,7 +117,7 @@ fun BluetoothPairingScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     OutlinedButton(
-                        onClick = ::requestScanWithPermissions,
+                        onClick = { bluetoothPermissions.request() },
                         enabled = !uiState.isScanningBluetooth,
                         border = BorderStroke(1.dp, CompanionTokens.ActionAccent),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = CompanionTokens.ActionAccent),
@@ -145,6 +138,23 @@ fun BluetoothPairingScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = CompanionTokens.WarningAccent,
                         )
+                    }
+
+                    if (bluetoothPermissions.isPermanentlyDenied) {
+                        OutlinedButton(
+                            onClick = { bluetoothPermissions.openAppSettings() },
+                            border = BorderStroke(1.dp, CompanionTokens.WarningAccent),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = CompanionTokens.WarningAccent),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                                .testTag("btn-bluetooth-open-settings"),
+                        ) {
+                            Text(
+                                text = "Abrir ajustes",
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                        }
                     }
 
                     if (uiState.discoveredBluetoothHosts.isNotEmpty()) {
