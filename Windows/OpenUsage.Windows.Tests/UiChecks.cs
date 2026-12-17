@@ -419,6 +419,7 @@ public static class UiChecks
         CheckReauthenticationAndInlineRecovery(directory, renderPath);
         CheckSettingsConfirmationsAndAccessibility(directory);
         CheckAccountsMetricActionsSeverityAndDialogDefaults(directory);
+        CheckHighContrastResetsFavoritesAndTooltips(directory);
     }
 
     private static void CheckReauthenticationAndInlineRecovery(string directory, string? renderPath)
@@ -842,6 +843,161 @@ public static class UiChecks
             var defaults = Descendants(surface).OfType<C.Button>().Where(b => b.IsDefault).ToArray();
             Check(defaults.Length == 1 && Equals(defaults[0].Content, "Update API Key"), "API-Key ReauthenticateForm Must Have Exactly One IsDefault Action Button");
         }
+    }
+
+    private static void CheckHighContrastResetsFavoritesAndTooltips(string directory)
+    {
+        var fixStore = new AccountStore(Path.Combine(directory, "ux-fixes"));
+        var account = new Account(Guid.NewGuid(), ProviderKind.Codex, "Work", new Credential("fixture-only"));
+        fixStore.Add(account);
+        fixStore.Edit(s =>
+        {
+            s.Display.Language = AppLanguage.En;
+            s.Display.Theme = ColorTheme.Dark;
+            s.Display.Reset = ResetDisplay.Exact;
+            s.Display.Usage = UsageDisplay.Remaining;
+        });
+
+        var now = DateTimeOffset.UtcNow;
+        var sessionReset = now.AddHours(3);
+        var weeklyReset = now.AddDays(4);
+        var statuses = new Dictionary<Guid, AccountStatus>
+        {
+            [account.Id] = new()
+            {
+                Snapshot = new("Pro", [
+                    new("Session", 25, ResetsAt: sessionReset),
+                    new("Weekly", 60, ResetsAt: weeklyReset)
+                ]),
+                FetchedAt = now
+            }
+        };
+
+        // 1. Overview and Mini Flyout honor ResetDisplay.Exact, and Mini Flyout localizes due resets.
+        var shell = new ShellView(fixStore, false);
+        shell.Render(statuses, false, "Fixture");
+        Render(shell, 440, 600, null);
+        var expectedSessionExact = DashboardView.FormatReset(sessionReset, fixStore.State.Display);
+        var expectedWeeklyExact = DashboardView.FormatReset(weeklyReset, fixStore.State.Display);
+        var overviewTexts = Descendants(shell.Dashboard).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
+        Check(overviewTexts.Contains(expectedSessionExact) && overviewTexts.Contains(expectedWeeklyExact),
+            "Overview Must Render Exact Localized Reset Times When ResetDisplay.Exact Is Selected");
+
+        var miniRows = MiniRow.Build(fixStore, statuses);
+        var flyout = new MiniFlyoutView();
+        flyout.Render(fixStore, miniRows, now, "Fixture");
+        Render(flyout, 420, 220, null);
+        var flyoutTexts = Descendants(flyout).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
+        Check(flyoutTexts.Contains(expectedSessionExact) && flyoutTexts.Contains(expectedWeeklyExact),
+            "Mini Flyout Must Render Exact Localized Reset Times When ResetDisplay.Exact Is Selected");
+
+        var dueStatuses = new Dictionary<Guid, AccountStatus>
+        {
+            [account.Id] = new()
+            {
+                Snapshot = new("Pro", [new("Session", 25, ResetsAt: now.AddMinutes(-5))]),
+                FetchedAt = now
+            }
+        };
+        fixStore.Edit(s => { s.Display.Reset = ResetDisplay.Countdown; s.Display.Language = AppLanguage.PtBr; });
+        var dueRows = MiniRow.Build(fixStore, dueStatuses);
+        flyout.Render(fixStore, dueRows, now, "Fixture");
+        Render(flyout, 420, 220, null);
+        var ptDueTexts = Descendants(flyout).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
+        Check(ptDueTexts.Contains("agora") && !ptDueTexts.Contains("due"),
+            "Mini Flyout Must Render Localized 'agora' For Due Resets In pt-BR");
+
+        // 2. MiniWidgetView and MiniFlyoutView bind container Background to the Surface dynamic resource.
+        fixStore.Edit(s => { s.Display.Language = AppLanguage.En; s.Display.MiniCollapsed = false; });
+        var miniWidget = new MiniWidgetView();
+        miniWidget.Render(miniRows, fixStore.State.Display);
+        Render(miniWidget, 220, 64, null);
+        var pillBorder = (C.Border)miniWidget.Content;
+        var pillLocalBg = pillBorder.ReadLocalValue(C.Border.BackgroundProperty);
+        Check(pillLocalBg != DependencyProperty.UnsetValue && pillLocalBg is not SolidColorBrush,
+            "MiniWidgetView Pill Background Must Use DynamicResource Instead Of A Hardcoded SolidColorBrush");
+        var highContrastSurface = new SolidColorBrush(Colors.White);
+        miniWidget.Resources["Surface"] = highContrastSurface;
+        Check(ReferenceEquals(pillBorder.Background, highContrastSurface),
+            "MiniWidgetView Pill Background Must Dynamically Resolve Surface Resource");
+
+        flyout.Render(fixStore, miniRows, now, "Fixture");
+        Render(flyout, 420, 220, null);
+        var flyoutSurface = (C.Border)((C.ScrollViewer)flyout.Content).Content;
+        var flyoutLocalBg = flyoutSurface.ReadLocalValue(C.Border.BackgroundProperty);
+        Check(flyoutLocalBg != DependencyProperty.UnsetValue && flyoutLocalBg is not SolidColorBrush,
+            "MiniFlyoutView Surface Background Must Use DynamicResource Instead Of A Hardcoded SolidColorBrush");
+        flyout.Resources["Surface"] = highContrastSurface;
+        Check(ReferenceEquals(flyoutSurface.Background, highContrastSurface),
+            "MiniFlyoutView Surface Background Must Dynamically Resolve Surface Resource");
+
+        // 3. Empty Favorites recovery actions: Show All Accounts and Open Accounts.
+        fixStore.Edit(s =>
+        {
+            s.Pins[AccountStore.MetricKey(account.Id, "Session")] = false;
+            s.Pins[AccountStore.MetricKey(account.Id, "Weekly")] = false;
+            s.Display.FavoritesOnly = true;
+        });
+        shell.Navigate("Overview");
+        shell.Render(statuses, false, "Fixture");
+        Render(shell, 440, 600, null);
+        var showAllButton = Descendants(shell.Dashboard).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == "Show All Accounts");
+        var openAccountsButton = Descendants(shell.Dashboard).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == "Open Accounts");
+        Click(showAllButton);
+        Check(!fixStore.State.Display.FavoritesOnly,
+            "Show All Accounts Button Must Clear FavoritesOnly");
+        Render(shell, 440, 600, null);
+        Check(Descendants(shell.Dashboard).OfType<C.Button>().Any(b => AutomationProperties.GetName(b) == "ChatGPT Work"),
+            "Show All Accounts Button Must Restore Account Rows In Overview");
+
+        fixStore.Edit(s => s.Display.FavoritesOnly = true);
+        shell.Render(statuses, false, "Fixture");
+        Render(shell, 440, 600, null);
+        openAccountsButton = Descendants(shell.Dashboard).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == "Open Accounts");
+        Click(openAccountsButton);
+        Render(shell, 440, 600, null);
+        var accountsNav = Descendants(shell).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == "Accounts");
+        Check(Equals(accountsNav.Tag, "selected") && AutomationProperties.GetItemStatus(accountsNav) == "Selected",
+            "Open Accounts Button Must Navigate To The Accounts Page");
+
+        // 4. Icon-only buttons expose non-empty localized ToolTip matching AutomationProperties.Name.
+        foreach (var headerName in new[] { "Hide OpenUsage", "Refresh Usage", "Settings" })
+        {
+            var button = Descendants(shell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == headerName);
+            Check(Equals(button.ToolTip, headerName), $"Shell Icon Button '{headerName}' Must Have Matching ToolTip");
+        }
+        var starButtons = Descendants(shell.Accounts).OfType<C.Button>()
+            .Where(b => AutomationProperties.GetName(b).StartsWith("Star ") || AutomationProperties.GetName(b).StartsWith("Unstar "))
+            .ToArray();
+        Check(starButtons.Length == 2 && starButtons.All(b => Equals(b.ToolTip, AutomationProperties.GetName(b))),
+            "Star/Unstar Icon Buttons Must Have ToolTips Matching AutomationProperties.Name");
+        var providerMore = Descendants(shell.Accounts).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == "ChatGPT Provider Actions");
+        Check(Equals(providerMore.ToolTip, AutomationProperties.GetName(providerMore)),
+            "Provider Actions Button Must Have Matching ToolTip");
+        var accountMore = Descendants(shell.Accounts).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == "Account Actions");
+        Check(Equals(accountMore.ToolTip, AutomationProperties.GetName(accountMore)),
+            "Account Actions Button Must Have Matching ToolTip");
+
+        var collapseGrip = Descendants(miniWidget).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == "Collapse Mini Widget");
+        Check(Equals(collapseGrip.ToolTip, AutomationProperties.GetName(collapseGrip)),
+            "Mini Widget Collapse Grip Must Have Matching ToolTip");
+
+        fixStore.Edit(s => s.Display.MiniCollapsed = true);
+        miniWidget.Render(miniRows, fixStore.State.Display);
+        miniWidget.UpdateLayout();
+        miniWidget.InvalidateMeasure();
+        miniWidget.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+        var collapsedPill = (C.Button)miniWidget.Content;
+        Check(!string.IsNullOrWhiteSpace(collapsedPill.ToolTip as string)
+            && Equals(collapsedPill.ToolTip, AutomationProperties.GetName(collapsedPill)),
+            "Collapsed Mini Widget Icon Pill Must Have Matching ToolTip");
     }
 
     private static void Render(FrameworkElement element, double width, double height, string? path)

@@ -58,6 +58,19 @@ public static class LocalizationChecks
         Check(MetricPresentation.Value(new Metric("Session", 70), usedDisplay) == "70% usado", "Used percent must render as '70% usado'");
         Check(MetricPresentation.Reset(DateTimeOffset.UtcNow.AddMinutes(25), ptDisplay, DateTimeOffset.UtcNow).StartsWith("Reinicia em "), "Countdown reset must localize in pt-BR");
 
+        var fixedReset = new DateTimeOffset(2026, 12, 18, 15, 30, 0, TimeSpan.Zero);
+        var enExact = new DisplayPreferences { Language = AppLanguage.En, Reset = ResetDisplay.Exact };
+        var ptExact = new DisplayPreferences { Language = AppLanguage.PtBr, Reset = ResetDisplay.Exact };
+        Check(DashboardView.FormatReset(fixedReset, enExact) == fixedReset.ToLocalTime().ToString("ddd HH:mm", AppStrings.CultureFor(enExact)),
+            "FormatReset must format exact day and time using en-US culture");
+        Check(DashboardView.FormatReset(fixedReset, ptExact) == fixedReset.ToLocalTime().ToString("ddd HH:mm", AppStrings.CultureFor(ptExact)),
+            "FormatReset must format exact day and time using pt-BR culture");
+        var pastReset = DateTimeOffset.UtcNow.AddMinutes(-5);
+        Check(DashboardView.FormatReset(pastReset, new DisplayPreferences { Language = AppLanguage.En, Reset = ResetDisplay.Countdown }) == "due",
+            "FormatReset must render English due text in countdown mode");
+        Check(DashboardView.FormatReset(pastReset, new DisplayPreferences { Language = AppLanguage.PtBr, Reset = ResetDisplay.Countdown }) == "agora",
+            "FormatReset must render Portuguese 'agora' due text in countdown mode");
+
         var alertStore = new AccountStore(Path.Combine(directory, "localization-alerts"));
         var acc = new Account(Guid.NewGuid(), ProviderKind.Claude, "Trabalho", new Credential("token-fixture"));
         alertStore.Add(acc);
@@ -111,6 +124,12 @@ public static class LocalizationChecks
         Check(texts.Contains("Ao entrar na sua conta do Windows, o OpenUsage fica na bandeja"), "Launch At Sign-In description must match spec");
         Check(texts.Contains("Idioma"), "Language row must be Idioma");
 
+        foreach (var expectedPtTip in new[] { "Ocultar OpenUsage", "Atualizar uso", "Configurações" })
+        {
+            var button = Descendants(shell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == expectedPtTip);
+            Check(Equals(button.ToolTip, expectedPtTip), $"Header button '{expectedPtTip}' must expose matching pt-BR ToolTip");
+        }
+
         var languageBox = Descendants(shell).OfType<C.ComboBox>().Single(c => AutomationProperties.GetName(c) == "Idioma");
         var options = languageBox.Items.OfType<C.ComboBoxItem>().Select(i => i.Content?.ToString()).ToArray();
         Check(options.SequenceEqual(["Automático (Windows)", "Português (Brasil)", "English"]), "Language options must match spec");
@@ -123,6 +142,11 @@ public static class LocalizationChecks
         Check(launchAtLoginChangedCount == 0, "Changing language must never toggle or alter LaunchAtSignIn");
         var enTexts = Descendants(shell).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
         Check(enTexts.Contains("Settings") && enTexts.Contains("Launch At Sign-In"), "Settings must update live to English");
+        foreach (var expectedEnTip in new[] { "Hide OpenUsage", "Refresh Usage", "Settings" })
+        {
+            var button = Descendants(shell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == expectedEnTip);
+            Check(Equals(button.ToolTip, expectedEnTip), $"Header button '{expectedEnTip}' must update ToolTip to English");
+        }
     }
 
     private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
