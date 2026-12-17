@@ -78,6 +78,8 @@ public static class LocalizationChecks
         Check(AppStrings.Format("Reauth.HeadingApiKey", ptDisplay, ProviderKind.OpenRouter.Name()) == "Atualizar chave de API de OpenRouter", "Portuguese API-key reauth heading must format provider name");
         Check(AppStrings.Format("Reauth.DuplicateAccount", enDisplay, ProviderKind.Cursor.Name()).Contains("Cursor"), "English duplicate account error must format provider name");
         Check(AppStrings.Format("Reauth.DuplicateAccount", ptDisplay, ProviderKind.Cursor.Name()).Contains("Cursor"), "Portuguese duplicate account error must format provider name");
+        Check(AppStrings.Format("Dashboard.MetricActionsA11y", enDisplay, "Session") == "Session Metric Actions", "English metric actions a11y label must format metric name");
+        Check(AppStrings.Format("Dashboard.MetricActionsA11y", ptDisplay, "Session") == "Ações da métrica Session", "Portuguese metric actions a11y label must format metric name");
 
         // 6. UI Settings check on STA thread: language options, pt-BR copy, and LaunchAtSignIn untouched.
         Exception? failure = null;

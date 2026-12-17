@@ -45,7 +45,7 @@ internal sealed class AddAccountForm : Form
         });
         keyPage.HorizontalAlignment = W.HorizontalAlignment.Left; keyPage.Margin = new W.Thickness(0, 5, 0, 0); keyBlock.Children.Add(keyPage); content.Children.Add(keyBlock);
         status.Margin = new W.Thickness(0, 16, 0, 16); content.Children.Add(status);
-        var buttons = new C.WrapPanel(); signIn = DialogSurface.Button(S("AddAccount.SignIn"), () => _ = SignInAsync(), true); buttons.Children.Add(signIn); buttons.Children.Add(DialogSurface.Button(S("Main.Cancel"), Close)); content.Children.Add(buttons);
+        var buttons = new C.WrapPanel(); signIn = DialogSurface.Button(S("AddAccount.SignIn"), () => _ = SignInAsync(), primary: true, isDefault: true); buttons.Children.Add(signIn); buttons.Children.Add(DialogSurface.Button(S("Main.Cancel"), Close)); content.Children.Add(buttons);
         DialogSurface.Host(this, new C.ScrollViewer { Content = content, VerticalScrollBarVisibility = C.ScrollBarVisibility.Auto }, display);
         provider.SelectionChanged += (_, _) =>
         {

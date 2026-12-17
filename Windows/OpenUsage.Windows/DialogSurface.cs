@@ -22,9 +22,9 @@ internal static class DialogSurface
         var label = new C.TextBlock { Text = text, FontSize = size, TextWrapping = W.TextWrapping.Wrap, Margin = new W.Thickness(0, 0, 0, 8) };
         label.SetResourceReference(C.TextBlock.ForegroundProperty, muted ? "Muted" : "Foreground"); return label;
     }
-    public static C.Button Button(string text, Action action, bool primary = false)
+    public static C.Button Button(string text, Action action, bool primary = false, bool isDefault = false)
     {
-        var button = new C.Button { Content = text, Margin = new W.Thickness(0, 0, 6, 0) };
+        var button = new C.Button { Content = text, IsDefault = isDefault, Margin = new W.Thickness(0, 0, 6, 0) };
         button.SetResourceReference(W.FrameworkElement.StyleProperty, primary ? "PrimaryButton" : "QuietButton");
         System.Windows.Automation.AutomationProperties.SetName(button, text);
         button.Click += (_, _) => action(); return button;

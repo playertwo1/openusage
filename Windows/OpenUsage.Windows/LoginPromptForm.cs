@@ -37,7 +37,7 @@ internal sealed class LoginPromptForm : Form
             content.Children.Add(DialogSurface.Text(S("LoginPrompt.AuthorizationCode"), 12));
             var code = new C.TextBox { MaxLength = 16384, Margin = new W.Thickness(0, 0, 0, 12) }; System.Windows.Automation.AutomationProperties.SetName(code, S("LoginPrompt.AuthorizationCode")); content.Children.Add(code);
             var buttons = new C.WrapPanel();
-            buttons.Children.Add(DialogSurface.Button(S("LoginPrompt.Continue"), () => { if (string.IsNullOrWhiteSpace(code.Text)) return; result.TrySetResult(code.Text.Trim()); Close(); }, true));
+            buttons.Children.Add(DialogSurface.Button(S("LoginPrompt.Continue"), () => { if (string.IsNullOrWhiteSpace(code.Text)) return; result.TrySetResult(code.Text.Trim()); Close(); }, primary: true, isDefault: true));
             buttons.Children.Add(DialogSurface.Button(S("Main.Cancel"), Close)); content.Children.Add(buttons);
         }
         else

@@ -166,6 +166,7 @@ public static partial class AppStrings
         ["Dashboard.AccountsCountPlural"] = "{0} contas",
         ["Dashboard.ProviderActionsA11y"] = "Ações do provedor {0}",
         ["Dashboard.AccountActionsA11y"] = "Ações da conta",
+        ["Dashboard.MetricActionsA11y"] = "Ações da métrica {0}",
         ["Dashboard.WaitingRateLimitLong"] = "Aguardando o limite de requisições do provedor reiniciar.",
         ["Dashboard.FetchingUsage"] = "Buscando seu uso…",
         ["Dashboard.OutOfDateSuffix"] = " · Desatualizado",
