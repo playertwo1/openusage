@@ -6,6 +6,9 @@ import android.bluetooth.BluetoothGattCallback
 import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.openusage.companion.data.ActiveChannel
@@ -31,6 +34,7 @@ import com.openusage.companion.security.SecretVault
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -238,6 +242,237 @@ class BluetoothCompanionTest {
             cancelled = true
         }
         assertTrue(cancelled)
+    }
+
+    @Test
+    fun scanHostsReservesHeadroomAndCompletesDelayedTransportWithinTimeout() = runBlocking {
+        val observedWindows = mutableListOf<Long>()
+        val expectedHost = DiscoveredBluetoothHost("11:22:33:44:55:66", "Galaxy Book")
+        val client = BluetoothCompanionClient(
+            transport = object : BluetoothGattTransport {
+                override suspend fun scanForHosts(timeoutMs: Long): List<DiscoveredBluetoothHost> {
+                    observedWindows.add(timeoutMs)
+                    delay(timeoutMs)
+                    return listOf(expectedHost)
+                }
+
+                override suspend fun exchange(
+                    deviceAddress: String,
+                    controlWrite: ByteArray,
+                    timeoutMs: Long,
+                ): BluetoothControlExchange = BluetoothControlExchange(ByteArray(0))
+            },
+        )
+
+        val defaultWindow = client.computeScanWindowMs(BluetoothCompanionProtocol.DEFAULT_TIMEOUT_MS)
+        assertTrue(
+            "Default scan window should be positive and below 5000ms, got $defaultWindow",
+            defaultWindow in 1L until BluetoothCompanionProtocol.DEFAULT_TIMEOUT_MS,
+        )
+
+        val smallWindow = client.computeScanWindowMs(50L)
+        assertTrue("Small scan window should be positive and below 50ms, got $smallWindow", smallWindow in 1L until 50L)
+
+        val delayedResult = client.scanHosts(timeoutMs = 200L)
+        assertTrue("Expected delayed scan to succeed within outer timeout, got $delayedResult", delayedResult.isSuccess)
+        assertEquals(listOf(expectedHost), delayedResult.getOrThrow())
+        assertTrue("Expected transport window in 1..199ms, got ${observedWindows[0]}", observedWindows[0] in 1L until 200L)
+
+        val smallTimeoutResult = client.scanHosts(timeoutMs = 50L)
+        assertTrue("Expected small-timeout scan to succeed, got $smallTimeoutResult", smallTimeoutResult.isSuccess)
+        assertEquals(listOf(expectedHost), smallTimeoutResult.getOrThrow())
+        assertTrue("Expected small transport window in 1..49ms, got ${observedWindows[1]}", observedWindows[1] in 1L until 50L)
+    }
+
+    @Test
+    fun scanHostsTimesOutWhenTransportHangsBeyondOuterGuard() = runBlocking {
+        val hungClient = BluetoothCompanionClient(
+            transport = object : BluetoothGattTransport {
+                override suspend fun scanForHosts(timeoutMs: Long): List<DiscoveredBluetoothHost> {
+                    delay(5_000L)
+                    return emptyList()
+                }
+
+                override suspend fun exchange(
+                    deviceAddress: String,
+                    controlWrite: ByteArray,
+                    timeoutMs: Long,
+                ): BluetoothControlExchange = BluetoothControlExchange(ByteArray(0))
+            },
+        )
+
+        val startedAtMs = System.currentTimeMillis()
+        val result = hungClient.scanHosts(timeoutMs = 60L)
+        val elapsedMs = System.currentTimeMillis() - startedAtMs
+
+        assertTrue("Expected hung transport scan to fail", result.isFailure)
+        val error = result.exceptionOrNull()
+        assertTrue("Expected IllegalStateException, got $error", error is IllegalStateException)
+        assertTrue("Expected TimeoutCancellationException cause, got ${error?.cause}", error?.cause is TimeoutCancellationException)
+        assertTrue("Expected hung scan to abort promptly, took ${elapsedMs}ms", elapsedMs < 2_000L)
+    }
+
+    @Test
+    fun androidBleGattTransportScanHonorsSmallWindowDeductsSetupTimeAndStopsScanner() = runBlocking {
+        val transport = AndroidBleGattTransport(context)
+        val adapter = (context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
+        val device = adapter.getRemoteDevice("AA:BB:CC:DD:EE:10")
+        Shadows.shadowOf(device).setName("Book4 Ultra")
+        @Suppress("DEPRECATION")
+        val scanResult = ScanResult(device, null, -45, 1_000L)
+
+        val stopCount = AtomicInteger(0)
+        val startedAtMs = System.currentTimeMillis()
+        val hosts = transport.executeBleScan(
+            scanWindowMs = 80L,
+            startScan = { _, _, callback ->
+                callback.onScanResult(ScanSettings.CALLBACK_TYPE_ALL_MATCHES, scanResult)
+            },
+            stopScan = { stopCount.incrementAndGet() },
+        )
+        val elapsedMs = System.currentTimeMillis() - startedAtMs
+
+        assertEquals(listOf(DiscoveredBluetoothHost("AA:BB:CC:DD:EE:10", "Book4 Ultra")), hosts)
+        assertEquals(1, stopCount.get())
+        assertTrue("Expected small scan window without 1500ms clamp, took ${elapsedMs}ms", elapsedMs < 1_000L)
+
+        // Setup time already consumed -> returns immediately without waiting full window
+        val deductedStopCount = AtomicInteger(0)
+        val deductedStartMs = System.currentTimeMillis()
+        transport.executeBleScan(
+            scanWindowMs = 300L,
+            startedAtNanos = System.nanoTime() - TimeUnit.MILLISECONDS.toNanos(350L),
+            startScan = { _, _, _ -> },
+            stopScan = { deductedStopCount.incrementAndGet() },
+        )
+        val deductedElapsedMs = System.currentTimeMillis() - deductedStartMs
+        assertEquals(1, deductedStopCount.get())
+        assertTrue("Expected deducted setup time to skip delay, took ${deductedElapsedMs}ms", deductedElapsedMs < 150L)
+
+        // Coroutine cancellation stops the BLE scanner in finally
+        val cancelStopCount = AtomicInteger(0)
+        val scanStarted = CompletableDeferred<Unit>()
+        val job = async(Dispatchers.Default) {
+            transport.executeBleScan(
+                scanWindowMs = 5_000L,
+                startScan = { _, _, _ -> scanStarted.complete(Unit) },
+                stopScan = { cancelStopCount.incrementAndGet() },
+            )
+        }
+        scanStarted.await()
+        job.cancel()
+        var cancelled = false
+        try {
+            job.await()
+        } catch (_: CancellationException) {
+            cancelled = true
+        }
+        assertTrue(cancelled)
+        assertEquals(1, cancelStopCount.get())
+    }
+
+    @Test
+    fun androidBleGattTransportScanFailsFastOnScanFailedCallback() = runBlocking {
+        val transport = AndroidBleGattTransport(context)
+
+        // Asynchronous onScanFailed aborts before the 5000ms window
+        val asyncStopCount = AtomicInteger(0)
+        val callbackDeferred = CompletableDeferred<ScanCallback>()
+        val asyncStartedAtMs = System.currentTimeMillis()
+        val asyncFailure = supervisorScope {
+            val asyncJob = async(Dispatchers.Default) {
+                transport.executeBleScan(
+                    scanWindowMs = 5_000L,
+                    startScan = { _, _, callback -> callbackDeferred.complete(callback) },
+                    stopScan = { asyncStopCount.incrementAndGet() },
+                )
+            }
+            val callback = callbackDeferred.await()
+            callback.onScanFailed(ScanCallback.SCAN_FAILED_APPLICATION_REGISTRATION_FAILED)
+            runCatching { asyncJob.await() }.exceptionOrNull()
+        }
+        val asyncElapsedMs = System.currentTimeMillis() - asyncStartedAtMs
+        assertTrue("Expected IllegalStateException, got $asyncFailure", asyncFailure is IllegalStateException)
+        assertTrue(
+            "Expected error code in message, got ${asyncFailure?.message}",
+            asyncFailure?.message?.contains(ScanCallback.SCAN_FAILED_APPLICATION_REGISTRATION_FAILED.toString()) == true,
+        )
+        assertTrue("Expected fast failure without waiting full scan delay, took ${asyncElapsedMs}ms", asyncElapsedMs < 2_000L)
+        assertEquals(1, asyncStopCount.get())
+
+        // Synchronous onScanFailed during startScan also fails fast and stops scanner
+        val syncStopCount = AtomicInteger(0)
+        val syncFailure = runCatching {
+            transport.executeBleScan(
+                scanWindowMs = 5_000L,
+                startScan = { _, _, cb -> cb.onScanFailed(ScanCallback.SCAN_FAILED_INTERNAL_ERROR) },
+                stopScan = { syncStopCount.incrementAndGet() },
+            )
+        }.exceptionOrNull()
+        assertTrue("Expected IllegalStateException, got $syncFailure", syncFailure is IllegalStateException)
+        assertTrue(
+            "Expected error code in message, got ${syncFailure?.message}",
+            syncFailure?.message?.contains(ScanCallback.SCAN_FAILED_INTERNAL_ERROR.toString()) == true,
+        )
+        assertEquals(1, syncStopCount.get())
+    }
+
+    @Test
+    fun androidBleGattTransportScanSynchronizesConcurrentOnScanResultWrites() = runBlocking {
+        val transport = AndroidBleGattTransport(context)
+        val adapter = (context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
+        val sampleResults = (0 until 16).map { idx ->
+            val address = "AA:BB:CC:DD:EE:%02X".format(idx)
+            val device = adapter.getRemoteDevice(address)
+            Shadows.shadowOf(device).setName("Notebook-$idx")
+            @Suppress("DEPRECATION")
+            ScanResult(device, null, -50 - idx, 1_000L + idx)
+        }
+        val pool = Executors.newFixedThreadPool(4)
+
+        try {
+            repeat(10) { round ->
+                val stopCount = AtomicInteger(0)
+                val callbackDeferred = CompletableDeferred<ScanCallback>()
+                val startLatch = CountDownLatch(1)
+                val doneLatch = CountDownLatch(4)
+                val threadError = AtomicReference<Throwable?>(null)
+
+                val scanJob = async(Dispatchers.Default) {
+                    transport.executeBleScan(
+                        scanWindowMs = 40L,
+                        startScan = { _, _, cb -> callbackDeferred.complete(cb) },
+                        stopScan = { stopCount.incrementAndGet() },
+                    )
+                }
+
+                val callback = callbackDeferred.await()
+                repeat(4) { worker ->
+                    pool.execute {
+                        try {
+                            startLatch.await()
+                            repeat(50) { step ->
+                                val result = sampleResults[(worker * 4 + step) % sampleResults.size]
+                                callback.onScanResult(ScanSettings.CALLBACK_TYPE_ALL_MATCHES, result)
+                            }
+                        } catch (t: Throwable) {
+                            threadError.compareAndSet(null, t)
+                        } finally {
+                            doneLatch.countDown()
+                        }
+                    }
+                }
+
+                startLatch.countDown()
+                val discovered = scanJob.await()
+                assertTrue("Timed out waiting for callback workers in round $round", doneLatch.await(5, TimeUnit.SECONDS))
+                assertEquals("Unexpected callback thread error in round $round: ${threadError.get()}", null, threadError.get())
+                assertEquals(1, stopCount.get())
+                assertTrue("Expected unique addresses in round $round", discovered.map { it.address }.distinct().size == discovered.size)
+            }
+        } finally {
+            pool.shutdownNow()
+        }
     }
 
     @Test
