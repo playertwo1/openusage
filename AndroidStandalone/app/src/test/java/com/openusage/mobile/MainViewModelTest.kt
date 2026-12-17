@@ -11,10 +11,13 @@ import com.openusage.mobile.core.ProviderApi
 import com.openusage.mobile.core.ProviderLogin
 import com.openusage.mobile.core.UsageService
 import com.openusage.mobile.ui.MainViewModel
+import com.openusage.mobile.ui.SignInState
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import java.net.URI
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -78,6 +81,79 @@ class MainViewModelTest {
         viewModel.refresh(account)
         waitUntil { account.id !in viewModel.refreshingAccountIds.value }
         assertFalse(account.id in viewModel.refreshingAccountIds.value)
+    }
+
+    @Test
+    fun reauthenticateUpdatesAccountInPlaceAndPreservesHistory() {
+        var now = 1_765_550_000_000L
+        var expireReads = false
+        val http = HttpClient { req ->
+            when {
+                req.url == ProviderLogin.CLAUDE_TOKEN ->
+                    HttpResponse(200, """{"access_token":"fresh-claude","refresh_token":"fresh-refresh","expires_in":3600}""")
+                req.url == ProviderLogin.CLAUDE_PROFILE ->
+                    HttpResponse(200, """{"account":{"email":"dev@claude.ai"},"organization":{"organization_type":"claude_max","rate_limit_tier":"default_claude_max_5x"}}""")
+                req.url == "https://api.anthropic.com/api/oauth/usage" -> {
+                    if (expireReads) {
+                        HttpResponse(401, "")
+                    } else {
+                        HttpResponse(
+                            200,
+                            """{"five_hour":{"utilization":85.0,"resets_at":"2025-12-12T20:00:00Z"},"seven_day":{"utilization":48.0,"resets_at":"2025-12-13T18:00:00Z"}}""",
+                        )
+                    }
+                }
+                else -> HttpResponse(404, "")
+            }
+        }
+        val api = ProviderApi(http)
+        val login = ProviderLogin(api) { now }
+        val repository = AccountRepository(MemorySecretStore(), login, UsageService(api) { now }, clock = { now })
+
+        // Seed an account without Credential.IDENTITY, populate history/alert/renewal marks, then expire it with HTTP 401.
+        val initial = runBlocking {
+            val added = repository.add(Provider.CLAUDE, LoginResult("dev@claude.ai", Credential("expired-token")))
+            repository.refresh(added.id)
+            expireReads = true
+            repository.refresh(added.id)
+            repository.accounts.value.single()
+        }
+        assertTrue(initial.needsReauth)
+        assertEquals("Sessão expirada. Entre de novo para atualizar esta conta.", initial.lastError)
+        assertTrue(initial.usageHistory.isNotEmpty())
+        assertTrue(initial.alertMarks.isNotEmpty())
+        assertTrue(initial.weeklyRenewalMarks.isNotEmpty())
+
+        expireReads = false
+        now += 60_000L
+        val viewModel = MainViewModel(repository, login)
+        viewModel.setResumed(true)
+
+        viewModel.reauthenticate(initial)
+        waitUntil { viewModel.signIn.value is SignInState.Browser }
+        val browserState = viewModel.signIn.value as SignInState.Browser
+        assertEquals(Provider.CLAUDE, browserState.provider)
+
+        val stateParam = URI(browserState.url).rawQuery
+            .split("&")
+            .first { it.startsWith("state=") }
+            .substringAfter("state=")
+        viewModel.submitPastedCode("http://127.0.0.1/callback?code=auth-code-123&state=$stateParam")
+
+        waitUntil {
+            viewModel.signIn.value == SignInState.Idle &&
+                repository.accounts.value.single().credential.accessToken == "fresh-claude" &&
+                repository.accounts.value.single().lastUpdatedMillis == now
+        }
+
+        val updated = repository.accounts.value.single()
+        assertEquals(1, repository.accounts.value.size)
+        assertEquals(initial.id, updated.id)
+        assertFalse(updated.needsReauth)
+        assertNull(updated.lastError)
+        assertEquals(initial.alertMarks, updated.alertMarks)
+        assertEquals(initial.weeklyRenewalMarks, updated.weeklyRenewalMarks)
+        assertTrue(updated.usageHistory.containsAll(initial.usageHistory))
     }
 
     private fun waitUntil(timeoutMs: Long = 5_000L, predicate: () -> Boolean) {

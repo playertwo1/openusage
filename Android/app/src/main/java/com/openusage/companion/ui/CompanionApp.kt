@@ -61,6 +61,7 @@ fun CompanionApp(
 ) {
     val backStack = remember(initialRoute) { mutableStateListOf(initialRoute) }
     val currentRoute = backStack.lastOrNull() ?: CompanionRoute.Cotas
+    val previousRoute = if (backStack.size >= 2) backStack[backStack.lastIndex - 1] else null
 
     LaunchedEffect(externalAccountId, externalPairing) {
         if (externalPairing != null) {
@@ -138,6 +139,7 @@ fun CompanionApp(
                 onBackToCotas = ::popToParent,
                 onOpenAccount = { accountId -> navigateTo(CompanionRoute.AccountDetail(accountId)) },
                 onEvent = onEvent,
+                parentLabel = previousRoute?.backLabel() ?: "Cotas",
                 modifier = modifier,
             )
         }
@@ -164,6 +166,7 @@ fun CompanionApp(
                     backStack.add(CompanionRoute.Cotas)
                 },
                 onEvent = onEvent,
+                parentLabel = previousRoute?.backLabel() ?: "Ajustes",
                 modifier = modifier,
             )
         }
@@ -177,6 +180,7 @@ fun CompanionApp(
                     backStack.add(CompanionRoute.Cotas)
                 },
                 onEvent = onEvent,
+                parentLabel = previousRoute?.backLabel() ?: "Ajustes",
                 prefilledHost = externalPairing?.hostUrl,
                 prefilledCode = externalPairing?.code,
                 onPrefillConsumed = onExternalNavigationHandled,
@@ -193,4 +197,14 @@ fun CompanionApp(
             )
         }
     }
+}
+
+private fun CompanionRoute.backLabel(): String = when (this) {
+    CompanionRoute.Cotas -> "Cotas"
+    CompanionRoute.Settings -> "Ajustes"
+    CompanionRoute.Alerts -> "Alertas"
+    CompanionRoute.Pairing -> "Conectar ao PC"
+    CompanionRoute.BluetoothPairing -> "Bluetooth"
+    CompanionRoute.Favorites -> "Favoritos"
+    is CompanionRoute.AccountDetail -> "Conta"
 }

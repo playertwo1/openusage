@@ -103,11 +103,16 @@ public sealed partial class DashboardView
         cell.Children.Add(bar);
         var value = new C.StackPanel { HorizontalAlignment = W.HorizontalAlignment.Right, VerticalAlignment = W.VerticalAlignment.Center };
         value.Children.Add(Text($"{fill:0}%", 14, alert, true));
-        if (metric.ResetsAt is DateTimeOffset reset) value.Children.Add(Text(Compact(reset, display), 10, "Muted"));
+        if (metric.ResetsAt is DateTimeOffset reset) value.Children.Add(Text(FormatReset(reset, display), 10, "Muted"));
         Put(cell, value, 1);
         A.AutomationProperties.SetName(cell, $"{metric.Label}: {MetricPresentation.Value(metric, display)}");
         return cell;
     }
+
+    internal static string FormatReset(DateTimeOffset reset, DisplayPreferences display)
+        => display.Reset == ResetDisplay.Exact
+            ? reset.ToLocalTime().ToString("ddd HH:mm", AppStrings.CultureFor(display))
+            : Compact(reset, display);
 
     internal static string Compact(DateTimeOffset reset, DisplayPreferences? display = null)
     {

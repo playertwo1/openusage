@@ -24,8 +24,8 @@ public sealed class LanCompanionServer : IDisposable
     private static readonly TimeSpan MaxSkew = TimeSpan.FromMinutes(2);
 
     private readonly AccountStore store;
-    private readonly Func<IReadOnlyDictionary<Guid, AccountStatus>> statusProvider;
     private readonly Func<DateTimeOffset> clock;
+    private readonly CompanionSnapshotGate snapshotGate;
     private readonly int port;
     private readonly bool loopbackOnly;
     private readonly object gate = new();
@@ -34,7 +34,6 @@ public sealed class LanCompanionServer : IDisposable
     private TcpListener? listener;
     private UdpClient? udp;
     private CancellationTokenSource? cts;
-    private bool initialPassReady;
 
     public LanCompanionServer(
         AccountStore store,
@@ -44,8 +43,8 @@ public sealed class LanCompanionServer : IDisposable
         bool loopbackOnly = false)
     {
         this.store = store;
-        this.statusProvider = statusProvider;
         this.clock = clock ?? (() => DateTimeOffset.UtcNow);
+        snapshotGate = new CompanionSnapshotGate(this.store, statusProvider, this.clock);
         this.port = port;
         this.loopbackOnly = loopbackOnly;
     }
@@ -55,10 +54,7 @@ public sealed class LanCompanionServer : IDisposable
     public static bool ShouldRun(CompanionSettings settings) =>
         settings.LanEnabled && (settings.Enabled || settings.BluetoothEnabled || settings.PairedDevices.Count > 0);
 
-    public void MarkInitialPassDone()
-    {
-        lock (gate) initialPassReady = true;
-    }
+    public void MarkInitialPassDone() => snapshotGate.MarkInitialPassDone();
 
     public void Sync()
     {
@@ -86,7 +82,7 @@ public sealed class LanCompanionServer : IDisposable
             udp = responder;
             cts = new CancellationTokenSource();
             var ct = cts.Token;
-            _ = Task.Run(() => AcceptLoopAsync(tcp, ct), ct);
+            _ = Task.Run(() => CompanionServerHelpers.RunAcceptLoopAsync(tcp, HandleClientAsync, ct), ct);
             if (responder is not null) _ = Task.Run(() => DiscoveryLoopAsync(responder, ct), ct);
         }
     }
@@ -136,19 +132,6 @@ public sealed class LanCompanionServer : IDisposable
         var hostId = store.State.Companion.HostId;
         if (string.IsNullOrEmpty(hostId) || !string.Equals(root["hostId"].Text(), hostId, StringComparison.Ordinal)) return null;
         return JsonSerializer.SerializeToUtf8Bytes(new { op = "here", v = 1, hostId, port });
-    }
-
-    private async Task AcceptLoopAsync(TcpListener tcp, CancellationToken ct)
-    {
-        while (!ct.IsCancellationRequested)
-        {
-            TcpClient client;
-            try { client = await tcp.AcceptTcpClientAsync(ct); }
-            catch (OperationCanceledException) { break; }
-            catch (ObjectDisposedException) { break; }
-            catch (SocketException) { break; }
-            _ = HandleClientAsync(client, ct);
-        }
     }
 
     private async Task HandleClientAsync(TcpClient client, CancellationToken ct)
@@ -221,12 +204,10 @@ public sealed class LanCompanionServer : IDisposable
             if (!seenNonces.TryAdd(nonce, now)) return Error("stale");
         }
 
-        bool ready;
-        lock (gate) ready = initialPassReady;
-        var statuses = statusProvider();
-        if (!ready && statuses.Count == 0) return Error("initializing");
+        if (!snapshotGate.TryBuildJson(out var snapshotJson, now))
+            return Error("initializing");
 
-        var json = Encoding.UTF8.GetBytes(CompanionSnapshotProjector.BuildJson(store.State, statuses, now));
+        var json = Encoding.UTF8.GetBytes(snapshotJson);
         if (json.Length > BluetoothCompanionServer.MaxPayloadBytes) return Error("payload_too_large");
 
         var iv = RandomNumberGenerator.GetBytes(12);
