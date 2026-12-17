@@ -48,6 +48,7 @@ fun AlertsScreen(
     onOpenAccount: (String) -> Unit,
     onEvent: (CompanionEvent) -> Unit,
     modifier: Modifier = Modifier,
+    parentLabel: String = "Cotas",
 ) {
     val safePadding = WindowInsets.safeDrawing.asPaddingValues()
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -71,7 +72,7 @@ fun AlertsScreen(
     ) {
         item(key = "header") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TopBackAction(parentLabel = "Cotas", onBack = onBackToCotas)
+                TopBackAction(parentLabel = parentLabel, onBack = onBackToCotas)
                 Text(
                     text = "Alertas",
                     style = MaterialTheme.typography.displaySmall,
