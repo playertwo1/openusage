@@ -68,7 +68,7 @@ class LiveCompanionRepository(
     override val state: StateFlow<CompanionUiState>
 
     init {
-        val persisted = sqliteStore.load()
+        val persisted = sqliteStore.load(includeWindowStates = false)
         val parsedSnapshot = persisted.lastSnapshotJson
             ?.let { SnapshotParser.parse(it) as? SnapshotParseResult.Success }
             ?.snapshot

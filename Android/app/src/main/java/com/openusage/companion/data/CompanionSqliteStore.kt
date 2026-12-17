@@ -198,11 +198,22 @@ class CompanionSqliteStore(
     }
 
     @Synchronized
-    fun load(): PersistedCompanionState {
+    fun load(
+        includeWindowStates: Boolean = true,
+        includeAlertHistory: Boolean = true,
+    ): PersistedCompanionState {
         val db = readableDatabase
         val kv = loadKvMap(db)
-        val windowStates = loadWindowStates(db, hostFilter = null)
-        val history = loadAlertHistory(db)
+        val windowStates = if (includeWindowStates) {
+            loadWindowStates(db, hostFilter = null)
+        } else {
+            emptyMap()
+        }
+        val history = if (includeAlertHistory) {
+            loadAlertHistory(db)
+        } else {
+            emptyList()
+        }
         val prefs = decodePreferences(kv, notificationsPermissionGranted = true)
 
         val mode = kv[K_TRANSPORT_MODE]
@@ -319,6 +330,13 @@ class CompanionSqliteStore(
                 }
                 db.insertWithOnConflict("alert_window_state", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
             }
+            db.execSQL(
+                "DELETE FROM alert_window_state WHERE (resets_at_ms IS NOT NULL AND resets_at_ms < ?) OR (resets_at_ms IS NULL AND updated_at_ms < ?)",
+                arrayOf<Any>(
+                    nowMs - EXPIRED_WINDOW_GRACE_MS,
+                    nowMs - NULL_RESET_WINDOW_RETENTION_MS,
+                ),
+            )
 
             for (record in evaluation.emitted) {
                 val cv = ContentValues().apply {
@@ -532,6 +550,8 @@ class CompanionSqliteStore(
     companion object {
         private const val DB_NAME = "openusage_companion.db"
         private const val DB_VERSION = 2
+        private const val EXPIRED_WINDOW_GRACE_MS = 24L * 60 * 60 * 1000
+        private const val NULL_RESET_WINDOW_RETENTION_MS = 14L * 24 * 60 * 60 * 1000
         private const val K_PAIRED = "is_paired"
         private const val K_DEMO = "demo_mode"
         private const val K_HOST = "host_url"
