@@ -87,21 +87,26 @@ public sealed class MiniWidgetView : C.UserControl
             iconPill.PreviewMouseLeftButtonDown += (_, e) => { if (PressStarted is not null) { PressStarted.Invoke(); e.Handled = true; } };
             iconPill.Click += (_, _) => CollapseRequested?.Invoke();
             iconPill.MouseEnter += (_, _) => HoverStarted?.Invoke();
-            A.AutomationProperties.SetName(iconPill, providers.Length == 0 ? AppStrings.Get("Mini.ExpandA11y", display)
-                : AppStrings.Format("Mini.ExpandWithProvidersA11y", display, string.Join(", ", providers.Select(kind => kind.Name()))));
+            var iconPillName = providers.Length == 0 ? AppStrings.Get("Mini.ExpandA11y", display)
+                : AppStrings.Format("Mini.ExpandWithProvidersA11y", display, string.Join(", ", providers.Select(kind => kind.Name())));
+            A.AutomationProperties.SetName(iconPill, iconPillName);
+            iconPill.ToolTip = iconPillName;
             Content = iconPill; return;
         }
         var vertical = display.MiniVertical;
         var panel = new C.StackPanel { Orientation = vertical ? C.Orientation.Vertical : C.Orientation.Horizontal };
         var grip = new C.Button { Content = PresentationTheme.Icon("Minus", 12), Width = 18, Height = 24, MinHeight = 0, Padding = new W.Thickness(0) };
         grip.SetResourceReference(StyleProperty, "IconButton");
-        A.AutomationProperties.SetName(grip, AppStrings.Get("Mini.CollapseA11y", display));
+        var collapseName = AppStrings.Get("Mini.CollapseA11y", display);
+        A.AutomationProperties.SetName(grip, collapseName);
+        grip.ToolTip = collapseName;
         grip.Click += (_, _) => CollapseRequested?.Invoke();
         grip.Margin = vertical ? new W.Thickness(0, 0, 0, 3) : new W.Thickness(0, 0, 5, 0); panel.Children.Add(grip);
         foreach (var row in rows) panel.Children.Add(Cell(row, display, vertical));
         if (rows.Count == 0) panel.Children.Add(MiniParts.Text(AppStrings.Get("Mini.NoUsageYet", display), 11, "Muted"));
-        var pill = new C.Border { CornerRadius = new W.CornerRadius(14), BorderThickness = new W.Thickness(1), Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0, 0, 0)), Cursor = W.Input.Cursors.Arrow,
+        var pill = new C.Border { CornerRadius = new W.CornerRadius(14), BorderThickness = new W.Thickness(1), Cursor = W.Input.Cursors.Arrow,
             Padding = new W.Thickness(8, 5, 8, 5), Child = panel };
+        pill.SetResourceReference(C.Border.BackgroundProperty, "Surface");
         pill.SetResourceReference(C.Border.BorderBrushProperty, "Border");
         pill.MouseLeftButtonDown += (_, e) => { if (e.ChangedButton == W.Input.MouseButton.Left) PressStarted?.Invoke(); };
         pill.MouseEnter += (_, _) => HoverStarted?.Invoke();
@@ -218,7 +223,8 @@ public sealed class MiniFlyoutView : C.UserControl
         C.Grid.SetColumn(open, 1);
         foot.Children.Add(open);
         panel.Children.Add(Rule()); panel.Children.Add(foot);
-        var surface = new C.Border { CornerRadius = new W.CornerRadius(8), BorderThickness = new W.Thickness(1), Child = panel, Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0, 0, 0)) };
+        var surface = new C.Border { CornerRadius = new W.CornerRadius(8), BorderThickness = new W.Thickness(1), Child = panel };
+        surface.SetResourceReference(C.Border.BackgroundProperty, "Surface");
         surface.SetResourceReference(C.Border.BorderBrushProperty, "Border");
         Content = new C.ScrollViewer { Content = surface, VerticalScrollBarVisibility = C.ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = C.ScrollBarVisibility.Disabled };
         A.AutomationProperties.SetName(surface, AppStrings.Get("Mini.Flyout.A11y", display));
@@ -233,7 +239,7 @@ public sealed class MiniFlyoutView : C.UserControl
     private W.UIElement Row(AccountStore store, MiniRow row, DisplayPreferences display, Action toggle)
     {
         var grid = new C.Grid { Height = 34, Margin = new W.Thickness(14, 0, 14, 0) };
-        foreach (var width in new[] { 22d, 0, 74, 82, 84 }) grid.ColumnDefinitions.Add(new() { Width = width == 0 ? new W.GridLength(1, W.GridUnitType.Star) : new W.GridLength(width) });
+        foreach (var width in new[] { 22d, 0, 86, 86, 84 }) grid.ColumnDefinitions.Add(new() { Width = width == 0 ? new W.GridLength(1, W.GridUnitType.Star) : new W.GridLength(width) });
         var ring = new C.Grid { Width = 22, Height = 22 };
         var first = row.Session ?? row.Weekly; var single = row.Session is null || row.Weekly is null;
         ring.Children.Add(DashboardView.Track(9, 2.5));
@@ -272,7 +278,7 @@ public sealed class MiniFlyoutView : C.UserControl
         if (metric is null || MetricPresentation.Fill(metric, display) is not double fill) return MiniParts.Text("-", 12, "Muted");
         var line = new C.StackPanel { Orientation = C.Orientation.Horizontal };
         line.Children.Add(MiniParts.Text($"{fill:0}%", 12, tone, true));
-        if (metric.ResetsAt is DateTimeOffset reset) { var time = MiniParts.Text(DashboardView.Compact(reset), 10, "Muted"); time.Margin = new W.Thickness(4, 0, 0, 0); line.Children.Add(time); }
+        if (metric.ResetsAt is DateTimeOffset reset) { var time = MiniParts.Text(DashboardView.FormatReset(reset, display), 10, "Muted"); time.Margin = new W.Thickness(4, 0, 0, 0); line.Children.Add(time); }
         return line;
     }
     private static void Put(C.Grid grid, W.UIElement child, int column) { C.Grid.SetColumn(child, column); grid.Children.Add(child); }
