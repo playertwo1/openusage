@@ -18,10 +18,13 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -91,6 +94,7 @@ class LiveCompanionRepository(
         ) : PersistenceCommand
 
         data class DisconnectAndWipe(
+            val expectedEpoch: Long,
             override val ack: CompletableDeferred<Unit>? = null,
         ) : PersistenceCommand
 
@@ -103,11 +107,14 @@ class LiveCompanionRepository(
     private val closed = AtomicBoolean(false)
     private val stateLock = Any()
     private val storeAccessLock = Any()
+    private val sessionLock = Any()
+    @Volatile
+    private var sessionEpoch = 0L
+    private val activeSessionJobs = mutableSetOf<Job>()
     private var hydrated = false
     private var notificationPermissionOverride: Boolean? = null
     private val hydrationComplete = CompletableDeferred<Unit>()
     private val persistenceChannel = Channel<PersistenceCommand>(Channel.UNLIMITED)
-    private val alertEvaluator = AlertEvaluator()
     private val refreshInFlight = AtomicBoolean(false)
     private val snapshotFetcher = CompanionSnapshotFetcher(
         vault = vault,
@@ -170,7 +177,7 @@ class LiveCompanionRepository(
                     }
 
                     is PersistenceCommand.DisconnectAndWipe -> {
-                        executeDisconnectAndWipe()
+                        executeDisconnectAndWipe(command.expectedEpoch)
                     }
 
                     is PersistenceCommand.Fence -> Unit
@@ -183,7 +190,6 @@ class LiveCompanionRepository(
 
     private fun hydrateFromStorage() {
         val persisted = withOpenStore { sqliteStore.load() } ?: return
-        alertEvaluator.restoreStates(persisted.windowStates)
         val parsedSnapshot = persisted.lastSnapshotJson
             ?.let { SnapshotParser.parse(it) as? SnapshotParseResult.Success }
             ?.snapshot
@@ -268,24 +274,10 @@ class LiveCompanionRepository(
         val online = scenario != SimulationScenario.OFFLINE_STALE
         val parsed = (SnapshotParser.parse(raw) as? SnapshotParseResult.Success)?.snapshot
         if (scenario == SimulationScenario.VALID) {
-            alertEvaluator.clear()
             withOpenStore { sqliteStore.clearWindowStatesForHost(CompanionUiState.DEFAULT_SIMULATED_HOST) }
         }
 
-        val currentState = _state.value
-        val favorites = currentState.favorites.ifEmpty { CompanionUiState.DEFAULT_FAVORITES }
-        val newAlerts = if (parsed != null) {
-            alertEvaluator.evaluate(
-                host = CompanionUiState.DEFAULT_SIMULATED_HOST,
-                snapshot = parsed,
-                prefs = currentState.alertPrefs,
-                now = now,
-                connectionOnline = online,
-                ttl = currentState.ttl,
-            )
-        } else {
-            emptyList()
-        }
+        val favorites = _state.value.favorites.ifEmpty { CompanionUiState.DEFAULT_FAVORITES }
 
         val updated = synchronized(stateLock) {
             _state.updateAndGet { prev ->
@@ -306,7 +298,6 @@ class LiveCompanionRepository(
                     hasLanToken = false,
                     transientNotice = null,
                     favorites = favorites,
-                    alertHistory = (newAlerts + prev.alertHistory).distinctBy { it.id }.take(20),
                     now = now,
                 )
             }
@@ -345,69 +336,91 @@ class LiveCompanionRepository(
             return false
         }
 
-        _state.update { it.copy(isRefreshing = true, pairingError = null) }
-        scope.launch {
+        launchSessionJob(
+            onBeforeStart = {
+                _state.update { it.copy(isRefreshing = true, pairingError = null) }
+            },
+        ) { epoch ->
             hydrationComplete.await()
+            flushPersistenceQueue()
+            if (!isSessionCurrent(epoch) || !isActive) return@launchSessionJob
             when (val result = api.pair(validatedUrl, trimmedCode)) {
                 is PairResult.Success -> {
-                    val prev = _state.value
-                    if (prev.isPaired && !prev.demoMode && prev.hostId.isNotBlank() &&
-                        result.hostId.isNotBlank() && prev.hostId != result.hostId
-                    ) {
-                        _state.update {
-                            it.copy(
-                                isRefreshing = false,
-                                pairingError = "Este endereço pertence a outro notebook. Desconecte o PC atual antes de trocar.",
-                            )
+                    val persistAck = CompletableDeferred<Unit>()
+                    val committed = synchronized(sessionLock) {
+                        if (!isSessionCurrent(epoch) || !isActive) return@synchronized false
+                        val prev = _state.value
+                        if (prev.isPaired && !prev.demoMode && prev.hostId.isNotBlank() &&
+                            result.hostId.isNotBlank() && prev.hostId != result.hostId
+                        ) {
+                            _state.update {
+                                it.copy(
+                                    isRefreshing = false,
+                                    pairingError = "Este endereço pertence a outro notebook. Desconecte o PC atual antes de trocar.",
+                                )
+                            }
+                            return@synchronized false
                         }
-                        return@launch
-                    }
-                    val sameHost = prev.isPaired && !prev.demoMode &&
-                        (prev.hostId.isNotBlank() && prev.hostId == result.hostId || prev.hostUrl == validatedUrl)
-                    try {
-                        vault.saveToken(result.token)
-                    } catch (e: Exception) {
-                        if (e is CancellationException) throw e
-                        _state.update {
-                            it.copy(
-                                isRefreshing = false,
-                                pairingError = "Não foi possível proteger a credencial no Android Keystore. Tente parear novamente.",
-                            )
+                        try {
+                            vault.saveToken(result.token)
+                        } catch (e: Exception) {
+                            if (e is CancellationException) throw e
+                            _state.update {
+                                it.copy(
+                                    isRefreshing = false,
+                                    pairingError = "Não foi possível proteger a credencial no Android Keystore. Tente parear novamente.",
+                                )
+                            }
+                            return@synchronized false
                         }
-                        return@launch
+                        val credentials = snapshotFetcher.inspectCredentials()
+                        val updated = synchronized(stateLock) {
+                            _state.updateAndGet {
+                                it.copy(
+                                    isPaired = true,
+                                    demoMode = false,
+                                    hostUrl = validatedUrl,
+                                    hostId = result.hostId.ifBlank { it.hostId },
+                                    activeChannel = ActiveChannel.TAILSCALE,
+                                    connectionOnline = true,
+                                    connectionIssue = null,
+                                    pairingError = null,
+                                    schemaWarning = null,
+                                    hasTailscaleToken = credentials.hasTailscaleToken,
+                                    hasBluetoothToken = credentials.hasBluetoothToken,
+                                    hasLanToken = credentials.hasLanToken,
+                                    transientNotice = "Conectado ao OpenUsage Windows.",
+                                    isRefreshing = false,
+                                )
+                            }
+                        }
+                        enqueuePersistence(
+                            PersistenceCommand.SaveConfig(
+                                payload = updated.toConfigPayload(),
+                                ack = persistAck,
+                            ),
+                        )
+                        scheduleWork()
+                        true
                     }
-                    if (!sameHost) {
-                        alertEvaluator.clear()
-                    }
-                    val credentials = snapshotFetcher.inspectCredentials()
-                    val updated = synchronized(stateLock) {
-                        _state.updateAndGet {
-                            it.copy(
-                                isPaired = true,
-                                demoMode = false,
-                                hostUrl = validatedUrl,
-                                hostId = result.hostId.ifBlank { it.hostId },
-                                activeChannel = ActiveChannel.TAILSCALE,
-                                connectionOnline = true,
-                                connectionIssue = null,
-                                pairingError = null,
-                                schemaWarning = null,
-                                hasTailscaleToken = credentials.hasTailscaleToken,
-                                hasBluetoothToken = credentials.hasBluetoothToken,
-                                hasLanToken = credentials.hasLanToken,
-                                transientNotice = "Conectado ao OpenUsage Windows.",
-                                isRefreshing = false,
-                            )
+                    if (!committed) return@launchSessionJob
+                    persistAck.await()
+                    withContext(mainDispatcher) {
+                        val shouldNotifySuccess = synchronized(sessionLock) {
+                            isSessionCurrent(epoch) && isActive
+                        }
+                        if (shouldNotifySuccess) {
+                            onSuccess()
                         }
                     }
-                    persistConfigAndAwait(updated.toConfigPayload())
-                    scheduleWork()
-                    withContext(mainDispatcher) { onSuccess() }
-                    refreshNowInternal()
+                    refreshNowInternal(expectedEpoch = epoch)
                 }
 
                 is PairResult.Failed -> {
-                    _state.update { it.copy(isRefreshing = false, pairingError = result.message) }
+                    synchronized(sessionLock) {
+                        if (!isSessionCurrent(epoch) || !isActive) return@synchronized
+                        _state.update { it.copy(isRefreshing = false, pairingError = result.message) }
+                    }
                 }
             }
         }
@@ -419,32 +432,39 @@ class LiveCompanionRepository(
             _state.update { it.copy(bluetoothError = "Bluetooth indisponível neste aparelho.") }
             return
         }
-        _state.update { it.copy(isScanningBluetooth = true, bluetoothError = null) }
-        scope.launch {
+        launchSessionJob(
+            onBeforeStart = {
+                _state.update { it.copy(isScanningBluetooth = true, bluetoothError = null) }
+            },
+        ) { epoch ->
             val result = ble.scanHosts()
-            result.fold(
-                onSuccess = { hosts ->
-                    _state.update {
-                        it.copy(
-                            isScanningBluetooth = false,
-                            discoveredBluetoothHosts = hosts,
-                            bluetoothError = if (hosts.isEmpty()) {
-                                "Nenhum notebook com OpenUsage Bluetooth ativo encontrado."
-                            } else {
-                                null
-                            },
-                        )
-                    }
-                },
-                onFailure = { error ->
-                    _state.update {
-                        it.copy(
-                            isScanningBluetooth = false,
-                            bluetoothError = error.message ?: "Não foi possível buscar por Bluetooth.",
-                        )
-                    }
-                },
-            )
+            synchronized(sessionLock) {
+                if (!isSessionCurrent(epoch) || !isActive) return@synchronized
+                result.fold(
+                    onSuccess = { hosts ->
+                        _state.update {
+                            it.copy(
+                                isScanningBluetooth = false,
+                                discoveredBluetoothHosts = hosts,
+                                bluetoothError = if (hosts.isEmpty()) {
+                                    "Nenhum notebook com OpenUsage Bluetooth ativo encontrado."
+                                } else {
+                                    null
+                                },
+                            )
+                        }
+                    },
+                    onFailure = { error ->
+                        if (error is CancellationException) throw error
+                        _state.update {
+                            it.copy(
+                                isScanningBluetooth = false,
+                                bluetoothError = error.message ?: "Não foi possível buscar por Bluetooth.",
+                            )
+                        }
+                    },
+                )
+            }
         }
     }
 
@@ -462,68 +482,90 @@ class LiveCompanionRepository(
             _state.update { it.copy(bluetoothError = "Selecione o notebook encontrado por Bluetooth.") }
             return
         }
-        _state.update { it.copy(isRefreshing = true, bluetoothError = null) }
-        scope.launch {
+        launchSessionJob(
+            onBeforeStart = {
+                _state.update { it.copy(isRefreshing = true, bluetoothError = null) }
+            },
+        ) { epoch ->
             hydrationComplete.await()
+            flushPersistenceQueue()
+            if (!isSessionCurrent(epoch) || !isActive) return@launchSessionJob
             when (val result = ble.pair(deviceAddress, rawCode)) {
                 is BluetoothPairResult.Success -> {
-                    val prev = _state.value
-                    if (prev.isPaired && !prev.demoMode && prev.hostId.isNotBlank() && prev.hostId != result.hostId) {
-                        _state.update {
-                            it.copy(
-                                isRefreshing = false,
-                                bluetoothError = "Identidade diferente do PC já pareado. Desconecte antes de trocar de notebook.",
-                            )
+                    val persistAck = CompletableDeferred<Unit>()
+                    val committed = synchronized(sessionLock) {
+                        if (!isSessionCurrent(epoch) || !isActive) return@synchronized false
+                        val prev = _state.value
+                        if (prev.isPaired && !prev.demoMode && prev.hostId.isNotBlank() && prev.hostId != result.hostId) {
+                            _state.update {
+                                it.copy(
+                                    isRefreshing = false,
+                                    bluetoothError = "Identidade diferente do PC já pareado. Desconecte antes de trocar de notebook.",
+                                )
+                            }
+                            return@synchronized false
                         }
-                        return@launch
-                    }
-                    val sameHost = prev.isPaired && !prev.demoMode &&
-                        (prev.hostId.isBlank() || prev.hostId == result.hostId)
-                    try {
-                        vault.saveBluetoothToken(result.token)
-                    } catch (e: Exception) {
-                        if (e is CancellationException) throw e
-                        _state.update {
-                            it.copy(
-                                isRefreshing = false,
-                                bluetoothError = "Não foi possível proteger a credencial Bluetooth no Android Keystore. Tente parear novamente.",
-                            )
+                        try {
+                            vault.saveBluetoothToken(result.token)
+                        } catch (e: Exception) {
+                            if (e is CancellationException) throw e
+                            _state.update {
+                                it.copy(
+                                    isRefreshing = false,
+                                    bluetoothError = "Não foi possível proteger a credencial Bluetooth no Android Keystore. Tente parear novamente.",
+                                )
+                            }
+                            return@synchronized false
                         }
-                        return@launch
+                        val credentials = snapshotFetcher.inspectCredentials()
+                        val updated = synchronized(stateLock) {
+                            _state.updateAndGet {
+                                it.copy(
+                                    isPaired = true,
+                                    demoMode = false,
+                                    hostId = result.hostId,
+                                    bluetoothDeviceAddress = deviceAddress,
+                                    bluetoothHostLabel = hostLabel.ifBlank { "Notebook Windows" },
+                                    activeChannel = ActiveChannel.BLUETOOTH,
+                                    connectionOnline = true,
+                                    connectionIssue = null,
+                                    bluetoothError = null,
+                                    schemaWarning = null,
+                                    hasTailscaleToken = credentials.hasTailscaleToken,
+                                    hasBluetoothToken = credentials.hasBluetoothToken,
+                                    hasLanToken = credentials.hasLanToken,
+                                    transientNotice = "Bluetooth pareado (${result.hostId}).",
+                                    isRefreshing = false,
+                                )
+                            }
+                        }
+                        enqueuePersistence(
+                            PersistenceCommand.SaveConfig(
+                                payload = updated.toConfigPayload(),
+                                ack = persistAck,
+                            ),
+                        )
+                        scheduleWork()
+                        true
                     }
-                    if (!sameHost) {
-                        alertEvaluator.clear()
-                    }
-                    val credentials = snapshotFetcher.inspectCredentials()
-                    val updated = synchronized(stateLock) {
-                        _state.updateAndGet {
-                            it.copy(
-                                isPaired = true,
-                                demoMode = false,
-                                hostId = result.hostId,
-                                bluetoothDeviceAddress = deviceAddress,
-                                bluetoothHostLabel = hostLabel.ifBlank { "Notebook Windows" },
-                                activeChannel = ActiveChannel.BLUETOOTH,
-                                connectionOnline = true,
-                                connectionIssue = null,
-                                bluetoothError = null,
-                                schemaWarning = null,
-                                hasTailscaleToken = credentials.hasTailscaleToken,
-                                hasBluetoothToken = credentials.hasBluetoothToken,
-                                hasLanToken = credentials.hasLanToken,
-                                transientNotice = "Bluetooth pareado (${result.hostId}).",
-                                isRefreshing = false,
-                            )
+                    if (!committed) return@launchSessionJob
+                    persistAck.await()
+                    withContext(mainDispatcher) {
+                        val shouldNotifySuccess = synchronized(sessionLock) {
+                            isSessionCurrent(epoch) && isActive
+                        }
+                        if (shouldNotifySuccess) {
+                            onSuccess()
                         }
                     }
-                    persistConfigAndAwait(updated.toConfigPayload())
-                    scheduleWork()
-                    withContext(mainDispatcher) { onSuccess() }
-                    refreshNowInternal()
+                    refreshNowInternal(expectedEpoch = epoch)
                 }
 
                 is BluetoothPairResult.Failed -> {
-                    _state.update { it.copy(isRefreshing = false, bluetoothError = result.message) }
+                    synchronized(sessionLock) {
+                        if (!isSessionCurrent(epoch) || !isActive) return@synchronized
+                        _state.update { it.copy(isRefreshing = false, bluetoothError = result.message) }
+                    }
                 }
             }
         }
@@ -531,11 +573,11 @@ class LiveCompanionRepository(
 
     override fun setTransportMode(mode: TransportMode) {
         mutateConfigAndPersist { it.copy(transportMode = mode) }
-        scope.launch {
+        launchSessionJob { epoch ->
             hydrationComplete.await()
             val current = _state.value
             if (current.isPaired && !current.demoMode) {
-                refreshNowInternal()
+                refreshNowInternal(expectedEpoch = epoch)
             }
         }
     }
@@ -611,22 +653,32 @@ class LiveCompanionRepository(
     }
 
     override fun disconnectAndClearLocalData() {
-        synchronized(stateLock) {
-            _state.update(::resetStateForDisconnect)
+        val jobsToCancel: List<Job>
+        synchronized(sessionLock) {
+            sessionEpoch += 1
+            refreshInFlight.set(false)
+            jobsToCancel = activeSessionJobs.toList()
+            activeSessionJobs.clear()
+            synchronized(stateLock) {
+                _state.update(::resetStateForDisconnect)
+            }
+            enqueuePersistence(PersistenceCommand.DisconnectAndWipe(expectedEpoch = sessionEpoch))
         }
-        enqueuePersistence(PersistenceCommand.DisconnectAndWipe())
+        jobsToCancel.forEach { it.cancel() }
     }
 
-    private fun executeDisconnectAndWipe() {
+    private fun executeDisconnectAndWipe(expectedEpoch: Long) {
         if (closed.get()) return
         cancelWork()
         vault.clear()
         withOpenStore { sqliteStore.wipeAll() }
-        alertEvaluator.clear()
-        synchronized(stateLock) {
-            _state.update(::resetStateForDisconnect)
+        synchronized(sessionLock) {
+            if (!isSessionCurrent(expectedEpoch)) return
+            synchronized(stateLock) {
+                _state.update(::resetStateForDisconnect)
+            }
         }
-        if (!closed.get()) {
+        if (isSessionCurrent(expectedEpoch)) {
             scope.launch { updateWidgets() }
         }
     }
@@ -635,6 +687,7 @@ class LiveCompanionRepository(
         isPaired = false,
         demoMode = false,
         isRefreshing = false,
+        isScanningBluetooth = false,
         hostUrl = "",
         hostId = "",
         bluetoothDeviceAddress = "",
@@ -657,21 +710,23 @@ class LiveCompanionRepository(
     )
 
     override fun retryConnection() {
-        scope.launch {
+        launchSessionJob { epoch ->
             hydrationComplete.await()
+            if (!isSessionCurrent(epoch) || !isActive) return@launchSessionJob
             val current = _state.value
             if (current.demoMode) {
                 selectScenario(SimulationScenario.VALID)
-                return@launch
+                return@launchSessionJob
             }
-            if (!current.isPaired) return@launch
-            refreshNowInternal()
+            if (!current.isPaired) return@launchSessionJob
+            refreshNowInternal(expectedEpoch = epoch)
         }
     }
 
     override fun refreshOnForeground() {
-        scope.launch {
+        launchSessionJob { epoch ->
             hydrationComplete.await()
+            if (!isSessionCurrent(epoch) || !isActive) return@launchSessionJob
             val hasPerm = CompanionNotificationHelper.hasPermission(appContext)
             val current = synchronized(stateLock) {
                 val cur = _state.value
@@ -683,8 +738,8 @@ class LiveCompanionRepository(
                     cur
                 }
             }
-            if (!current.isPaired || current.demoMode) return@launch
-            refreshNowInternal()
+            if (!current.isPaired || current.demoMode) return@launchSessionJob
+            refreshNowInternal(expectedEpoch = epoch)
         }
     }
 
@@ -707,18 +762,52 @@ class LiveCompanionRepository(
         }
     }
 
-    private suspend fun refreshNowInternal() {
+    private fun isSessionCurrent(epoch: Long): Boolean = !closed.get() && sessionEpoch == epoch
+
+    private fun launchSessionJob(
+        onBeforeStart: () -> Unit = {},
+        block: suspend CoroutineScope.(Long) -> Unit,
+    ): Job? {
+        val epoch: Long
+        val job: Job
+        synchronized(sessionLock) {
+            if (closed.get()) return null
+            epoch = sessionEpoch
+            onBeforeStart()
+            job = scope.launch(start = CoroutineStart.LAZY) {
+                block(epoch)
+            }
+            activeSessionJobs.add(job)
+        }
+        job.invokeOnCompletion {
+            synchronized(sessionLock) {
+                activeSessionJobs.remove(job)
+            }
+        }
+        job.start()
+        return job
+    }
+
+    private suspend fun refreshNowInternal(expectedEpoch: Long? = null) {
         hydrationComplete.await()
         flushPersistenceQueue()
-        val current = _state.value
-        if (!current.isPaired || current.demoMode) return
-        if (!refreshInFlight.compareAndSet(false, true)) return
-        _state.update {
-            it.copy(
-                isRefreshing = true,
-                connectionIssue = null,
-                schemaWarning = null,
-            )
+        val coroutineContext = currentCoroutineContext()
+        val epoch: Long
+        val current: CompanionUiState
+        synchronized(sessionLock) {
+            if (closed.get() || !coroutineContext.isActive) return
+            epoch = expectedEpoch ?: sessionEpoch
+            if (epoch != sessionEpoch) return
+            current = _state.value
+            if (!current.isPaired || current.demoMode) return
+            if (!refreshInFlight.compareAndSet(false, true)) return
+            _state.update {
+                it.copy(
+                    isRefreshing = true,
+                    connectionIssue = null,
+                    schemaWarning = null,
+                )
+            }
         }
         try {
             val now = clock()
@@ -732,39 +821,50 @@ class LiveCompanionRepository(
                 ),
             )
 
-            when (outcome) {
-                is SnapshotFetchOutcome.Success -> {
-                    _state.update {
-                        it.copy(
-                            hasTailscaleToken = outcome.credentials.hasTailscaleToken,
-                            hasBluetoothToken = outcome.credentials.hasBluetoothToken,
-                            hasLanToken = outcome.credentials.hasLanToken,
-                        )
+            var shouldUpdateWidgets = false
+            synchronized(sessionLock) {
+                if (!isSessionCurrent(epoch) || !coroutineContext.isActive) return
+                when (outcome) {
+                    is SnapshotFetchOutcome.Success -> {
+                        _state.update {
+                            it.copy(
+                                hasTailscaleToken = outcome.credentials.hasTailscaleToken,
+                                hasBluetoothToken = outcome.credentials.hasBluetoothToken,
+                                hasLanToken = outcome.credentials.hasLanToken,
+                            )
+                        }
+                        applyRemoteSnapshot(outcome.rawJson, outcome.channel, now)
                     }
-                    applyRemoteSnapshot(outcome.rawJson, outcome.channel, now)
-                }
 
-                is SnapshotFetchOutcome.Failure -> {
-                    _state.update {
-                        it.copy(
-                            now = now,
-                            connectionOnline = false,
-                            activeChannel = ActiveChannel.LAST_READING,
-                            connectionIssue = outcome.issue,
-                            schemaWarning = null,
-                            bluetoothError = outcome.bluetoothError,
-                            hasTailscaleToken = outcome.credentials.hasTailscaleToken,
-                            hasBluetoothToken = outcome.credentials.hasBluetoothToken,
-                            hasLanToken = outcome.credentials.hasLanToken,
-                            transientNotice = outcome.notice ?: it.transientNotice,
-                        )
+                    is SnapshotFetchOutcome.Failure -> {
+                        _state.update {
+                            it.copy(
+                                now = now,
+                                connectionOnline = false,
+                                activeChannel = ActiveChannel.LAST_READING,
+                                connectionIssue = outcome.issue,
+                                schemaWarning = null,
+                                bluetoothError = outcome.bluetoothError,
+                                hasTailscaleToken = outcome.credentials.hasTailscaleToken,
+                                hasBluetoothToken = outcome.credentials.hasBluetoothToken,
+                                hasLanToken = outcome.credentials.hasLanToken,
+                                transientNotice = outcome.notice ?: it.transientNotice,
+                            )
+                        }
                     }
+                }
+                shouldUpdateWidgets = true
+            }
+            if (shouldUpdateWidgets && isSessionCurrent(epoch) && coroutineContext.isActive) {
+                updateWidgets()
+            }
+        } finally {
+            synchronized(sessionLock) {
+                if (isSessionCurrent(epoch)) {
+                    refreshInFlight.set(false)
+                    _state.update { it.copy(isRefreshing = false) }
                 }
             }
-            updateWidgets()
-        } finally {
-            refreshInFlight.set(false)
-            _state.update { it.copy(isRefreshing = false) }
         }
     }
 
@@ -894,6 +994,14 @@ class LiveCompanionRepository(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        val jobsToCancel: List<Job>
+        synchronized(sessionLock) {
+            sessionEpoch += 1
+            refreshInFlight.set(false)
+            jobsToCancel = activeSessionJobs.toList()
+            activeSessionJobs.clear()
+        }
+        jobsToCancel.forEach { it.cancel() }
         persistenceChannel.close()
         hydrationComplete.cancel()
         scope.cancel()
@@ -916,13 +1024,6 @@ class LiveCompanionRepository(
         if (!result.isSuccess) {
             command.ack?.complete(Unit)
         }
-    }
-
-    private suspend fun persistConfigAndAwait(payload: PersistedConfigPayload) {
-        if (closed.get()) return
-        val ack = CompletableDeferred<Unit>()
-        enqueuePersistence(PersistenceCommand.SaveConfig(payload = payload, ack = ack))
-        ack.await()
     }
 
     private fun mutateConfigAndPersist(

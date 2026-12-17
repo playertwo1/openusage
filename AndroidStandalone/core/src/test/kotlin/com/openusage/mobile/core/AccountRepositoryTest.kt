@@ -6,6 +6,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -639,5 +640,96 @@ class AccountRepositoryTest {
         assertEquals(account.id, repo.accounts.value.single().id)
         assertEquals(account.id, repository(FakeHttp(), store).accounts.value.single().id)
         assertEquals(1, usage.hourlyCacheSize)
+    }
+
+    @Test
+    fun unauthorizedFailureSetsNeedsReauthPersistsAndClearsOnSuccess() = runTest {
+        var unauthorized = true
+        val http = FakeHttp().on("https://chatgpt.com/backend-api/wham/usage") {
+            if (unauthorized) HttpResponse(401, "") else HttpResponse(200, codexUsage)
+        }
+        val store = MemorySecretStore()
+        val repo = repository(http, store)
+        val account = repo.add(Provider.CODEX, LoginResult("ana@empresa.com", Credential("expired")))
+
+        repo.refresh(account.id)
+        val failed = repo.accounts.value.single()
+        assertTrue(failed.needsReauth)
+        assertEquals("Sessão expirada. Entre de novo para atualizar esta conta.", failed.lastError)
+
+        val reloaded = repository(FakeHttp(), store).accounts.value.single()
+        assertTrue(reloaded.needsReauth)
+        assertEquals("Sessão expirada. Entre de novo para atualizar esta conta.", reloaded.lastError)
+
+        unauthorized = false
+        repo.refresh(account.id)
+        val recovered = repo.accounts.value.single()
+        assertFalse(recovered.needsReauth)
+        assertNull(recovered.lastError)
+    }
+
+    @Test
+    fun legacyStoredAccountWithoutNeedsReauthDefaultsToFalse() {
+        val legacyJson = """{"version":1,"accounts":[{"id":"legacy-1","provider":"CODEX","label":"ana@empresa.com","credential":{"accessToken":"tok"}}]}"""
+        val reloaded = repository(FakeHttp(), MemorySecretStore(legacyJson)).accounts.value.single()
+        assertFalse(reloaded.needsReauth)
+        assertNull(reloaded.lastError)
+    }
+
+    @Test
+    fun transientFailureKeepsNeedsReauthFalse() = runTest {
+        val http = FakeHttp().on("https://chatgpt.com/backend-api/wham/usage", status = 429, body = "")
+        val repo = repository(http)
+        val account = repo.add(Provider.CODEX, LoginResult("dev@claude.ai", Credential("tok")))
+
+        repo.refresh(account.id)
+        val updated = repo.accounts.value.single()
+        assertFalse(updated.needsReauth)
+        assertEquals("O provedor está limitando as consultas. Tente mais tarde.", updated.lastError)
+    }
+
+    @Test
+    fun reauthenticatingByTargetAccountIdPreservesHistoryAcrossAllProviders() = runTest {
+        val now = 10_000_000L
+        val resetAt = now + 3_600_000L
+        val history = listOf(UsageHistoryPoint(now - 60_000L, listOf(Metric("Weekly", 40.0, resetsAtMillis = resetAt))))
+        val alertMarks = mapOf("Session" to AlertMark(threshold = 20, resetsAtMillis = resetAt))
+        val renewalMarks = mapOf("Weekly" to WeeklyRenewalMark(resetsAtMillis = resetAt, notifiedLeadHours = setOf(24)))
+
+        Provider.entries.forEach { provider ->
+            val initial = Account(
+                id = "acct-${provider.name}",
+                provider = provider,
+                label = "old@exemplo.com",
+                credential = Credential("expired-token"),
+                lastSnapshot = UsageSnapshot("Pro", listOf(Metric("Weekly", 40.0, resetsAtMillis = resetAt))),
+                lastUpdatedMillis = now - 60_000L,
+                lastError = "Sessão expirada. Entre de novo para atualizar esta conta.",
+                needsReauth = true,
+                retryAfterMillis = now + 60_000L,
+                alertMarks = alertMarks,
+                usageHistory = history,
+                weeklyRenewalMarks = renewalMarks,
+            )
+            val encoded = """{"version":1,"accounts":[${LenientJson.encodeToString(Account.serializer(), initial)}]}"""
+            val repo = repository(FakeHttp(), MemorySecretStore(encoded), now = now)
+
+            val updated = repo.add(
+                provider = provider,
+                result = LoginResult("new@exemplo.com", Credential("fresh-token")),
+                targetAccountId = initial.id,
+            )
+
+            assertEquals(1, repo.accounts.value.size)
+            assertEquals(initial.id, updated.id)
+            assertEquals("new@exemplo.com", updated.label)
+            assertEquals("fresh-token", updated.credential.accessToken)
+            assertFalse(updated.needsReauth)
+            assertNull(updated.lastError)
+            assertNull(updated.retryAfterMillis)
+            assertEquals(history, updated.usageHistory)
+            assertEquals(alertMarks, updated.alertMarks)
+            assertEquals(renewalMarks, updated.weeklyRenewalMarks)
+        }
     }
 }
