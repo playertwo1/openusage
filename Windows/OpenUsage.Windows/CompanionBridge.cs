@@ -187,15 +187,13 @@ public sealed class CompanionBridgeServer : IDisposable
     private const int MaxRequestBytes = 16 * 1024;
 
     private readonly AccountStore store;
-    private readonly Func<IReadOnlyDictionary<Guid, AccountStatus>> statusProvider;
-    private readonly Func<DateTimeOffset> clock;
     private readonly CompanionPairingSession pairing;
+    private readonly CompanionSnapshotGate snapshotGate;
     private readonly object gate = new();
 
     private TcpListener? listener;
     private CancellationTokenSource? serverCts;
     private int boundPort;
-    private bool initialPassReady;
 
     public CompanionBridgeServer(
         AccountStore store,
@@ -203,23 +201,20 @@ public sealed class CompanionBridgeServer : IDisposable
         Func<DateTimeOffset>? clock = null)
     {
         this.store = store;
-        this.statusProvider = statusProvider;
-        this.clock = clock ?? (() => DateTimeOffset.UtcNow);
+        var resolvedClock = clock ?? (() => DateTimeOffset.UtcNow);
         pairing = new CompanionPairingSession(
             this.store,
-            this.clock,
+            resolvedClock,
             "https",
             c => c.Enabled,
             "Companion Disabled.");
+        snapshotGate = new CompanionSnapshotGate(this.store, statusProvider, resolvedClock);
     }
 
     public int ListeningPort { get { lock (gate) return boundPort; } }
     public bool IsListening { get { lock (gate) return listener is not null; } }
 
-    public void MarkInitialPassDone()
-    {
-        lock (gate) initialPassReady = true;
-    }
+    public void MarkInitialPassDone() => snapshotGate.MarkInitialPassDone();
 
     public (string Code, DateTimeOffset ExpiresAt) StartPairing() => pairing.StartPairing();
 
@@ -267,7 +262,7 @@ public sealed class CompanionBridgeServer : IDisposable
         listener = tcp;
         serverCts = new CancellationTokenSource();
         var ct = serverCts.Token;
-        _ = Task.Run(() => AcceptLoopAsync(tcp, ct), ct);
+        _ = Task.Run(() => CompanionServerHelpers.RunAcceptLoopAsync(tcp, HandleClientAsync, ct), ct);
     }
 
     private void StopCore()
@@ -279,19 +274,6 @@ public sealed class CompanionBridgeServer : IDisposable
         listener = null;
         boundPort = 0;
         pairing.Reset();
-    }
-
-    private async Task AcceptLoopAsync(TcpListener tcp, CancellationToken ct)
-    {
-        while (!ct.IsCancellationRequested)
-        {
-            TcpClient client;
-            try { client = await tcp.AcceptTcpClientAsync(ct); }
-            catch (OperationCanceledException) { break; }
-            catch (ObjectDisposedException) { break; }
-            catch (SocketException) { break; }
-            _ = HandleClientAsync(client, ct);
-        }
     }
 
     private async Task HandleClientAsync(TcpClient client, CancellationToken ct)
@@ -391,12 +373,10 @@ public sealed class CompanionBridgeServer : IDisposable
         if (!IsAuthorizedToken(store.State.Companion.PairedDevices, token))
             return (401, """{"error":"unauthorized"}""");
 
-        bool ready;
-        lock (gate) ready = initialPassReady;
-        var statuses = statusProvider();
-        if (!ready && statuses.Count == 0) return (503, """{"error":"initializing"}""");
+        if (!snapshotGate.TryBuildJson(out var json))
+            return (503, """{"error":"initializing"}""");
 
-        return (200, CompanionSnapshotProjector.BuildJson(store.State, statuses, clock()));
+        return (200, json);
     }
 
     internal static string HashToken(string token) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));

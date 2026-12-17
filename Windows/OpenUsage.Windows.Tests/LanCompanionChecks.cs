@@ -49,6 +49,14 @@ public static class LanCompanionChecks
             s.Companion.HostId = HostId;
             s.Companion.PairedDevices.Add(new CompanionDevice("dev-lan", Convert.ToHexString(Key(Token)), now, "bluetooth"));
         });
+        const string initNonce = "/////////////////////w==";
+        Check(ErrorOf(lan.HandleRequest(Request(HostId, Ts, initNonce, Mac(Token, HostId, Ts, initNonce)))) == "initializing",
+            "Before initial pass with empty statuses LAN snapshot must return initializing");
+        statuses[Guid.NewGuid()] = new AccountStatus { FetchedAt = now };
+        const string nonEmptyNonce = "/////////////////////g==";
+        var nonEmptyReply = JsonNode.Parse(lan.HandleRequest(Request(HostId, Ts, nonEmptyNonce, Mac(Token, HostId, Ts, nonEmptyNonce))))!;
+        Check(nonEmptyReply["ok"]!.GetValue<bool>(), "Non-empty statuses must make LAN snapshot ready before initial pass");
+        statuses.Clear();
         lan.MarkInitialPassDone();
 
         var reply = JsonNode.Parse(lan.HandleRequest(Request(HostId, Ts, Nonce, ExpectedMac)))!;

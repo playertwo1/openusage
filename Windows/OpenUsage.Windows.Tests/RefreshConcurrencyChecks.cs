@@ -85,7 +85,7 @@ public static class RefreshConcurrencyChecks
         await PrimaryFailureWithOptionalFaultChecks();
         await MultiAccountBarrierAndAffinityChecks(Path.Combine(directory, "multi-barrier"));
         await SecondaryRefreshBarrierCheck(Path.Combine(directory, "secondary-barrier"));
-        await SecondaryRefreshTokenRenewalChecks(Path.Combine(directory, "secondary-renewal"));
+        await SecondaryRefreshTokenRenewalChecks(Path.Combine(directory, "secondary-token-renewal"));
         await TimeoutIsolationCheck(Path.Combine(directory, "timeout-isolation"));
         await SingleAccount401RenewalRetryCheck(Path.Combine(directory, "retry-401"));
         await SecondaryCached401RenewalRetryChecks(Path.Combine(directory, "retry-401-secondary"));
@@ -412,6 +412,7 @@ public static class RefreshConcurrencyChecks
             Directory.CreateDirectory(subDir);
             var store = new AccountStore(subDir);
             var now = DateTimeOffset.Parse("2026-12-28T12:00:00Z");
+            var currentNow = now;
             var account = new Account(Guid.NewGuid(), ProviderKind.Claude, "Claude Proactive",
                 new Credential("claude-initial", "claude-refresh-1", now.AddMinutes(10)));
             store.Add(account);
@@ -420,9 +421,10 @@ public static class RefreshConcurrencyChecks
             var profileCalls = 0;
             using var api = new Api(new AsyncHandler((req, _) =>
             {
-                var path = req.RequestUri!.AbsolutePath;
+                var host = req.RequestUri!.Host;
+                var path = req.RequestUri.AbsolutePath;
                 var pq = req.RequestUri.PathAndQuery;
-                if (path == "/v1/oauth/token")
+                if (host == "platform.claude.com" && path == "/v1/oauth/token")
                 {
                     Interlocked.Increment(ref refreshCalls);
                     Check(Volatile.Read(ref profileCalls) == 0, "Proactive secondary renewal must happen before profile request");
@@ -443,12 +445,12 @@ public static class RefreshConcurrencyChecks
             {
                 var statuses = new ConcurrentDictionary<Guid, AccountStatus>();
                 var coordinator = new AccountRefreshCoordinator(
-                    store, new UsageService(api), new ProviderLogin(api), statuses, CancellationToken.None,
-                    (_, _) => { }, () => { }, clock: () => now);
+                    store, new UsageService(api, () => currentNow), new ProviderLogin(api), statuses, CancellationToken.None,
+                    (_, _) => { }, () => { }, clock: () => currentNow);
                 await coordinator.RefreshAsync(force: true);
                 Check(refreshCalls == 0, "Primary refresh must not renew before the 5-minute window");
 
-                now = now.AddMinutes(7);
+                currentNow = now.AddMinutes(7);
                 await coordinator.RefreshSecondaryAsync();
                 Check(refreshCalls == 1 && profileCalls == 1,
                     $"Proactive secondary refresh must renew once and fetch profile once (refresh={refreshCalls}, profile={profileCalls})");
@@ -474,10 +476,11 @@ public static class RefreshConcurrencyChecks
             var profileCalls = 0;
             using var api = new Api(new AsyncHandler((req, _) =>
             {
-                var path = req.RequestUri!.AbsolutePath;
+                var host = req.RequestUri!.Host;
+                var path = req.RequestUri.AbsolutePath;
                 var pq = req.RequestUri.PathAndQuery;
                 var bearer = req.Headers.Authorization?.Parameter;
-                if (path == "/v1/oauth/token")
+                if (host == "platform.claude.com" && path == "/v1/oauth/token")
                 {
                     Interlocked.Increment(ref refreshCalls);
                     return Task.FromResult(Ok("""{"access_token":"claude-renewed","refresh_token":"claude-refresh-2","expires_in":3600}"""));
@@ -498,7 +501,7 @@ public static class RefreshConcurrencyChecks
             {
                 var statuses = new ConcurrentDictionary<Guid, AccountStatus>();
                 var coordinator = new AccountRefreshCoordinator(
-                    store, new UsageService(api), new ProviderLogin(api), statuses, CancellationToken.None,
+                    store, new UsageService(api, () => now), new ProviderLogin(api), statuses, CancellationToken.None,
                     (_, _) => { }, () => { }, clock: () => now);
                 await coordinator.RefreshAsync(force: true);
                 await coordinator.RefreshSecondaryAsync();
@@ -546,7 +549,7 @@ public static class RefreshConcurrencyChecks
             {
                 var statuses = new ConcurrentDictionary<Guid, AccountStatus>();
                 var coordinator = new AccountRefreshCoordinator(
-                    store, new UsageService(api), new ProviderLogin(api), statuses, CancellationToken.None,
+                    store, new UsageService(api, () => now), new ProviderLogin(api), statuses, CancellationToken.None,
                     (_, _) => { }, () => { }, clock: () => now);
                 await coordinator.RefreshAsync(force: true);
                 await coordinator.RefreshSecondaryAsync();
@@ -591,7 +594,7 @@ public static class RefreshConcurrencyChecks
             {
                 var statuses = new ConcurrentDictionary<Guid, AccountStatus>();
                 var coordinator = new AccountRefreshCoordinator(
-                    store, new UsageService(api), new ProviderLogin(api), statuses, CancellationToken.None,
+                    store, new UsageService(api, () => now), new ProviderLogin(api), statuses, CancellationToken.None,
                     (_, _) => { }, () => { }, clock: () => now);
                 await coordinator.RefreshAsync(force: true);
                 await coordinator.RefreshSecondaryAsync();
@@ -638,7 +641,7 @@ public static class RefreshConcurrencyChecks
             {
                 var statuses = new ConcurrentDictionary<Guid, AccountStatus>();
                 var coordinator = new AccountRefreshCoordinator(
-                    store, new UsageService(api), new ProviderLogin(api), statuses, CancellationToken.None,
+                    store, new UsageService(api, () => now), new ProviderLogin(api), statuses, CancellationToken.None,
                     (_, _) => { }, () => { }, clock: () => now);
                 await coordinator.RefreshAsync(force: true);
                 await coordinator.RefreshSecondaryAsync();
@@ -684,16 +687,69 @@ public static class RefreshConcurrencyChecks
             {
                 var statuses = new ConcurrentDictionary<Guid, AccountStatus>();
                 var coordinator = new AccountRefreshCoordinator(
-                    store, new UsageService(api), new ProviderLogin(api), statuses, CancellationToken.None,
+                    store, new UsageService(api, () => now), new ProviderLogin(api), statuses, CancellationToken.None,
                     (_, _) => { }, () => { }, clock: () => now);
                 await coordinator.RefreshAsync(force: true);
+                var beforeSnap = statuses[account.Id].Snapshot;
                 await coordinator.RefreshSecondaryAsync();
                 Check(refreshCalls == 0 && profileCalls == 1,
                     $"Removed account must stop before secondary 401 renewal (refresh={refreshCalls}, profile={profileCalls})");
                 Check(!store.State.Accounts.Any(a => a.Id == account.Id),
                     "Removed account must not be re-added to AccountStore");
-                Check(statuses[account.Id].Snapshot?.Plan is null && !statuses[account.Id].NeedsReauth && statuses[account.Id].Error is null,
+                Check(ReferenceEquals(statuses[account.Id].Snapshot, beforeSnap) && statuses[account.Id].Snapshot?.Plan is null && !statuses[account.Id].NeedsReauth && statuses[account.Id].Error is null,
                     "Removed account must not update snapshot or set reauth state");
+            });
+        }
+
+        // 7. Account removed during proactive renewal skips subsequent secondary profile request.
+        {
+            var subDir = Path.Combine(dir, "removed-during-proactive");
+            Directory.CreateDirectory(subDir);
+            var store = new AccountStore(subDir);
+            var now = DateTimeOffset.Parse("2026-12-28T12:00:00Z");
+            var currentNow = now;
+            var account = new Account(Guid.NewGuid(), ProviderKind.Claude, "Claude Removed Proactive",
+                new Credential("claude-initial", "claude-refresh-1", now.AddMinutes(10)));
+            store.Add(account);
+
+            var refreshCalls = 0;
+            var profileCalls = 0;
+            using var api = new Api(new AsyncHandler((req, _) =>
+            {
+                var path = req.RequestUri!.AbsolutePath;
+                var pq = req.RequestUri.PathAndQuery;
+                if (path == "/v1/oauth/token")
+                {
+                    Interlocked.Increment(ref refreshCalls);
+                    store.Remove(account.Id);
+                    return Task.FromResult(Ok("""{"access_token":"claude-proactive","refresh_token":"claude-refresh-2","expires_in":3600}"""));
+                }
+                if (path == "/api/oauth/profile")
+                {
+                    Interlocked.Increment(ref profileCalls);
+                    return Task.FromResult(Ok(ClaudeProfileFixture));
+                }
+                if (pq.Contains("cedar_ember")) return Task.FromResult(Ok(ClaudeGrantsFixture));
+                return Task.FromResult(Ok(ClaudeFixture));
+            }));
+
+            await SingleThreadedContext.RunAsync(async _ =>
+            {
+                var statuses = new ConcurrentDictionary<Guid, AccountStatus>();
+                var coordinator = new AccountRefreshCoordinator(
+                    store, new UsageService(api, () => currentNow), new ProviderLogin(api), statuses, CancellationToken.None,
+                    (_, _) => { }, () => { }, clock: () => currentNow);
+                await coordinator.RefreshAsync(force: true);
+                var beforeSnap = statuses[account.Id].Snapshot;
+
+                currentNow = now.AddMinutes(7);
+                await coordinator.RefreshSecondaryAsync();
+                Check(refreshCalls == 1 && profileCalls == 0,
+                    $"Account removed during proactive renewal must skip profile request (refresh={refreshCalls}, profile={profileCalls})");
+                Check(!store.State.Accounts.Any(a => a.Id == account.Id),
+                    "Removed account must not be re-added to AccountStore after proactive renewal");
+                Check(ReferenceEquals(statuses[account.Id].Snapshot, beforeSnap) && !statuses[account.Id].NeedsReauth && statuses[account.Id].Error is null,
+                    "Account removed during proactive renewal must not mutate snapshot or error state");
             });
         }
     }
