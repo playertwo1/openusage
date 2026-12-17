@@ -106,6 +106,8 @@ public sealed partial class ShellView : WpfUserControl
         addButton = Button("Add Account", "QuietButton", () => AddRequested?.Invoke());
         Grid.SetColumn(addButton, 1); footer.Children.Add(addButton);
         Grid.SetRow(footer, 3); root.Children.Add(footer);
+        Dashboard.ShowAllRequested += () => EditDisplay(d => d.FavoritesOnly = false);
+        Dashboard.ManageRequested += () => Navigate("Accounts");
         Content = root;
         ApplyLocalizedChrome();
         Navigate("Overview");
@@ -231,9 +233,15 @@ public sealed partial class ShellView : WpfUserControl
             accountsButton.Content = label;
             AutomationProperties.SetName(accountsButton, label);
         }
-        AutomationProperties.SetName(hideButton, AppStrings.Get("Header.HideApp", display));
-        AutomationProperties.SetName(refreshButton, AppStrings.Get("Header.RefreshUsage", display));
-        AutomationProperties.SetName(settingsButton, AppStrings.Get("Header.Settings", display));
+        var hideLabel = AppStrings.Get("Header.HideApp", display);
+        AutomationProperties.SetName(hideButton, hideLabel);
+        hideButton.ToolTip = hideLabel;
+        var refreshLabel = AppStrings.Get("Header.RefreshUsage", display);
+        AutomationProperties.SetName(refreshButton, refreshLabel);
+        refreshButton.ToolTip = refreshLabel;
+        var settingsLabel = AppStrings.Get("Header.Settings", display);
+        AutomationProperties.SetName(settingsButton, settingsLabel);
+        settingsButton.ToolTip = settingsLabel;
         var addLabel = AppStrings.Get("Footer.AddAccount", display);
         addButton.Content = IconLabel("Add", addLabel);
         AutomationProperties.SetName(addButton, addLabel);
@@ -275,6 +283,7 @@ public sealed partial class ShellView : WpfUserControl
         var button = Button("", "IconButton", action);
         button.Content = PresentationTheme.Icon(icon, 17);
         AutomationProperties.SetName(button, name);
+        button.ToolTip = name;
         return button;
     }
     private static WpfButton Button(string label, string style, Action action)

@@ -162,6 +162,8 @@ public static partial class AppStrings
         ["Dashboard.Empty.DetailFirst"] = "Conecte suas contas para ver limites, saldos e horários de reinício em um só lugar.",
         ["Dashboard.Empty.TitleFavorites"] = "Nenhuma favorita para mostrar",
         ["Dashboard.Empty.DetailFavorites"] = "Favorite uma métrica ou volte para Todas para ver seu uso.",
+        ["Dashboard.Empty.ShowAll"] = "Mostrar todas as contas",
+        ["Dashboard.Empty.OpenAccounts"] = "Abrir Contas",
         ["Dashboard.AccountsCountSingular"] = "1 conta",
         ["Dashboard.AccountsCountPlural"] = "{0} contas",
         ["Dashboard.ProviderActionsA11y"] = "Ações do provedor {0}",

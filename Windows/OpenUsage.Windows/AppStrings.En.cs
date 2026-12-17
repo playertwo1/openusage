@@ -162,6 +162,8 @@ public static partial class AppStrings
         ["Dashboard.Empty.DetailFirst"] = "Connect your accounts to see limits, balances and reset times in one quiet place.",
         ["Dashboard.Empty.TitleFavorites"] = "No Favorites To Show",
         ["Dashboard.Empty.DetailFavorites"] = "Star a metric or switch back to All to see your usage.",
+        ["Dashboard.Empty.ShowAll"] = "Show All Accounts",
+        ["Dashboard.Empty.OpenAccounts"] = "Open Accounts",
         ["Dashboard.AccountsCountSingular"] = "1 account",
         ["Dashboard.AccountsCountPlural"] = "{0} accounts",
         ["Dashboard.ProviderActionsA11y"] = "{0} Provider Actions",
