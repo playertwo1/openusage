@@ -42,29 +42,20 @@ final class OAuthFoundationTests: XCTestCase {
 
     func testLoopbackCallbackAcceptsCodeAndRejectsWrongState() async throws {
         let server = try await LoopbackCallbackServer.start(state: "expected")
+        defer { server.cancel() }
         XCTAssertEqual(URLComponents(string: server.redirectURI)?.host, "localhost")
-        let callback = Task { try await server.waitForCode() }
-        let validURL = server.redirectURI
-            .replacingOccurrences(of: "localhost", with: "127.0.0.1")
-            + "?code=accepted&state=expected"
-        let valid = try await URLSession.shared.data(from: URL(string: validURL)!)
+        let settled = TestSwitch(false)
+        let callback = Task { defer { settled.value = true }; return try await server.waitForCode() }
+        let baseURL = server.redirectURI.replacingOccurrences(of: "localhost", with: "127.0.0.1")
+
+        let invalid = try await URLSession.shared.data(from: URL(string: baseURL + "?code=ignored&state=wrong")!)
+        XCTAssertEqual((invalid.1 as? HTTPURLResponse)?.statusCode, 400)
+        XCTAssertFalse(settled.value)
+
+        let valid = try await URLSession.shared.data(from: URL(string: baseURL + "?code=accepted&state=expected")!)
         XCTAssertEqual((valid.1 as? HTTPURLResponse)?.statusCode, 200)
         let acceptedCode = try await callback.value
         XCTAssertEqual(acceptedCode, "accepted")
-
-        let invalid = try await LoopbackCallbackServer.start(state: "expected")
-        let rejected = Task { try await invalid.waitForCode() }
-        let invalidURL = invalid.redirectURI
-            .replacingOccurrences(of: "localhost", with: "127.0.0.1")
-            + "?code=ignored&state=wrong"
-        let response = try await URLSession.shared.data(from: URL(string: invalidURL)!)
-        XCTAssertEqual((response.1 as? HTTPURLResponse)?.statusCode, 400)
-        do {
-            _ = try await rejected.value
-            XCTFail("Expected state mismatch")
-        } catch {
-            XCTAssertEqual(error.localizedDescription, "The sign-in response did not match this request.")
-        }
     }
 
     func testLoopbackCallbackWaitsForTheWholeHeaderBeforeItAnswers() async throws {
@@ -72,6 +63,7 @@ final class OAuthFoundationTests: XCTestCase {
         let cuts = [request.range(of: "&state")!.lowerBound, request.range(of: "ected HTTP")!.lowerBound, request.index(before: request.endIndex)]
         for cut in cuts {
             let server = try await LoopbackCallbackServer.start(state: "expected")
+            defer { server.cancel() }
             let settled = TestSwitch(false)
             let callback = Task { defer { settled.value = true }; return try await server.waitForCode() }
             let client = try await CallbackClient(server)
@@ -92,17 +84,88 @@ final class OAuthFoundationTests: XCTestCase {
         let oversized = "GET /callback?code=demo&state=expected&pad=\(String(repeating: "a", count: 20_000)) HTTP/1.1\r\n\r\n"
         for (request, closing) in [(cutOff, true), (oversized, false)] {
             let server = try await LoopbackCallbackServer.start(state: "expected")
-            let callback = Task { try await server.waitForCode() }
+            defer { server.cancel() }
+            let settled = TestSwitch(false)
+            let callback = Task { defer { settled.value = true }; return try await server.waitForCode() }
             let client = try await CallbackClient(server)
             try await client.send(request, closing: closing)
-            do {
-                let code = try await callback.value
-                XCTFail("delivered \(code) from a \(request.count)-byte header\(closing ? " cut off by the client" : "")")
-            } catch {
-                XCTAssertEqual(error.localizedDescription, LoginError.invalidCallback.localizedDescription)
-            }
             let reply = await client.reply()
             if closing { XCTAssertTrue(reply.hasPrefix("HTTP/1.1 400 "), reply) }
+            XCTAssertFalse(settled.value, "stopped listening after a \(request.count)-byte header\(closing ? " cut off by the client" : "")")
+
+            let validURL = server.redirectURI
+                .replacingOccurrences(of: "localhost", with: "127.0.0.1")
+                + "?code=recovered&state=expected"
+            let valid = try await URLSession.shared.data(from: URL(string: validURL)!)
+            XCTAssertEqual((valid.1 as? HTTPURLResponse)?.statusCode, 200)
+            let code = try await callback.value
+            XCTAssertEqual(code, "recovered")
+        }
+    }
+
+    func testLoopbackCallbackIgnoresStrayRequestsBeforeValidCallback() async throws {
+        let server = try await LoopbackCallbackServer.start(state: "expected")
+        defer { server.cancel() }
+        let settled = TestSwitch(false)
+        let callback = Task { defer { settled.value = true }; return try await server.waitForCode() }
+        let baseURL = server.redirectURI.replacingOccurrences(of: "localhost", with: "127.0.0.1")
+        let port = try XCTUnwrap(URL(string: server.redirectURI)?.port)
+
+        // Empty closed speculative preconnect.
+        let preconnect = try await CallbackClient(server)
+        try await preconnect.close()
+        let preconnectReply = await preconnect.reply()
+        XCTAssertEqual(preconnectReply, "")
+        XCTAssertFalse(settled.value)
+
+        // Browser favicon request on a different path.
+        let favicon = try await URLSession.shared.data(from: URL(string: "http://127.0.0.1:\(port)/favicon.ico")!)
+        XCTAssertEqual((favicon.1 as? HTTPURLResponse)?.statusCode, 404)
+        XCTAssertFalse(settled.value)
+
+        // Non-GET request to the callback path.
+        var postRequest = URLRequest(url: URL(string: baseURL + "?code=ignored&state=expected")!)
+        postRequest.httpMethod = "POST"
+        let postResponse = try await URLSession.shared.data(for: postRequest)
+        XCTAssertEqual((postResponse.1 as? HTTPURLResponse)?.statusCode, 405)
+        XCTAssertFalse(settled.value)
+
+        // Matching state with missing or empty authorization code.
+        let missingCode = try await URLSession.shared.data(from: URL(string: baseURL + "?state=expected")!)
+        XCTAssertEqual((missingCode.1 as? HTTPURLResponse)?.statusCode, 400)
+        XCTAssertFalse(settled.value)
+
+        let emptyCode = try await URLSession.shared.data(from: URL(string: baseURL + "?code=&state=expected")!)
+        XCTAssertEqual((emptyCode.1 as? HTTPURLResponse)?.statusCode, 400)
+        XCTAssertFalse(settled.value)
+
+        // Real OAuth redirect still succeeds.
+        let valid = try await URLSession.shared.data(from: URL(string: baseURL + "?code=accepted&state=expected")!)
+        XCTAssertEqual((valid.1 as? HTTPURLResponse)?.statusCode, 200)
+        let code = try await callback.value
+        XCTAssertEqual(code, "accepted")
+    }
+
+    func testLoopbackCallbackFailsOnMatchingStateOAuthError() async throws {
+        let server = try await LoopbackCallbackServer.start(state: "expected")
+        defer { server.cancel() }
+        let settled = TestSwitch(false)
+        let callback = Task { defer { settled.value = true }; return try await server.waitForCode() }
+        let baseURL = server.redirectURI.replacingOccurrences(of: "localhost", with: "127.0.0.1")
+
+        // Mismatched state carrying an error parameter must not terminate the listener.
+        let wrongStateError = try await URLSession.shared.data(from: URL(string: baseURL + "?error=access_denied&state=wrong")!)
+        XCTAssertEqual((wrongStateError.1 as? HTTPURLResponse)?.statusCode, 400)
+        XCTAssertFalse(settled.value)
+
+        // Matching state carrying an error parameter is terminal.
+        let matchingError = try await URLSession.shared.data(from: URL(string: baseURL + "?error=access_denied&state=expected")!)
+        XCTAssertEqual((matchingError.1 as? HTTPURLResponse)?.statusCode, 400)
+        do {
+            _ = try await callback.value
+            XCTFail("Expected authorization failure")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, LoginError.authorizationFailed("access_denied").localizedDescription)
         }
     }
 }
@@ -131,6 +194,18 @@ private final class CallbackClient: @unchecked Sendable {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             connection.send(
                 content: Data(piece.utf8), contentContext: closing ? .finalMessage : .defaultMessage, isComplete: closing,
+                completion: .contentProcessed { error in
+                    if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+                }
+            )
+        }
+    }
+
+    /// Closes the connection without sending bytes, the way a speculative browser preconnect does.
+    func close() async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            connection.send(
+                content: nil, contentContext: .finalMessage, isComplete: true,
                 completion: .contentProcessed { error in
                     if let error { continuation.resume(throwing: error) } else { continuation.resume() }
                 }
