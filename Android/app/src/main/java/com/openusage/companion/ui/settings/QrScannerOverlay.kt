@@ -28,7 +28,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -47,6 +49,7 @@ import com.google.zxing.ReaderException
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import com.openusage.ui.CompanionTokens
+import java.nio.ByteBuffer
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -59,8 +62,8 @@ fun QrScannerOverlay(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val currentOnQrDecoded by rememberUpdatedState(onQrDecoded)
     val handled = remember { AtomicBoolean(false) }
-    val executor = remember { Executors.newSingleThreadExecutor() }
     val previewView = remember {
         PreviewView(context).apply {
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
@@ -71,7 +74,12 @@ fun QrScannerOverlay(
 
     DisposableEffect(lifecycleOwner) {
         val providerFuture = ProcessCameraProvider.getInstance(context)
-        var boundProvider: ProcessCameraProvider? = null
+        val executor = Executors.newSingleThreadExecutor()
+        val guard = QrScannerLifecycleGuard(
+            handled = handled,
+            shutdownExecutor = { executor.shutdown() },
+        )
+        val scratchBuffer = LuminanceScratchBuffer()
         val reader = QRCodeReader()
         val hints = mapOf(
             DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
@@ -81,52 +89,55 @@ fun QrScannerOverlay(
         providerFuture.addListener(
             {
                 runCatching {
-                    val provider = providerFuture.get()
-                    boundProvider = provider
-                    val preview = Preview.Builder().build().also {
-                        it.surfaceProvider = previewView.surfaceProvider
-                    }
-                    val resolution = ResolutionSelector.Builder()
-                        .setResolutionStrategy(
-                            ResolutionStrategy(
-                                Size(1280, 720),
-                                ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
-                            ),
-                        )
-                        .build()
-                    val analysis = ImageAnalysis.Builder()
-                        .setResolutionSelector(resolution)
-                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                        .build()
-                    analysis.setAnalyzer(executor) { image ->
-                        try {
-                            if (handled.get()) return@setAnalyzer
-                            val text = decodeQrFromImage(image, reader, hints) ?: return@setAnalyzer
-                            ContextCompat.getMainExecutor(context).execute {
-                                if (!handled.get() && onQrDecoded(text)) {
-                                    handled.set(true)
-                                }
-                            }
-                        } finally {
-                            image.close()
+                    guard.onProviderReady {
+                        val provider = providerFuture.get()
+                        val preview = Preview.Builder().build().also {
+                            it.surfaceProvider = previewView.surfaceProvider
                         }
-                    }
+                        val resolution = ResolutionSelector.Builder()
+                            .setResolutionStrategy(
+                                ResolutionStrategy(
+                                    Size(1280, 720),
+                                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
+                                ),
+                            )
+                            .build()
+                        val analysis = ImageAnalysis.Builder()
+                            .setResolutionSelector(resolution)
+                            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                            .build()
+                        analysis.setAnalyzer(executor) { image ->
+                            try {
+                                if (!guard.shouldAnalyzeFrame()) return@setAnalyzer
+                                val text = decodeQrFromImage(image, reader, hints, scratchBuffer)
+                                    ?: return@setAnalyzer
+                                ContextCompat.getMainExecutor(context).execute {
+                                    guard.dispatchDecodedQr(text, currentOnQrDecoded)
+                                }
+                            } finally {
+                                image.close()
+                            }
+                        }
 
-                    provider.unbindAll()
-                    provider.bindToLifecycle(
-                        lifecycleOwner,
-                        CameraSelector.DEFAULT_BACK_CAMERA,
-                        preview,
-                        analysis,
-                    )
+                        provider.unbindAll()
+                        provider.bindToLifecycle(
+                            lifecycleOwner,
+                            CameraSelector.DEFAULT_BACK_CAMERA,
+                            preview,
+                            analysis,
+                        )
+                        BoundCameraSession(
+                            clearAnalyzer = { analysis.clearAnalyzer() },
+                            unbindAll = { provider.unbindAll() },
+                        )
+                    }
                 }
             },
             ContextCompat.getMainExecutor(context),
         )
 
         onDispose {
-            runCatching { boundProvider?.unbindAll() }
-            executor.shutdown()
+            guard.dispose()
         }
     }
 
@@ -191,27 +202,111 @@ fun QrScannerOverlay(
     }
 }
 
+internal data class BoundCameraSession(
+    val clearAnalyzer: () -> Unit,
+    val unbindAll: () -> Unit,
+)
+
+internal class QrScannerLifecycleGuard(
+    private val handled: AtomicBoolean = AtomicBoolean(false),
+    private val shutdownExecutor: () -> Unit,
+) {
+    private val disposed = AtomicBoolean(false)
+    private var clearAnalyzerAction: (() -> Unit)? = null
+    private var unbindAllAction: (() -> Unit)? = null
+
+    val isDisposed: Boolean
+        get() = disposed.get()
+
+    fun shouldAnalyzeFrame(): Boolean = !disposed.get() && !handled.get()
+
+    fun onProviderReady(bind: () -> BoundCameraSession): Boolean {
+        if (disposed.get()) return false
+        val session = bind()
+        if (disposed.get()) {
+            runCatching { session.clearAnalyzer() }
+            runCatching { session.unbindAll() }
+            return false
+        }
+        clearAnalyzerAction = session.clearAnalyzer
+        unbindAllAction = session.unbindAll
+        return true
+    }
+
+    fun dispatchDecodedQr(
+        text: String,
+        onQrDecoded: (String) -> Boolean,
+    ): Boolean {
+        if (disposed.get() || handled.get()) return false
+        if (onQrDecoded(text)) {
+            handled.set(true)
+            return true
+        }
+        return false
+    }
+
+    fun dispose() {
+        if (!disposed.compareAndSet(false, true)) return
+        val clear = clearAnalyzerAction
+        val unbind = unbindAllAction
+        clearAnalyzerAction = null
+        unbindAllAction = null
+        runCatching { clear?.invoke() }
+        runCatching { unbind?.invoke() }
+        shutdownExecutor()
+    }
+}
+
+internal class LuminanceScratchBuffer {
+    private var bytes: ByteArray = ByteArray(0)
+
+    fun copyFrom(
+        buffer: ByteBuffer,
+        width: Int,
+        height: Int,
+        rowStride: Int,
+    ): ByteArray {
+        if (width <= 0 || height <= 0 || rowStride <= 0) return bytes
+        val requiredSize = width * height
+        if (bytes.size < requiredSize) {
+            bytes = ByteArray(requiredSize)
+        }
+        val duplicate = buffer.duplicate()
+        val basePosition = duplicate.position()
+        if (rowStride == width) {
+            duplicate.get(bytes, 0, requiredSize.coerceAtMost(duplicate.remaining()))
+        } else {
+            for (row in 0 until height) {
+                val rowStart = basePosition + row * rowStride
+                if (rowStart >= duplicate.limit()) break
+                duplicate.position(rowStart)
+                val toRead = width.coerceAtMost(duplicate.remaining())
+                if (toRead <= 0) break
+                duplicate.get(bytes, row * width, toRead)
+            }
+        }
+        return bytes
+    }
+}
+
 private fun decodeQrFromImage(
     image: ImageProxy,
     reader: QRCodeReader,
     hints: Map<DecodeHintType, Any>,
+    scratchBuffer: LuminanceScratchBuffer,
 ): String? {
     val plane = image.planes.firstOrNull() ?: return null
     val width = image.width
     val height = image.height
     if (width <= 0 || height <= 0) return null
 
-    val buffer = plane.buffer
-    val rowStride = plane.rowStride
-    val yBytes = ByteArray(width * height)
-    if (rowStride == width) {
-        buffer.get(yBytes, 0, yBytes.size.coerceAtMost(buffer.remaining()))
-    } else {
-        for (row in 0 until height) {
-            buffer.position(row * rowStride)
-            buffer.get(yBytes, row * width, width.coerceAtMost(buffer.remaining()))
-        }
-    }
+    val yBytes = scratchBuffer.copyFrom(
+        buffer = plane.buffer,
+        width = width,
+        height = height,
+        rowStride = plane.rowStride,
+    )
+    if (yBytes.size < width * height) return null
 
     val source = PlanarYUVLuminanceSource(yBytes, width, height, 0, 0, width, height, false)
     val bitmap = BinaryBitmap(HybridBinarizer(source))
