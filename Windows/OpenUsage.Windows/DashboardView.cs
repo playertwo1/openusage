@@ -20,6 +20,8 @@ public sealed partial class DashboardView : C.UserControl
     public event Action<Account>? RemoveRequested;
     public event Action? LayoutChanged;
     public event Action? AddRequested;
+    public event Action? ShowAllRequested;
+    public event Action? ManageRequested;
     private readonly bool manage;
     private readonly C.StackPanel groups = new();
     private readonly C.ScrollViewer scroll;
@@ -140,6 +142,23 @@ public sealed partial class DashboardView : C.UserControl
         var title = Text(AppStrings.Get(first ? "Dashboard.Empty.TitleFirst" : "Dashboard.Empty.TitleFavorites", display), 18, "Foreground", true); title.TextAlignment = W.TextAlignment.Center; empty.Children.Add(title);
         var detail = Text(AppStrings.Get(first ? "Dashboard.Empty.DetailFirst" : "Dashboard.Empty.DetailFavorites", display), 12, "Muted"); detail.TextWrapping = W.TextWrapping.Wrap; detail.TextAlignment = W.TextAlignment.Center; detail.Margin = new W.Thickness(5, 10, 5, 20); empty.Children.Add(detail);
         if (first) { var add = new C.Button { Content = AppStrings.Get("Footer.AddAccount", display), HorizontalAlignment = W.HorizontalAlignment.Center }; add.SetResourceReference(StyleProperty, "PrimaryButton"); add.Click += (_, _) => AddRequested?.Invoke(); empty.Children.Add(add); }
+        else
+        {
+            var actions = new C.StackPanel { Orientation = C.Orientation.Horizontal, HorizontalAlignment = W.HorizontalAlignment.Center };
+            var showAllLabel = AppStrings.Get("Dashboard.Empty.ShowAll", display);
+            var showAll = new C.Button { Content = showAllLabel, Margin = new W.Thickness(0, 0, 8, 0) };
+            showAll.SetResourceReference(StyleProperty, "PrimaryButton");
+            A.AutomationProperties.SetName(showAll, showAllLabel);
+            showAll.Click += (_, _) => ShowAllRequested?.Invoke();
+            var manageLabel = AppStrings.Get("Dashboard.Empty.OpenAccounts", display);
+            var manageButton = new C.Button { Content = manageLabel };
+            manageButton.SetResourceReference(StyleProperty, "QuietButton");
+            A.AutomationProperties.SetName(manageButton, manageLabel);
+            manageButton.Click += (_, _) => ManageRequested?.Invoke();
+            actions.Children.Add(showAll);
+            actions.Children.Add(manageButton);
+            empty.Children.Add(actions);
+        }
         groups.Children.Add(empty);
     }
     private static C.TextBlock Text(string value, double size, string brush, bool bold = false)
@@ -149,7 +168,7 @@ public sealed partial class DashboardView : C.UserControl
     }
     private static C.Button IconButton(string icon, string name, Action action)
     {
-        var button = new C.Button { Content = PresentationTheme.Icon(icon, 14), Width = 26, Height = 24, MinHeight = 0, Padding = new W.Thickness(4), VerticalAlignment = W.VerticalAlignment.Center };
+        var button = new C.Button { Content = PresentationTheme.Icon(icon, 14), Width = 26, Height = 24, MinHeight = 0, Padding = new W.Thickness(4), VerticalAlignment = W.VerticalAlignment.Center, ToolTip = name };
         button.SetResourceReference(StyleProperty, "IconButton"); A.AutomationProperties.SetName(button, name); button.Click += (_, _) => action(); return button;
     }
     private static C.Grid Columns(params W.GridLength[] widths) { var grid = new C.Grid(); foreach (var width in widths) grid.ColumnDefinitions.Add(new() { Width = width }); return grid; }
