@@ -268,13 +268,11 @@ public sealed class BluetoothCompanionServer : IDisposable
     public const int DefaultMtu = 517;
 
     private readonly AccountStore store;
-    private readonly Func<IReadOnlyDictionary<Guid, AccountStatus>> statusProvider;
     private readonly IBluetoothPeripheralHost host;
-    private readonly Func<DateTimeOffset> clock;
     private readonly CompanionPairingSession pairing;
+    private readonly CompanionSnapshotGate snapshotGate;
     private readonly object gate = new();
 
-    private bool initialPassReady;
     private uint snapshotVersion;
     private BluetoothAvailability lastAvailability = new(true, null);
 
@@ -285,24 +283,21 @@ public sealed class BluetoothCompanionServer : IDisposable
         Func<DateTimeOffset>? clock = null)
     {
         this.store = store;
-        this.statusProvider = statusProvider;
         this.host = host ?? new WinRtBluetoothPeripheralHost();
-        this.clock = clock ?? (() => DateTimeOffset.UtcNow);
+        var resolvedClock = clock ?? (() => DateTimeOffset.UtcNow);
         pairing = new CompanionPairingSession(
             this.store,
-            this.clock,
+            resolvedClock,
             "bluetooth",
             c => c.BluetoothEnabled,
             "Bluetooth Sharing Disabled.");
+        snapshotGate = new CompanionSnapshotGate(this.store, statusProvider, resolvedClock);
     }
 
     public bool IsAdvertising => host.IsAdvertising;
     public BluetoothAvailability LastAvailability { get { lock (gate) return lastAvailability; } }
 
-    public void MarkInitialPassDone()
-    {
-        lock (gate) initialPassReady = true;
-    }
+    public void MarkInitialPassDone() => snapshotGate.MarkInitialPassDone();
 
     public async Task<BluetoothAvailability> CheckAvailabilityAsync(CancellationToken ct = default)
     {
@@ -430,13 +425,9 @@ public sealed class BluetoothCompanionServer : IDisposable
             return ErrorReply("snapshot", "host_mismatch");
         }
 
-        bool ready;
-        lock (gate) ready = initialPassReady;
-        var statuses = statusProvider();
-        if (!ready && statuses.Count == 0)
+        if (!snapshotGate.TryBuildJson(out var json))
             return ErrorReply("snapshot", "initializing");
 
-        var json = CompanionSnapshotProjector.BuildJson(store.State, statuses, clock());
         var payloadBytes = Encoding.UTF8.GetBytes(json);
         if (payloadBytes.Length > MaxPayloadBytes)
             return ErrorReply("snapshot", "payload_too_large");
