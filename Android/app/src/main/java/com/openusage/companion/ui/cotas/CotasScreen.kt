@@ -152,7 +152,7 @@ fun CotasScreen(
                     text = if (uiState.connectionOnline && uiState.isPaired) {
                         "Selecione uma conta para ver todos os limites."
                     } else if (!uiState.isPaired) {
-                        "Conecte seu celular ao PC pela rede Tailscale."
+                        "Conecte seu celular ao PC por Tailscale ou Bluetooth."
                     } else {
                         "Últimos valores guardados neste celular."
                     },
@@ -291,31 +291,64 @@ private fun ConnectionStatusSection(
         GroupedCard {
             Column(
                 modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
                     text = "Sem conexão configurada",
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
                     color = CompanionTokens.TextPrimary,
                 )
                 Text(
-                    text = "Informe o endereço HTTPS do Tailscale Serve e o código descartável do PC.",
+                    text = "Conecte pela rede Tailscale ou pareie direto por Bluetooth perto do notebook sem precisar de Wi-Fi.",
                     style = MaterialTheme.typography.bodySmall,
                     color = CompanionTokens.TextSecondary,
                 )
-                Row(
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
-                        .clickable(role = Role.Button, onClick = onOpenPairing)
-                        .testTag("btn-cta-pair"),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "Conectar ao PC",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = CompanionTokens.ActionAccent,
-                    )
-                }
+            }
+            GroupItemDivider()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                    .clickable(role = Role.Button, onClick = onOpenPairing)
+                    .testTag("btn-cta-pair")
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Conectar via Tailscale",
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = CompanionTokens.ActionAccent,
+                )
+                Text(
+                    text = "›",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = CompanionTokens.TextSecondary,
+                    modifier = Modifier.clearAndSetSemantics {},
+                )
+            }
+            GroupItemDivider()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                    .clickable(role = Role.Button, onClick = onOpenBluetoothPairing)
+                    .testTag("btn-cta-bluetooth-pair")
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Parear por Bluetooth",
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = CompanionTokens.ActionAccent,
+                )
+                Text(
+                    text = "›",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = CompanionTokens.TextSecondary,
+                    modifier = Modifier.clearAndSetSemantics {},
+                )
             }
         }
         return
