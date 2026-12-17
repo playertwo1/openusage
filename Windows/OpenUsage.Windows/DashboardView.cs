@@ -152,11 +152,6 @@ public sealed partial class DashboardView : C.UserControl
         var button = new C.Button { Content = PresentationTheme.Icon(icon, 14), Width = 26, Height = 24, MinHeight = 0, Padding = new W.Thickness(4), VerticalAlignment = W.VerticalAlignment.Center };
         button.SetResourceReference(StyleProperty, "IconButton"); A.AutomationProperties.SetName(button, name); button.Click += (_, _) => action(); return button;
     }
-    private static C.Button TextButton(string text, double size)
-    {
-        var button = new C.Button { Content = text, FontSize = size, Padding = new W.Thickness(0, 2, 0, 2), MinHeight = 0, HorizontalAlignment = W.HorizontalAlignment.Left };
-        button.SetResourceReference(StyleProperty, "QuietButton"); return button;
-    }
     private static C.Grid Columns(params W.GridLength[] widths) { var grid = new C.Grid(); foreach (var width in widths) grid.ColumnDefinitions.Add(new() { Width = width }); return grid; }
     private static void Put(C.Grid grid, W.UIElement child, int column) { C.Grid.SetColumn(child, column); grid.Children.Add(child); }
     private void Save(Action change)
