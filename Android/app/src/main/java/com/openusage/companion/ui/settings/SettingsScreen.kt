@@ -18,10 +18,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -542,6 +545,7 @@ fun PairingScreen(
                                 ),
                             )
                         },
+                        enabled = !uiState.isPairing,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = CompanionTokens.ActionAccent,
                             contentColor = CompanionTokens.Background,
@@ -551,10 +555,29 @@ fun PairingScreen(
                             .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
                             .testTag("btn-submit-pair"),
                     ) {
-                        Text(
-                            text = "Conectar",
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
+                        if (uiState.isPairing) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .testTag("spinner-submit-pair"),
+                                    strokeWidth = 2.dp,
+                                    color = LocalContentColor.current,
+                                )
+                                Text(
+                                    text = "Conectando…",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = "Conectar",
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                        }
                     }
                 }
             }

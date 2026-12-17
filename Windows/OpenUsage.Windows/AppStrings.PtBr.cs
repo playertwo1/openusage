@@ -186,7 +186,6 @@ public static partial class AppStrings
 
         ["Pace.RunsOut"] = "Acaba {0}",
         ["Pace.LastsWeek"] = "Dura a semana",
-        ["Pace.OnPace"] = "no ritmo",
 
         ["Alert.BodyBase"] = "{0}: restam {1}%",
         ["Alert.RunsOutSuffix"] = " · Nesse ritmo acaba {0}, antes do fim da semana",
