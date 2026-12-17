@@ -174,82 +174,31 @@ class LiveCompanionRepository(
             return false
         }
 
-        launchSessionJob(
-            onBeforeStart = {
-                _state.update { it.copy(isRefreshing = true, pairingError = null) }
+        launchPairing(
+            performPair = {
+                when (val result = api.pair(validatedUrl, trimmedCode)) {
+                    is PairResult.Success -> PairOutcome.Success(token = result.token, hostId = result.hostId)
+                    is PairResult.Failed -> PairOutcome.Failed(result.message)
+                }
             },
-        ) { epoch ->
-            when (val result = api.pair(validatedUrl, trimmedCode)) {
-                is PairResult.Success -> {
-                    val committed = synchronized(sessionLock) {
-                        if (!isSessionCurrent(epoch) || !isActive) return@synchronized false
-                        val prev = _state.value
-                        if (prev.isPaired && !prev.demoMode && prev.hostId.isNotBlank() &&
-                            result.hostId.isNotBlank() && prev.hostId != result.hostId
-                        ) {
-                            _state.update {
-                                it.copy(
-                                    isRefreshing = false,
-                                    pairingError = "Este endereço pertence a outro notebook. Desconecte o PC atual antes de trocar.",
-                                )
-                            }
-                            return@synchronized false
-                        }
-                        try {
-                            vault.saveToken(result.token)
-                        } catch (e: Exception) {
-                            if (e is CancellationException) throw e
-                            _state.update {
-                                it.copy(
-                                    isRefreshing = false,
-                                    pairingError = "Não foi possível proteger a credencial no Android Keystore. Tente parear novamente.",
-                                )
-                            }
-                            return@synchronized false
-                        }
-                        val credentials = snapshotFetcher.inspectCredentials()
-                        _state.update {
-                            it.copy(
-                                isPaired = true,
-                                demoMode = false,
-                                hostUrl = validatedUrl,
-                                hostId = result.hostId.ifBlank { it.hostId },
-                                activeChannel = ActiveChannel.TAILSCALE,
-                                connectionOnline = true,
-                                connectionIssue = null,
-                                pairingError = null,
-                                schemaWarning = null,
-                                hasTailscaleToken = credentials.hasTailscaleToken,
-                                hasBluetoothToken = credentials.hasBluetoothToken,
-                                hasLanToken = credentials.hasLanToken,
-                                transientNotice = "Conectado ao OpenUsage Windows.",
-                                isRefreshing = false,
-                            )
-                        }
-                        persistConfig()
-                        scheduleWork()
-                        true
-                    }
-                    if (!committed) return@launchSessionJob
-                    withContext(mainDispatcher) {
-                        val shouldNotifySuccess = synchronized(sessionLock) {
-                            isSessionCurrent(epoch) && isActive
-                        }
-                        if (shouldNotifySuccess) {
-                            onSuccess()
-                        }
-                    }
-                    refreshNowInternal(expectedEpoch = epoch)
-                }
-
-                is PairResult.Failed -> {
-                    synchronized(sessionLock) {
-                        if (!isSessionCurrent(epoch) || !isActive) return@synchronized
-                        _state.update { it.copy(isRefreshing = false, pairingError = result.message) }
-                    }
-                }
-            }
-        }
+            setError = { state, error -> state.copy(pairingError = error) },
+            isHostConflict = { prev, hostId ->
+                prev.isPaired && !prev.demoMode && prev.hostId.isNotBlank() &&
+                    hostId.isNotBlank() && prev.hostId != hostId
+            },
+            hostConflictMessage = "Este endereço pertence a outro notebook. Desconecte o PC atual antes de trocar.",
+            saveToken = vault::saveToken,
+            keystoreErrorMessage = "Não foi possível proteger a credencial no Android Keystore. Tente parear novamente.",
+            applyPairedState = { state, result ->
+                state.copy(
+                    hostUrl = validatedUrl,
+                    hostId = result.hostId.ifBlank { state.hostId },
+                    activeChannel = ActiveChannel.TAILSCALE,
+                    transientNotice = "Conectado ao OpenUsage Windows.",
+                )
+            },
+            onSuccess = onSuccess,
+        )
         return false
     }
 
@@ -308,55 +257,84 @@ class LiveCompanionRepository(
             _state.update { it.copy(bluetoothError = "Selecione o notebook encontrado por Bluetooth.") }
             return
         }
+        launchPairing(
+            performPair = {
+                when (val result = ble.pair(deviceAddress, rawCode)) {
+                    is BluetoothPairResult.Success -> PairOutcome.Success(token = result.token, hostId = result.hostId)
+                    is BluetoothPairResult.Failed -> PairOutcome.Failed(result.message)
+                }
+            },
+            setError = { state, error -> state.copy(bluetoothError = error) },
+            isHostConflict = { prev, hostId ->
+                prev.isPaired && !prev.demoMode && prev.hostId.isNotBlank() && prev.hostId != hostId
+            },
+            hostConflictMessage = "Identidade diferente do PC já pareado. Desconecte antes de trocar de notebook.",
+            saveToken = vault::saveBluetoothToken,
+            keystoreErrorMessage = "Não foi possível proteger a credencial Bluetooth no Android Keystore. Tente parear novamente.",
+            applyPairedState = { state, result ->
+                state.copy(
+                    hostId = result.hostId,
+                    bluetoothDeviceAddress = deviceAddress,
+                    bluetoothHostLabel = hostLabel.ifBlank { "Notebook Windows" },
+                    activeChannel = ActiveChannel.BLUETOOTH,
+                    transientNotice = "Bluetooth pareado (${result.hostId}).",
+                )
+            },
+            onSuccess = onSuccess,
+        )
+    }
+
+    private sealed interface PairOutcome {
+        data class Success(val token: String, val hostId: String) : PairOutcome
+        data class Failed(val message: String) : PairOutcome
+    }
+
+    private fun launchPairing(
+        performPair: suspend () -> PairOutcome,
+        setError: (CompanionUiState, String?) -> CompanionUiState,
+        isHostConflict: (prev: CompanionUiState, hostId: String) -> Boolean,
+        hostConflictMessage: String,
+        saveToken: (String) -> Unit,
+        keystoreErrorMessage: String,
+        applyPairedState: (CompanionUiState, PairOutcome.Success) -> CompanionUiState,
+        onSuccess: () -> Unit,
+    ) {
         launchSessionJob(
             onBeforeStart = {
-                _state.update { it.copy(isRefreshing = true, bluetoothError = null) }
+                _state.update { setError(it.copy(isRefreshing = true), null) }
             },
         ) { epoch ->
-            when (val result = ble.pair(deviceAddress, rawCode)) {
-                is BluetoothPairResult.Success -> {
+            when (val result = performPair()) {
+                is PairOutcome.Success -> {
                     val committed = synchronized(sessionLock) {
                         if (!isSessionCurrent(epoch) || !isActive) return@synchronized false
                         val prev = _state.value
-                        if (prev.isPaired && !prev.demoMode && prev.hostId.isNotBlank() && prev.hostId != result.hostId) {
-                            _state.update {
-                                it.copy(
-                                    isRefreshing = false,
-                                    bluetoothError = "Identidade diferente do PC já pareado. Desconecte antes de trocar de notebook.",
-                                )
-                            }
+                        if (isHostConflict(prev, result.hostId)) {
+                            _state.update { setError(it.copy(isRefreshing = false), hostConflictMessage) }
                             return@synchronized false
                         }
                         try {
-                            vault.saveBluetoothToken(result.token)
+                            saveToken(result.token)
                         } catch (e: Exception) {
                             if (e is CancellationException) throw e
-                            _state.update {
-                                it.copy(
-                                    isRefreshing = false,
-                                    bluetoothError = "Não foi possível proteger a credencial Bluetooth no Android Keystore. Tente parear novamente.",
-                                )
-                            }
+                            _state.update { setError(it.copy(isRefreshing = false), keystoreErrorMessage) }
                             return@synchronized false
                         }
                         val credentials = snapshotFetcher.inspectCredentials()
-                        _state.update {
-                            it.copy(
-                                isPaired = true,
-                                demoMode = false,
-                                hostId = result.hostId,
-                                bluetoothDeviceAddress = deviceAddress,
-                                bluetoothHostLabel = hostLabel.ifBlank { "Notebook Windows" },
-                                activeChannel = ActiveChannel.BLUETOOTH,
-                                connectionOnline = true,
-                                connectionIssue = null,
-                                bluetoothError = null,
-                                schemaWarning = null,
-                                hasTailscaleToken = credentials.hasTailscaleToken,
-                                hasBluetoothToken = credentials.hasBluetoothToken,
-                                hasLanToken = credentials.hasLanToken,
-                                transientNotice = "Bluetooth pareado (${result.hostId}).",
-                                isRefreshing = false,
+                        _state.update { current ->
+                            setError(
+                                applyPairedState(current, result).copy(
+                                    isPaired = true,
+                                    demoMode = false,
+                                    connectionOnline = true,
+                                    connectionIssue = null,
+                                    schemaWarning = null,
+                                    hasTailscaleToken = credentials.hasTailscaleToken,
+                                    hasBluetoothToken = credentials.hasBluetoothToken,
+                                    hasLanToken = credentials.hasLanToken,
+                                    isRefreshing = false,
+                                ),
+                                null,
                             )
                         }
                         persistConfig()
@@ -375,10 +353,10 @@ class LiveCompanionRepository(
                     refreshNowInternal(expectedEpoch = epoch)
                 }
 
-                is BluetoothPairResult.Failed -> {
+                is PairOutcome.Failed -> {
                     synchronized(sessionLock) {
                         if (!isSessionCurrent(epoch) || !isActive) return@synchronized
-                        _state.update { it.copy(isRefreshing = false, bluetoothError = result.message) }
+                        _state.update { setError(it.copy(isRefreshing = false), result.message) }
                     }
                 }
             }
