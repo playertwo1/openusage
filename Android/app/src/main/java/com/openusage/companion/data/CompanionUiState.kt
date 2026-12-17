@@ -38,6 +38,7 @@ data class CompanionUiState(
     val isPaired: Boolean = true,
     val demoMode: Boolean = true,
     val isRefreshing: Boolean = false,
+    val isPairing: Boolean = false,
     val hostUrl: String = DEFAULT_SIMULATED_HOST,
     val hostId: String = "",
     val bluetoothDeviceAddress: String = "",

@@ -26,9 +26,6 @@ public static partial class AppStrings
     public static CultureInfo CultureFor(DisplayPreferences? display, CultureInfo? systemUiCulture = null)
         => CultureFor(display?.Language ?? AppLanguage.Auto, systemUiCulture);
 
-    public static bool IsPortuguese(AppLanguage preference, CultureInfo? systemUiCulture = null)
-        => ResolveLanguage(preference, systemUiCulture) == PtBrCode;
-
     public static string Get(string key, DisplayPreferences? display = null, CultureInfo? systemUiCulture = null)
         => Get(key, display?.Language ?? AppLanguage.Auto, systemUiCulture);
 

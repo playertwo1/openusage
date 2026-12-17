@@ -176,5 +176,37 @@ class CompanionScreenshotsTest {
         val settingsTarget = outputFile("08-ajustes-canais-nao-pareados.png")
         composeRule.onRoot().captureRoboImage(settingsTarget)
         assertTrue(settingsTarget.exists() && settingsTarget.length() > 0)
+
+        val unpairedState = com.openusage.companion.data.CompanionUiState(
+            isPaired = false,
+            demoMode = false,
+            hostUrl = "",
+            hostId = "",
+            bluetoothDeviceAddress = "",
+            bluetoothHostLabel = "",
+            connectionOnline = false,
+            snapshot = null,
+        )
+        composeRule.runOnUiThread {
+            activeState = unpairedState
+            activeRoute = CompanionRoute.Cotas
+        }
+        composeRule.waitForIdle()
+        val unpairedTarget = outputFile("09-cotas-sem-conexao.png")
+        composeRule.onRoot().captureRoboImage(unpairedTarget)
+        assertTrue(unpairedTarget.exists() && unpairedTarget.length() > 0)
+
+        val pairingBusyState = unpairedState.copy(
+            isPairing = true,
+            hostUrl = "https://seu-pc.sua-rede.ts.net",
+        )
+        composeRule.runOnUiThread {
+            activeState = pairingBusyState
+            activeRoute = CompanionRoute.Pairing
+        }
+        composeRule.waitForIdle()
+        val pairingBusyTarget = outputFile("10-pareamento-ocupado.png")
+        composeRule.onRoot().captureRoboImage(pairingBusyTarget)
+        assertTrue(pairingBusyTarget.exists() && pairingBusyTarget.length() > 0)
     }
 }
