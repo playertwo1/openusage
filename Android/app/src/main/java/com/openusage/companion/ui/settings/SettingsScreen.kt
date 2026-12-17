@@ -370,6 +370,7 @@ fun PairingScreen(
     onPairedSuccess: () -> Unit,
     onEvent: (CompanionEvent) -> Unit,
     modifier: Modifier = Modifier,
+    parentLabel: String = "Ajustes",
     prefilledHost: String? = null,
     prefilledCode: String? = null,
     onPrefillConsumed: () -> Unit = {},
@@ -450,7 +451,7 @@ fun PairingScreen(
     ) {
         item(key = "header") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TopBackAction(parentLabel = "Ajustes", onBack = onBackToSettings)
+                TopBackAction(parentLabel = parentLabel, onBack = onBackToSettings)
                 Text(
                     text = "Conectar ao PC",
                     style = MaterialTheme.typography.displaySmall,

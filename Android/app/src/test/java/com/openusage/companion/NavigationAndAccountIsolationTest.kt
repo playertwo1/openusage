@@ -2,6 +2,7 @@ package com.openusage.companion
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -11,6 +12,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.openusage.companion.data.ActiveChannel
+import com.openusage.companion.data.ConnectionIssue
 import com.openusage.companion.data.SimulatedCompanionRepository
 import com.openusage.companion.data.SimulationScenario
 import com.openusage.companion.ui.CompanionApp
@@ -101,8 +104,13 @@ class NavigationAndAccountIsolationTest {
         composeRule.onNodeWithTag("alert-history-test-cl-1-5h").performScrollTo().performClick()
         composeRule.onNodeWithTag("screen-detail-test-cl-1").assertIsDisplayed()
         composeRule.onNodeWithText("84%").assertIsDisplayed()
+        composeRule.onNodeWithText("Alertas").assertIsDisplayed()
+        composeRule.onNodeWithTag("back-button").assertContentDescriptionEquals("Voltar para Alertas")
 
-        // Tap top "‹ Cotas" back button.
+        // Tap top "‹ Alertas" back button -> returns to Alerts, then back to Cotas.
+        composeRule.onNodeWithTag("back-button").performClick()
+        composeRule.onNodeWithTag("screen-alerts").assertIsDisplayed()
+        composeRule.onNodeWithTag("back-button").assertContentDescriptionEquals("Voltar para Cotas")
         composeRule.onNodeWithTag("back-button").performClick()
         composeRule.onNodeWithTag("screen-cotas").assertIsDisplayed()
 
@@ -385,5 +393,139 @@ class NavigationAndAccountIsolationTest {
             listOf(CompanionEvent.SelectScenario(SimulationScenario.OFFLINE_STALE)),
             events,
         )
+    }
+
+    @Test
+    fun accountDetailFromAlertsHasAlertasParentLabelAndSystemBackParity() {
+        val repo = SimulatedCompanionRepository.fromContext(composeRule.activity)
+        val vm = CompanionViewModel(repo)
+
+        composeRule.setContent {
+            CompanionTheme {
+                val state by vm.uiState.collectAsStateWithLifecycle()
+                CompanionApp(uiState = state, onEvent = vm::onEvent)
+            }
+        }
+
+        // Cotas -> Alerts -> AccountDetail
+        composeRule.onNodeWithTag("btn-open-alerts").performClick()
+        composeRule.onNodeWithTag("screen-alerts").assertIsDisplayed()
+        composeRule.onNodeWithTag("alert-history-test-cl-1-5h").performScrollTo().performClick()
+        composeRule.onNodeWithTag("screen-detail-test-cl-1").assertIsDisplayed()
+        composeRule.onNodeWithText("Alertas").assertIsDisplayed()
+        composeRule.onNodeWithTag("back-button").assertContentDescriptionEquals("Voltar para Alertas")
+
+        // On-screen back pops one step to Alerts.
+        composeRule.onNodeWithTag("back-button").performClick()
+        composeRule.onNodeWithTag("screen-alerts").assertIsDisplayed()
+
+        // Re-open AccountDetail from Alerts and verify system back also pops one step to Alerts.
+        composeRule.onNodeWithTag("alert-history-test-cl-1-5h").performScrollTo().performClick()
+        composeRule.onNodeWithTag("screen-detail-test-cl-1").assertIsDisplayed()
+        composeRule.runOnUiThread {
+            composeRule.activity.onBackPressedDispatcher.onBackPressed()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("screen-alerts").assertIsDisplayed()
+    }
+
+    @Test
+    fun alertsOpenedFromSettingsShowsAjustesParentLabelAndReturnsToSettings() {
+        val repo = SimulatedCompanionRepository.fromContext(composeRule.activity)
+        val vm = CompanionViewModel(repo)
+
+        composeRule.setContent {
+            CompanionTheme {
+                val state by vm.uiState.collectAsStateWithLifecycle()
+                CompanionApp(uiState = state, onEvent = vm::onEvent)
+            }
+        }
+
+        composeRule.onNodeWithTag("btn-open-settings").performClick()
+        composeRule.onNodeWithTag("screen-settings").assertIsDisplayed()
+        composeRule.onNodeWithTag("screen-settings")
+            .performScrollToNode(hasTestTag("nav-settings-alerts"))
+        composeRule.onNodeWithTag("nav-settings-alerts").performClick()
+
+        composeRule.onNodeWithTag("screen-alerts").assertIsDisplayed()
+        composeRule.onNodeWithText("Ajustes").assertIsDisplayed()
+        composeRule.onNodeWithTag("back-button").assertContentDescriptionEquals("Voltar para Ajustes")
+
+        // On-screen back returns to Settings.
+        composeRule.onNodeWithTag("back-button").performClick()
+        composeRule.onNodeWithTag("screen-settings").assertIsDisplayed()
+
+        // Re-open Alerts from Settings and verify system back also returns to Settings.
+        composeRule.onNodeWithTag("screen-settings")
+            .performScrollToNode(hasTestTag("nav-settings-alerts"))
+        composeRule.onNodeWithTag("nav-settings-alerts").performClick()
+        composeRule.onNodeWithTag("screen-alerts").assertIsDisplayed()
+        composeRule.runOnUiThread {
+            composeRule.activity.onBackPressedDispatcher.onBackPressed()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("screen-settings").assertIsDisplayed()
+    }
+
+    @Test
+    fun pairingOpenedFromCotasShowsCotasParentLabelAndReturnsToCotas() {
+        val repo = SimulatedCompanionRepository.fromContext(composeRule.activity)
+        val unpairedState = repo.state.value.copy(isPaired = false, snapshot = null)
+
+        composeRule.setContent {
+            CompanionTheme {
+                CompanionApp(uiState = unpairedState, onEvent = {})
+            }
+        }
+
+        composeRule.onNodeWithTag("btn-cta-pair").performClick()
+        composeRule.onNodeWithTag("screen-pairing").assertIsDisplayed()
+        composeRule.onNodeWithText("Cotas").assertIsDisplayed()
+        composeRule.onNodeWithTag("back-button").assertContentDescriptionEquals("Voltar para Cotas")
+
+        composeRule.onNodeWithTag("back-button").performClick()
+        composeRule.onNodeWithTag("screen-cotas").assertIsDisplayed()
+
+        // Re-open and verify system back parity.
+        composeRule.onNodeWithTag("btn-cta-pair").performClick()
+        composeRule.onNodeWithTag("screen-pairing").assertIsDisplayed()
+        composeRule.runOnUiThread {
+            composeRule.activity.onBackPressedDispatcher.onBackPressed()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("screen-cotas").assertIsDisplayed()
+    }
+
+    @Test
+    fun bluetoothPairingOpenedFromCotasShowsCotasParentLabelAndReturnsToCotas() {
+        val repo = SimulatedCompanionRepository.fromContext(composeRule.activity)
+        val bluetoothRevokedState = repo.state.value.copy(
+            isPaired = true,
+            connectionOnline = false,
+            connectionIssue = ConnectionIssue.Revoked(ActiveChannel.BLUETOOTH),
+        )
+
+        composeRule.setContent {
+            CompanionTheme {
+                CompanionApp(uiState = bluetoothRevokedState, onEvent = {})
+            }
+        }
+
+        composeRule.onNodeWithTag("btn-repair-connection").performClick()
+        composeRule.onNodeWithTag("screen-bluetooth-pairing").assertIsDisplayed()
+        composeRule.onNodeWithText("Cotas").assertIsDisplayed()
+        composeRule.onNodeWithTag("back-button").assertContentDescriptionEquals("Voltar para Cotas")
+
+        composeRule.onNodeWithTag("back-button").performClick()
+        composeRule.onNodeWithTag("screen-cotas").assertIsDisplayed()
+
+        // Re-open and verify system back parity.
+        composeRule.onNodeWithTag("btn-repair-connection").performClick()
+        composeRule.onNodeWithTag("screen-bluetooth-pairing").assertIsDisplayed()
+        composeRule.runOnUiThread {
+            composeRule.activity.onBackPressedDispatcher.onBackPressed()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("screen-cotas").assertIsDisplayed()
     }
 }

@@ -50,6 +50,7 @@ fun BluetoothPairingScreen(
     onPairedSuccess: () -> Unit,
     onEvent: (CompanionEvent) -> Unit,
     modifier: Modifier = Modifier,
+    parentLabel: String = "Ajustes",
 ) {
     val context = LocalContext.current
     val safePadding = WindowInsets.safeDrawing.asPaddingValues()
@@ -103,7 +104,7 @@ fun BluetoothPairingScreen(
     ) {
         item(key = "header") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TopBackAction(parentLabel = "Ajustes", onBack = onBackToSettings)
+                TopBackAction(parentLabel = parentLabel, onBack = onBackToSettings)
                 Text(
                     text = "Adicionar por Bluetooth",
                     style = MaterialTheme.typography.displaySmall,
