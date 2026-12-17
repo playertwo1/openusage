@@ -15,12 +15,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -41,6 +45,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.openusage.mobile.core.Account
 import com.openusage.mobile.core.Metric
@@ -57,6 +62,7 @@ fun AccountCard(
     onRefresh: () -> Unit,
     onRemove: () -> Unit,
     isRefreshing: Boolean = false,
+    onReauthenticate: () -> Unit = {},
 ) {
     var expanded by rememberSaveable(account.id) { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
@@ -67,11 +73,14 @@ fun AccountCard(
     val weeklyMetric = percentMetrics.firstOrNull { it.label == "Weekly" }
         ?: percentMetrics.firstOrNull { WeeklyRenewals.isWeekly(it.label) }
     val subtitle = when {
-        account.lastError != null -> "Última leitura com erro"
+        account.lastError != null -> null
         metrics.isEmpty() -> "Nenhuma cota reportada"
         percentMetrics.isEmpty() -> "Sem percentual"
         else -> null
     }
+    val errorColor = if (account.needsReauth) MaterialTheme.colorScheme.error else CompanionTokens.WarningAccent
+    val hasCollapsedError = !expanded && (account.lastError != null || account.needsReauth)
+    val hasQuotaLines = sessionMetric != null || weeklyMetric != null
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -101,7 +110,38 @@ fun AccountCard(
                         )
                     }
                 } else {
-                    OptionsMenu(menu = menu, onMenuChange = { menu = it }, onRefresh = onRefresh, onRemove = onRemove)
+                    OptionsMenu(
+                        menu = menu,
+                        onMenuChange = { menu = it },
+                        onRefresh = onRefresh,
+                        onReauthenticate = onReauthenticate,
+                        onRemove = onRemove,
+                    )
+                }
+            }
+            if (hasCollapsedError) {
+                account.lastError?.let { error ->
+                    Text(
+                        text = error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = errorColor,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth().padding(end = 12.dp),
+                    )
+                }
+                if (account.needsReauth) {
+                    ReauthButton(
+                        onClick = onReauthenticate,
+                        modifier = Modifier.fillMaxWidth().padding(end = 12.dp, top = 4.dp),
+                    )
+                }
+                if (hasQuotaLines) {
+                    HorizontalDivider(
+                        modifier = Modifier.fillMaxWidth().padding(end = 12.dp, top = 4.dp, bottom = 2.dp),
+                        thickness = 0.75.dp,
+                        color = CompanionTokens.Divider.copy(alpha = 0.6f),
+                    )
                 }
             }
             sessionMetric?.let { QuotaLine("5h", it, providerVisual.accentColor) }
@@ -126,12 +166,40 @@ fun AccountCard(
                 }
                 account.lastError?.let {
                     Spacer(Modifier.height(10.dp))
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = errorColor)
+                }
+                if (account.needsReauth) {
+                    Spacer(Modifier.height(10.dp))
+                    ReauthButton(
+                        onClick = onReauthenticate,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
                 Spacer(Modifier.height(12.dp))
                 Text(updatedText(account.lastUpdatedMillis, now), style = MaterialTheme.typography.labelSmall, color = CompanionTokens.TextSecondary)
             }
         }
+    }
+}
+
+@Composable
+private fun ReauthButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    FilledTonalButton(
+        onClick = onClick,
+        modifier = modifier.defaultMinSize(minHeight = CompanionTokens.MinTouchTarget),
+        shape = CircleShape,
+        colors = ButtonDefaults.filledTonalButtonColors(
+            containerColor = CompanionTokens.ActionAccent.copy(alpha = 0.16f),
+            contentColor = CompanionTokens.ActionAccent,
+        ),
+    ) {
+        Text(
+            text = "Entrar de novo",
+            style = MaterialTheme.typography.labelLarge,
+        )
     }
 }
 
@@ -200,10 +268,17 @@ private fun QuotaLine(label: String, metric: Metric, accentColor: androidx.compo
 }
 
 @Composable
-private fun OptionsMenu(menu: Boolean, onMenuChange: (Boolean) -> Unit, onRefresh: () -> Unit, onRemove: () -> Unit) {
+private fun OptionsMenu(
+    menu: Boolean,
+    onMenuChange: (Boolean) -> Unit,
+    onRefresh: () -> Unit,
+    onReauthenticate: () -> Unit,
+    onRemove: () -> Unit,
+) {
     IconButton(onClick = { onMenuChange(true) }) { Icon(Icons.Filled.MoreVert, "Opções da conta") }
     DropdownMenu(expanded = menu, onDismissRequest = { onMenuChange(false) }) {
         DropdownMenuItem(text = { Text("Atualizar") }, onClick = { onMenuChange(false); onRefresh() })
+        DropdownMenuItem(text = { Text("Entrar de novo") }, onClick = { onMenuChange(false); onReauthenticate() })
         DropdownMenuItem(text = { Text("Remover conta") }, onClick = { onMenuChange(false); onRemove() })
     }
 }

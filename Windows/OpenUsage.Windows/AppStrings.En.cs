@@ -17,7 +17,6 @@ public static partial class AppStrings
         ["Footer.Refreshing"] = "Refreshing usage…",
         ["Status.RefreshesEveryFiveMinutes"] = "Refreshes every five minutes",
         ["Status.ShortcutInUse"] = "Shortcut in use · Open from the tray",
-        ["Status.NoAccountsYet"] = "No accounts yet",
 
         ["Quick.Remaining"] = "Remaining",
         ["Quick.Used"] = "Used",
@@ -176,9 +175,6 @@ public static partial class AppStrings
         ["Dashboard.A11y.AccountsGroup"] = "Accounts",
         ["Dashboard.WaitingProviderData"] = "Waiting for provider data",
         ["Dashboard.WeeklyAbovePace"] = "Weekly usage above pace",
-        ["Dashboard.WeeklyPaceNeedsReset"] = "Weekly pace needs a reset time",
-        ["Dashboard.WaitingRateLimitShort"] = "Waiting for rate limit",
-        ["Dashboard.FetchingShort"] = "Fetching",
         ["Dashboard.WeeklyPace"] = "Weekly Pace",
         ["Dashboard.WeeklyPaceState"] = "{0}% used · {1}",
         ["Dashboard.AbovePace"] = "above pace",

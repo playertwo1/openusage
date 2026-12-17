@@ -112,7 +112,7 @@ class UsageTest {
         val http = FakeHttp().on("https://api.anthropic.com/api/oauth/usage", status = 401, body = """{"error":"secret details"}""")
         val error = assertThrows(ProviderException::class.java) { UsageService(ProviderApi(http)).fetch(Provider.CLAUDE, Credential("t")) }
         assertEquals(401, error.statusCode)
-        assertEquals("O login expirou. Remova a conta e entre de novo.", error.message)
+        assertEquals("Sessão expirada. Entre de novo para atualizar esta conta.", error.message)
     }
 
     @Test
