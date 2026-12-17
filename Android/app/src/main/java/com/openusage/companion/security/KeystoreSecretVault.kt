@@ -25,7 +25,10 @@ interface SecretVault {
  * AndroidKeyStore encryption is unavailable.
  */
 class KeystoreSecretVault(context: Context) : SecretVault {
-    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs by lazy {
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    }
 
     override fun saveToken(token: String) = saveSecret(KEY_CIPHER_TOKEN, KEY_FALLBACK_TOKEN, token)
 

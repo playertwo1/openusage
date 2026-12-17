@@ -41,7 +41,7 @@ data class AtomicSnapshotCommitResult(
  * SQLite store persisting the last valid snapshot, favorites, alert preferences,
  * per-window alert states (host, accountId, metricId, windowId), and recent history.
  */
-class CompanionSqliteStore(
+open class CompanionSqliteStore(
     context: Context,
     dbName: String = DB_NAME,
 ) : SQLiteOpenHelper(
@@ -198,7 +198,7 @@ class CompanionSqliteStore(
     }
 
     @Synchronized
-    fun load(): PersistedCompanionState {
+    open fun load(): PersistedCompanionState {
         val db = readableDatabase
         val kv = loadKvMap(db)
         val windowStates = loadWindowStates(db, hostFilter = null)
@@ -229,7 +229,7 @@ class CompanionSqliteStore(
     }
 
     @Synchronized
-    fun saveConfig(
+    open fun saveConfig(
         isPaired: Boolean,
         demoMode: Boolean,
         hostUrl: String,
@@ -271,7 +271,7 @@ class CompanionSqliteStore(
      * emitted alerts into alert_history inside a single SQLite transaction.
      */
     @Synchronized
-    fun evaluateAndCommitSnapshot(
+    open fun evaluateAndCommitSnapshot(
         host: String,
         snapshotJson: String,
         incomingSnapshot: SnapshotV1,
@@ -353,7 +353,7 @@ class CompanionSqliteStore(
     }
 
     @Synchronized
-    fun clearWindowStatesForHost(host: String) {
+    open fun clearWindowStatesForHost(host: String) {
         val db = writableDatabase
         db.beginTransaction()
         try {
@@ -365,7 +365,7 @@ class CompanionSqliteStore(
     }
 
     @Synchronized
-    fun wipeAll() {
+    open fun wipeAll() {
         val db = writableDatabase
         db.beginTransaction()
         try {
