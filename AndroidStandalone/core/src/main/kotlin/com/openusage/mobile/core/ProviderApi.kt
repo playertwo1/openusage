@@ -63,7 +63,7 @@ class ProviderApi(private val http: HttpClient) {
         if (response.status !in 200..299 && !oauthError) {
             throw ProviderException(
                 when (response.status) {
-                    401 -> "O login expirou. Remova a conta e entre de novo."
+                    401 -> "Sessão expirada. Entre de novo para atualizar esta conta."
                     403 -> "O provedor negou o acesso. Confira o plano e as permissões da conta."
                     429 -> "O provedor está limitando as consultas. Tente mais tarde."
                     else -> "O provedor respondeu HTTP ${response.status}. Tente mais tarde."

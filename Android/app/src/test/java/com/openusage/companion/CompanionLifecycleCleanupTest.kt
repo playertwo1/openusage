@@ -10,21 +10,38 @@ import com.openusage.companion.data.CompanionSqliteStore
 import com.openusage.companion.data.CompanionUiState
 import com.openusage.companion.data.FavoriteMetricRef
 import com.openusage.companion.data.LiveCompanionRepository
+import com.openusage.companion.data.LocalAlertRecord
 import com.openusage.companion.data.SimulationScenario
+import com.openusage.companion.data.TransportMode
+import com.openusage.companion.network.BluetoothCompanionClient
+import com.openusage.companion.network.BluetoothControlExchange
+import com.openusage.companion.network.BluetoothGattTransport
 import com.openusage.companion.network.CompanionApiClient
 import com.openusage.companion.network.CompanionTransport
+import com.openusage.companion.network.DiscoveredBluetoothHost
 import com.openusage.companion.network.HttpResponseData
 import com.openusage.companion.security.SecretVault
 import com.openusage.companion.ui.CompanionViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.time.Instant
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
@@ -33,6 +50,90 @@ class CompanionLifecycleCleanupTest {
 
     private val context: Context
         get() = ApplicationProvider.getApplicationContext()
+
+    private class InMemoryVault(
+        initialToken: String? = null,
+        initialBluetoothToken: String? = null,
+    ) : SecretVault {
+        @Volatile
+        private var token: String? = initialToken
+
+        @Volatile
+        private var bluetoothToken: String? = initialBluetoothToken
+
+        override fun saveToken(token: String) {
+            this.token = token
+        }
+
+        override fun readToken(): String? = token
+
+        override fun saveBluetoothToken(token: String) {
+            this.bluetoothToken = token
+        }
+
+        override fun readBluetoothToken(): String? = bluetoothToken
+
+        override fun clearBluetoothToken() {
+            bluetoothToken = null
+        }
+
+        override fun clear() {
+            token = null
+            bluetoothToken = null
+        }
+    }
+
+    private fun validLowRemainingSnapshotJson(): String = """
+        {
+          "schemaVersion": 1,
+          "generatedAt": "2026-12-01T12:41:00Z",
+          "accounts": [
+            {
+              "accountId": "cl-1",
+              "provider": "claude",
+              "label": "Conta 1",
+              "limits": [
+                {
+                  "metricId": "session",
+                  "kind": "session",
+                  "label": "Session",
+                  "usedPercent": 85,
+                  "observedAt": "2026-12-01T12:40:00Z",
+                  "resetsAt": "2026-12-01T15:00:00Z",
+                  "windowId": "session:20261201T1500Z",
+                  "status": "current"
+                }
+              ]
+            }
+          ]
+        }
+    """.trimIndent()
+
+    private fun newCleanStore(dbName: String): CompanionSqliteStore {
+        context.deleteDatabase(dbName)
+        return CompanionSqliteStore(context, dbName = dbName)
+    }
+
+    private fun seedPairedTailscaleConfig(store: CompanionSqliteStore) {
+        store.saveConfig(
+            isPaired = true,
+            demoMode = false,
+            hostUrl = "https://pc.tailnet.ts.net",
+            hostId = "host-1",
+            bluetoothDeviceAddress = "",
+            bluetoothHostLabel = "",
+            transportMode = TransportMode.TAILSCALE,
+            alertsEnabled = true,
+            enable5hWindow = true,
+            enableWeeklyWindow = true,
+            enabledRemainingBands = AlertBand.entries.toSet(),
+            favorites = emptyList(),
+        )
+    }
+
+    private fun fixtureReader(): (String) -> String = { path ->
+        context.assets.open(path).bufferedReader(Charsets.UTF_8).use { it.readText() }
+    }
 
     @Test
     fun viewModelOnClearedCallsRepositoryClose() {
@@ -69,22 +170,11 @@ class CompanionLifecycleCleanupTest {
 
     @Test
     fun liveRepositoryCloseCancelsScopeClosesSqliteStoreAndIsIdempotent() {
-        val dbName = "companion_lifecycle_cleanup_test.db"
-        context.deleteDatabase(dbName)
-        val sqliteStore = CompanionSqliteStore(context, dbName = dbName)
+        val sqliteStore = newCleanStore("companion_lifecycle_cleanup_test.db")
         val openDb = sqliteStore.writableDatabase
         assertTrue(openDb.isOpen)
 
-        val vault = object : SecretVault {
-            private var token: String? = null
-            override fun saveToken(token: String) {
-                this.token = token
-            }
-            override fun readToken(): String? = token
-            override fun clear() {
-                token = null
-            }
-        }
+        val vault = InMemoryVault()
         val api = CompanionApiClient(object : CompanionTransport {
             override fun execute(method: String, url: String, bearerToken: String?, jsonBody: String?): HttpResponseData =
                 HttpResponseData(503, "")
@@ -94,7 +184,7 @@ class CompanionLifecycleCleanupTest {
             sqliteStore = sqliteStore,
             vault = vault,
             api = api,
-            fixtureReader = { path -> context.assets.open(path).bufferedReader(Charsets.UTF_8).use { it.readText() } },
+            fixtureReader = fixtureReader(),
             scheduleWork = {},
             cancelWork = {},
             notifyAlerts = {},
@@ -112,5 +202,278 @@ class CompanionLifecycleCleanupTest {
         repo.close()
         assertFalse(repo.isScopeActive)
         assertFalse(openDb.isOpen)
+    }
+
+    @Test
+    fun disconnectDuringRefreshSuccessDoesNotMutateStateStoreOrAlerts() = runBlocking {
+        val sqliteStore = newCleanStore("companion_disconnect_refresh_success.db")
+        seedPairedTailscaleConfig(sqliteStore)
+        val vault = InMemoryVault(initialToken = "tailscale-token-1234567890")
+        val fetchStarted = CountDownLatch(1)
+        val releaseFetch = CountDownLatch(1)
+        val notifiedAlerts = CopyOnWriteArrayList<LocalAlertRecord>()
+
+        val api = CompanionApiClient(object : CompanionTransport {
+            override fun execute(method: String, url: String, bearerToken: String?, jsonBody: String?): HttpResponseData {
+                fetchStarted.countDown()
+                assertTrue(releaseFetch.await(5, TimeUnit.SECONDS))
+                return HttpResponseData(200, validLowRemainingSnapshotJson())
+            }
+        })
+
+        val repo = LiveCompanionRepository(
+            appContext = context,
+            sqliteStore = sqliteStore,
+            vault = vault,
+            api = api,
+            fixtureReader = fixtureReader(),
+            clock = { Instant.parse("2026-12-01T12:41:30Z") },
+            ioDispatcher = Dispatchers.IO,
+            mainDispatcher = Dispatchers.Unconfined,
+            scheduleWork = {},
+            cancelWork = {},
+            notifyAlerts = { notifiedAlerts.addAll(it) },
+            updateWidgets = {},
+        )
+
+        try {
+            val refreshJob = async(Dispatchers.IO) { repo.refreshNowForTest() }
+            assertTrue(fetchStarted.await(5, TimeUnit.SECONDS))
+            assertTrue(repo.state.value.isRefreshing)
+
+            repo.disconnectAndClearLocalData()
+            assertTrue(repo.isScopeActive)
+            assertFalse(repo.state.value.isPaired)
+            assertFalse(repo.state.value.isRefreshing)
+
+            releaseFetch.countDown()
+            refreshJob.await()
+
+            val state = repo.state.value
+            assertTrue(repo.isScopeActive)
+            assertFalse(state.isPaired)
+            assertFalse(state.connectionOnline)
+            assertNull(state.snapshot)
+            assertEquals(false, state.hasTailscaleToken)
+            assertTrue(state.alertHistory.isEmpty())
+            assertTrue(notifiedAlerts.isEmpty())
+            assertNull(vault.readToken())
+
+            val persisted = sqliteStore.load()
+            assertFalse(persisted.isPaired)
+            assertNull(persisted.lastSnapshotJson)
+            assertTrue(persisted.alertHistory.isEmpty())
+            assertTrue(persisted.windowStates.isEmpty())
+        } finally {
+            releaseFetch.countDown()
+            repo.close()
+        }
+    }
+
+    @Test
+    fun disconnectDuringRefreshFailureDoesNotWriteErrorOrTokenFlags() = runBlocking {
+        val sqliteStore = newCleanStore("companion_disconnect_refresh_failure.db")
+        seedPairedTailscaleConfig(sqliteStore)
+        val vault = InMemoryVault(initialToken = "tailscale-token-1234567890")
+        val fetchStarted = CountDownLatch(1)
+        val releaseFetch = CountDownLatch(1)
+        val fetchCompleted = CountDownLatch(1)
+
+        val api = CompanionApiClient(object : CompanionTransport {
+            override fun execute(method: String, url: String, bearerToken: String?, jsonBody: String?): HttpResponseData {
+                fetchStarted.countDown()
+                assertTrue(releaseFetch.await(5, TimeUnit.SECONDS))
+                fetchCompleted.countDown()
+                return HttpResponseData(401, "")
+            }
+        })
+
+        val repo = LiveCompanionRepository(
+            appContext = context,
+            sqliteStore = sqliteStore,
+            vault = vault,
+            api = api,
+            fixtureReader = fixtureReader(),
+            clock = { Instant.parse("2026-12-01T12:41:30Z") },
+            ioDispatcher = Dispatchers.IO,
+            mainDispatcher = Dispatchers.Unconfined,
+            scheduleWork = {},
+            cancelWork = {},
+            notifyAlerts = {},
+            updateWidgets = {},
+        )
+
+        try {
+            repo.retryConnection()
+            assertTrue(fetchStarted.await(5, TimeUnit.SECONDS))
+
+            repo.disconnectAndClearLocalData()
+            releaseFetch.countDown()
+            assertTrue(fetchCompleted.await(5, TimeUnit.SECONDS))
+            // Allow post-transport cleanup on ioDispatcher to settle.
+            Thread.sleep(100)
+
+            val state = repo.state.value
+            assertTrue(repo.isScopeActive)
+            assertFalse(state.isPaired)
+            assertFalse(state.isRefreshing)
+            assertNull(state.connectionIssue)
+            assertNull(state.bluetoothError)
+            assertEquals(false, state.hasTailscaleToken)
+            assertEquals(false, state.hasBluetoothToken)
+            assertEquals(false, state.hasLanToken)
+            assertNull(vault.readToken())
+        } finally {
+            releaseFetch.countDown()
+            repo.close()
+        }
+    }
+
+    @Test
+    fun disconnectDuringTailscalePairingDoesNotCommitTokenStateWorkOrCallback() = runBlocking {
+        val sqliteStore = newCleanStore("companion_disconnect_tailscale_pair.db")
+        val vault = InMemoryVault()
+        val pairStarted = CountDownLatch(1)
+        val releasePair = CountDownLatch(1)
+        val pairCompleted = CountDownLatch(1)
+        val scheduleWorkCalls = AtomicInteger(0)
+        val onSuccessCalls = AtomicInteger(0)
+
+        val api = CompanionApiClient(object : CompanionTransport {
+            override fun execute(method: String, url: String, bearerToken: String?, jsonBody: String?): HttpResponseData {
+                pairStarted.countDown()
+                assertTrue(releasePair.await(5, TimeUnit.SECONDS))
+                pairCompleted.countDown()
+                return HttpResponseData(
+                    200,
+                    """{"token":"tailscale-late-token-1234567890","hostId":"host-late-1"}""",
+                )
+            }
+        })
+
+        val repo = LiveCompanionRepository(
+            appContext = context,
+            sqliteStore = sqliteStore,
+            vault = vault,
+            api = api,
+            fixtureReader = fixtureReader(),
+            ioDispatcher = Dispatchers.IO,
+            mainDispatcher = Dispatchers.Unconfined,
+            scheduleWork = { scheduleWorkCalls.incrementAndGet() },
+            cancelWork = {},
+            notifyAlerts = {},
+            updateWidgets = {},
+        )
+
+        try {
+            repo.pairWithHost("https://pc.tailnet.ts.net", "ABCD-1234") {
+                onSuccessCalls.incrementAndGet()
+            }
+            assertTrue(pairStarted.await(5, TimeUnit.SECONDS))
+
+            repo.disconnectAndClearLocalData()
+            releasePair.countDown()
+            assertTrue(pairCompleted.await(5, TimeUnit.SECONDS))
+            Thread.sleep(100)
+
+            val state = repo.state.value
+            assertTrue(repo.isScopeActive)
+            assertFalse(state.isPaired)
+            assertFalse(state.isRefreshing)
+            assertEquals("", state.hostUrl)
+            assertEquals("", state.hostId)
+            assertEquals(false, state.hasTailscaleToken)
+            assertNull(vault.readToken())
+            assertFalse(sqliteStore.load().isPaired)
+            assertEquals(0, scheduleWorkCalls.get())
+            assertEquals(0, onSuccessCalls.get())
+        } finally {
+            releasePair.countDown()
+            repo.close()
+        }
+    }
+
+    @Test
+    fun disconnectDuringBluetoothPairingCancelsJobAndDoesNotCommitState() = runBlocking {
+        val sqliteStore = newCleanStore("companion_disconnect_ble_pair.db")
+        val vault = InMemoryVault()
+        val pairStarted = CountDownLatch(1)
+        val pairCancelled = CountDownLatch(1)
+        val wasCancelled = AtomicBoolean(false)
+        val releasePair = CompletableDeferred<Unit>()
+        val scheduleWorkCalls = AtomicInteger(0)
+        val onSuccessCalls = AtomicInteger(0)
+
+        val bleTransport = object : BluetoothGattTransport {
+            override suspend fun scanForHosts(timeoutMs: Long): List<DiscoveredBluetoothHost> = emptyList()
+
+            override suspend fun exchange(
+                deviceAddress: String,
+                controlWrite: ByteArray,
+                timeoutMs: Long,
+            ): BluetoothControlExchange {
+                pairStarted.countDown()
+                try {
+                    releasePair.await()
+                } catch (e: CancellationException) {
+                    wasCancelled.set(true)
+                    pairCancelled.countDown()
+                    throw e
+                }
+                val payload = """{"ok":true,"token":"ble-late-token-1234567890","hostId":"host-ble-1","deviceId":"dev-1"}"""
+                    .toByteArray(Charsets.UTF_8)
+                return BluetoothControlExchange(controlPayload = payload, isEncryptedAndAuthenticated = true)
+            }
+        }
+
+        val api = CompanionApiClient(object : CompanionTransport {
+            override fun execute(method: String, url: String, bearerToken: String?, jsonBody: String?): HttpResponseData =
+                HttpResponseData(503, "")
+        })
+
+        val repo = LiveCompanionRepository(
+            appContext = context,
+            sqliteStore = sqliteStore,
+            vault = vault,
+            api = api,
+            bluetoothClient = BluetoothCompanionClient(bleTransport),
+            fixtureReader = fixtureReader(),
+            ioDispatcher = Dispatchers.IO,
+            mainDispatcher = Dispatchers.Unconfined,
+            scheduleWork = { scheduleWorkCalls.incrementAndGet() },
+            cancelWork = {},
+            notifyAlerts = {},
+            updateWidgets = {},
+        )
+
+        try {
+            repo.pairWithBluetooth(
+                deviceAddress = "AA:BB:CC:DD:EE:FF",
+                hostLabel = "Notebook Windows",
+                rawCode = "ABCD-1234",
+            ) {
+                onSuccessCalls.incrementAndGet()
+            }
+            assertTrue(pairStarted.await(5, TimeUnit.SECONDS))
+
+            repo.disconnectAndClearLocalData()
+            assertTrue(pairCancelled.await(5, TimeUnit.SECONDS))
+            assertTrue(wasCancelled.get())
+
+            val state = repo.state.value
+            assertTrue(repo.isScopeActive)
+            assertFalse(state.isPaired)
+            assertFalse(state.isRefreshing)
+            assertEquals("", state.bluetoothDeviceAddress)
+            assertEquals("", state.hostId)
+            assertEquals(false, state.hasBluetoothToken)
+            assertNull(vault.readBluetoothToken())
+            assertFalse(sqliteStore.load().isPaired)
+            assertEquals(0, scheduleWorkCalls.get())
+            assertEquals(0, onSuccessCalls.get())
+        } finally {
+            releasePair.complete(Unit)
+            repo.close()
+        }
     }
 }

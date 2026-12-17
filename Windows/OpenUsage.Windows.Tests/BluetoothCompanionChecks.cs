@@ -148,6 +148,10 @@ public static class BluetoothCompanionChecks
         var mismatchReply = await ble.HandleControlWriteAsync(secureSession, Encoding.UTF8.GetBytes($"{{\"op\":\"snapshot\",\"token\":\"{bleToken}\",\"hostId\":\"host-other\"}}"));
         Check(JsonNode.Parse(mismatchReply.ControlPayload)!["error"]!.GetValue<string>() == "host_mismatch", "Host mismatch must be rejected");
 
+        // Initializing before initial pass when statuses are empty
+        var initReply = await ble.HandleControlWriteAsync(secureSession, Encoding.UTF8.GetBytes($"{{\"op\":\"snapshot\",\"token\":\"{bleToken}\",\"hostId\":\"{bleHostId}\"}}"));
+        Check(JsonNode.Parse(initReply.ControlPayload)!["error"]!.GetValue<string>() == "initializing", "Before initial pass with empty statuses BLE snapshot must return initializing");
+
         // Fixture: 2 Claude + 3 Antigravity (plus 1 unshared account that must NOT appear)
         var claude1 = new Account(Guid.NewGuid(), ProviderKind.Claude, "claude-1@secret.test", new Credential("secret-cl-1"));
         var claude2 = new Account(Guid.NewGuid(), ProviderKind.Claude, "claude-2@secret.test", new Credential("secret-cl-2"));
@@ -165,6 +169,11 @@ public static class BluetoothCompanionChecks
         statuses[anti2.Id] = new AccountStatus { FetchedAt = observed, Snapshot = new("Ultra", [new("Gemini 5h", 64, ResetsAt: now.AddHours(2)), new("Claude 5h", 77, ResetsAt: now.AddHours(2))]) };
         statuses[anti3.Id] = new AccountStatus { FetchedAt = observed, Snapshot = new("Pro", [new("Gemini 5h", 12, ResetsAt: now.AddHours(2)), new("Argon", 9, ResetsAt: now.AddDays(4))]) };
         statuses[unshared.Id] = new AccountStatus { FetchedAt = observed, Snapshot = new("Private", [new("Session", 99)]) };
+        using (var bleBeforePass = new BluetoothCompanionServer(store, () => statuses, new FakeBluetoothPeripheralHost(), () => now))
+        {
+            var readyReply = await bleBeforePass.HandleControlWriteAsync(secureSession, Encoding.UTF8.GetBytes($"{{\"op\":\"snapshot\",\"token\":\"{bleToken}\",\"hostId\":\"{bleHostId}\"}}"));
+            Check(JsonNode.Parse(readyReply.ControlPayload)!["ok"]!.GetValue<bool>(), "Non-empty statuses must make BLE snapshot ready before initial pass");
+        }
         ble.MarkInitialPassDone();
 
         // Snapshot read with small MTU to force multi-chunk framing

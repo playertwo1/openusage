@@ -80,14 +80,21 @@ class AccountRepository(
     }
 
     /** Adds a signed-in account at the bottom. Signing in to an account already in the list replaces its sign-in. */
-    suspend fun add(provider: Provider, result: LoginResult): Account = mutex.withLock {
+    suspend fun add(provider: Provider, result: LoginResult, targetAccountId: String? = null): Account = mutex.withLock {
         val identity = result.credential.extras[Credential.IDENTITY]
         val current = state.value
-        val existing = identity?.let { id ->
+        val existing = targetAccountId?.let { id ->
+            current.firstOrNull { it.id == id && it.provider == provider }
+        } ?: identity?.let { id ->
             current.firstOrNull { it.provider == provider && it.credential.extras[Credential.IDENTITY] == id }
         }
-        val account = existing?.copy(label = result.label, credential = result.credential, lastError = null, retryAfterMillis = null)
-            ?: Account(UUID.randomUUID().toString(), provider, result.label, result.credential)
+        val account = existing?.copy(
+            label = result.label,
+            credential = result.credential,
+            lastError = null,
+            needsReauth = false,
+            retryAfterMillis = null,
+        ) ?: Account(UUID.randomUUID().toString(), provider, result.label, result.credential)
         save(
             if (existing != null) current.map { if (it.id == existing.id) account else it } else current + account,
             onCommitted = {
@@ -166,6 +173,7 @@ class AccountRepository(
                         lastSnapshot = outcome.snapshot,
                         lastUpdatedMillis = now,
                         lastError = null,
+                        needsReauth = false,
                         retryAfterMillis = null,
                         alertMarks = marks,
                         usageHistory = UsageHistoryRecorder.append(current.usageHistory, outcome.snapshot, now),
@@ -178,6 +186,7 @@ class AccountRepository(
                 is Outcome.Failure -> current.copy(
                     credential = outcome.credential ?: current.credential,
                     lastError = outcome.message,
+                    needsReauth = outcome.isAuthFailure,
                     retryAfterMillis = outcome.retryAfterMillis,
                 )
             }
@@ -189,7 +198,12 @@ class AccountRepository(
 
     private sealed interface Outcome {
         data class Success(val credential: Credential, val snapshot: UsageSnapshot) : Outcome
-        data class Failure(val message: String, val credential: Credential?, val retryAfterMillis: Long? = null) : Outcome
+        data class Failure(
+            val message: String,
+            val credential: Credential?,
+            val retryAfterMillis: Long? = null,
+            val isAuthFailure: Boolean = false,
+        ) : Outcome
     }
 
     private fun read(account: Account): Outcome {
@@ -218,6 +232,7 @@ class AccountRepository(
                 error.message ?: "Falha ao atualizar.",
                 credential.takeIf { refreshed },
                 if (error.statusCode == 429) clock() + wait else null,
+                isAuthFailure = error.isAuthFailure,
             )
         } catch (error: RuntimeException) {
             log("${account.provider.displayName} refresh failed", error)
