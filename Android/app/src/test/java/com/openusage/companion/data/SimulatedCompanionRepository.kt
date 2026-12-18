@@ -188,6 +188,11 @@ class SimulatedCompanionRepository(
         reevaluateCurrentAlerts()
     }
 
+    override fun updateResetNotifications(enabled: Boolean) {
+        _state.update { it.copy(alertPrefs = it.alertPrefs.copy(enableResetNotifications = enabled)) }
+        reevaluateCurrentAlerts()
+    }
+
     override fun updateAlertWindow(window: AlertWindow, enabled: Boolean) {
         _state.update { prev ->
             val updated = when (window) {
