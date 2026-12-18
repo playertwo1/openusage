@@ -190,7 +190,7 @@ class LiveCompanionRepository(
     }
 
     private fun hydrateFromStorage() {
-        val persisted = withOpenStore { sqliteStore.load() } ?: return
+        val persisted = withOpenStore { sqliteStore.load(includeWindowStates = false) } ?: return
         val parsedSnapshot = persisted.lastSnapshotJson
             ?.let { SnapshotParser.parse(it) as? SnapshotParseResult.Success }
             ?.snapshot

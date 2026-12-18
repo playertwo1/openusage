@@ -75,12 +75,18 @@ class MainThreadIsolationTest {
         }
 
         @Synchronized
-        override fun load(): PersistedCompanionState {
+        override fun load(
+            includeWindowStates: Boolean,
+            includeAlertHistory: Boolean,
+        ): PersistedCompanionState {
             checkThread("load")
             loadCount.incrementAndGet()
             onLoadStarted?.invoke()
             if (artificialLoadDelayMs > 0) Thread.sleep(artificialLoadDelayMs)
-            return super.load()
+            return super.load(
+                includeWindowStates = includeWindowStates,
+                includeAlertHistory = includeAlertHistory,
+            )
         }
 
         @Synchronized
