@@ -643,6 +643,324 @@ class AccountRepositoryTest {
     }
 
     @Test
+    fun refreshAllWithFiveAccountsPersistsOnceAndReloadsSnapshotsAndHistory() = runTest {
+        val writes = AtomicInteger(0)
+        val store = object : SecretStore {
+            @Volatile var value: String? = null
+            override fun read(): String? = value
+            override fun write(text: String) {
+                writes.incrementAndGet()
+                value = text
+            }
+        }
+        var now = 10_000_000L
+        val http = FakeHttp().on("https://chatgpt.com/backend-api/wham/usage") { req ->
+            val index = req.headers["Authorization"]!!.removePrefix("Bearer tok-").toInt()
+            HttpResponse(200, """{"rate_limit":{"primary_window":{"used_percent":${index * 10},"limit_window_seconds":18000}}}""")
+        }
+        val api = ProviderApi(http)
+        val repo = AccountRepository(store, ProviderLogin(api) { now }, UsageService(api) { now }, clock = { now })
+
+        val added = (1..5).map { i ->
+            repo.add(Provider.CODEX, LoginResult("Account $i", Credential("tok-$i", extras = mapOf(Credential.IDENTITY to "id-$i"))))
+        }
+        writes.set(0)
+
+        repo.refreshAll()
+        assertEquals("refreshAll() must perform exactly 1 write for a non-rotating batch", 1, writes.get())
+
+        val reloaded = AccountRepository(store, ProviderLogin(api) { now }, UsageService(api) { now }, clock = { now }).accounts.value
+        assertEquals(5, reloaded.size)
+        added.forEachIndexed { idx, acc ->
+            val saved = reloaded.first { it.id == acc.id }
+            assertEquals((idx + 1) * 10.0, saved.lastSnapshot!!.metrics.single().value, 0.0)
+            assertEquals(1, saved.usageHistory.size)
+        }
+
+        // Advance past the 10-minute history dedupe window and verify a second batch also performs 1 write.
+        now += 15 * 60_000L
+        writes.set(0)
+        repo.refreshAll()
+        assertEquals(1, writes.get())
+
+        val reloadedAgain = AccountRepository(store, ProviderLogin(api) { now }, UsageService(api) { now }, clock = { now }).accounts.value
+        reloadedAgain.forEach { acc ->
+            assertEquals(2, acc.usageHistory.size)
+        }
+    }
+
+    @Test
+    fun cancellingRefreshAllMidBatchAfterTokenRotationPersistsRotatedTokenAndSkipsAlerts() = runTest {
+        val writeStarted = CountDownLatch(1)
+        val releaseWrite = CountDownLatch(1)
+        val blockNextWrite = AtomicBoolean(false)
+        val secondAccountStarted = CountDownLatch(1)
+        val releaseSecondAccount = CountDownLatch(1)
+
+        val store = object : SecretStore {
+            @Volatile var value: String? = null
+            override fun read(): String? = value
+            override fun write(text: String) {
+                if (blockNextWrite.compareAndSet(true, false)) {
+                    writeStarted.countDown()
+                    assertTrue(releaseWrite.await(5, TimeUnit.SECONDS))
+                }
+                value = text
+            }
+        }
+        var used = 85
+        var now = 10_000_000L
+        val http = FakeHttp()
+            .on(ProviderLogin.CODEX_TOKEN, body = """{"access_token":"fresh-1","refresh_token":"fresh-r-1","expires_in":3600}""")
+            .on("https://chatgpt.com/backend-api/wham/usage") { req ->
+                when (req.headers["Authorization"]) {
+                    "Bearer tok-2" -> {
+                        secondAccountStarted.countDown()
+                        assertTrue(releaseSecondAccount.await(5, TimeUnit.SECONDS))
+                        HttpResponse(200, codexUsage)
+                    }
+                    else -> HttpResponse(200, """{"rate_limit":{"primary_window":{"used_percent":$used,"limit_window_seconds":18000,"reset_at":20000}}}""")
+                }
+            }
+        val fired = mutableListOf<Int>()
+        val api = ProviderApi(http)
+        val repo = AccountRepository(
+            store,
+            ProviderLogin(api) { now },
+            UsageService(api) { now },
+            clock = { now },
+            onAlerts = { _, alerts -> fired += alerts.map { it.threshold } },
+        )
+
+        val acc1 = repo.add(
+            Provider.CODEX,
+            LoginResult("a1", Credential("stale-1", "old-r-1", now + 600_000L, mapOf(Credential.IDENTITY to "id-1"))),
+        )
+        val acc2 = repo.add(
+            Provider.CODEX,
+            LoginResult("a2", Credential("tok-2", extras = mapOf(Credential.IDENTITY to "id-2"))),
+        )
+        repo.refresh(acc1.id)
+        assertEquals(emptyList<Int>(), fired)
+
+        // Advance time so acc1 rotates its token and crosses the 10% remaining alert threshold.
+        now += 600_000L
+        used = 96
+        blockNextWrite.set(true)
+
+        val batchJob = launch(Dispatchers.Default) { repo.refreshAll() }
+        assertTrue(secondAccountStarted.await(5, TimeUnit.SECONDS))
+        assertTrue(writeStarted.await(5, TimeUnit.SECONDS))
+
+        batchJob.cancel()
+        releaseWrite.countDown()
+        releaseSecondAccount.countDown()
+        batchJob.join()
+
+        assertTrue(batchJob.isCancelled)
+        val onDisk = repository(FakeHttp(), store).accounts.value.first { it.id == acc1.id }
+        val inMemory = repo.accounts.value.first { it.id == acc1.id }
+        assertEquals("fresh-1", onDisk.credential.accessToken)
+        assertEquals("fresh-r-1", onDisk.credential.refreshToken)
+        assertEquals(onDisk.credential, inMemory.credential)
+        assertEquals(acc2.id, repo.accounts.value.first { it.id == acc2.id }.id)
+        assertEquals(emptyList<Int>(), fired)
+    }
+
+    @Test
+    fun inFlightDiskWriteDoesNotBlockStateReadsOrNoOpWeeklyRenewals() = runTest {
+        val writeStarted = CountDownLatch(1)
+        val releaseWrite = CountDownLatch(1)
+        val blockNextWrite = AtomicBoolean(false)
+        val secondReadStarted = CountDownLatch(1)
+
+        val store = object : SecretStore {
+            @Volatile var value: String? = null
+            override fun read(): String? = value
+            override fun write(text: String) {
+                if (blockNextWrite.compareAndSet(true, false)) {
+                    writeStarted.countDown()
+                    assertTrue(releaseWrite.await(5, TimeUnit.SECONDS))
+                }
+                value = text
+            }
+        }
+        val http = FakeHttp().on("https://chatgpt.com/backend-api/wham/usage") { req ->
+            if (req.headers["Authorization"] == "Bearer tok-2") {
+                secondReadStarted.countDown()
+            }
+            HttpResponse(200, codexUsage)
+        }
+        val repo = repository(http, store)
+        val acc1 = repo.add(Provider.CODEX, LoginResult("a1", Credential("tok-1", extras = mapOf(Credential.IDENTITY to "id-1"))))
+        val acc2 = repo.add(Provider.CODEX, LoginResult("a2", Credential("tok-2", extras = mapOf(Credential.IDENTITY to "id-2"))))
+
+        blockNextWrite.set(true)
+        val firstRefresh = launch(Dispatchers.Default) { repo.refresh(acc1.id) }
+        assertTrue(writeStarted.await(5, TimeUnit.SECONDS))
+
+        // While acc1's store.write() is paused, no-op checkWeeklyRenewals() and acc2's pre-flight state read must not block.
+        repo.checkWeeklyRenewals()
+        val secondRefresh = launch(Dispatchers.Default) { repo.refresh(acc2.id) }
+        assertTrue("Second refresh should acquire stateMutex without waiting on store.write()", secondReadStarted.await(5, TimeUnit.SECONDS))
+
+        releaseWrite.countDown()
+        firstRefresh.join()
+        secondRefresh.join()
+
+        assertEquals(2, repo.accounts.value.count { it.lastSnapshot != null })
+    }
+
+    @Test
+    fun refreshAllFiresAlertsOnlyAfterCommitAndSkipsOnWriteFailure() = runTest {
+        val events = mutableListOf<String>()
+        val failNextWrite = AtomicBoolean(false)
+        val store = object : SecretStore {
+            @Volatile var value: String? = null
+            override fun read(): String? = value
+            override fun write(text: String) {
+                if (failNextWrite.get()) throw IllegalStateException("disk full")
+                events += "write"
+                value = text
+            }
+        }
+        var used = 85
+        val http = FakeHttp().on("https://chatgpt.com/backend-api/wham/usage") {
+            HttpResponse(200, """{"rate_limit":{"primary_window":{"used_percent":$used,"limit_window_seconds":18000,"reset_at":20000}}}""")
+        }
+        val api = ProviderApi(http)
+        val repo = AccountRepository(
+            store,
+            ProviderLogin(api) { 0L },
+            UsageService(api) { 0L },
+            clock = { 0L },
+            onAlerts = { _, alerts -> events += "alert:${alerts.single().threshold}" },
+        )
+        repo.add(Provider.CODEX, LoginResult("c", Credential("tok")))
+        repo.refreshAll()
+        events.clear()
+
+        // When write succeeds, write must happen before alerts fire.
+        used = 96
+        repo.refreshAll()
+        assertEquals(listOf("write", "alert:10"), events)
+
+        // When write fails, alerts must not fire.
+        events.clear()
+        used = 98
+        // Reset window by dropping below 50 first so next refresh would alert if it succeeded.
+        val repo2 = AccountRepository(
+            store,
+            ProviderLogin(api) { 0L },
+            UsageService(api) { 0L },
+            clock = { 0L },
+            onAlerts = { _, alerts -> events += "alert:${alerts.single().threshold}" },
+        )
+        used = 40
+        repo2.refreshAll()
+        events.clear()
+        used = 96
+        failNextWrite.set(true)
+        val error = runCatching { repo2.refreshAll() }.exceptionOrNull()
+        assertTrue(error is IllegalStateException)
+        assertEquals(emptyList<String>(), events)
+    }
+
+    @Test
+    fun benchmarkFiveAccountsWithMaxHistoryPoints() = runTest {
+        val key = javax.crypto.KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        val writes = AtomicInteger(0)
+        val store = object : SecretStore {
+            @Volatile var value: String? = null
+            override fun read(): String? = value
+            override fun write(text: String) {
+                writes.incrementAndGet()
+                val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key)
+                cipher.doFinal(text.toByteArray(Charsets.UTF_8))
+                value = text
+            }
+        }
+
+        val baseTime = 1_700_000_000_000L
+        var now = baseTime
+        val history = (0 until UsageHistoryRecorder.MAX_POINTS).map { i ->
+            val at = baseTime - (UsageHistoryRecorder.MAX_POINTS - i) * 30L * 60_000L
+            UsageHistoryPoint(
+                atMillis = at,
+                metrics = listOf(
+                    Metric("5h", (i % 100).toDouble(), unit = "percent", resetsAtMillis = at + 18_000_000L),
+                    Metric("Weekly", (i % 100).toDouble(), unit = "percent", resetsAtMillis = at + 604_800_000L),
+                ),
+            )
+        }
+        val initialAccounts = (1..5).map { idx ->
+            Account(
+                id = "bench-$idx",
+                provider = Provider.CODEX,
+                label = "Bench Account $idx",
+                credential = Credential("tok-$idx", extras = mapOf(Credential.IDENTITY to "bench-$idx")),
+                usageHistory = history,
+            )
+        }
+        // Seed the store with 5 accounts x 672 history points each using the exact v1 StoredAccounts JSON schema.
+        val accountsJson = LenientJson.encodeToString(
+            kotlinx.serialization.builtins.ListSerializer(Account.serializer()),
+            initialAccounts,
+        )
+        store.value = """{"version":1,"accounts":$accountsJson}"""
+
+        val http = FakeHttp().on("https://chatgpt.com/backend-api/wham/usage") { req ->
+            val idx = req.headers["Authorization"]!!.removePrefix("Bearer tok-").toInt()
+            HttpResponse(200, """{"rate_limit":{"primary_window":{"used_percent":${idx * 15},"limit_window_seconds":18000}}}""")
+        }
+        val api = ProviderApi(http)
+        val repo = AccountRepository(store, ProviderLogin(api) { now }, UsageService(api) { now }, clock = { now })
+        assertEquals(5, repo.accounts.value.size)
+        assertTrue(repo.accounts.value.all { it.usageHistory.size == UsageHistoryRecorder.MAX_POINTS })
+
+        // Warm up JIT/serializer before timing.
+        repo.refreshAll()
+        now += 15 * 60_000L
+
+        // Baseline: 5 per-account refreshes (5 serialized full-store JSON encodes + AES-GCM writes).
+        writes.set(0)
+        val baselineStart = System.nanoTime()
+        initialAccounts.forEach { repo.refresh(it.id) }
+        val baselineNanos = System.nanoTime() - baselineStart
+        val baselineWrites = writes.get()
+
+        now += 15 * 60_000L
+
+        // Post-fix: batched refreshAll() (1 full-store JSON encode + AES-GCM write).
+        writes.set(0)
+        val batchedStart = System.nanoTime()
+        repo.refreshAll()
+        val batchedNanos = System.nanoTime() - batchedStart
+        val batchedWrites = writes.get()
+
+        println(
+            "Benchmark (5 accounts x ${UsageHistoryRecorder.MAX_POINTS} history points): " +
+                "baseline=$baselineWrites writes in ${baselineNanos / 1_000_000.0}ms, " +
+                "batched=$batchedWrites write in ${batchedNanos / 1_000_000.0}ms",
+        )
+
+        assertEquals(5, baselineWrites)
+        assertEquals(1, batchedWrites)
+        assertTrue(
+            "Expected batched refreshAll() (${batchedNanos}ns) to be faster than 5-write baseline (${baselineNanos}ns)",
+            batchedNanos < baselineNanos,
+        )
+
+        val reloaded = AccountRepository(store, ProviderLogin(api) { now }, UsageService(api) { now }, clock = { now }).accounts.value
+        assertEquals(5, reloaded.size)
+        reloaded.forEach { acc ->
+            assertEquals(UsageHistoryRecorder.MAX_POINTS, acc.usageHistory.size)
+            assertEquals(now, acc.lastUpdatedMillis)
+        }
+    }
+
+    @Test
     fun unauthorizedFailureSetsNeedsReauthPersistsAndClearsOnSuccess() = runTest {
         var unauthorized = true
         val http = FakeHttp().on("https://chatgpt.com/backend-api/wham/usage") {
