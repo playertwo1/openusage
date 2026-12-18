@@ -193,10 +193,28 @@ final class InMemoryCredentialVault: CredentialVault, @unchecked Sendable {
     }
 }
 
+final class CountingUserDefaults: UserDefaults, @unchecked Sendable {
+    private let countLock = OSAllocatedUnfairLock(initialState: 0)
+    var setObjectCount: Int { countLock.withLock { $0 } }
+
+    override func set(_ value: Any?, forKey defaultName: String) {
+        countLock.withLock { $0 += 1 }
+        super.set(value, forKey: defaultName)
+    }
+}
+
 extension XCTestCase {
     func isolatedDefaults() -> UserDefaults {
         let suite = "\(type(of: self)).\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        addTeardownBlock { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        return defaults
+    }
+
+    func isolatedCountingDefaults() -> CountingUserDefaults {
+        let suite = "\(type(of: self)).\(UUID().uuidString)"
+        let defaults = CountingUserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
         addTeardownBlock { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
         return defaults

@@ -19,6 +19,11 @@ final class TelemetryRecorder {
     private let defaults: UserDefaults
     private let snapshot: @MainActor () -> TelemetryConfigSnapshot
     private let now: () -> Date
+    private let encoder = JSONEncoder()
+    private let decoder = JSONDecoder()
+    private var cachedCounters: [String: ProviderDailyCounter]?
+    private var countersDirty = false
+    private var batchDepth = 0
 
     private static let installIDKey = "installID"
     private static let enabledKey = "enabled"
@@ -57,8 +62,39 @@ final class TelemetryRecorder {
     }
 
     func providerCounters() -> [String: ProviderDailyCounter] {
-        guard let data = defaults.data(forKey: Self.providerDaysKey) else { return [:] }
-        return (try? JSONDecoder().decode([String: ProviderDailyCounter].self, from: data)) ?? [:]
+        if let cachedCounters {
+            return cachedCounters
+        }
+        let loaded: [String: ProviderDailyCounter]
+        if let data = defaults.data(forKey: Self.providerDaysKey) {
+            loaded = (try? decoder.decode([String: ProviderDailyCounter].self, from: data)) ?? [:]
+        } else {
+            loaded = [:]
+        }
+        cachedCounters = loaded
+        return loaded
+    }
+
+    func beginBatch() {
+        batchDepth += 1
+    }
+
+    func endBatch() {
+        guard batchDepth > 0 else { return }
+        batchDepth -= 1
+        if batchDepth == 0 {
+            persistCountersIfNeeded()
+        }
+    }
+
+    func persistCountersIfNeeded() {
+        guard countersDirty, let counters = cachedCounters else { return }
+        guard let data = try? encoder.encode(counters) else {
+            AppLog.warn(.config, "failed to persist telemetry counters")
+            return
+        }
+        defaults.set(data, forKey: Self.providerDaysKey)
+        countersDirty = false
     }
 
     func tick() {
@@ -66,6 +102,7 @@ final class TelemetryRecorder {
         if isEnabled {
             flushStaleCounters(today: today)
         }
+        persistCountersIfNeeded()
         if defaults.string(forKey: Self.activeDayKey) != today {
             defaults.set(today, forKey: Self.activeDayKey)
             emitDailyActive()
@@ -93,6 +130,7 @@ final class TelemetryRecorder {
     }
 
     func flush() {
+        persistCountersIfNeeded()
         sink.flush()
     }
 
@@ -108,11 +146,11 @@ final class TelemetryRecorder {
     }
 
     private func setProviderCounters(_ counters: [String: ProviderDailyCounter]) {
-        guard let data = try? JSONEncoder().encode(counters) else {
-            AppLog.warn(.config, "failed to persist telemetry counters")
-            return
+        cachedCounters = counters
+        countersDirty = true
+        if batchDepth == 0 {
+            persistCountersIfNeeded()
         }
-        defaults.set(data, forKey: Self.providerDaysKey)
     }
 
     private func emitDailyActive() {

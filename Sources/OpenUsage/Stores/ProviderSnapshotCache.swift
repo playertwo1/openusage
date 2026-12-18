@@ -7,16 +7,22 @@ struct ProviderSnapshotCache {
 
     private let userDefaults: UserDefaults
     private let storageKey: String
+    private let encoder: JSONEncoder
+    private let decoder: JSONDecoder
 
     init(userDefaults: UserDefaults = .standard, storageKey: String = "openusage.providerSnapshots.v11") {
         self.userDefaults = userDefaults
         self.storageKey = storageKey
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        self.encoder = encoder
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        self.decoder = decoder
     }
 
     func load() -> [String: ProviderSnapshot] {
         guard let data = userDefaults.data(forKey: storageKey) else { return [:] }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
         do {
             return try decoder.decode(Payload.self, from: data).snapshots
         } catch {
@@ -26,8 +32,6 @@ struct ProviderSnapshotCache {
     }
 
     func save(_ snapshots: [String: ProviderSnapshot]) {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
         do {
             userDefaults.set(try encoder.encode(Payload(snapshots: snapshots)), forKey: storageKey)
         } catch {

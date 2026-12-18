@@ -1,5 +1,4 @@
 import XCTest
-import os
 @testable import OpenUsage
 
 @MainActor
@@ -39,10 +38,12 @@ final class WidgetDataStoreTests: XCTestCase {
         let slowProvider = Provider(id: "slow", kind: .codex)
         let slowSnapshot = ProviderSnapshot(providerID: slowProvider.id, displayName: slowProvider.displayName, lines: [])
         let slow = SuspendedProviderRuntime(provider: slowProvider, snapshot: slowSnapshot)
-        let defaults = isolatedDefaults()
+        let countingDefaults = isolatedCountingDefaults()
+        let cache = ProviderSnapshotCache(userDefaults: countingDefaults, storageKey: "snapshots")
         let store = WidgetDataStore.forTesting(
             [fast.1, slow],
-            defaults: defaults
+            cache: cache,
+            defaults: isolatedDefaults()
         )
         let refreshTask = Task { await store.refreshAll() }
 
@@ -50,10 +51,74 @@ final class WidgetDataStoreTests: XCTestCase {
         for _ in 0..<1_000 where store.snapshots[fast.0.id] == nil { await Task.yield() }
         XCTAssertTrue(slow.didStart)
         XCTAssertNotNil(store.snapshots[fast.0.id], "a finished account shows without waiting for the pass")
-        XCTAssertNotNil(ProviderSnapshotCache(userDefaults: defaults, storageKey: "snapshots").load()[fast.0.id], "and its snapshot is on disk")
+        XCTAssertEqual(countingDefaults.setObjectCount, 0, "snapshot persistence is deferred until the batch pass finishes")
+        XCTAssertNil(cache.load()[fast.0.id])
 
         slow.complete()
         await refreshTask.value
+
+        XCTAssertEqual(countingDefaults.setObjectCount, 1, "batch pass persists all refreshed snapshots in one write")
+        let persisted = cache.load()
+        XCTAssertNotNil(persisted[fast.0.id])
+        XCTAssertNotNil(persisted[slowProvider.id])
+    }
+
+    func testRefreshAllPersistsMultiProviderBatchInSingleSnapshotAndTelemetryWrite() async {
+        let fixtures = ["alpha", "beta", "gamma"].map { makeRuntime($0) }
+        let ids = fixtures.map { $0.0.id }
+        let snapshotDefaults = isolatedCountingDefaults()
+        let telemetryDefaults = isolatedCountingDefaults()
+        let cache = ProviderSnapshotCache(userDefaults: snapshotDefaults, storageKey: "snapshots")
+        let store = WidgetDataStore.forTesting(
+            fixtures.map { $0.1 },
+            cache: cache,
+            defaults: isolatedDefaults()
+        )
+        let telemetry = TelemetryRecorder(
+            sink: RecordingTelemetrySink(),
+            defaults: telemetryDefaults,
+            snapshot: { TelemetryConfigSnapshot(enabledProviders: [], enabledMetricIDs: [], pinnedMetricIDs: []) }
+        )
+        store.onRefreshOutcome = { [weak telemetry] kind, result, manual in
+            telemetry?.record(providerID: kind.rawValue, result: result, manual: manual)
+        }
+        store.onRefreshBatchStart = { [weak telemetry] in
+            telemetry?.beginBatch()
+        }
+        store.onRefreshBatchEnd = { [weak telemetry] in
+            telemetry?.endBatch()
+        }
+
+        await store.refreshAll()
+
+        XCTAssertEqual(snapshotDefaults.setObjectCount, 1, "multi-provider batch should persist snapshots in one write")
+        XCTAssertEqual(Set(cache.load().keys), Set(ids))
+        XCTAssertEqual(telemetryDefaults.setObjectCount, 1, "multi-provider batch should persist telemetry counters in one write")
+        XCTAssertEqual(telemetry.providerCounters()["codex"]?.success, 3)
+
+        let reloadedTelemetry = TelemetryRecorder(
+            sink: RecordingTelemetrySink(),
+            defaults: telemetryDefaults,
+            snapshot: { TelemetryConfigSnapshot(enabledProviders: [], enabledMetricIDs: [], pinnedMetricIDs: []) }
+        )
+        XCTAssertEqual(reloadedTelemetry.providerCounters()["codex"]?.success, 3)
+    }
+
+    func testRefreshBatchSkipsSnapshotWriteWhenNoProviderRefreshes() async {
+        let snapshotDefaults = isolatedCountingDefaults()
+        let cache = ProviderSnapshotCache(userDefaults: snapshotDefaults, storageKey: "snapshots")
+        let runtimes = ["alpha", "beta"].map { id in
+            StubRuntime(
+                provider: Provider(id: id, kind: .codex),
+                descriptors: [],
+                failure: RefreshFailure(message: "failed", kind: .refused)
+            )
+        }
+        let store = WidgetDataStore.forTesting(runtimes, cache: cache, defaults: isolatedDefaults())
+
+        await store.refreshAll()
+
+        XCTAssertEqual(snapshotDefaults.setObjectCount, 0)
     }
 
     func testRefreshingSeveralAccountsStartsThemAllBeforeAnyFinishes() async {
@@ -539,15 +604,5 @@ private final class SuspendedHourlyProviderRuntime: ProviderRuntime {
     func completeHourlyRead() {
         hourlyContinuation?.resume(returning: hourlySnapshot)
         hourlyContinuation = nil
-    }
-}
-
-private final class CountingUserDefaults: UserDefaults, @unchecked Sendable {
-    private let countLock = OSAllocatedUnfairLock(initialState: 0)
-    var setObjectCount: Int { countLock.withLock { $0 } }
-
-    override func set(_ value: Any?, forKey defaultName: String) {
-        countLock.withLock { $0 += 1 }
-        super.set(value, forKey: defaultName)
     }
 }
