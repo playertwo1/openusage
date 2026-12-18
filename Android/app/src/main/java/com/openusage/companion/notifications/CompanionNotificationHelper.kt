@@ -78,8 +78,16 @@ object CompanionNotificationHelper {
             " · renova ${SnapshotFormatting.formatResetInline(it, now, zoneId)}"
         }.orEmpty()
         val title = "${visual.displayName} · ${alert.accountLabel}"
-        val body = "Restam $remainingText $windowPhrase$resetText"
-        val summaryLine = "$title: restam $remainingText $windowPhrase$resetText"
+        val body = if (alert.isReset) {
+            "Reinício $windowPhrase · restam $remainingText$resetText"
+        } else {
+            "Restam $remainingText $windowPhrase$resetText"
+        }
+        val summaryLine = if (alert.isReset) {
+            "$title: reinício $windowPhrase · restam $remainingText$resetText"
+        } else {
+            "$title: restam $remainingText $windowPhrase$resetText"
+        }
         return AlertNotificationCopy(
             title = title,
             body = body,
@@ -120,8 +128,11 @@ object CompanionNotificationHelper {
             .setContentText(copy.body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(copy.summaryLine))
             .setPriority(
-                if (alert.band.remainingPercent <= 20) NotificationCompat.PRIORITY_HIGH
-                else NotificationCompat.PRIORITY_DEFAULT,
+                if (!alert.isReset && alert.band != null && alert.band.remainingPercent <= 20) {
+                    NotificationCompat.PRIORITY_HIGH
+                } else {
+                    NotificationCompat.PRIORITY_DEFAULT
+                },
             )
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(publicNotification)

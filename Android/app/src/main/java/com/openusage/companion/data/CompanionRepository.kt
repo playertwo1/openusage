@@ -35,6 +35,7 @@ interface CompanionRepository : AutoCloseable {
     fun retryConnection()
     fun refreshOnForeground()
     fun updateAlertsEnabled(enabled: Boolean)
+    fun updateResetNotifications(enabled: Boolean) {}
     fun updateAlertWindow(window: AlertWindow, enabled: Boolean)
     fun updateAlertBand(band: AlertBand, enabled: Boolean)
     fun updateNotificationPermission(granted: Boolean)

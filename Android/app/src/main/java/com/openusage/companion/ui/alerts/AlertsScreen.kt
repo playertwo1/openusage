@@ -123,6 +123,14 @@ fun AlertsScreen(
                 )
                 GroupItemDivider()
                 CompanionSwitchRow(
+                    title = "Alertas de reinício de cota",
+                    subtitle = "Avisar quando uma cota usada ou esgotada reiniciar",
+                    checked = uiState.alertPrefs.enableResetNotifications,
+                    onCheckedChange = { onEvent(CompanionEvent.SetResetNotifications(it)) },
+                    modifier = Modifier.testTag("switch-alert-reset"),
+                )
+                GroupItemDivider()
+                CompanionSwitchRow(
                     title = "Janela de 5 h",
                     subtitle = "Cotas de sessão e grupos de 5 h",
                     checked = uiState.alertPrefs.enable5hWindow,

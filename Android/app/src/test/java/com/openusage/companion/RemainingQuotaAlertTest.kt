@@ -780,4 +780,295 @@ class RemainingQuotaAlertTest {
         assertEquals("https://pc.tailnet.ts.net", widgetOnly.hostUrl)
         store.close()
     }
+
+    @Test
+    fun resetNotificationsDepletedToRestoredAndOptInToggleEvenWithBandsOff() {
+        val evaluator = AlertEvaluator()
+        val host = "host-reset-1"
+        val t0 = Instant.parse("2026-12-01T12:00:00Z")
+        val reset1 = Instant.parse("2026-12-01T15:00:00Z")
+
+        // Opt-in defaults to false.
+        val defaultPrefs = AlertPreferences()
+        assertFalse(defaultPrefs.enableResetNotifications)
+
+        // Reset notifications must work even when all low-usage bands are disabled.
+        val resetOnlyPrefs = AlertPreferences(
+            alertsEnabled = true,
+            enable5hWindow = true,
+            enableWeeklyWindow = true,
+            enabledRemainingBands = emptySet(),
+            enableResetNotifications = true,
+            notificationsPermissionGranted = true,
+        )
+
+        fun snapshotOf(used: Double, observedAt: Instant, resetsAt: Instant = reset1, windowId: String = "w-5h-1") =
+            SnapshotV1(
+                schemaVersion = 1,
+                generatedAt = observedAt.plusSeconds(5),
+                accounts = listOf(
+                    AccountSnapshot(
+                        accountId = "cl-1",
+                        provider = "claude",
+                        label = "Conta 1",
+                        limits = listOf(
+                            limit("5h", LimitKind.SESSION, "Janela de 5 h", used, observedAt, resetsAt, windowId),
+                        ),
+                    ),
+                ),
+            )
+
+        // First-ever reading must never emit a reset alert.
+        assertTrue(evaluator.evaluate(host, snapshotOf(0.0, t0), resetOnlyPrefs, t0.plusSeconds(10), true).isEmpty())
+
+        // Exhaust quota (100% used -> 0% remaining) -> no reset alert.
+        assertTrue(evaluator.evaluate(host, snapshotOf(100.0, t0.plusSeconds(60)), resetOnlyPrefs, t0.plusSeconds(65), true).isEmpty())
+
+        // Restore quota (0% used -> 100% remaining) with same windowId/resetsAt -> emits reset alert.
+        val restored = evaluator.evaluate(host, snapshotOf(0.0, t0.plusSeconds(120)), resetOnlyPrefs, t0.plusSeconds(125), true)
+        assertEquals(1, restored.size)
+        assertTrue(restored.single().isReset)
+        assertEquals(null, restored.single().band)
+        assertEquals(100.0, restored.single().remainingPercent, 0.001)
+
+        // Repeated poll in same window deduplicates.
+        assertTrue(evaluator.evaluate(host, snapshotOf(0.0, t0.plusSeconds(180)), resetOnlyPrefs, t0.plusSeconds(185), true).isEmpty())
+
+        // Disabled toggle suppresses reset alerts (even though defaultPrefs still emits low-usage alerts on depletion).
+        val depletionAlerts = evaluator.evaluate(host, snapshotOf(100.0, t0.plusSeconds(240)), defaultPrefs, t0.plusSeconds(245), true)
+        assertTrue(depletionAlerts.none { it.isReset })
+        assertTrue(evaluator.evaluate(host, snapshotOf(0.0, t0.plusSeconds(300)), defaultPrefs, t0.plusSeconds(305), true).isEmpty())
+    }
+
+    @Test
+    fun resetNotificationsWindowShiftJitterSuppressionAndStaleRejection() {
+        val evaluator = AlertEvaluator()
+        val host = "host-reset-shift"
+        val prefs = AlertPreferences(
+            enabledRemainingBands = emptySet(),
+            enableResetNotifications = true,
+        )
+        val t0 = Instant.parse("2026-12-01T12:00:00Z")
+        val reset1 = Instant.parse("2026-12-01T15:00:00Z")
+
+        fun snap(used: Double, observedAt: Instant, resetsAt: Instant, windowId: String = "w-1", status: LimitStatus = LimitStatus.CURRENT) =
+            SnapshotV1(
+                schemaVersion = 1,
+                generatedAt = observedAt.plusSeconds(5),
+                accounts = listOf(
+                    AccountSnapshot(
+                        accountId = "cl-1",
+                        provider = "claude",
+                        label = "Conta 1",
+                        limits = listOf(
+                            limit("5h", LimitKind.SESSION, "Janela de 5 h", used, observedAt, resetsAt, windowId, status),
+                        ),
+                    ),
+                ),
+            )
+
+        // Initial used state (60% used -> 40% remaining).
+        assertTrue(evaluator.evaluate(host, snap(60.0, t0, reset1), prefs, t0.plusSeconds(10), true).isEmpty())
+
+        // Jitter <= 5 minutes with higher remaining quota must remain suppressed.
+        assertTrue(
+            evaluator.evaluate(host, snap(20.0, t0.plusSeconds(60), reset1.plusSeconds(180)), prefs, t0.plusSeconds(65), true)
+                .isEmpty(),
+        )
+
+        // Stale or offline or out-of-order reset reading must remain suppressed.
+        assertTrue(
+            evaluator.evaluate(host, snap(0.0, t0.plusSeconds(120), reset1.plusSeconds(5 * 3600), windowId = "w-2"), prefs, t0.plusSeconds(125), connectionOnline = false)
+                .isEmpty(),
+        )
+        assertTrue(
+            evaluator.evaluate(host, snap(0.0, t0.minusSeconds(10), reset1.plusSeconds(5 * 3600), windowId = "w-2"), prefs, t0.plusSeconds(130), connectionOnline = true)
+                .isEmpty(),
+        )
+        assertTrue(
+            evaluator.evaluate(host, snap(0.0, t0.minusSeconds(3600), reset1.plusSeconds(5 * 3600), windowId = "w-2"), prefs, t0.plusSeconds(135), connectionOnline = true)
+                .isEmpty(),
+        )
+
+        // Confirmed resetsAt shift (>5 minutes) on same windowId with higher remaining quota emits once.
+        val shiftReset = reset1.plusSeconds(5 * 3600)
+        val emitted = evaluator.evaluate(host, snap(0.0, t0.plusSeconds(180), shiftReset), prefs, t0.plusSeconds(185), true)
+        assertEquals(1, emitted.size)
+        assertTrue(emitted.single().isReset)
+
+        // Subsequent poll deduplicates.
+        assertTrue(evaluator.evaluate(host, snap(0.0, t0.plusSeconds(240), shiftReset), prefs, t0.plusSeconds(245), true).isEmpty())
+    }
+
+    @Test
+    fun resetNotificationsWindowIdRolloverPersistsAndDeduplicatesAcrossRestart() {
+        val dbName = "test_reset_rollover_restart.db"
+        context.deleteDatabase(dbName)
+        val host = "host-rollover"
+        val t0 = Instant.parse("2026-12-01T12:00:00Z")
+        val reset1 = Instant.parse("2026-12-01T15:00:00Z")
+        val reset2 = Instant.parse("2026-12-01T20:00:00Z")
+
+        val store1 = CompanionSqliteStore(context, dbName = dbName)
+        store1.saveConfig(
+            isPaired = true,
+            demoMode = false,
+            hostUrl = "https://pc.tailnet.ts.net",
+            hostId = host,
+            enabledRemainingBands = emptySet(),
+            enableResetNotifications = true,
+            favorites = emptyList(),
+        )
+
+        fun snap(used: Double, observedAt: Instant, resetsAt: Instant, windowId: String) =
+            SnapshotV1(
+                schemaVersion = 1,
+                generatedAt = observedAt.plusSeconds(5),
+                accounts = listOf(
+                    AccountSnapshot(
+                        accountId = "cl-1",
+                        provider = "claude",
+                        label = "Conta 1",
+                        limits = listOf(
+                            limit("5h", LimitKind.SESSION, "Janela de 5 h", used, observedAt, resetsAt, windowId),
+                        ),
+                    ),
+                ),
+            )
+
+        // Record used window w-1 (70% used -> 30% remaining).
+        val first = store1.evaluateAndCommitSnapshot(
+            host = host,
+            snapshotJson = """{"schemaVersion":1}""",
+            incomingSnapshot = snap(70.0, t0, reset1, "w-1"),
+            now = t0.plusSeconds(10),
+            connectionOnline = true,
+            notificationsPermissionGranted = true,
+        )
+        assertTrue(first.newAlerts.isEmpty())
+        store1.close()
+
+        // Restart store and rollover to w-2 with 0% used (100% remaining) -> detects prior w-1 and emits reset alert.
+        val store2 = CompanionSqliteStore(context, dbName = dbName)
+        assertTrue(store2.load().enableResetNotifications)
+        val rollover = store2.evaluateAndCommitSnapshot(
+            host = host,
+            snapshotJson = """{"schemaVersion":1}""",
+            incomingSnapshot = snap(0.0, t0.plusSeconds(120), reset2, "w-2"),
+            now = t0.plusSeconds(125),
+            connectionOnline = true,
+            notificationsPermissionGranted = true,
+        )
+        assertEquals(1, rollover.newAlerts.size)
+        assertTrue(rollover.newAlerts.single().isReset)
+        assertEquals(1, rollover.alertHistory.size)
+        assertTrue(rollover.alertHistory.single().isReset)
+        store2.close()
+
+        // Restart store again and poll w-2 -> deduplicates.
+        val store3 = CompanionSqliteStore(context, dbName = dbName)
+        val repeat = store3.evaluateAndCommitSnapshot(
+            host = host,
+            snapshotJson = """{"schemaVersion":1}""",
+            incomingSnapshot = snap(0.0, t0.plusSeconds(240), reset2, "w-2"),
+            now = t0.plusSeconds(245),
+            connectionOnline = true,
+            notificationsPermissionGranted = true,
+        )
+        assertTrue("Repeated poll of w-2 after restart must deduplicate", repeat.newAlerts.isEmpty())
+        assertEquals(1, store3.load().alertHistory.size)
+        assertTrue(store3.load().alertHistory.single().isReset)
+        store3.close()
+    }
+
+    @Test
+    fun sqliteMigratesV2ToV3WithResetNotificationsDefaultFalse() {
+        val dbName = "test_migration_v2_to_v3.db"
+        context.deleteDatabase(dbName)
+
+        object : SQLiteOpenHelper(context, dbName, null, 2) {
+            override fun onCreate(db: SQLiteDatabase) {
+                db.execSQL("CREATE TABLE kv_state (k TEXT PRIMARY KEY, v TEXT NOT NULL)")
+                db.execSQL(
+                    """
+                    CREATE TABLE alert_window_state (
+                        host TEXT NOT NULL,
+                        account_id TEXT NOT NULL,
+                        metric_id TEXT NOT NULL,
+                        window_id TEXT NOT NULL,
+                        last_level INTEGER NOT NULL,
+                        last_observed_at_ms INTEGER,
+                        resets_at_ms INTEGER,
+                        updated_at_ms INTEGER NOT NULL,
+                        PRIMARY KEY (host, account_id, metric_id, window_id)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE alert_history (
+                        id TEXT PRIMARY KEY,
+                        account_id TEXT NOT NULL,
+                        provider TEXT NOT NULL,
+                        account_label TEXT NOT NULL,
+                        metric_id TEXT NOT NULL,
+                        metric_label TEXT NOT NULL,
+                        window_type TEXT NOT NULL DEFAULT '5h',
+                        remaining_percent REAL NOT NULL DEFAULT 0,
+                        used_percent REAL NOT NULL,
+                        band TEXT NOT NULL,
+                        resets_at_ms INTEGER,
+                        emitted_at_ms INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL("INSERT INTO kv_state (k, v) VALUES ('is_paired', '1'), ('host_id', 'host-v2'), ('alerts_enabled', '1')")
+                db.execSQL("INSERT INTO alert_window_state VALUES ('host-v2', 'cl-1', '5h', 'w-1', 20, 1764592800000, 1764603600000, 1764592800000)")
+            }
+
+            override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        }.use { it.writableDatabase }
+
+        val store = CompanionSqliteStore(context, dbName = dbName)
+        val loaded = store.load()
+        assertTrue(loaded.alertsEnabled)
+        assertFalse("Upgraded v2 database must default enableResetNotifications to false", loaded.enableResetNotifications)
+        val state = loaded.windowStates[AlertWindowKey("host-v2", "cl-1", "5h", "w-1")]
+        assertNotNull(state)
+        assertEquals(20, state?.lastLevel)
+        assertEquals(null, state?.lastRemainingPercent)
+        store.close()
+    }
+
+    @Test
+    fun resetNotificationCopyAndDefaultPriority() {
+        val now = Instant.parse("2026-12-01T15:00:00Z")
+        val nextReset = Instant.parse("2026-12-01T20:00:00Z")
+        val zone = ZoneId.of("America/Sao_Paulo")
+
+        val resetRecord = LocalAlertRecord(
+            id = "id-reset-1",
+            accountId = "cl-1",
+            provider = "claude",
+            accountLabel = "Conta 1",
+            metricId = "5h",
+            metricLabel = "Janela de 5 h",
+            window = AlertWindow.FIVE_HOURS,
+            remainingPercent = 100.0,
+            usedPercent = 0.0,
+            band = null,
+            resetsAt = nextReset,
+            emittedAt = now,
+            isReset = true,
+        )
+        val copy = CompanionNotificationHelper.formatNotificationCopy(resetRecord, now, zone)
+        assertEquals("Claude · Conta 1", copy.title)
+        assertTrue(copy.body.startsWith("Reinício da cota de 5 h · restam 100%"))
+        assertTrue(copy.summaryLine.startsWith("Claude · Conta 1: reinício da cota de 5 h · restam 100%"))
+
+        val notification = CompanionNotificationHelper.buildNotification(context, resetRecord, now, zone)
+        @Suppress("DEPRECATION")
+        assertEquals(NotificationCompat.PRIORITY_DEFAULT, notification.priority)
+        assertEquals(NotificationCompat.VISIBILITY_PRIVATE, notification.visibility)
+    }
 }

@@ -82,6 +82,11 @@ public static class LocalizationChecks
         Check(alerts[0].Body == "5 horas: restam 30%", $"5h alert body mismatch: {alerts[0].Body}");
         Check(alerts[1].Body.Contains("Semanal: restam 30%", StringComparison.Ordinal), $"Weekly alert body mismatch: {alerts[1].Body}");
         Check(alerts[0].Title == "Claude · Trabalho", "Provider and user account alias must remain preserved in alerts");
+        alertStore.Edit(s => s.ResetNotifications = true);
+        var ptResetAlerts = tracker.Evaluate(alertStore, acc, new UsageSnapshot("Max", [new("Session", 0, ResetsAt: now.AddHours(7)), new("Weekly", 0, ResetsAt: now.AddDays(10))]), now);
+        Check(ptResetAlerts.Count == 2 && ptResetAlerts.All(a => !a.Critical), "pt-BR reset alerts must emit for both 5h and weekly windows");
+        Check(ptResetAlerts[0].Body == "5 horas reiniciou · restam 100%", $"pt-BR 5h reset body mismatch: {ptResetAlerts[0].Body}");
+        Check(ptResetAlerts[1].Body == "Semanal reiniciou · restam 100%", $"pt-BR weekly reset body mismatch: {ptResetAlerts[1].Body}");
 
         // 5b. Parameterized re-authentication strings in English and Brazilian Portuguese.
         var enDisplay = new DisplayPreferences { Language = AppLanguage.En };

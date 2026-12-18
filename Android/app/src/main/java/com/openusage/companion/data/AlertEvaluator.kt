@@ -37,6 +37,7 @@ data class AlertPreferences(
     val enable5hWindow: Boolean = true,
     val enableWeeklyWindow: Boolean = true,
     val enabledRemainingBands: Set<AlertBand> = AlertBand.entries.toSet(),
+    val enableResetNotifications: Boolean = false,
     val notificationsPermissionGranted: Boolean = true,
 ) {
     fun isWindowEnabled(window: AlertWindow): Boolean = when (window) {
@@ -56,6 +57,7 @@ data class AlertWindowState(
     val lastLevel: Int,
     val lastObservedAt: Instant?,
     val resetsAt: Instant?,
+    val lastRemainingPercent: Double? = null,
 )
 
 data class LocalAlertRecord(
@@ -68,9 +70,10 @@ data class LocalAlertRecord(
     val window: AlertWindow,
     val remainingPercent: Double,
     val usedPercent: Double,
-    val band: AlertBand,
+    val band: AlertBand?,
     val resetsAt: Instant?,
     val emittedAt: Instant,
+    val isReset: Boolean = false,
 )
 
 data class AlertEvaluationResult(
@@ -160,7 +163,7 @@ class AlertEvaluator {
                 !prefs.alertsEnabled ||
                 !connectionOnline ||
                 host.isBlank() ||
-                prefs.enabledRemainingBands.isEmpty() ||
+                (prefs.enabledRemainingBands.isEmpty() && !prefs.enableResetNotifications) ||
                 (!prefs.enable5hWindow && !prefs.enableWeeklyWindow)
             ) {
                 return AlertEvaluationResult(emptyList(), emptyMap())
@@ -197,27 +200,73 @@ class AlertEvaluator {
                         metricId = limit.metricId,
                         windowId = windowId,
                     )
-                    val prior = updatedStates[key] ?: existingStates[key]
-                    val resetChanged = prior != null &&
-                        limit.resetsAt != null &&
-                        prior.resetsAt != null &&
-                        abs(Duration.between(prior.resetsAt, limit.resetsAt).toMillis()) > RESET_SHIFT_TOLERANCE_MS
+                    val priorForKey = updatedStates[key] ?: existingStates[key]
+                    val latestMetricPrior = findLatestMetricState(
+                        host = host,
+                        accountId = account.accountId,
+                        metricId = limit.metricId,
+                        existingStates = existingStates,
+                        updatedStates = updatedStates,
+                    )
+                    val windowIdChanged = priorForKey == null && latestMetricPrior != null
+                    val effectivePrior = priorForKey ?: latestMetricPrior
 
-                    if (prior != null &&
+                    val resetChanged = priorForKey != null &&
+                        limit.resetsAt != null &&
+                        priorForKey.resetsAt != null &&
+                        abs(Duration.between(priorForKey.resetsAt, limit.resetsAt).toMillis()) > RESET_SHIFT_TOLERANCE_MS
+
+                    if (priorForKey != null &&
                         !resetChanged &&
-                        prior.lastObservedAt != null &&
-                        !observedAt.isAfter(prior.lastObservedAt)
+                        priorForKey.lastObservedAt != null &&
+                        !observedAt.isAfter(priorForKey.lastObservedAt)
                     ) {
                         continue
                     }
 
-                    val previousLevel = if (prior != null && !resetChanged) prior.lastLevel else 100
-                    val nextResetsAt = limit.resetsAt ?: if (resetChanged) null else prior?.resetsAt
+                    val isNewerThanLatestMetric = latestMetricPrior?.lastObservedAt == null ||
+                        observedAt.isAfter(latestMetricPrior.lastObservedAt)
+                    val resetAtShiftedForward = effectivePrior != null &&
+                        limit.resetsAt != null &&
+                        effectivePrior.resetsAt != null &&
+                        Duration.between(effectivePrior.resetsAt, limit.resetsAt).toMillis() > RESET_SHIFT_TOLERANCE_MS
+
+                    val previousLevel = if (priorForKey != null && !resetChanged) priorForKey.lastLevel else 100
+                    val nextResetsAt = limit.resetsAt ?: if (resetChanged) null else priorForKey?.resetsAt
                     updatedStates[key] = AlertWindowState(
                         lastLevel = level,
                         lastObservedAt = observedAt,
                         resetsAt = nextResetsAt,
+                        lastRemainingPercent = remaining,
                     )
+
+                    val priorRemaining = effectivePrior?.lastRemainingPercent
+                    if (prefs.enableResetNotifications &&
+                        priorRemaining != null &&
+                        isNewerThanLatestMetric
+                    ) {
+                        val restoredFromDepletion = priorRemaining <= 0.0 && remaining > 0.0
+                        val resetIncreasedQuota = (windowIdChanged || resetAtShiftedForward) && remaining > priorRemaining
+                        if (restoredFromDepletion || resetIncreasedQuota) {
+                            emitted.add(
+                                LocalAlertRecord(
+                                    id = "$host:${account.accountId}:${limit.metricId}:$windowId:reset:${observedAt.toEpochMilli()}",
+                                    accountId = account.accountId,
+                                    provider = account.provider,
+                                    accountLabel = account.label,
+                                    metricId = limit.metricId,
+                                    metricLabel = limit.label,
+                                    window = window,
+                                    remainingPercent = remaining.coerceIn(0.0, 100.0),
+                                    usedPercent = usedPercent,
+                                    band = null,
+                                    resetsAt = limit.resetsAt,
+                                    emittedAt = now,
+                                    isReset = true,
+                                ),
+                            )
+                        }
+                    }
 
                     if (matchedBand != null && level < previousLevel) {
                         emitted.add(
@@ -241,6 +290,48 @@ class AlertEvaluator {
             }
 
             return AlertEvaluationResult(emitted = emitted, updatedStates = updatedStates)
+        }
+
+        private fun findLatestMetricState(
+            host: String,
+            accountId: String,
+            metricId: String,
+            existingStates: Map<AlertWindowKey, AlertWindowState>,
+            updatedStates: Map<AlertWindowKey, AlertWindowState>,
+        ): AlertWindowState? {
+            var best: AlertWindowState? = null
+            var bestObs: Instant? = null
+            var bestReset: Instant? = null
+
+            fun consider(state: AlertWindowState) {
+                val obs = state.lastObservedAt
+                val reset = state.resetsAt
+                val isBetter = when {
+                    best == null -> true
+                    obs != null && bestObs != null -> obs.isAfter(bestObs)
+                    obs != null && bestObs == null -> true
+                    obs == null && bestObs == null && reset != null && bestReset != null -> reset.isAfter(bestReset)
+                    obs == null && bestObs == null && reset != null && bestReset == null -> true
+                    else -> false
+                }
+                if (isBetter) {
+                    best = state
+                    bestObs = obs
+                    bestReset = reset
+                }
+            }
+
+            for ((k, v) in existingStates) {
+                if (k.host == host && k.accountId == accountId && k.metricId == metricId && !updatedStates.containsKey(k)) {
+                    consider(v)
+                }
+            }
+            for ((k, v) in updatedStates) {
+                if (k.host == host && k.accountId == accountId && k.metricId == metricId) {
+                    consider(v)
+                }
+            }
+            return best
         }
     }
 }

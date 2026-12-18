@@ -29,6 +29,7 @@ sealed interface CompanionEvent {
     data object RetryConnection : CompanionEvent
     data object RefreshOnForeground : CompanionEvent
     data class SetAlertsEnabled(val enabled: Boolean) : CompanionEvent
+    data class SetResetNotifications(val enabled: Boolean) : CompanionEvent
     data class SetAlertWindow(val window: AlertWindow, val enabled: Boolean) : CompanionEvent
     data class SetAlertBand(val band: AlertBand, val enabled: Boolean) : CompanionEvent
     data class SetNotificationPermission(val granted: Boolean) : CompanionEvent
@@ -61,6 +62,7 @@ class CompanionViewModel(
             CompanionEvent.RetryConnection -> repository.retryConnection()
             CompanionEvent.RefreshOnForeground -> repository.refreshOnForeground()
             is CompanionEvent.SetAlertsEnabled -> repository.updateAlertsEnabled(event.enabled)
+            is CompanionEvent.SetResetNotifications -> repository.updateResetNotifications(event.enabled)
             is CompanionEvent.SetAlertWindow -> repository.updateAlertWindow(event.window, event.enabled)
             is CompanionEvent.SetAlertBand -> repository.updateAlertBand(event.band, event.enabled)
             is CompanionEvent.SetNotificationPermission -> repository.updateNotificationPermission(event.granted)
