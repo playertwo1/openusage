@@ -9,11 +9,13 @@ public sealed class MainForm : Form
     private readonly UsageService usage;
     private readonly ProviderLogin login;
     private readonly ConcurrentDictionary<Guid, AccountStatus> statuses = [];
+    private readonly ConcurrentDictionary<ProviderKind, ProviderStatusSnapshot> providerStatuses = [];
     private readonly UsageAlertTracker alertTracker = new();
     private readonly CompanionBridgeServer companionBridge;
     private readonly BluetoothCompanionServer bluetoothCompanion;
     private readonly LanCompanionServer lanCompanion;
     private readonly AccountRefreshCoordinator refreshCoordinator;
+    private readonly ProviderStatusService providerStatusService;
     private readonly CoalescedRenderScheduler renderScheduler;
     private readonly ShellView shell;
     private DashboardView dashboard => shell.Dashboard;
@@ -22,6 +24,7 @@ public sealed class MainForm : Form
     private readonly ContextMenuStrip trayMenu = new();
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 5 * 60 * 1000 };
     private readonly System.Windows.Forms.Timer secondaryTimer = new() { Interval = 150 * 1000 };
+    private readonly System.Windows.Forms.Timer statusTimer = new() { Interval = 5 * 60 * 1000 };
     private readonly CancellationTokenSource lifetime = new();
     private RefreshInterval activeRefreshInterval;
     private string statusText;
@@ -41,6 +44,7 @@ public sealed class MainForm : Form
         usage = new UsageService(api); login = new ProviderLogin(api);
         renderScheduler = new CoalescedRenderScheduler(Render);
         refreshCoordinator = new AccountRefreshCoordinator(store, usage, login, statuses, lifetime.Token, Notify, renderScheduler.RequestRender);
+        providerStatusService = new ProviderStatusService(store, api, providerStatuses, lifetime.Token, renderScheduler.RequestRender);
         Func<IReadOnlyDictionary<Guid, AccountStatus>> statusSnapshot = () => statuses.ToDictionary(
             kv => kv.Key,
             kv => new AccountStatus { Snapshot = kv.Value.Snapshot, FetchedAt = kv.Value.FetchedAt, Error = kv.Value.Error, NeedsReauth = kv.Value.NeedsReauth, RetryAfter = kv.Value.RetryAfter });
@@ -62,7 +66,7 @@ public sealed class MainForm : Form
         shell.RefreshRequested += () => _ = RefreshAsync(force: true);
         shell.HideRequested += Hide;
         shell.ExitRequested += () => { exiting = true; Close(); };
-        shell.DisplayChanged += () => { statusText = IdleStatusText(); SyncRefreshTimers(); ApplyAppearance(); Render(); };
+        shell.DisplayChanged += () => { statusText = IdleStatusText(); SyncRefreshTimers(); SyncProviderStatusTimer(pollIfEnabled: true); ApplyAppearance(); Render(); };
         shell.CompanionChanged += SyncCompanion;
         shell.CompanionPairRequested = () => companionBridge.StartPairing();
         shell.CompanionRevokeRequested = () =>
@@ -100,10 +104,12 @@ public sealed class MainForm : Form
         }
         timer.Tick += (_, _) => _ = RefreshAsync();
         secondaryTimer.Tick += (_, _) => { secondaryTimer.Stop(); _ = RefreshSecondaryAsync(); };
+        statusTimer.Tick += (_, _) => _ = PollProviderStatusAsync();
         Shown += (_, _) =>
         {
             if (background) Hide();
             SyncRefreshTimers(restart: true, startSecondary: false);
+            SyncProviderStatusTimer(pollIfEnabled: true);
             _ = RefreshAsync();
         };
         FormClosing += (_, e) =>
@@ -146,6 +152,7 @@ public sealed class MainForm : Form
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         Render();
         _ = RefreshAsync();
+        _ = PollProviderStatusAsync();
     }
     private async void SignInAgain(Account account)
     {
@@ -210,6 +217,8 @@ public sealed class MainForm : Form
             usage.ForgetAccount(account.Id);
             refreshCoordinator.CancelAccount(account.Id);
             statuses.TryRemove(account.Id, out _);
+            if (!store.State.Accounts.Any(a => a.Kind == account.Kind))
+                providerStatuses.TryRemove(account.Kind, out _);
             Render();
         }
         catch (Exception error) { AppLog.Error("Remove", error, account.Id); ShowError(error); }
@@ -270,7 +279,7 @@ public sealed class MainForm : Form
         if (Visible)
         {
             pendingRender = false;
-            shell.Render(statuses, refreshing, statusText);
+            shell.Render(statuses, refreshing, statusText, providerStatuses);
         }
         else
         {
@@ -328,7 +337,7 @@ public sealed class MainForm : Form
     {
         if (IsDisposed || !Visible || !pendingRender) return;
         pendingRender = false;
-        shell.Render(statuses, refreshing, statusText);
+        shell.Render(statuses, refreshing, statusText, providerStatuses);
         ApplyAppearance();
     }
     protected override void OnVisibleChanged(EventArgs e)
@@ -346,7 +355,7 @@ public sealed class MainForm : Form
             if (IsDisposed) return;
             if (Visible)
             {
-                shell.Render(statuses, refreshing, statusText);
+                shell.Render(statuses, refreshing, statusText, providerStatuses);
                 ApplyAppearance();
             }
             else
@@ -428,6 +437,24 @@ public sealed class MainForm : Form
             }
         }
     }
+    private void SyncProviderStatusTimer(bool pollIfEnabled = false)
+    {
+        if (!store.State.Display.CheckProviderStatus)
+        {
+            statusTimer.Stop();
+            providerStatuses.Clear();
+            return;
+        }
+        var wasRunning = statusTimer.Enabled;
+        if (!wasRunning && !IsDisposed && !lifetime.IsCancellationRequested)
+            statusTimer.Start();
+        if (pollIfEnabled && !wasRunning)
+            _ = PollProviderStatusAsync();
+    }
+
+    private Task PollProviderStatusAsync()
+        => IsDisposed || lifetime.IsCancellationRequested ? Task.CompletedTask : providerStatusService.PollAsync();
+
     private void SyncRefreshTimers(bool restart = false, bool startSecondary = true)
     {
         var interval = store.State.Display.RefreshInterval;
@@ -462,7 +489,7 @@ public sealed class MainForm : Form
             companionBridge.Dispose();
             bluetoothCompanion.Dispose();
             lanCompanion.Dispose();
-            lifetime.Cancel(); timer.Stop(); timer.Dispose(); secondaryTimer.Stop(); secondaryTimer.Dispose();
+            lifetime.Cancel(); timer.Stop(); timer.Dispose(); secondaryTimer.Stop(); secondaryTimer.Dispose(); statusTimer.Stop(); statusTimer.Dispose();
             if (hotkeyRegistered) WindowsIntegration.UnregisterHotKey(Handle, 1);
             mini?.Dispose();
             tray.Visible = false; tray.Dispose(); trayMenu.Dispose(); lifetime.Dispose();

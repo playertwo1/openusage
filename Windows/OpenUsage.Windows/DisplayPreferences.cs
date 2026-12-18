@@ -30,6 +30,7 @@ public sealed class DisplayPreferences
     public ResetDisplay Reset { get; set; } = ResetDisplay.Countdown;
     public AppLanguage Language { get; set; } = AppLanguage.Auto;
     public RefreshInterval RefreshInterval { get; set; } = RefreshInterval.FiveMinutes;
+    public bool CheckProviderStatus { get; set; } = true;
     public bool FavoritesOnly { get; set; }
     public bool HideAccountNames { get; set; }
     public int TextSize { get; set; } = 100;

@@ -15,8 +15,17 @@ public sealed partial class DashboardView
             var members = group.ToArray();
             var header = Columns(W.GridLength.Auto, new W.GridLength(1, W.GridUnitType.Star), W.GridLength.Auto, W.GridLength.Auto);
             header.Margin = new W.Thickness(4, 16, 0, 6);
+            var providerStatus = ActiveProviderStatus(group.Key);
             var icon = PresentationTheme.ProviderIcon(group.Key, 12); icon.Margin = new W.Thickness(0, 0, 6, 0); header.Children.Add(icon);
-            Put(header, Text(group.Key.Name(), 11, "Muted", true), 1);
+            var title = new C.StackPanel { Orientation = C.Orientation.Horizontal, VerticalAlignment = W.VerticalAlignment.Center };
+            title.Children.Add(Text(group.Key.Name(), 11, "Muted", true));
+            if (providerStatus is not null)
+            {
+                var statusBadge = ProviderStatusBadge(group.Key, providerStatus);
+                statusBadge.Margin = new W.Thickness(8, 0, 0, 0);
+                title.Children.Add(statusBadge);
+            }
+            Put(header, title, 1);
             Put(header, Text(members.Length == 1 ? AppStrings.Get("Dashboard.AccountsCountSingular", display) : AppStrings.Format("Dashboard.AccountsCountPlural", display, members.Length), 11, "Muted"), 2);
             var providerMenu = Menu();
             Item(providerMenu, AppStrings.Get("Dashboard.Menu.MoveProviderUp", display), () => Save(() => store.MoveProvider(group.Key, -1)));
@@ -45,6 +54,8 @@ public sealed partial class DashboardView
         var more = IconButton("More", AppStrings.Get("Dashboard.AccountActionsA11y", display), () => { }); more.ContextMenu = AccountMenu(account); more.Margin = new W.Thickness(6, 0, 0, 0);
         more.Click += (_, _) => { more.ContextMenu.PlacementTarget = more; more.ContextMenu.IsOpen = true; }; Put(head, more, 2);
         list.Children.Add(head);
+        if (ActiveProviderStatus(account.Kind) is { } providerStatus)
+            list.Children.Add(ProviderStatusBanner(account.Kind, providerStatus, new W.Thickness(12, 0, 12, 8)));
         if (status?.Error is string error) list.Children.Add(ErrorNotice(account, error, status.NeedsReauth, new W.Thickness(12, 0, 12, 8)));
         if (status?.Snapshot is UsageSnapshot snapshot)
             foreach (var metric in store.Ordered(account, snapshot)) { list.Children.Add(Line()); list.Children.Add(MetricLine(account, snapshot, metric)); }

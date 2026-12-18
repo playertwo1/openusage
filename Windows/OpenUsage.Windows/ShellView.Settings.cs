@@ -112,6 +112,8 @@ public sealed partial class ShellView
                 Navigate("Settings");
             }
         }));
+        Row(general, S("Settings.ProviderStatus"), S("Settings.ProviderStatus.Hint"), Toggle(S("Settings.ProviderStatus"), display.CheckProviderStatus,
+            value => EditDisplay(d => d.CheckProviderStatus = value)));
         var shortcut = new StackPanel { Orientation = WpfOrientation.Horizontal };
         foreach (var key in new[] { "Ctrl", "Alt", "U" })
         {

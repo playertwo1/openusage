@@ -1,5 +1,6 @@
 using W = System.Windows;
 using C = System.Windows.Controls;
+using S = System.Windows.Shapes;
 using A = System.Windows.Automation;
 
 namespace OpenUsage.Windows;
@@ -27,6 +28,8 @@ public sealed partial class DashboardView : C.UserControl
     private readonly C.ScrollViewer scroll;
     private AccountStore store = null!;
     private DisplayPreferences display = new();
+    private IReadOnlyDictionary<ProviderKind, ProviderStatusSnapshot> providerStatuses = new Dictionary<ProviderKind, ProviderStatusSnapshot>();
+    internal static Action<string> StatusUrlOpener { get; set; } = WindowsIntegration.OpenUrl;
     internal int MeasureContentHeightCount { get; private set; }
     public double MeasureContentHeight(double width)
     {
@@ -41,9 +44,14 @@ public sealed partial class DashboardView : C.UserControl
         Content = scroll;
         SetResourceReference(BackgroundProperty, "Background");
     }
-    public void Render(AccountStore store, IReadOnlyDictionary<Guid, AccountStatus> statuses)
+    public void Render(
+        AccountStore store,
+        IReadOnlyDictionary<Guid, AccountStatus> statuses,
+        IReadOnlyDictionary<ProviderKind, ProviderStatusSnapshot>? providerStatuses = null)
     {
-        this.store = store; display = store.State.Display;
+        this.store = store;
+        display = store.State.Display;
+        if (providerStatuses is not null) this.providerStatuses = providerStatuses;
         var offset = scroll.VerticalOffset;
         groups.Children.Clear();
         if (!manage) { RenderList(statuses); scroll.ScrollToVerticalOffset(offset); return; }
@@ -117,6 +125,116 @@ public sealed partial class DashboardView : C.UserControl
         banner.SetResourceReference(C.Border.BackgroundProperty, "Raised");
         banner.SetResourceReference(C.Border.BorderBrushProperty, "Border");
         return banner;
+    }
+
+    private ProviderStatusSnapshot? ActiveProviderStatus(ProviderKind kind)
+    {
+        if (!display.CheckProviderStatus) return null;
+        return providerStatuses.TryGetValue(kind, out var status) && !status.IsOperational ? status : null;
+    }
+
+    internal static string ProviderStatusSeverityLabel(ProviderHealthLevel level, DisplayPreferences display) => level switch
+    {
+        ProviderHealthLevel.Degraded => AppStrings.Get("ProviderStatus.Severity.Degraded", display),
+        ProviderHealthLevel.PartialOutage => AppStrings.Get("ProviderStatus.Severity.PartialOutage", display),
+        ProviderHealthLevel.MajorOutage => AppStrings.Get("ProviderStatus.Severity.MajorOutage", display),
+        ProviderHealthLevel.Maintenance => AppStrings.Get("ProviderStatus.Severity.Maintenance", display),
+        _ => AppStrings.Get("ProviderStatus.Severity.Operational", display)
+    };
+
+    private static string ProviderStatusSeverityBrush(ProviderHealthLevel level) => level switch
+    {
+        ProviderHealthLevel.MajorOutage => "Danger",
+        ProviderHealthLevel.Degraded or ProviderHealthLevel.PartialOutage => "Warning",
+        ProviderHealthLevel.Maintenance => "Accent",
+        _ => "Success"
+    };
+
+    private C.Border ProviderStatusBadge(ProviderKind kind, ProviderStatusSnapshot status)
+    {
+        var severityLabel = ProviderStatusSeverityLabel(status.Level, display);
+        var tone = ProviderStatusSeverityBrush(status.Level);
+        var content = new C.StackPanel { Orientation = C.Orientation.Horizontal, VerticalAlignment = W.VerticalAlignment.Center };
+        var dot = new S.Ellipse { Width = 6, Height = 6, VerticalAlignment = W.VerticalAlignment.Center, Margin = new W.Thickness(0, 0, 5, 0) };
+        dot.SetResourceReference(S.Shape.FillProperty, tone);
+        content.Children.Add(dot);
+        content.Children.Add(Text(severityLabel, 9, tone, true));
+        var badge = new C.Border
+        {
+            CornerRadius = new W.CornerRadius(4),
+            BorderThickness = new W.Thickness(1),
+            Padding = new W.Thickness(6, 2, 6, 2),
+            VerticalAlignment = W.VerticalAlignment.Center,
+            Child = content
+        };
+        badge.SetResourceReference(C.Border.BackgroundProperty, "Raised");
+        badge.SetResourceReference(C.Border.BorderBrushProperty, "Border");
+        A.AutomationProperties.SetName(badge, AppStrings.Format("ProviderStatus.BadgeA11y", display, kind.Name(), severityLabel));
+        return badge;
+    }
+
+    private W.UIElement ProviderStatusBanner(ProviderKind kind, ProviderStatusSnapshot status, W.Thickness margin)
+    {
+        var severityLabel = ProviderStatusSeverityLabel(status.Level, display);
+        var tone = ProviderStatusSeverityBrush(status.Level);
+        var row = Columns(new W.GridLength(1, W.GridUnitType.Star), W.GridLength.Auto);
+
+        var copy = new C.StackPanel { Margin = new W.Thickness(0, 0, 10, 0), VerticalAlignment = W.VerticalAlignment.Center };
+        var headerText = status.UpdatedAt is DateTimeOffset updated
+            ? $"{severityLabel} · {updated.ToLocalTime().ToString("HH:mm", AppStrings.CultureFor(display))}"
+            : severityLabel;
+        var title = Text(headerText, 11, tone, true);
+        title.TextWrapping = W.TextWrapping.Wrap;
+        copy.Children.Add(title);
+
+        var summaryText = string.IsNullOrWhiteSpace(status.Summary)
+            ? AppStrings.Get("ProviderStatus.DefaultSummary", display)
+            : status.Summary;
+        if (!string.Equals(summaryText, severityLabel, StringComparison.OrdinalIgnoreCase))
+        {
+            var summary = Text(summaryText, 11, "Muted");
+            summary.TextWrapping = W.TextWrapping.Wrap;
+            summary.TextTrimming = W.TextTrimming.None;
+            summary.Margin = new W.Thickness(0, 2, 0, 0);
+            copy.Children.Add(summary);
+        }
+        row.Children.Add(copy);
+
+        var action = new C.Button
+        {
+            Content = AppStrings.Get("ProviderStatus.OpenStatusPage", display),
+            FontSize = 11,
+            Padding = new W.Thickness(10, 5, 10, 5),
+            MinHeight = 26,
+            VerticalAlignment = W.VerticalAlignment.Center
+        };
+        action.SetResourceReference(StyleProperty, "QuietButton");
+        A.AutomationProperties.SetName(action, AppStrings.Format("ProviderStatus.OpenStatusPageA11y", display, kind.Name()));
+        action.Click += (_, _) => OpenStatusUrl(status.StatusPageUrl);
+        Put(row, action, 1);
+
+        var banner = new C.Border
+        {
+            CornerRadius = new W.CornerRadius(8),
+            BorderThickness = new W.Thickness(1),
+            Padding = new W.Thickness(10, 8, 10, 8),
+            Margin = margin,
+            Child = row
+        };
+        banner.SetResourceReference(C.Border.BackgroundProperty, "Raised");
+        banner.SetResourceReference(C.Border.BorderBrushProperty, "Border");
+        A.AutomationProperties.SetName(banner, AppStrings.Format("ProviderStatus.BannerA11y", display, kind.Name(), severityLabel));
+        return banner;
+    }
+
+    private void OpenStatusUrl(string url)
+    {
+        try { StatusUrlOpener(url); }
+        catch (Exception error)
+        {
+            AppLog.Error("OpenStatusPage", error);
+            W.MessageBox.Show(AppLog.Friendly(error, display), "OpenUsage", W.MessageBoxButton.OK, W.MessageBoxImage.Error);
+        }
     }
     private C.ContextMenu MetricMenu(Account account, UsageSnapshot snapshot, Metric metric)
     {

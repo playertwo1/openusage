@@ -420,6 +420,7 @@ public static class UiChecks
         CheckSettingsConfirmationsAndAccessibility(directory);
         CheckHighContrastResetsFavoritesAndTooltips(directory);
         CheckSettingsDialogsAndMiniWidgetUx(directory);
+        CheckProviderStatusBannersAndSettings(directory, renderPath);
     }
 
     private static void CheckReauthenticationAndInlineRecovery(string directory, string? renderPath)
@@ -1006,6 +1007,101 @@ public static class UiChecks
             alertView.Resources["Surface"] = highContrastSurface;
             Check(ReferenceEquals(alertBorder.Background, highContrastSurface),
                 "AlertForm Pill Background Must Dynamically Resolve Surface Resource");
+        }
+    }
+
+    private static void CheckProviderStatusBannersAndSettings(string directory, string? renderPath)
+    {
+        var statusStore = new AccountStore(Path.Combine(directory, "provider-status-ui"));
+        statusStore.Edit(s => { s.Display.Theme = ColorTheme.Light; s.Display.Language = AppLanguage.En; s.Display.CheckProviderStatus = true; });
+        var claude = new Account(Guid.NewGuid(), ProviderKind.Claude, "Claude Work", new Credential("fixture-claude"));
+        var codex = new Account(Guid.NewGuid(), ProviderKind.Codex, "ChatGPT Personal", new Credential("fixture-codex"));
+        statusStore.Add(claude);
+        statusStore.Add(codex);
+
+        var now = DateTimeOffset.UtcNow;
+        var accountStatuses = new Dictionary<Guid, AccountStatus>
+        {
+            [claude.Id] = new() { Snapshot = new("Max", [new("Session", 40, ResetsAt: now.AddHours(2)), new("Weekly", 55, ResetsAt: now.AddDays(3))]), FetchedAt = now },
+            [codex.Id] = new() { Snapshot = new("Pro", [new("Session", 20, ResetsAt: now.AddHours(3)), new("Weekly", 35, ResetsAt: now.AddDays(4))]), FetchedAt = now }
+        };
+        var providerStatuses = new Dictionary<ProviderKind, ProviderStatusSnapshot>
+        {
+            [ProviderKind.Claude] = new(ProviderKind.Claude, ProviderHealthLevel.PartialOutage, "Elevated API errors on Claude.", now.AddMinutes(-5), "https://status.claude.com", now),
+            [ProviderKind.Codex] = new(ProviderKind.Codex, ProviderHealthLevel.Operational, null, now.AddMinutes(-2), "https://status.openai.com", now)
+        };
+
+        var openedUrls = new List<string>();
+        var previousOpener = DashboardView.StatusUrlOpener;
+        DashboardView.StatusUrlOpener = url => openedUrls.Add(url);
+        try
+        {
+            var shell = new ShellView(statusStore, false);
+            shell.Render(accountStatuses, false, "Refreshes every 5 minutes", providerStatuses);
+            Render(shell, 440, 760, Variant(renderPath, "provider-status-overview"));
+
+            // Overview: Claude shows badge + banner + focusable Status Page button; operational ChatGPT shows neither.
+            Check(Descendants(shell.Dashboard).OfType<C.Border>().Any(b => AutomationProperties.GetName(b) == "Claude status: Partial Outage"),
+                "Overview must show compact status badge for affected provider");
+            Check(Descendants(shell.Dashboard).OfType<C.Border>().Any(b => AutomationProperties.GetName(b) == "Claude incident: Partial Outage"),
+                "Overview must show incident banner for affected provider");
+            Check(Descendants(shell.Dashboard).OfType<C.TextBlock>().Any(t => t.Text == "Elevated API errors on Claude."),
+                "Overview incident banner must show incident summary");
+            Check(!Descendants(shell.Dashboard).OfType<C.Border>().Any(b => AutomationProperties.GetName(b).StartsWith("ChatGPT status:") || AutomationProperties.GetName(b).StartsWith("ChatGPT incident:")),
+                "Operational providers must show no extra status badge or banner in Overview");
+
+            var overviewLink = Descendants(shell.Dashboard).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Open Claude Status Page");
+            Check(overviewLink.Focusable && overviewLink.IsTabStop && overviewLink.FocusVisualStyle is not null,
+                "Overview Status Page button must be keyboard focusable with visible focus ring");
+            Click(overviewLink);
+            Check(openedUrls.SequenceEqual(["https://status.claude.com"]),
+                "Clicking Overview Status Page button must open the official HTTPS status URL");
+
+            // Accounts view: provider group header shows badge, card shows banner + Status Page button.
+            shell.Navigate("Accounts");
+            Render(shell, 440, 860, Variant(renderPath, "provider-status-accounts"));
+            Check(Descendants(shell.Accounts).OfType<C.Border>().Any(b => AutomationProperties.GetName(b) == "Claude status: Partial Outage"),
+                "Accounts view must show compact status badge on provider group header");
+            Check(Descendants(shell.Accounts).OfType<C.Border>().Any(b => AutomationProperties.GetName(b) == "Claude incident: Partial Outage"),
+                "Accounts view must show incident banner inside affected account card");
+            Check(!Descendants(shell.Accounts).OfType<C.Border>().Any(b => AutomationProperties.GetName(b).StartsWith("ChatGPT status:") || AutomationProperties.GetName(b).StartsWith("ChatGPT incident:")),
+                "Operational providers must show no extra status chrome in Accounts view");
+
+            var accountsLink = Descendants(shell.Accounts).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Open Claude Status Page");
+            Check(accountsLink.Focusable && accountsLink.IsTabStop && accountsLink.FocusVisualStyle is not null,
+                "Accounts Status Page button must be keyboard focusable with visible focus ring");
+            Click(accountsLink);
+            Check(openedUrls.Count == 2 && openedUrls[1] == "https://status.claude.com",
+                "Clicking Accounts Status Page button must open the official HTTPS status URL");
+
+            // Portuguese localization check.
+            statusStore.Edit(s => s.Display.Language = AppLanguage.PtBr);
+            shell.Render(accountStatuses, false, "Atualiza a cada 5 minutos", providerStatuses);
+            Render(shell, 440, 860, null);
+            Check(Descendants(shell.Accounts).OfType<C.Border>().Any(b => AutomationProperties.GetName(b) == "Status de Claude: Indisponibilidade parcial"),
+                "Portuguese status badge must expose localized AutomationProperties name");
+            Check(Descendants(shell.Accounts).OfType<C.Border>().Any(b => AutomationProperties.GetName(b) == "Incidente em Claude: Indisponibilidade parcial"),
+                "Portuguese incident banner must expose localized AutomationProperties name");
+            Check(Descendants(shell.Accounts).OfType<C.Button>().Any(b => AutomationProperties.GetName(b) == "Abrir página de status de Claude"),
+                "Portuguese Status Page button must expose localized AutomationProperties name");
+
+            // Settings toggle disables status banners and persists.
+            statusStore.Edit(s => s.Display.Language = AppLanguage.En);
+            shell.Navigate("Settings");
+            Render(shell, 440, 800, null);
+            var statusToggle = Descendants(shell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Provider Status Checks");
+            Check(statusToggle.IsChecked == true && statusToggle.Focusable && statusToggle.IsTabStop,
+                "Provider Status Checks toggle must start enabled and be keyboard focusable");
+            statusToggle.IsChecked = false;
+            Check(!statusStore.State.Display.CheckProviderStatus, "Unchecking Provider Status Checks must persist false");
+            shell.Navigate("Overview");
+            Render(shell, 440, 700, null);
+            Check(!Descendants(shell.Dashboard).OfType<C.Border>().Any(b => AutomationProperties.GetName(b).Contains("Claude status:") || AutomationProperties.GetName(b).Contains("Claude incident:")),
+                "Disabling Provider Status Checks must hide status badges and banners");
+        }
+        finally
+        {
+            DashboardView.StatusUrlOpener = previousOpener;
         }
     }
 
