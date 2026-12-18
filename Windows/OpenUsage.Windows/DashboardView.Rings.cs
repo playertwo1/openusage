@@ -52,10 +52,23 @@ public sealed partial class DashboardView
         names.Children.Add(Text(account.Kind.Name(), 15, "Foreground", true));
         var label = Text(shown, 12, "Muted"); label.TextWrapping = W.TextWrapping.Wrap; label.TextTrimming = W.TextTrimming.None;
         names.Children.Add(label); Put(title, names, 1); row.Children.Add(title);
-        if (snapshot?.Plan is string plan)
+        var providerStatus = ActiveProviderStatus(account.Kind);
+        if (providerStatus is not null || snapshot?.Plan is not null)
         {
-            var badge = new C.Border { CornerRadius = new W.CornerRadius(4), Padding = new W.Thickness(6, 2, 6, 2), VerticalAlignment = W.VerticalAlignment.Center, Child = Text(plan, 9, "Accent", true) };
-            badge.SetResourceReference(C.Border.BackgroundProperty, "AccentSoft"); Put(row, badge, 1);
+            var badges = new C.StackPanel { Orientation = C.Orientation.Horizontal, VerticalAlignment = W.VerticalAlignment.Center };
+            if (providerStatus is not null)
+            {
+                var statusBadge = ProviderStatusBadge(account.Kind, providerStatus);
+                if (snapshot?.Plan is not null) statusBadge.Margin = new W.Thickness(0, 0, 6, 0);
+                badges.Children.Add(statusBadge);
+            }
+            if (snapshot?.Plan is string plan)
+            {
+                var badge = new C.Border { CornerRadius = new W.CornerRadius(4), Padding = new W.Thickness(6, 2, 6, 2), VerticalAlignment = W.VerticalAlignment.Center, Child = Text(plan, 9, "Accent", true) };
+                badge.SetResourceReference(C.Border.BackgroundProperty, "AccentSoft");
+                badges.Children.Add(badge);
+            }
+            Put(row, badges, 1);
         }
         var chevron = PresentationTheme.Icon(open ? "Up" : "Down", 16); chevron.Margin = new W.Thickness(8, 0, 0, 0); Put(row, chevron, 2);
         var head = new C.Button { Content = row, ContextMenu = RowMenu(account) };
@@ -72,6 +85,10 @@ public sealed partial class DashboardView
             metricRow.Margin = new W.Thickness(0, 3, 0, 9);
             metricRow.Children.Add(Text(caption, 12, "Muted"));
             Put(metricRow, Cell(metric), 1); item.Children.Add(metricRow);
+        }
+        if (providerStatus is not null)
+        {
+            item.Children.Add(ProviderStatusBanner(account.Kind, providerStatus, new W.Thickness(0, 4, 0, 4)));
         }
         if (status?.Error is string error)
         {

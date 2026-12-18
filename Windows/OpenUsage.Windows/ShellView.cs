@@ -48,6 +48,7 @@ public sealed partial class ShellView : WpfUserControl
     private readonly StackPanel quickControls = new() { Orientation = WpfOrientation.Horizontal };
     private Grid? overviewPage;
     private IReadOnlyDictionary<Guid, AccountStatus> statuses = new Dictionary<Guid, AccountStatus>();
+    private IReadOnlyDictionary<ProviderKind, ProviderStatusSnapshot> providerStatuses = new Dictionary<ProviderKind, ProviderStatusSnapshot>();
     private string currentPage = "Overview";
     private string? appearance;
 
@@ -117,16 +118,21 @@ public sealed partial class ShellView : WpfUserControl
 
     internal int RenderCount { get; private set; }
 
-    public void Render(IReadOnlyDictionary<Guid, AccountStatus> statuses, bool refreshing, string statusText)
+    public void Render(
+        IReadOnlyDictionary<Guid, AccountStatus> statuses,
+        bool refreshing,
+        string statusText,
+        IReadOnlyDictionary<ProviderKind, ProviderStatusSnapshot>? providerStatuses = null)
     {
         RenderCount++;
         ApplyAppearance();
         ApplyLocalizedChrome();
         this.statuses = statuses;
+        if (providerStatuses is not null) this.providerStatuses = providerStatuses;
         refreshButton.IsEnabled = !refreshing;
         footerStatus.Text = refreshing ? AppStrings.Get("Footer.Refreshing", store.State.Display) : statusText;
-        if (currentPage == "Overview") Dashboard.Render(store, statuses);
-        else if (currentPage == "Accounts") Accounts.Render(store, statuses);
+        if (currentPage == "Overview") Dashboard.Render(store, statuses, this.providerStatuses);
+        else if (currentPage == "Accounts") Accounts.Render(store, statuses, this.providerStatuses);
         UpdateQuickSelection();
         ContentChanged?.Invoke();
     }
@@ -145,7 +151,7 @@ public sealed partial class ShellView : WpfUserControl
         else if (page == "Accounts")
         {
             pageHost.Content = Accounts;
-            Accounts.Render(store, statuses);
+            Accounts.Render(store, statuses, providerStatuses);
         }
         else
         {
@@ -158,7 +164,7 @@ public sealed partial class ShellView : WpfUserControl
                 Grid.SetRow(Dashboard, 1); overviewPage.Children.Add(Dashboard);
             }
             pageHost.Content = overviewPage;
-            Dashboard.Render(store, statuses);
+            Dashboard.Render(store, statuses, providerStatuses);
         }
         ContentChanged?.Invoke();
     }
@@ -264,8 +270,8 @@ public sealed partial class ShellView : WpfUserControl
             ApplyAppearance();
             ApplyLocalizedChrome();
             DisplayChanged?.Invoke();
-            if (currentPage == "Overview") Dashboard.Render(store, statuses);
-            else if (currentPage == "Accounts") Accounts.Render(store, statuses);
+            if (currentPage == "Overview") Dashboard.Render(store, statuses, providerStatuses);
+            else if (currentPage == "Accounts") Accounts.Render(store, statuses, providerStatuses);
             UpdateQuickSelection();
         }
         catch (Exception error)

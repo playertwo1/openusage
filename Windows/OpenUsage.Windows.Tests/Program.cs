@@ -266,6 +266,7 @@ try
     LoginChecks.Run();
     Check(WindowsIntegration.IsStartupApproved(null) && WindowsIntegration.IsStartupApproved([2, 0, 0]) && !WindowsIntegration.IsStartupApproved([3, 0, 0]) && !WindowsIntegration.IsStartupApproved([7]), "Launch At Sign-In Must Report Off When Disabled In Windows Startup Apps");
     UsageChecks.Run();
+    ProviderStatusChecks.Run(directory);
     StorageConcurrencyChecks.Run(directory);
     RefreshConcurrencyChecks.Run(directory);
     CompanionChecks.Run(directory);

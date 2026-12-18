@@ -1,6 +1,8 @@
 namespace OpenUsage.Windows;
 
 public enum ProviderKind { Claude, Codex, Cursor, Antigravity, Copilot, Grok, Ollama, OpenCode, OpenRouter, Zai }
+public enum ProviderStatusFeedKind { Statuspage, GoogleWorkspace }
+public sealed record ProviderStatusFeed(ProviderStatusFeedKind Kind, string FeedUrl, string PageUrl, string? ProductId = null);
 
 public static class Providers
 {
@@ -15,6 +17,15 @@ public static class Providers
         ProviderKind.OpenCode => "https://opencode.ai/console",
         ProviderKind.OpenRouter => "https://openrouter.ai/settings/management-keys",
         ProviderKind.Zai => "https://z.ai/manage-apikey/apikey-list", _ => null
+    };
+    public static ProviderStatusFeed? StatusFeed(this ProviderKind kind) => kind switch
+    {
+        ProviderKind.Claude => new(ProviderStatusFeedKind.Statuspage, "https://status.claude.com/api/v2/status.json", "https://status.claude.com"),
+        ProviderKind.Codex => new(ProviderStatusFeedKind.Statuspage, "https://status.openai.com/api/v2/status.json", "https://status.openai.com"),
+        ProviderKind.Cursor => new(ProviderStatusFeedKind.Statuspage, "https://status.cursor.com/api/v2/status.json", "https://status.cursor.com"),
+        ProviderKind.Copilot => new(ProviderStatusFeedKind.Statuspage, "https://www.githubstatus.com/api/v2/status.json", "https://www.githubstatus.com"),
+        ProviderKind.Antigravity => new(ProviderStatusFeedKind.GoogleWorkspace, "https://www.google.com/appsstatus/dashboard/incidents.json", "https://www.google.com/appsstatus/dashboard/", "npdyhgECgv6tB66MxXyo"),
+        _ => null
     };
     // Keep the Swift descriptor defaults; these also determine the tray summary.
     public static bool Pinned(this ProviderKind kind, string label) => kind switch

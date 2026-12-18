@@ -20,6 +20,7 @@ accounts (Claude, Codex, Cursor, Copilot, Antigravity, Grok, Ollama, OpenCode, O
   Settings → General → Low Usage Alerts.
 - **Multiple accounts** per provider, in your saved order. Sign-in is always started by you from **Add Account**.
 - **In-place re-authentication:** choose **Sign In Again** (OAuth providers) or **Update API Key** (API-key providers) from any account's actions menu—or directly from an expired card—to refresh credentials while keeping the account and its display settings.
+- **Provider status banners:** polls public status feeds for configured providers (Claude, ChatGPT, Cursor, Copilot, and Antigravity) independently of quota refreshes and surfaces incident summaries with official HTTPS status links on affected cards. Toggle it in Settings → General → Provider Status Checks.
 - Credentials are encrypted with DPAPI and stored in `%LOCALAPPDATA%\OpenUsage.Windows`.
 
 ## Download
