@@ -135,6 +135,65 @@ final class TelemetryRecorderTests: XCTestCase {
         XCTAssertEqual(first, second)
     }
 
+    func testBatchPersistsMultipleOutcomesInSingleWrite() {
+        let defaults = isolatedCountingDefaults()
+        let recorder = TelemetryRecorder(sink: FakeSink(), defaults: defaults, snapshot: { self.snapshot }, now: { self.day(25) })
+
+        recorder.beginBatch()
+        recorder.record(providerID: "claude", result: .refreshed, manual: false)
+        recorder.record(providerID: "codex", result: .refreshed, manual: true)
+        recorder.record(providerID: "cursor", result: .failed, manual: false)
+        XCTAssertEqual(defaults.setObjectCount, 0, "batch outcomes must stay buffered until endBatch")
+
+        recorder.endBatch()
+        XCTAssertEqual(defaults.setObjectCount, 1, "endBatch should persist all buffered outcomes in one write")
+
+        let reloaded = TelemetryRecorder(sink: FakeSink(), defaults: defaults, snapshot: { self.snapshot }, now: { self.day(25) })
+        let counters = reloaded.providerCounters()
+        XCTAssertEqual(counters["claude"]?.success, 1)
+        XCTAssertEqual(counters["codex"]?.success, 1)
+        XCTAssertEqual(counters["codex"]?.manual, 1)
+        XCTAssertEqual(counters["cursor"]?.failure, 1)
+    }
+
+    func testNestedBatchesPersistOnceWhenOutermostBatchEnds() {
+        let defaults = isolatedCountingDefaults()
+        let recorder = TelemetryRecorder(sink: FakeSink(), defaults: defaults, snapshot: { self.snapshot }, now: { self.day(25) })
+
+        recorder.beginBatch()
+        recorder.beginBatch()
+        recorder.record(providerID: "claude", result: .refreshed, manual: false)
+        recorder.endBatch()
+        XCTAssertEqual(defaults.setObjectCount, 0, "inner endBatch must not flush while an outer batch is active")
+
+        recorder.record(providerID: "codex", result: .failed, manual: false)
+        recorder.endBatch()
+        XCTAssertEqual(defaults.setObjectCount, 1, "outermost endBatch should persist all buffered outcomes once")
+    }
+
+    func testFlushPersistsDirtyCountersDuringActiveBatch() {
+        let defaults = isolatedCountingDefaults()
+        let recorder = TelemetryRecorder(sink: FakeSink(), defaults: defaults, snapshot: { self.snapshot }, now: { self.day(25) })
+
+        recorder.beginBatch()
+        recorder.record(providerID: "claude", result: .refreshed, manual: false)
+        XCTAssertEqual(defaults.setObjectCount, 0)
+
+        recorder.flush()
+        XCTAssertEqual(defaults.setObjectCount, 1, "flush must persist dirty counters even during an active batch")
+
+        recorder.endBatch()
+        XCTAssertEqual(defaults.setObjectCount, 1, "endBatch must not write again when counters are already clean")
+    }
+
+    func testSingleRecordOutsideBatchPersistsImmediately() {
+        let defaults = isolatedCountingDefaults()
+        let recorder = TelemetryRecorder(sink: FakeSink(), defaults: defaults, snapshot: { self.snapshot }, now: { self.day(25) })
+
+        recorder.record(providerID: "claude", result: .refreshed, manual: false)
+        XCTAssertEqual(defaults.setObjectCount, 1)
+    }
+
     private func day(_ d: Int) -> Date {
         var c = DateComponents()
         c.year = 2026; c.month = 6; c.day = d; c.hour = 12

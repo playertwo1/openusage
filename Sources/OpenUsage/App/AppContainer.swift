@@ -63,6 +63,12 @@ final class AppContainer {
         dataStore.onRefreshOutcome = { [weak telemetry] kind, result, manual in
             telemetry?.record(providerID: kind.rawValue, result: result, manual: manual)
         }
+        dataStore.onRefreshBatchStart = { [weak telemetry] in
+            telemetry?.beginBatch()
+        }
+        dataStore.onRefreshBatchEnd = { [weak telemetry] in
+            telemetry?.endBatch()
+        }
         self.telemetry = telemetry
         accounts.didChange = { [weak self] in self?.syncAccounts() }
     }

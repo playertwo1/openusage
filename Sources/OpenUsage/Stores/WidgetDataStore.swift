@@ -28,6 +28,8 @@ final class WidgetDataStore {
     }
 
     @ObservationIgnored var onRefreshOutcome: (@MainActor (ProviderKind, RefreshOutcome, Bool) -> Void)?
+    @ObservationIgnored var onRefreshBatchStart: (@MainActor () -> Void)?
+    @ObservationIgnored var onRefreshBatchEnd: (@MainActor () -> Void)?
 
     var resetDisplayMode: ResetDisplayMode {
         didSet { defaults.set(resetDisplayMode.rawValue, forKey: Self.resetDisplayModeKey) }
@@ -87,13 +89,27 @@ final class WidgetDataStore {
 
     @discardableResult
     func refresh(providerIDs: [String], force: Bool) async -> [RefreshOutcome] {
+        guard !providerIDs.isEmpty else { return [] }
+        onRefreshBatchStart?()
+        var didRefresh = false
+        defer {
+            if didRefresh {
+                cache.save(snapshots)
+            }
+            onRefreshBatchEnd?()
+        }
+
         let tasks = providerIDs.map { providerID in
-            Task { await self.refresh(providerID: providerID, force: force, rereadHourly: force) }
+            Task { await self.refresh(providerID: providerID, force: force, rereadHourly: force, persistSnapshot: false) }
         }
         var outcomes: [RefreshOutcome] = []
         outcomes.reserveCapacity(tasks.count)
         for task in tasks {
-            outcomes.append(await task.value)
+            let outcome = await task.value
+            if outcome == .refreshed {
+                didRefresh = true
+            }
+            outcomes.append(outcome)
         }
         return outcomes
     }
@@ -103,6 +119,15 @@ final class WidgetDataStore {
 
     @discardableResult
     func refresh(providerID: String, force: Bool = false, rereadHourly: Bool = false) async -> RefreshOutcome {
+        await refresh(providerID: providerID, force: force, rereadHourly: rereadHourly, persistSnapshot: true)
+    }
+
+    private func refresh(
+        providerID: String,
+        force: Bool,
+        rereadHourly: Bool,
+        persistSnapshot: Bool
+    ) async -> RefreshOutcome {
         if !force, let shown = snapshots[providerID],
            (0..<RefreshSetting.interval).contains(now().timeIntervalSince(shown.refreshedAt)) {
             AppLog.debug(.refresh, "cache hit \(providerID)")
@@ -150,7 +175,9 @@ final class WidgetDataStore {
         }
         if backoffs[providerID] != nil { backoffs[providerID] = nil }
         snapshots[providerID] = snapshot
-        cache.save(snapshots)
+        if persistSnapshot {
+            cache.save(snapshots)
+        }
         AppLog.info(.refresh, "\(providerID) ok (\(durationMs)ms)")
         onRefreshOutcome?(provider.provider.kind, .refreshed, force)
         return .refreshed
