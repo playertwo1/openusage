@@ -312,7 +312,7 @@ class CompanionSqliteStore(
                 existingStates = existingStates,
             )
 
-            putKv(db, K_SNAPSHOT, snapshotJson)
+            putKv(db, K_SNAPSHOT, SnapshotParser.serialize(merged))
 
             val nowMs = now.toEpochMilli()
             for ((key, state) in evaluation.updatedStates) {

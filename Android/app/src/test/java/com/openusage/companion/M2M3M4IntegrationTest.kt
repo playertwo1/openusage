@@ -16,8 +16,13 @@ import com.openusage.companion.data.CompanionSqliteStore
 import com.openusage.companion.data.FavoriteMetricRef
 import com.openusage.companion.data.LiveCompanionRepository
 import com.openusage.companion.data.SimulatedCompanionRepository
+import com.openusage.companion.model.AccountSnapshot
+import com.openusage.companion.model.LimitKind
+import com.openusage.companion.model.LimitSnapshot
+import com.openusage.companion.model.LimitStatus
 import com.openusage.companion.model.SnapshotParseResult
 import com.openusage.companion.model.SnapshotParser
+import com.openusage.companion.model.SnapshotV1
 import com.openusage.companion.network.CompanionApiClient
 import com.openusage.companion.network.CompanionTransport
 import com.openusage.companion.network.HttpResponseData
@@ -178,6 +183,100 @@ class M2M3M4IntegrationTest {
         assertNull(afterWipe.lastSnapshotJson)
         assertTrue(afterWipe.windowStates.isEmpty())
         assertTrue(afterWipe.favorites.isEmpty())
+    }
+
+    @Test
+    fun sqliteStorePersistsMergedSnapshotPreventingTemporalRetractionAcrossReloads() {
+        val dbName = "test_merged_snapshot_persistence.db"
+        context.deleteDatabase(dbName)
+        val store = CompanionSqliteStore(context, dbName = dbName)
+        val host = "https://pc.tailnet.ts.net"
+
+        fun snapshotWithReading(
+            generatedAt: String,
+            observedAt: String,
+            usedPercent: Double,
+        ): SnapshotV1 = SnapshotV1(
+            schemaVersion = 1,
+            generatedAt = Instant.parse(generatedAt),
+            accounts = listOf(
+                AccountSnapshot(
+                    accountId = "cl-1",
+                    provider = "claude",
+                    label = "Claude Trabalho",
+                    limits = listOf(
+                        LimitSnapshot(
+                            metricId = "5h",
+                            kind = LimitKind.SESSION,
+                            label = "Janela de 5 h",
+                            usedPercent = usedPercent,
+                            observedAt = Instant.parse(observedAt),
+                            resetsAt = Instant.parse("2026-12-01T17:00:00Z"),
+                            windowId = "w-5h-1",
+                            status = LimitStatus.CURRENT,
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        val newer = snapshotWithReading(
+            generatedAt = "2026-12-01T12:41:00Z",
+            observedAt = "2026-12-01T12:40:00Z",
+            usedPercent = 82.0,
+        )
+        val older = snapshotWithReading(
+            generatedAt = "2026-12-01T12:42:00Z",
+            observedAt = "2026-12-01T12:35:00Z",
+            usedPercent = 65.0,
+        )
+        val evenOlder = snapshotWithReading(
+            generatedAt = "2026-12-01T12:43:00Z",
+            observedAt = "2026-12-01T12:38:00Z",
+            usedPercent = 70.0,
+        )
+
+        store.evaluateAndCommitSnapshot(
+            host = host,
+            snapshotJson = SnapshotParser.serialize(newer),
+            incomingSnapshot = newer,
+            now = Instant.parse("2026-12-01T12:41:00Z"),
+            connectionOnline = true,
+            notificationsPermissionGranted = true,
+        )
+
+        val commitAfterOlder = store.evaluateAndCommitSnapshot(
+            host = host,
+            snapshotJson = SnapshotParser.serialize(older),
+            incomingSnapshot = older,
+            now = Instant.parse("2026-12-01T12:42:00Z"),
+            connectionOnline = true,
+            notificationsPermissionGranted = true,
+        )
+        assertEquals(82.0, commitAfterOlder.mergedSnapshot.accounts.single().limits.single().usedPercent)
+
+        // Reload from SQLite (simulating app restart or Glance widget read) and verify merged reading was persisted.
+        val reloadedJson = CompanionSqliteStore(context, dbName = dbName).load().lastSnapshotJson
+        assertNotNull(reloadedJson)
+        val reloaded = SnapshotParser.parse(reloadedJson!!, strictFields = true)
+        assertTrue(reloaded is SnapshotParseResult.Success)
+        val reloadedLimit = (reloaded as SnapshotParseResult.Success).snapshot.accounts.single().limits.single()
+        assertEquals(82.0, reloadedLimit.usedPercent)
+        assertEquals(Instant.parse("2026-12-01T12:40:00Z"), reloadedLimit.observedAt)
+
+        // A subsequent commit with another older reading (12:38, still < 12:40) must continue preserving 12:40 (82%).
+        val commitAfterEvenOlder = store.evaluateAndCommitSnapshot(
+            host = host,
+            snapshotJson = SnapshotParser.serialize(evenOlder),
+            incomingSnapshot = evenOlder,
+            now = Instant.parse("2026-12-01T12:43:00Z"),
+            connectionOnline = true,
+            notificationsPermissionGranted = true,
+        )
+        val finalLimit = commitAfterEvenOlder.mergedSnapshot.accounts.single().limits.single()
+        assertEquals(82.0, finalLimit.usedPercent)
+        assertEquals(Instant.parse("2026-12-01T12:40:00Z"), finalLimit.observedAt)
+        store.close()
     }
 
     @Test
