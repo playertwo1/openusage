@@ -1,5 +1,8 @@
 package com.openusage.companion.data
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import com.openusage.companion.network.BluetoothCompanionClient
 import com.openusage.companion.network.BluetoothSnapshotResult
 import com.openusage.companion.network.CompanionApiClient
@@ -14,6 +17,7 @@ data class SnapshotFetchRequest(
     val bluetoothDeviceAddress: String,
     val transportMode: TransportMode,
     val allowBluetooth: Boolean = true,
+    val preferredChannel: ActiveChannel? = null,
 )
 
 data class CredentialAvailability(
@@ -43,15 +47,20 @@ sealed interface SnapshotFetchOutcome {
  * Shared transport coordinator used by both foreground refreshes ([LiveCompanionRepository])
  * and periodic background refreshes ([com.openusage.companion.work.CompanionRefreshWorker]).
  *
+ * In [TransportMode.AUTO], skips local Wi-Fi (LAN) when Android has no active Wi-Fi transport and
+ * tries [SnapshotFetchRequest.preferredChannel] first when eligible, falling back sequentially
+ * through the remaining eligible channels in `[WIFI, BLUETOOTH, TAILSCALE]` order.
+ *
  * In background mode ([SnapshotFetchRequest.allowBluetooth] = false), Bluetooth GATT is skipped
- * while local Wi-Fi (LAN) still runs using any stored Bluetooth or Tailscale token when hostId
- * is present before falling back to Tailscale HTTPS.
+ * while local Wi-Fi (LAN) still runs when Wi-Fi is active and `hostId` is present before falling
+ * back to Tailscale HTTPS.
  */
 class CompanionSnapshotFetcher(
     private val vault: SecretVault,
     private val api: CompanionApiClient,
     private val lanClient: LanCompanionClient? = null,
     private val bluetoothClient: BluetoothCompanionClient? = null,
+    private val isWifiConnected: () -> Boolean = { true },
 ) {
     fun inspectCredentials(): CredentialAvailability {
         val tailscaleToken = vault.readToken()?.takeIf { it.isNotBlank() }
@@ -88,19 +97,37 @@ class CompanionSnapshotFetcher(
         }
 
         val channels = when (request.transportMode) {
-            TransportMode.AUTO -> listOfNotNull(
-                ActiveChannel.WIFI.takeIf { hasLan },
-                ActiveChannel.BLUETOOTH.takeIf { hasBle },
-                ActiveChannel.TAILSCALE.takeIf { hasTailscale },
-            )
+            TransportMode.AUTO -> {
+                val baseChannels = listOfNotNull(
+                    ActiveChannel.WIFI.takeIf { hasLan && isWifiConnected() },
+                    ActiveChannel.BLUETOOTH.takeIf { hasBle },
+                    ActiveChannel.TAILSCALE.takeIf { hasTailscale },
+                )
+                val preferred = request.preferredChannel?.takeIf {
+                    it != ActiveChannel.LAST_READING && it in baseChannels
+                }
+                if (preferred != null) {
+                    listOf(preferred) + baseChannels.filterNot { it == preferred }
+                } else {
+                    baseChannels
+                }
+            }
             TransportMode.BLUETOOTH -> listOfNotNull(ActiveChannel.BLUETOOTH.takeIf { hasBle })
             TransportMode.TAILSCALE -> listOfNotNull(ActiveChannel.TAILSCALE.takeIf { hasTailscale })
             TransportMode.WIFI -> listOfNotNull(ActiveChannel.WIFI.takeIf { hasLan })
         }
 
         if (channels.isEmpty()) {
+            val issue = if (request.transportMode == TransportMode.AUTO && hasLan) {
+                ConnectionIssue.TransportError(
+                    ActiveChannel.WIFI,
+                    "Wi-Fi local indisponível neste aparelho.",
+                )
+            } else {
+                ConnectionIssue.UnpairedTransportMode(request.transportMode)
+            }
             return SnapshotFetchOutcome.Failure(
-                issue = ConnectionIssue.UnpairedTransportMode(request.transportMode),
+                issue = issue,
                 credentials = credentials,
             )
         }
@@ -207,5 +234,16 @@ class CompanionSnapshotFetcher(
             bluetoothError = lastBleError,
             credentials = credentials,
         )
+    }
+}
+
+internal fun isWifiTransportActive(context: Context): Boolean {
+    val connectivityManager = context.getSystemService(ConnectivityManager::class.java) ?: return false
+    return try {
+        val activeNetwork = connectivityManager.activeNetwork ?: return false
+        val capabilities = connectivityManager.getNetworkCapabilities(activeNetwork) ?: return false
+        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+    } catch (_: SecurityException) {
+        true
     }
 }

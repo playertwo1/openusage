@@ -121,10 +121,14 @@ sequenceDiagram
 
 ### Android Automatic Channel Selection (`TransportMode.AUTO`)
 
+In `TransportMode.AUTO`, the companion remembers the last reachable channel (`Wi-Fi local`, `Bluetooth`, or `Tailscale`) and tries it first on subsequent foreground and 15-minute background refreshes. When the device has no active Wi-Fi transport (`NetworkCapabilities.TRANSPORT_WIFI`), local LAN discovery is skipped automatically. If the preferred channel fails, the fetcher falls back sequentially through the remaining eligible channels in `Wi-Fi → Bluetooth → Tailscale` order.
+
 ```mermaid
 flowchart TD
     Start["Refresh Triggered (App / Pull / 15m Worker)"] --> Mode{"Transport Mode"}
-    Mode -- "AUTO" --> Wifi["1. Try Same Wi-Fi (openusage-lan-v1 :18737)"]
+    Mode -- "AUTO" --> Pref["Try Last Reachable Channel First<br/>(skip LAN when off Wi-Fi)"]
+    Pref -- "Success" --> DonePref["Connected & Persist Channel"]
+    Pref -- "Fallback" --> Wifi["1. Try Same Wi-Fi (openusage-lan-v1 :18737)"]
     Wifi -- "Success" --> DoneWifi["Connected: Wi-Fi local conectado"]
     Wifi -- "Not found / timeout" --> Ble["2. Try Bluetooth LE GATT (MTU 517)"]
     Ble -- "Success" --> DoneBle["Connected: Bluetooth conectado"]
