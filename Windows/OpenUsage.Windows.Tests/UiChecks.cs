@@ -420,6 +420,7 @@ public static class UiChecks
         CheckSettingsConfirmationsAndAccessibility(directory);
         CheckAccountsMetricActionsSeverityAndDialogDefaults(directory);
         CheckHighContrastResetsFavoritesAndTooltips(directory);
+        CheckSettingsDialogsAndMiniWidgetUx(directory);
     }
 
     private static void CheckReauthenticationAndInlineRecovery(string directory, string? renderPath)
@@ -998,6 +999,177 @@ public static class UiChecks
         Check(!string.IsNullOrWhiteSpace(collapsedPill.ToolTip as string)
             && Equals(collapsedPill.ToolTip, AutomationProperties.GetName(collapsedPill)),
             "Collapsed Mini Widget Icon Pill Must Have Matching ToolTip");
+    }
+
+    private static void CheckSettingsDialogsAndMiniWidgetUx(string directory)
+    {
+        // 1. Settings preserves ScrollViewer.VerticalOffset on Companion toggles and RefreshPreferences,
+        //    and resets scroll offset when navigating fresh from Overview.
+        var settingsDir = Path.Combine(directory, "settings-ux");
+        var settingsStore = new AccountStore(settingsDir);
+        var account = new Account(Guid.NewGuid(), ProviderKind.Claude, "Work", new Credential("fixture-only"));
+        settingsStore.Add(account);
+        settingsStore.Edit(s =>
+        {
+            s.Display.Language = AppLanguage.En;
+            s.Display.Theme = ColorTheme.Light;
+            s.Companion.Enabled = true;
+            s.Companion.LanEnabled = false;
+            s.Companion.PairedDevices.Add(new CompanionDevice("dev-1", "hash-1", DateTimeOffset.UtcNow, "https", "Pixel 9"));
+        });
+        var errors = new List<(string Message, string Title)>();
+        var shell = new ShellView(settingsStore, false);
+        shell.ErrorRequested = (message, title) => errors.Add((message, title));
+        shell.Navigate("Settings");
+        Render(shell, 440, 400, null);
+        var scroll = Descendants(shell).OfType<C.ScrollViewer>().First();
+        Check(scroll.ScrollableHeight > 120, "Settings Page Must Be Scrollable In Compact Viewport");
+        scroll.ScrollToVerticalOffset(120);
+        Render(shell, 440, 400, null);
+        Check(scroll.VerticalOffset >= 100, "Settings ScrollViewer Must Scroll To Target Offset");
+
+        var lanToggle = Descendants(shell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Share on Same Wi-Fi");
+        lanToggle.IsChecked = true;
+        Render(shell, 440, 400, null);
+        var afterToggleScroll = Descendants(shell).OfType<C.ScrollViewer>().First();
+        Check(afterToggleScroll.VerticalOffset >= 100, "Toggling Companion Setting Must Preserve Settings Scroll Offset");
+
+        shell.RefreshPreferences();
+        Render(shell, 440, 400, null);
+        var afterRefreshScroll = Descendants(shell).OfType<C.ScrollViewer>().First();
+        Check(afterRefreshScroll.VerticalOffset >= 100, "RefreshPreferences On Settings Must Preserve Scroll Offset");
+
+        shell.Navigate("Overview");
+        shell.Navigate("Settings");
+        Render(shell, 440, 400, null);
+        var freshScroll = Descendants(shell).OfType<C.ScrollViewer>().First();
+        Check(freshScroll.VerticalOffset == 0, "Fresh Navigation To Settings Must Start At Top");
+
+        // 2. Per-account Companion share toggle reverts and shows localized error when persistence throws.
+        var shareToggle = Descendants(shell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Share Work");
+        Check(shareToggle.IsChecked == false, "New Account Must Start Unshared In Companion Settings");
+        errors.Clear();
+        using (new FileStream(Path.Combine(settingsDir, "accounts.dat"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            shareToggle.IsChecked = true;
+        }
+        Check(shareToggle.IsChecked == false && !settingsStore.State.Companion.SharedAccounts.Contains(account.Id),
+            "Failed Companion Share Toggle Must Revert CheckBox To Persisted State");
+        Check(errors.Count == 1 && errors[0].Message == AppStrings.Get("Error.Storage", settingsStore.State.Display),
+            "Failed Companion Share Toggle Must Report Friendly Localized Storage Error");
+
+        // 3. LoginPromptForm Copy Link and Copy Code confirm inline and survive COMException.
+        var originalClipboardWriter = WindowsIntegration.ClipboardTextWriter;
+        try
+        {
+            var copiedValues = new List<string>();
+            WindowsIntegration.ClipboardTextWriter = text => copiedValues.Add(text);
+            using var cts = new CancellationTokenSource();
+            using var prompt = new LoginPromptForm(
+                new LoginPrompt("Sign in to continue.", Url: "https://example.com/device", Code: "ABCD-1234"),
+                cts.Token,
+                new DisplayPreferences { Language = AppLanguage.En });
+            var promptSurface = (FrameworkElement)prompt.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
+            Render(promptSurface, 440, 320, null);
+
+            var copyLink = Descendants(promptSurface).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Copy Link");
+            var copyCode = Descendants(promptSurface).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Copy Code");
+            Click(copyLink);
+            Check(copiedValues.Last() == "https://example.com/device" && Equals(copyLink.Content, "Copied"),
+                "Copy Link Must Copy URL And Show Inline Copied Confirmation");
+            Click(copyCode);
+            Check(copiedValues.Last() == "ABCD-1234" && Equals(copyCode.Content, "Copied"),
+                "Copy Code Must Copy Device Code And Show Inline Copied Confirmation");
+
+            WindowsIntegration.ClipboardTextWriter = _ => throw new System.Runtime.InteropServices.COMException("CLIPBRD_E_CANT_OPEN", unchecked((int)0x800401D0));
+            Click(copyLink);
+            Render(promptSurface, 440, 320, null);
+            var expectedClipboardError = AppStrings.Get("Error.Clipboard", new DisplayPreferences { Language = AppLanguage.En });
+            var errorBlock = Descendants(promptSurface).OfType<C.TextBlock>().SingleOrDefault(t => t.Text == expectedClipboardError);
+            Check(errorBlock is not null && errorBlock.Visibility == Visibility.Visible,
+                "Clipboard COMException Must Be Handled Without Crashing And Show Inline Error");
+            Check(ReferenceEquals(errorBlock!.Foreground, promptSurface.TryFindResource("Danger")),
+                "Clipboard Error In LoginPromptForm Must Use Danger Foreground");
+        }
+        finally
+        {
+            WindowsIntegration.ClipboardTextWriter = originalClipboardWriter;
+        }
+
+        // 4. AddAccountForm styles validation errors with Danger and neutral status with Muted.
+        using (var api = new Api())
+        using (var addDialog = new AddAccountForm(settingsStore, api))
+        {
+            var addSurface = (FrameworkElement)addDialog.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
+            Render(addSurface, 430, 470, null);
+            var providerCombo = Descendants(addSurface).OfType<C.ComboBox>().Single();
+            providerCombo.SelectedIndex = 8; // OpenRouter (API key)
+            Render(addSurface, 430, 470, null);
+            var neutralStatus = Descendants(addSurface).OfType<C.TextBlock>()
+                .Single(t => t.Text == AppStrings.Get("AddAccount.StatusApiKey", settingsStore.State.Display));
+            Check(ReferenceEquals(neutralStatus.Foreground, addSurface.TryFindResource("Muted")),
+                "AddAccountForm Neutral Status Must Use Muted Foreground");
+
+            addDialog.SubmitAsync().GetAwaiter().GetResult();
+            Render(addSurface, 430, 470, null);
+            var invalidStatus = Descendants(addSurface).OfType<C.TextBlock>()
+                .Single(t => t.Text == AppStrings.Get("AddAccount.InvalidApiKey", settingsStore.State.Display));
+            Check(ReferenceEquals(invalidStatus.Foreground, addSurface.TryFindResource("Danger")),
+                "AddAccountForm Validation Error Must Use Danger Foreground");
+
+            providerCombo.SelectedIndex = 0; // OAuth provider resets to neutral
+            Render(addSurface, 430, 470, null);
+            var resetStatus = Descendants(addSurface).OfType<C.TextBlock>()
+                .Single(t => t.Text == AppStrings.Get("AddAccount.StatusBrowser", settingsStore.State.Display));
+            Check(ReferenceEquals(resetStatus.Foreground, addSurface.TryFindResource("Muted")),
+                "Switching Provider In AddAccountForm Must Restore Muted Foreground");
+        }
+
+        // 5. Mini Widget TextSize scaling, MenuSignature rebuild, AlertForm Surface brush, and Flyout empty state.
+        var miniStore = new AccountStore(Path.Combine(directory, "mini-ux"));
+        miniStore.Edit(s => { s.Display.Language = AppLanguage.En; s.Display.TextSize = 100; s.Display.MiniCollapsed = false; });
+        var emptyFlyout = new MiniFlyoutView();
+        emptyFlyout.Render(miniStore, [], null, "No accounts yet");
+        Render(emptyFlyout, 420, 200, null);
+        Check(Descendants(emptyFlyout).OfType<C.TextBlock>().Any(t => t.Text == "No usage yet"),
+            "MiniFlyoutView Must Render Localized Empty State When No Usage Rows Exist");
+
+        miniStore.Edit(s => s.Display.TextSize = 125);
+        emptyFlyout.Render(miniStore, [], null, "No accounts yet");
+        Check(((ScaleTransform)emptyFlyout.LayoutTransform).ScaleX == 1.25,
+            "MiniFlyoutView Must Apply TextSize ScaleTransform On Render");
+
+        using (var miniWidgetForm = new MiniWidgetForm(miniStore))
+        {
+            miniStore.Edit(s => s.Display.TextSize = 100);
+            miniWidgetForm.Render(new Dictionary<Guid, AccountStatus>(), "Fixture");
+            var miniView = (MiniWidgetView)miniWidgetForm.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
+            var menuAt100 = miniView.ContextMenu;
+            Check(((ScaleTransform)miniView.LayoutTransform).ScaleX == 1.0,
+                "MiniWidgetView Must Scale At 1.0 For TextSize 100");
+
+            miniStore.Edit(s => s.Display.TextSize = 125);
+            miniWidgetForm.Render(new Dictionary<Guid, AccountStatus>(), "Fixture");
+            Check(((ScaleTransform)miniView.LayoutTransform).ScaleX == 1.25,
+                "MiniWidgetView Must Re-Apply TextSize ScaleTransform On Render");
+            Check(!ReferenceEquals(menuAt100, miniView.ContextMenu),
+                "MiniWidgetForm Must Rebuild ContextMenu When TextSize Changes");
+            Check(((ScaleTransform)miniView.ContextMenu.LayoutTransform).ScaleX == 1.25,
+                "MiniWidgetForm ContextMenu Must Apply TextSize ScaleTransform");
+
+            miniWidgetForm.ShowAlert(ProviderKind.Claude, "Claude · Work", "Session: 10% left", danger: true);
+            var alertView = miniWidgetForm.AlertView!;
+            Check(((ScaleTransform)alertView.LayoutTransform).ScaleX == 1.25,
+                "AlertForm Must Apply TextSize ScaleTransform");
+            var alertBorder = (C.Border)alertView.Content;
+            var alertLocalBg = alertBorder.ReadLocalValue(C.Border.BackgroundProperty);
+            Check(alertLocalBg != DependencyProperty.UnsetValue && alertLocalBg is not SolidColorBrush,
+                "AlertForm Pill Background Must Use DynamicResource Surface Instead Of Hardcoded Brushes.Black");
+            var highContrastSurface = new SolidColorBrush(Colors.White);
+            alertView.Resources["Surface"] = highContrastSurface;
+            Check(ReferenceEquals(alertBorder.Background, highContrastSurface),
+                "AlertForm Pill Background Must Dynamically Resolve Surface Resource");
+        }
     }
 
     private static void Render(FrameworkElement element, double width, double height, string? path)

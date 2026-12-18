@@ -41,7 +41,7 @@ internal sealed class AddAccountForm : Form
         var keyPage = DialogSurface.Button(S("AddAccount.CreateApiKey"), () =>
         {
             try { WindowsIntegration.OpenUrl(Selected.KeyPage()!); }
-            catch (Exception error) { AppLog.Error("KeyPage", error); status.Text = AppLog.Friendly(error, display); }
+            catch (Exception error) { AppLog.Error("KeyPage", error); SetStatus(AppLog.Friendly(error, display), isError: true); }
         });
         keyPage.HorizontalAlignment = W.HorizontalAlignment.Left; keyPage.Margin = new W.Thickness(0, 5, 0, 0); keyBlock.Children.Add(keyPage); content.Children.Add(keyBlock);
         status.Margin = new W.Thickness(0, 16, 0, 16); content.Children.Add(status);
@@ -51,21 +51,23 @@ internal sealed class AddAccountForm : Form
         {
             keyBlock.Visibility = Selected.UsesApiKey() ? W.Visibility.Visible : W.Visibility.Collapsed;
             signIn.Content = Selected.UsesApiKey() ? S("AddAccount.Title") : S("AddAccount.SignIn");
-            status.Text = Selected.UsesApiKey() ? S("AddAccount.StatusApiKey") : S("AddAccount.StatusBrowser");
+            SetStatus(Selected.UsesApiKey() ? S("AddAccount.StatusApiKey") : S("AddAccount.StatusBrowser"), isError: false);
         };
         provider.SelectedIndex = 0;
         FormClosing += (_, _) => lifetime.Cancel();
     }
     private ProviderKind Selected => (ProviderKind)((C.ComboBoxItem)provider.SelectedItem).Tag;
 
+    internal Task SubmitAsync() => SignInAsync();
+
     private async Task SignInAsync()
     {
         if (signingIn is not null) return;
         var kind = Selected;
         var display = store.State.Display;
-        if (kind.UsesApiKey() && !AccountStore.ValidSecret(key.Password.Trim())) { status.Text = AppStrings.Get("AddAccount.InvalidApiKey", display); return; }
+        if (kind.UsesApiKey() && !AccountStore.ValidSecret(key.Password.Trim())) { SetStatus(AppStrings.Get("AddAccount.InvalidApiKey", display), isError: true); return; }
         signingIn = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token); signingIn.CancelAfter(TimeSpan.FromMinutes(15));
-        provider.IsEnabled = signIn.IsEnabled = key.IsEnabled = label.IsEnabled = false; status.Text = AppStrings.Get("AddAccount.Connecting", display);
+        provider.IsEnabled = signIn.IsEnabled = key.IsEnabled = label.IsEnabled = false; SetStatus(AppStrings.Get("AddAccount.Connecting", display), isError: false);
         try
         {
             var result = kind.UsesApiKey() ? new LoginResult(kind.Name() + " Account", new Credential(key.Password.Trim())) : await login.SignInAsync(kind, (prompt, ct) => LoginPromptForm.PromptAsync(this, prompt, store.State.Display, ct), signingIn.Token);
@@ -74,9 +76,15 @@ internal sealed class AddAccountForm : Form
             store.Add(new Account(Guid.NewGuid(), kind, name, result.Credential));
             DialogResult = DialogResult.OK; Close();
         }
-        catch (OperationCanceledException) { if (!IsDisposed) status.Text = AppStrings.Get("AddAccount.Cancelled", display); }
-        catch (Exception error) { AppLog.Error("SignIn", error); if (!IsDisposed) status.Text = AppLog.Friendly(error, display); }
+        catch (OperationCanceledException) { if (!IsDisposed) SetStatus(AppStrings.Get("AddAccount.Cancelled", display), isError: false); }
+        catch (Exception error) { AppLog.Error("SignIn", error); if (!IsDisposed) SetStatus(AppLog.Friendly(error, display), isError: true); }
         finally { signingIn.Dispose(); signingIn = null; if (!IsDisposed) provider.IsEnabled = signIn.IsEnabled = key.IsEnabled = label.IsEnabled = true; }
+    }
+
+    private void SetStatus(string text, bool isError)
+    {
+        status.Text = text;
+        status.SetResourceReference(C.TextBlock.ForegroundProperty, isError ? "Danger" : "Muted");
     }
     protected override void Dispose(bool disposing)
     {

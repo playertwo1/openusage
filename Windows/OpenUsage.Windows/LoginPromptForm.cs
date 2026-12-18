@@ -7,7 +7,10 @@ internal sealed class LoginPromptForm : Form
 {
     private readonly TaskCompletionSource<string?> result = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly CancellationTokenRegistration registration;
+    private readonly CancellationTokenSource copyLifetime = new();
     private readonly DisplayPreferences display;
+    private readonly C.TextBlock copyStatus = DialogSurface.Text("", 11, true);
+    private readonly Dictionary<C.Button, int> copyGenerations = [];
     public Task<string?> Result => result.Task;
     public LoginPromptForm(LoginPrompt prompt, CancellationToken ct, DisplayPreferences? display = null)
     {
@@ -24,14 +27,17 @@ internal sealed class LoginPromptForm : Form
             var code = new C.TextBox { Text = prompt.Code, IsReadOnly = true, FontSize = 24, FontWeight = W.FontWeights.SemiBold, Margin = new W.Thickness(0, 8, 0, 10) };
             System.Windows.Automation.AutomationProperties.SetName(code, S("LoginPrompt.DeviceCodeA11y")); content.Children.Add(code);
         }
-        var actions = new C.WrapPanel { Margin = new W.Thickness(0, 8, 0, 16) };
+        var actions = new C.WrapPanel { Margin = new W.Thickness(0, 8, 0, 8) };
         if (prompt.Url is not null)
         {
             actions.Children.Add(DialogSurface.Button(S("LoginPrompt.OpenBrowser"), () => Open(prompt.Url), true));
-            actions.Children.Add(DialogSurface.Button(S("LoginPrompt.CopyLink"), () => System.Windows.Clipboard.SetText(prompt.Url)));
-            if (prompt.Code is not null) actions.Children.Add(DialogSurface.Button(S("LoginPrompt.CopyCode"), () => System.Windows.Clipboard.SetText(prompt.Code)));
+            actions.Children.Add(CopyButton(S("LoginPrompt.CopyLink"), prompt.Url, "LoginPromptCopyLink"));
+            if (prompt.Code is not null) actions.Children.Add(CopyButton(S("LoginPrompt.CopyCode"), prompt.Code, "LoginPromptCopyCode"));
         }
         content.Children.Add(actions);
+        copyStatus.Visibility = W.Visibility.Collapsed;
+        copyStatus.Margin = new W.Thickness(0, 0, 0, 8);
+        content.Children.Add(copyStatus);
         if (prompt.AcceptsPastedCode)
         {
             content.Children.Add(DialogSurface.Text(S("LoginPrompt.AuthorizationCode"), 12));
@@ -50,6 +56,49 @@ internal sealed class LoginPromptForm : Form
         Shown += (_, _) => { if (prompt.Url is not null && !ct.IsCancellationRequested) Open(prompt.Url); };
         registration = ct.Register(() => { if (IsHandleCreated && !IsDisposed) BeginInvoke(() => Close()); result.TrySetCanceled(ct); });
     }
+    private C.Button CopyButton(string label, string value, string operation)
+    {
+        C.Button? button = null;
+        button = DialogSurface.Button(label, () =>
+        {
+            if (WindowsIntegration.TryCopyToClipboard(value, operation, out _))
+            {
+                var generation = copyGenerations.GetValueOrDefault(button!) + 1;
+                copyGenerations[button!] = generation;
+                var copied = AppStrings.Get("Common.Copied", display);
+                button!.Content = copied;
+                System.Windows.Automation.AutomationProperties.SetName(button, copied);
+                copyStatus.Text = "";
+                copyStatus.Visibility = W.Visibility.Collapsed;
+                _ = ResetCopyLabelAsync(button, label, generation);
+            }
+            else
+            {
+                copyStatus.Text = AppStrings.Get("Error.Clipboard", display);
+                copyStatus.SetResourceReference(C.TextBlock.ForegroundProperty, "Danger");
+                copyStatus.Visibility = W.Visibility.Visible;
+            }
+        });
+        return button;
+    }
+
+    private async Task ResetCopyLabelAsync(C.Button button, string label, int generation)
+    {
+        var token = copyLifetime.Token;
+        try { await Task.Delay(1800, token); }
+        catch (OperationCanceledException) { return; }
+        if (IsDisposed || token.IsCancellationRequested) return;
+        void Restore()
+        {
+            if (IsDisposed || token.IsCancellationRequested) return;
+            if (copyGenerations.GetValueOrDefault(button) != generation) return;
+            button.Content = label;
+            System.Windows.Automation.AutomationProperties.SetName(button, label);
+        }
+        if (button.Dispatcher.CheckAccess()) Restore();
+        else _ = button.Dispatcher.BeginInvoke(Restore);
+    }
+
     private void Open(string url)
     {
         try { WindowsIntegration.OpenUrl(url); }
@@ -73,5 +122,5 @@ internal sealed class LoginPromptForm : Form
         if (owner.InvokeRequired) owner.BeginInvoke(ShowPrompt); else ShowPrompt();
         return completion.Task;
     }
-    protected override void Dispose(bool disposing) { if (disposing) registration.Dispose(); base.Dispose(disposing); }
+    protected override void Dispose(bool disposing) { if (disposing) { registration.Dispose(); copyLifetime.Cancel(); copyLifetime.Dispose(); } base.Dispose(disposing); }
 }
