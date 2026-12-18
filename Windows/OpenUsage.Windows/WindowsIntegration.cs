@@ -31,6 +31,35 @@ internal static partial class WindowsIntegration
     }
     /// <summary>No entry means enabled; otherwise an odd first byte (03, 07) means the user disabled it.</summary>
     public static bool IsStartupApproved(byte[]? value) => value is not { Length: > 0 } || (value[0] & 1) == 0;
+    internal static Action<string> ClipboardTextWriter { get; set; } = System.Windows.Clipboard.SetText;
+
+    internal static bool TryCopyToClipboard(string text, string operation, out Exception? error)
+    {
+        error = null;
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            try
+            {
+                ClipboardTextWriter(text);
+                error = null;
+                return true;
+            }
+            catch (COMException ex) when (attempt < 2)
+            {
+                error = ex;
+                Thread.Sleep(25);
+            }
+            catch (Exception ex)
+            {
+                AppLog.Error(operation, ex);
+                error = ex;
+                return false;
+            }
+        }
+        if (error is not null) AppLog.Error(operation, error);
+        return false;
+    }
+
     public static void OpenUrl(string url)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != "https")

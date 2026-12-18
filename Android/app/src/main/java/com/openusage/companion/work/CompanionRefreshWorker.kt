@@ -47,7 +47,7 @@ class CompanionRefreshWorker(
     override suspend fun doWork(): Result {
         val deps = dependencyProvider(applicationContext)
         return try {
-            val persisted = deps.store.load()
+            val persisted = deps.store.load(includeWindowStates = false, includeAlertHistory = false)
             if (!persisted.isPaired || persisted.demoMode) {
                 return Result.success()
             }

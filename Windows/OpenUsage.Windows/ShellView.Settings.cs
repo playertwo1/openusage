@@ -13,7 +13,7 @@ namespace OpenUsage.Windows;
 
 public sealed partial class ShellView
 {
-    private FrameworkElement SettingsPage()
+    private FrameworkElement SettingsPage(double initialScrollOffset = 0)
     {
         var display = store.State.Display;
         var culture = AppStrings.CultureFor(display);
@@ -239,12 +239,24 @@ public sealed partial class ShellView
         {
             foreach (var account in store.State.Accounts)
             {
-                var shared = store.State.Companion.SharedAccounts.Contains(account.Id);
-                Row(companionGroup, F("Settings.Companion.ShareProvider", account.Kind.Name()), account.Label, Toggle(F("Settings.Companion.ShareAccountA11y", account.Label), shared, value =>
+                var accountId = account.Id;
+                var shared = store.State.Companion.SharedAccounts.Contains(accountId);
+                WpfCheckBox? shareToggle = null;
+                var revertingShare = false;
+                shareToggle = Toggle(F("Settings.Companion.ShareAccountA11y", account.Label), shared, value =>
                 {
-                    try { store.SetCompanionShared(account.Id, value); }
-                    catch (Exception error) { AppLog.Error("CompanionShare", error); }
-                }));
+                    if (revertingShare) return;
+                    try { store.SetCompanionShared(accountId, value); }
+                    catch (Exception error)
+                    {
+                        AppLog.Error("CompanionShare", error, accountId);
+                        revertingShare = true;
+                        try { shareToggle!.IsChecked = store.State.Companion.SharedAccounts.Contains(accountId); }
+                        finally { revertingShare = false; }
+                        ErrorRequested(AppLog.Friendly(error, store.State.Display), "OpenUsage");
+                    }
+                });
+                Row(companionGroup, F("Settings.Companion.ShareProvider", account.Kind.Name()), account.Label, shareToggle);
             }
         }
 
@@ -278,14 +290,41 @@ public sealed partial class ShellView
             serveHint.Margin = new Thickness(0, 2, 0, 8);
 
             var serveActions = new WrapPanel { Orientation = WpfOrientation.Horizontal };
-            var copyServeButton = Button(S("Settings.Companion.CopyUrl"), "QuietButton", () =>
+            var copyServeLabel = S("Settings.Companion.CopyUrl");
+            var copyServeGeneration = 0;
+            System.Windows.Controls.Button? copyServeButton = null;
+            copyServeButton = Button(copyServeLabel, "QuietButton", () =>
             {
                 if (discoveredServeUrl is null) return;
-                try { System.Windows.Clipboard.SetText(discoveredServeUrl); }
-                catch (Exception error) { AppLog.Error("CompanionCopyUrl", error); }
+                if (WindowsIntegration.TryCopyToClipboard(discoveredServeUrl, "CompanionCopyUrl", out _))
+                {
+                    var generation = ++copyServeGeneration;
+                    var copiedLabel = S("Common.Copied");
+                    copyServeButton!.Content = copiedLabel;
+                    AutomationProperties.SetName(copyServeButton, copiedLabel);
+                    _ = ResetCopyServeFeedbackAsync(generation);
+                }
+                else
+                {
+                    ErrorRequested(S("Error.Clipboard"), "OpenUsage");
+                }
             });
             copyServeButton.IsEnabled = false;
             serveActions.Children.Add(copyServeButton);
+
+            async Task ResetCopyServeFeedbackAsync(int generation)
+            {
+                try { await Task.Delay(1800, pageToken); }
+                catch (OperationCanceledException) { return; }
+                void Restore()
+                {
+                    if (pageToken.IsCancellationRequested || copyServeGeneration != generation || copyServeButton is null) return;
+                    copyServeButton.Content = copyServeLabel;
+                    AutomationProperties.SetName(copyServeButton, copyServeLabel);
+                }
+                if (Dispatcher.CheckAccess()) Restore();
+                else _ = Dispatcher.BeginInvoke(Restore);
+            }
 
             var exposeServeButton = Button(S("Settings.Companion.EnableHttps"), "QuietButton", () => { });
             exposeServeButton.Margin = new Thickness(6, 0, 0, 0);
@@ -487,7 +526,9 @@ public sealed partial class ShellView
         var exit = Button(S("Settings.ExitApp"), "QuietButton", () => ExitRequested?.Invoke());
         exit.Margin = new Thickness(6, 0, 0, 0); actions.Children.Add(exit);
         page.Children.Add(actions);
-        return new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        var scroll = new ScrollViewer { Content = page, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        if (initialScrollOffset > 0) scroll.ScrollToVerticalOffset(initialScrollOffset);
+        return scroll;
     }
 
     private FrameworkElement ThemeChoice(DisplayPreferences display)

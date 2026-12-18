@@ -155,12 +155,16 @@ class AccountRepository(
     /** Adds a signed-in account at the bottom. Signing in to an account already in the list replaces its sign-in. */
     suspend fun add(provider: Provider, result: LoginResult, targetAccountId: String? = null): Account {
         val newId = UUID.randomUUID().toString()
-        val identity = result.credential.extras[Credential.IDENTITY]
+        val identity = result.credential.identity()
         return persistMutation { current ->
-            val existing = targetAccountId?.let { id ->
+            val existing = identity?.let { id ->
+                current.firstOrNull { it.provider == provider && it.credential.identity() == id }
+            } ?: targetAccountId?.let { id ->
                 current.firstOrNull { it.id == id && it.provider == provider }
-            } ?: identity?.let { id ->
-                current.firstOrNull { it.provider == provider && it.credential.extras[Credential.IDENTITY] == id }
+                    ?.takeIf { target ->
+                        val targetIdentity = target.credential.identity()
+                        identity == null || targetIdentity == null || targetIdentity == identity
+                    }
             }
             val account = existing?.copy(
                 label = result.label,
@@ -182,6 +186,8 @@ class AccountRepository(
             )
         }!!
     }
+
+    private fun Credential.identity(): String? = extras[Credential.IDENTITY]?.takeIf { it.isNotBlank() }
 
     suspend fun remove(id: String) {
         persistMutation { current ->

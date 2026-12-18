@@ -173,7 +173,8 @@ class BluetoothCompanionClient(
 ) {
     suspend fun scanHosts(timeoutMs: Long = defaultTimeoutMs): Result<List<DiscoveredBluetoothHost>> {
         return try {
-            val hosts = withTimeout(timeoutMs) { transport.scanForHosts(timeoutMs) }
+            val scanWindowMs = computeScanWindowMs(timeoutMs)
+            val hosts = withTimeout(timeoutMs) { transport.scanForHosts(scanWindowMs) }
             Result.success(hosts)
         } catch (e: TimeoutCancellationException) {
             Result.failure(IllegalStateException("Tempo esgotado ao buscar notebooks por Bluetooth.", e))
@@ -184,6 +185,16 @@ class BluetoothCompanionClient(
         } catch (e: Exception) {
             Result.failure(IllegalStateException(e.message ?: "Bluetooth indisponível.", e))
         }
+    }
+
+    internal fun computeScanWindowMs(timeoutMs: Long): Long {
+        if (timeoutMs <= 1L) return timeoutMs.coerceAtLeast(1L)
+        val headroomMs = minOf(SCAN_TIMEOUT_HEADROOM_MS, maxOf(1L, timeoutMs / 4L))
+        return (timeoutMs - headroomMs).coerceAtLeast(1L)
+    }
+
+    companion object {
+        internal const val SCAN_TIMEOUT_HEADROOM_MS = 1_000L
     }
 
     suspend fun pair(

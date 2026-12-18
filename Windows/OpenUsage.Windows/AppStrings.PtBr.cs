@@ -162,6 +162,8 @@ public static partial class AppStrings
         ["Dashboard.Empty.DetailFirst"] = "Conecte suas contas para ver limites, saldos e horários de reinício em um só lugar.",
         ["Dashboard.Empty.TitleFavorites"] = "Nenhuma favorita para mostrar",
         ["Dashboard.Empty.DetailFavorites"] = "Favorite uma métrica ou volte para Todas para ver seu uso.",
+        ["Dashboard.Empty.ShowAll"] = "Mostrar todas as contas",
+        ["Dashboard.Empty.OpenAccounts"] = "Abrir Contas",
         ["Dashboard.AccountsCountSingular"] = "1 conta",
         ["Dashboard.AccountsCountPlural"] = "{0} contas",
         ["Dashboard.ProviderActionsA11y"] = "Ações do provedor {0}",
@@ -184,7 +186,6 @@ public static partial class AppStrings
 
         ["Pace.RunsOut"] = "Acaba {0}",
         ["Pace.LastsWeek"] = "Dura a semana",
-        ["Pace.OnPace"] = "no ritmo",
 
         ["Alert.BodyBase"] = "{0}: restam {1}%",
         ["Alert.RunsOutSuffix"] = " · Nesse ritmo acaba {0}, antes do fim da semana",
@@ -280,6 +281,8 @@ public static partial class AppStrings
         ["Error.Crypto"] = "O Windows não conseguiu desbloquear as credenciais deste aplicativo. Use a conta do Windows que as adicionou.",
         ["Error.ReauthOAuth"] = "Seu login expirou. Entre novamente para manter suas configurações.",
         ["Error.ReauthApiKey"] = "Sua chave de API foi rejeitada. Atualize sua chave de API para manter suas configurações.",
-        ["Error.Generic"] = "A operação falhou. Veja o tipo do erro no log do aplicativo."
+        ["Error.Clipboard"] = "Não foi possível acessar a área de transferência. Outro aplicativo pode estar usando-a. Tente novamente.",
+        ["Error.Generic"] = "A operação falhou. Veja o tipo do erro no log do aplicativo.",
+        ["Common.Copied"] = "Copiado"
     };
 }
