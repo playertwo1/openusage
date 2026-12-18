@@ -14,6 +14,7 @@ import com.openusage.companion.data.CompanionSqliteStore
 import com.openusage.companion.data.LocalAlertRecord
 import com.openusage.companion.data.SnapshotFetchOutcome
 import com.openusage.companion.data.SnapshotFetchRequest
+import com.openusage.companion.data.isWifiTransportActive
 import com.openusage.companion.model.SnapshotParseResult
 import com.openusage.companion.model.SnapshotParser
 import com.openusage.companion.network.CompanionApiClient
@@ -59,6 +60,7 @@ class CompanionRefreshWorker(
                     bluetoothDeviceAddress = persisted.bluetoothDeviceAddress,
                     transportMode = persisted.transportMode,
                     allowBluetooth = false,
+                    preferredChannel = persisted.lastReachableChannel,
                 ),
             )
             if (outcome !is SnapshotFetchOutcome.Success) {
@@ -81,6 +83,7 @@ class CompanionRefreshWorker(
                 connectionOnline = true,
                 notificationsPermissionGranted = deps.hasNotificationPermission(),
             )
+            deps.store.saveLastReachableChannel(outcome.channel)
             deps.postAlerts(commit.newAlerts, now)
             deps.updateWidgets()
             Result.success()
@@ -108,6 +111,7 @@ class CompanionRefreshWorker(
                     api = CompanionApiClient(),
                     lanClient = LanCompanionClient(),
                     bluetoothClient = null,
+                    isWifiConnected = { isWifiTransportActive(app) },
                 ),
                 clock = { Instant.now() },
                 hasNotificationPermission = { CompanionNotificationHelper.hasPermission(app) },
