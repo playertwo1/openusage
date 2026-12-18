@@ -732,4 +732,197 @@ class AccountRepositoryTest {
             assertEquals(renewalMarks, updated.weeklyRenewalMarks)
         }
     }
+
+    @Test
+    fun reauthenticatingWithAnotherStoredIdentityUpdatesMatchingAccountAndLeavesTargetUntouched() = runTest {
+        val now = 10_000_000L
+        val resetAt = now + 3_600_000L
+        val historyA = listOf(UsageHistoryPoint(now - 120_000L, listOf(Metric("Weekly", 25.0, resetsAtMillis = resetAt))))
+        val historyB = listOf(UsageHistoryPoint(now - 60_000L, listOf(Metric("Weekly", 75.0, resetsAtMillis = resetAt))))
+        val alertsA = mapOf("Session" to AlertMark(threshold = 20, resetsAtMillis = resetAt))
+        val alertsB = mapOf("Session" to AlertMark(threshold = 80, resetsAtMillis = resetAt))
+        val renewalsA = mapOf("Weekly" to WeeklyRenewalMark(resetsAtMillis = resetAt, notifiedLeadHours = setOf(24)))
+        val renewalsB = mapOf("Weekly" to WeeklyRenewalMark(resetsAtMillis = resetAt, notifiedLeadHours = setOf(12)))
+        val snapshotA = UsageSnapshot("Plus", listOf(Metric("Weekly", 25.0, resetsAtMillis = resetAt)))
+        val snapshotB = UsageSnapshot("Pro", listOf(Metric("Weekly", 75.0, resetsAtMillis = resetAt)))
+
+        val accountA = Account(
+            id = "acct-a",
+            provider = Provider.CODEX,
+            label = "a@exemplo.com",
+            credential = Credential("expired-a", extras = mapOf(Credential.IDENTITY to "id-a")),
+            lastSnapshot = snapshotA,
+            lastUpdatedMillis = now - 120_000L,
+            lastError = "Sessão expirada. Entre de novo para atualizar esta conta.",
+            needsReauth = true,
+            retryAfterMillis = now + 60_000L,
+            alertMarks = alertsA,
+            usageHistory = historyA,
+            weeklyRenewalMarks = renewalsA,
+        )
+        val accountB = Account(
+            id = "acct-b",
+            provider = Provider.CODEX,
+            label = "b@exemplo.com",
+            credential = Credential("stale-b", extras = mapOf(Credential.IDENTITY to "id-b")),
+            lastSnapshot = snapshotB,
+            lastUpdatedMillis = now - 60_000L,
+            lastError = "Sessão expirada. Entre de novo para atualizar esta conta.",
+            needsReauth = true,
+            retryAfterMillis = now + 30_000L,
+            alertMarks = alertsB,
+            usageHistory = historyB,
+            weeklyRenewalMarks = renewalsB,
+        )
+        val encoded = """{"version":1,"accounts":[${LenientJson.encodeToString(Account.serializer(), accountA)},${LenientJson.encodeToString(Account.serializer(), accountB)}]}"""
+        val repo = repository(FakeHttp(), MemorySecretStore(encoded), now = now)
+
+        val updated = repo.add(
+            provider = Provider.CODEX,
+            result = LoginResult("b-new@exemplo.com", Credential("fresh-b", extras = mapOf(Credential.IDENTITY to "id-b"))),
+            targetAccountId = accountA.id,
+        )
+
+        assertEquals(2, repo.accounts.value.size)
+        assertEquals(accountB.id, updated.id)
+
+        val storedA = repo.accounts.value[0]
+        assertEquals(accountA, storedA)
+
+        val storedB = repo.accounts.value[1]
+        assertEquals(accountB.id, storedB.id)
+        assertEquals("b-new@exemplo.com", storedB.label)
+        assertEquals("fresh-b", storedB.credential.accessToken)
+        assertEquals("id-b", storedB.credential.extras[Credential.IDENTITY])
+        assertFalse(storedB.needsReauth)
+        assertNull(storedB.lastError)
+        assertNull(storedB.retryAfterMillis)
+        assertEquals(snapshotB, storedB.lastSnapshot)
+        assertEquals(historyB, storedB.usageHistory)
+        assertEquals(alertsB, storedB.alertMarks)
+        assertEquals(renewalsB, storedB.weeklyRenewalMarks)
+    }
+
+    @Test
+    fun reauthenticatingWithNewDifferingIdentityInsertsNewAccountAndLeavesTargetUntouched() = runTest {
+        val now = 10_000_000L
+        val resetAt = now + 3_600_000L
+        val historyA = listOf(UsageHistoryPoint(now - 60_000L, listOf(Metric("Weekly", 40.0, resetsAtMillis = resetAt))))
+        val alertsA = mapOf("Session" to AlertMark(threshold = 20, resetsAtMillis = resetAt))
+        val renewalsA = mapOf("Weekly" to WeeklyRenewalMark(resetsAtMillis = resetAt, notifiedLeadHours = setOf(24)))
+        val snapshotA = UsageSnapshot("Pro", listOf(Metric("Weekly", 40.0, resetsAtMillis = resetAt)))
+
+        val accountA = Account(
+            id = "acct-a",
+            provider = Provider.CLAUDE,
+            label = "a@exemplo.com",
+            credential = Credential("expired-a", extras = mapOf(Credential.IDENTITY to "id-a")),
+            lastSnapshot = snapshotA,
+            lastUpdatedMillis = now - 60_000L,
+            lastError = "Sessão expirada. Entre de novo para atualizar esta conta.",
+            needsReauth = true,
+            retryAfterMillis = now + 60_000L,
+            alertMarks = alertsA,
+            usageHistory = historyA,
+            weeklyRenewalMarks = renewalsA,
+        )
+        val encoded = """{"version":1,"accounts":[${LenientJson.encodeToString(Account.serializer(), accountA)}]}"""
+        val repo = repository(FakeHttp(), MemorySecretStore(encoded), now = now)
+
+        val added = repo.add(
+            provider = Provider.CLAUDE,
+            result = LoginResult("c@exemplo.com", Credential("fresh-c", extras = mapOf(Credential.IDENTITY to "id-c"))),
+            targetAccountId = accountA.id,
+        )
+
+        assertEquals(2, repo.accounts.value.size)
+        assertNotEquals(accountA.id, added.id)
+        assertEquals(accountA, repo.accounts.value[0])
+
+        val storedC = repo.accounts.value[1]
+        assertEquals(added.id, storedC.id)
+        assertEquals("c@exemplo.com", storedC.label)
+        assertEquals("fresh-c", storedC.credential.accessToken)
+        assertEquals("id-c", storedC.credential.extras[Credential.IDENTITY])
+        assertNull(storedC.lastSnapshot)
+        assertTrue(storedC.usageHistory.isEmpty())
+        assertTrue(storedC.alertMarks.isEmpty())
+        assertTrue(storedC.weeklyRenewalMarks.isEmpty())
+        assertFalse(storedC.needsReauth)
+    }
+
+    @Test
+    fun reauthenticatingLegacyTargetOrMissingIncomingIdentityUpdatesTargetInPlace() = runTest {
+        val now = 10_000_000L
+        val resetAt = now + 3_600_000L
+        val history = listOf(UsageHistoryPoint(now - 60_000L, listOf(Metric("Weekly", 55.0, resetsAtMillis = resetAt))))
+        val alerts = mapOf("Session" to AlertMark(threshold = 50, resetsAtMillis = resetAt))
+        val renewals = mapOf("Weekly" to WeeklyRenewalMark(resetsAtMillis = resetAt, notifiedLeadHours = setOf(24)))
+        val snapshot = UsageSnapshot("Max", listOf(Metric("Weekly", 55.0, resetsAtMillis = resetAt)))
+
+        // Case 1: legacy stored account without Credential.IDENTITY gets re-authenticated with a new identity.
+        val legacyAccount = Account(
+            id = "acct-legacy",
+            provider = Provider.CLAUDE,
+            label = "legacy@exemplo.com",
+            credential = Credential("expired-legacy"),
+            lastSnapshot = snapshot,
+            lastUpdatedMillis = now - 60_000L,
+            lastError = "Sessão expirada. Entre de novo para atualizar esta conta.",
+            needsReauth = true,
+            alertMarks = alerts,
+            usageHistory = history,
+            weeklyRenewalMarks = renewals,
+        )
+        val repo1 = repository(
+            FakeHttp(),
+            MemorySecretStore("""{"version":1,"accounts":[${LenientJson.encodeToString(Account.serializer(), legacyAccount)}]}"""),
+            now = now,
+        )
+        val upgraded = repo1.add(
+            provider = Provider.CLAUDE,
+            result = LoginResult("legacy@exemplo.com", Credential("fresh-1", extras = mapOf(Credential.IDENTITY to "id-legacy"))),
+            targetAccountId = legacyAccount.id,
+        )
+        assertEquals(1, repo1.accounts.value.size)
+        assertEquals(legacyAccount.id, upgraded.id)
+        assertEquals("id-legacy", upgraded.credential.extras[Credential.IDENTITY])
+        assertEquals(history, upgraded.usageHistory)
+        assertEquals(alerts, upgraded.alertMarks)
+        assertEquals(renewals, upgraded.weeklyRenewalMarks)
+        assertFalse(upgraded.needsReauth)
+
+        // Case 2: target has an identity, but Claude profile fetch fails during re-auth and returns no identity.
+        val fallbackUpdated = repo1.add(
+            provider = Provider.CLAUDE,
+            result = LoginResult("Conta Claude", Credential("fresh-2")),
+            targetAccountId = upgraded.id,
+        )
+        assertEquals(1, repo1.accounts.value.size)
+        assertEquals(legacyAccount.id, fallbackUpdated.id)
+        assertEquals("fresh-2", fallbackUpdated.credential.accessToken)
+        assertEquals(history, fallbackUpdated.usageHistory)
+        assertEquals(alerts, fallbackUpdated.alertMarks)
+        assertEquals(renewals, fallbackUpdated.weeklyRenewalMarks)
+    }
+
+    @Test
+    fun blankCredentialIdentitiesAreTreatedAsAbsentAndDoNotCollide() = runTest {
+        val repo = repository(FakeHttp())
+        val first = repo.add(Provider.CLAUDE, LoginResult("first@exemplo.com", Credential("tok-1", extras = mapOf(Credential.IDENTITY to "   "))))
+        val second = repo.add(Provider.CLAUDE, LoginResult("second@exemplo.com", Credential("tok-2", extras = mapOf(Credential.IDENTITY to ""))))
+
+        assertEquals(2, repo.accounts.value.size)
+        assertNotEquals(first.id, second.id)
+
+        val updatedFirst = repo.add(
+            provider = Provider.CLAUDE,
+            result = LoginResult("first-updated@exemplo.com", Credential("tok-3", extras = mapOf(Credential.IDENTITY to " "))),
+            targetAccountId = first.id,
+        )
+        assertEquals(2, repo.accounts.value.size)
+        assertEquals(first.id, updatedFirst.id)
+        assertEquals("tok-3", repo.accounts.value[0].credential.accessToken)
+        assertEquals("tok-2", repo.accounts.value[1].credential.accessToken)
+    }
 }
