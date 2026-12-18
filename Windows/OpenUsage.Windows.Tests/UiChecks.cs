@@ -418,6 +418,7 @@ public static class UiChecks
         Check(Descendants(shell.Dashboard).OfType<C.Button>().Any(b => Equals(b.Content, "Add Account")), "Empty View Must Offer Account Setup");
         CheckReauthenticationAndInlineRecovery(directory, renderPath);
         CheckSettingsConfirmationsAndAccessibility(directory);
+        CheckAccountsMetricActionsSeverityAndDialogDefaults(directory);
         CheckHighContrastResetsFavoritesAndTooltips(directory);
         CheckSettingsDialogsAndMiniWidgetUx(directory);
     }
@@ -681,6 +682,168 @@ public static class UiChecks
         Descendants(settingsShell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Local Tailscale Bridge").IsChecked = false;
         Check(confirmCalls.Count == 0 && !settingsStore.State.Companion.Enabled && settingsStore.State.Companion.PairedDevices.Single().Id == bleDevice.Id,
             "Disabling LocalBridge With Zero HTTPS Devices Must Not Prompt");
+    }
+
+    private static void CheckAccountsMetricActionsSeverityAndDialogDefaults(string directory)
+    {
+        var testStore = new AccountStore(Path.Combine(directory, "metric-actions-severity"));
+        var account = new Account(Guid.NewGuid(), ProviderKind.Codex, "Personal", new Credential("fixture-only"));
+        testStore.Add(account);
+        testStore.Edit(s =>
+        {
+            s.Display.Theme = ColorTheme.Light;
+            s.Display.Usage = UsageDisplay.Used;
+            s.Display.Language = AppLanguage.En;
+            s.Display.SetWarningLeft(40);
+            s.Display.SetCriticalLeft(20);
+        });
+
+        var now = DateTimeOffset.UtcNow;
+        var snapshot = new UsageSnapshot("Pro",
+        [
+            new("Session", 80, ResetsAt: now.AddHours(3)),
+            new("Sonnet", 60, ResetsAt: now.AddHours(4)),
+            new("Opus", 30, ResetsAt: now.AddHours(4)),
+            new("Weekly", 55, ResetsAt: now.AddHours(115)),
+            new("Extra Usage", 100, Unit: "credits")
+        ]);
+        var testStatuses = new Dictionary<Guid, AccountStatus>
+        {
+            [account.Id] = new() { Snapshot = snapshot, FetchedAt = now }
+        };
+
+        var testShell = new ShellView(testStore, false);
+        testShell.Accounts.LayoutChanged += () => testShell.Render(testStatuses, false, "Fixture");
+        testShell.Navigate("Accounts");
+        testShell.Render(testStatuses, false, "Fixture");
+        Render(testShell, 440, 700, null);
+
+        // 1. Every metric row exposes a focusable, tab-reachable action button with FocusRing and preserves row right-click menu.
+        foreach (var metric in snapshot.Metrics)
+        {
+            var actionButton = Descendants(testShell.Accounts).OfType<C.Button>()
+                .Single(b => AutomationProperties.GetName(b) == $"{metric.Label} Metric Actions");
+            Check(actionButton.Focusable && actionButton.IsTabStop && ReferenceEquals(actionButton.FocusVisualStyle, testShell.TryFindResource("FocusRing")),
+                $"Metric Action Button For {metric.Label} Must Be Focusable, Tab-Reachable, And Use FocusRing");
+            Check(actionButton.ContextMenu is not null, $"Metric Action Button For {metric.Label} Must Open MetricMenu");
+            var rowGrid = VisualTreeHelper.GetParent(actionButton) as C.Grid;
+            Check(rowGrid?.ContextMenu is not null, $"Metric Row For {metric.Label} Must Preserve Right-Click ContextMenu");
+        }
+
+        // 2. Reordering metrics via the metric action button menu persists through AccountStore.MoveMetric.
+        var sessionActions = Descendants(testShell.Accounts).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == "Session Metric Actions");
+        var moveMetricDown = sessionActions.ContextMenu.Items.OfType<C.MenuItem>().Single(m => Equals(m.Header, "Move Metric Down"));
+        moveMetricDown.RaiseEvent(new RoutedEventArgs(C.MenuItem.ClickEvent));
+        Check(testStore.Ordered(account, snapshot).Select(m => m.Label).SequenceEqual(["Sonnet", "Session", "Opus", "Weekly", "Extra Usage"]),
+            "Move Metric Down Must Reorder Metrics Via AccountStore.MoveMetric");
+
+        Render(testShell, 440, 700, null);
+        sessionActions = Descendants(testShell.Accounts).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == "Session Metric Actions");
+        var moveMetricUp = sessionActions.ContextMenu.Items.OfType<C.MenuItem>().Single(m => Equals(m.Header, "Move Metric Up"));
+        moveMetricUp.RaiseEvent(new RoutedEventArgs(C.MenuItem.ClickEvent));
+        Check(testStore.Ordered(account, snapshot).Select(m => m.Label).SequenceEqual(["Session", "Sonnet", "Opus", "Weekly", "Extra Usage"]),
+            "Move Metric Up Must Restore Metric Order Via AccountStore.MoveMetric");
+
+        // 3. Accounts view percent values use MetricPresentation.Severity (WarningLeft, CriticalLeft, and weekly pace).
+        Render(testShell, 440, 700, null);
+        System.Windows.Media.Color BrushColor(string key) => ((SolidColorBrush)PresentationTheme.Brush(testShell.Accounts, key)).Color;
+        System.Windows.Media.Color MetricValueColor(string text)
+            => ((SolidColorBrush)Descendants(testShell.Accounts).OfType<C.TextBlock>().Single(t => t.Text == text).Foreground).Color;
+        Check(MetricValueColor("80%") == BrushColor("Danger"), "80% Used With CriticalLeft=20 Must Render As Danger In Accounts");
+        Check(MetricValueColor("60%") == BrushColor("Warning"), "60% Used With WarningLeft=40 Must Render As Warning In Accounts");
+        Check(MetricValueColor("30%") == BrushColor("Foreground"), "30% Used Above Thresholds Must Render As Foreground In Accounts");
+        Check(MetricValueColor("55%") == BrushColor("Warning"), "Weekly Metric Above Pace Must Render As Warning In Accounts");
+
+        testStore.Edit(s => { s.Display.SetWarningLeft(25); s.Display.SetCriticalLeft(10); });
+        testShell.RefreshPreferences();
+        testShell.Render(testStatuses, false, "Fixture");
+        Render(testShell, 440, 700, null);
+        Check(MetricValueColor("80%") == BrushColor("Warning"), "Lowering CriticalLeft To 10 Must Downgrade 80% Used To Warning");
+        Check(MetricValueColor("60%") == BrushColor("Foreground"), "Lowering WarningLeft To 25 Must Clear Warning On 60% Used");
+
+        // 4. Compact row layout at 125% text scale keeps labels, switches, and metric action buttons visible.
+        testStore.Edit(s => s.Display.TextSize = 125);
+        testShell.RefreshPreferences();
+        testShell.Render(testStatuses, false, "Fixture");
+        Render(testShell, 500, 700, null);
+        foreach (var metric in snapshot.Metrics)
+        {
+            var actionButton = Descendants(testShell.Accounts).OfType<C.Button>()
+                .Single(b => AutomationProperties.GetName(b) == $"{metric.Label} Metric Actions");
+            var showSwitch = Descendants(testShell.Accounts).OfType<C.CheckBox>()
+                .Single(c => AutomationProperties.GetName(c) == $"Show {metric.Label} On Dashboard");
+            Check(actionButton.ActualWidth > 0 && actionButton.ActualHeight > 0, $"Metric Action Button For {metric.Label} Must Not Clip At 125% Text Scale");
+            Check(showSwitch.ActualWidth > 0 && showSwitch.ActualHeight > 0, $"Metric Switch For {metric.Label} Must Not Clip At 125% Text Scale");
+        }
+
+        // 5. Metric action button automation names localize in Brazilian Portuguese.
+        testStore.Edit(s => { s.Display.TextSize = 100; s.Display.Language = AppLanguage.PtBr; });
+        testShell.RefreshPreferences();
+        testShell.Render(testStatuses, false, "Fixture");
+        Render(testShell, 440, 700, null);
+        Check(Descendants(testShell.Accounts).OfType<C.Button>().Any(b => AutomationProperties.GetName(b) == "Ações da métrica Session"),
+            "Metric Action Button Automation Name Must Localize In pt-BR");
+
+        // 6. Account dialogs expose exactly one IsDefault submit button.
+        testStore.Edit(s => s.Display.Language = AppLanguage.En);
+        using (var api = new Api())
+        using (var addDialog = new AddAccountForm(testStore, api))
+        {
+            var surface = (FrameworkElement)addDialog.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
+            Render(surface, 430, 470, null);
+            var defaults = Descendants(surface).OfType<C.Button>().Where(b => b.IsDefault).ToArray();
+            Check(defaults.Length == 1 && Equals(defaults[0].Content, "Sign In"), "AddAccountForm Must Have Exactly One IsDefault Submit Button");
+        }
+
+        using (var ct = new CancellationTokenSource())
+        using (var pastedPrompt = new LoginPromptForm(new LoginPrompt("Complete sign-in.", Url: "https://example.com/auth", AcceptsPastedCode: true), ct.Token, testStore.State.Display))
+        {
+            var surface = (FrameworkElement)pastedPrompt.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
+            Render(surface, 440, 375, null);
+            var defaults = Descendants(surface).OfType<C.Button>().Where(b => b.IsDefault).ToArray();
+            Check(defaults.Length == 1 && Equals(defaults[0].Content, "Continue"), "LoginPromptForm With AcceptsPastedCode Must Mark Only Continue As IsDefault");
+            Check(!Descendants(surface).OfType<C.Button>().Single(b => Equals(b.Content, "Open Browser")).IsDefault,
+                "LoginPromptForm Open Browser Button Must Not Be Marked IsDefault");
+        }
+
+        using (var ct = new CancellationTokenSource())
+        using (var browserPrompt = new LoginPromptForm(new LoginPrompt("Complete sign-in.", Url: "https://example.com/auth", AcceptsPastedCode: false), ct.Token, testStore.State.Display))
+        {
+            var surface = (FrameworkElement)browserPrompt.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
+            Render(surface, 440, 320, null);
+            Check(!Descendants(surface).OfType<C.Button>().Any(b => b.IsDefault),
+                "LoginPromptForm Without Pasted Code Must Not Mark Open Browser Or Cancel As IsDefault");
+        }
+
+        var (renameDialog, _) = MainForm.CreateRenameDialog(account, testStore.State.Display);
+        using (renameDialog)
+        {
+            var surface = (FrameworkElement)renameDialog.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
+            Render(surface, 390, 185, null);
+            var defaults = Descendants(surface).OfType<C.Button>().Where(b => b.IsDefault).ToArray();
+            Check(defaults.Length == 1 && Equals(defaults[0].Content, "Save"), "Rename Dialog Must Have Exactly One IsDefault Save Button");
+        }
+
+        using (var api = new Api())
+        using (var reauthOAuth = new ReauthenticateForm(testStore, api, account))
+        {
+            var surface = (FrameworkElement)reauthOAuth.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
+            Render(surface, 420, 320, null);
+            var defaults = Descendants(surface).OfType<C.Button>().Where(b => b.IsDefault).ToArray();
+            Check(defaults.Length == 1 && Equals(defaults[0].Content, "Sign In Again"), "OAuth ReauthenticateForm Must Have Exactly One IsDefault Action Button");
+        }
+
+        var apiKeyAccount = new Account(Guid.NewGuid(), ProviderKind.OpenRouter, "Router", new Credential("sk-fixture"));
+        using (var api = new Api())
+        using (var reauthKey = new ReauthenticateForm(testStore, api, apiKeyAccount))
+        {
+            var surface = (FrameworkElement)reauthKey.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
+            Render(surface, 420, 420, null);
+            var defaults = Descendants(surface).OfType<C.Button>().Where(b => b.IsDefault).ToArray();
+            Check(defaults.Length == 1 && Equals(defaults[0].Content, "Update API Key"), "API-Key ReauthenticateForm Must Have Exactly One IsDefault Action Button");
+        }
     }
 
     private static void CheckHighContrastResetsFavoritesAndTooltips(string directory)

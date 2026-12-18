@@ -63,8 +63,9 @@ public sealed partial class DashboardView
 
     private W.UIElement MetricLine(Account account, UsageSnapshot snapshot, Metric metric)
     {
-        var row = Columns(new W.GridLength(22), new W.GridLength(1, W.GridUnitType.Star), new W.GridLength(64), new W.GridLength(40), new W.GridLength(64), new W.GridLength(28));
-        row.Height = 34; row.Margin = new W.Thickness(8, 0, 12, 0); row.ContextMenu = MetricMenu(account, snapshot, metric);
+        var row = Columns(new W.GridLength(22), new W.GridLength(1, W.GridUnitType.Star), new W.GridLength(54), new W.GridLength(40), new W.GridLength(58), new W.GridLength(28), W.GridLength.Auto);
+        var metricMenu = MetricMenu(account, snapshot, metric);
+        row.Height = 34; row.Margin = new W.Thickness(8, 0, 8, 0); row.ContextMenu = metricMenu;
         row.Children.Add(Favorite(account, snapshot, metric));
         var label = Text(metric.Label, 12, store.IsHidden(account, metric) ? "Muted" : "Foreground"); label.Margin = new W.Thickness(8, 0, 8, 0); Put(row, label, 1);
         var pace = MetricPresentation.IsWeekly(metric) ? WeeklyPace.From(metric, store.State.History.GetValueOrDefault(account.Id) ?? [], DateTimeOffset.UtcNow) : null;
@@ -75,7 +76,7 @@ public sealed partial class DashboardView
             var inner = new C.Border { CornerRadius = new W.CornerRadius(2), HorizontalAlignment = W.HorizontalAlignment.Left }; inner.SetResourceReference(C.Border.BackgroundProperty, MetricPresentation.BaseTone(metric.Label)); bar.Children.Add(inner);
             bar.SizeChanged += (_, e) => inner.Width = e.NewSize.Width * Math.Clamp(fill, 0, 100) / 100;
             A.AutomationProperties.SetName(bar, $"{metric.Label}: {MetricPresentation.Value(metric, display)}"); Put(row, bar, 2);
-            var alert = metric.Percent >= 85 ? "Danger" : pace?.RunsOut == true ? "Warning" : "Foreground";
+            var alert = MetricPresentation.Severity(metric.Percent, display, pace);
             var value = Text($"{fill:0}%", 12, alert, true); value.HorizontalAlignment = W.HorizontalAlignment.Right; Put(row, value, 3);
         }
         else
@@ -88,6 +89,10 @@ public sealed partial class DashboardView
         var show = new C.CheckBox { IsChecked = !store.IsHidden(account, metric), HorizontalAlignment = W.HorizontalAlignment.Right, VerticalAlignment = W.VerticalAlignment.Center };
         show.SetResourceReference(StyleProperty, "Switch"); A.AutomationProperties.SetName(show, AppStrings.Format("Dashboard.ShowMetricA11y", display, metric.Label));
         show.Checked += (_, _) => SetVisible(account, metric, true); show.Unchecked += (_, _) => SetVisible(account, metric, false); Put(row, show, 5);
+        var more = IconButton("More", AppStrings.Format("Dashboard.MetricActionsA11y", display, metric.Label), () => { });
+        more.Margin = new W.Thickness(4, 0, 0, 0); more.ContextMenu = metricMenu;
+        more.Click += (_, _) => { metricMenu.PlacementTarget = more; metricMenu.IsOpen = true; };
+        Put(row, more, 6);
         A.AutomationProperties.SetName(row, metric.Label + ": " + MetricPresentation.Value(metric, display));
         return row;
     }
