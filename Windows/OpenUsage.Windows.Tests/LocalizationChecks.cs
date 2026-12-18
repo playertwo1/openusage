@@ -91,6 +91,12 @@ public static class LocalizationChecks
         Check(AppStrings.Format("Reauth.HeadingApiKey", ptDisplay, ProviderKind.OpenRouter.Name()) == "Atualizar chave de API de OpenRouter", "Portuguese API-key reauth heading must format provider name");
         Check(AppStrings.Format("Reauth.DuplicateAccount", enDisplay, ProviderKind.Cursor.Name()).Contains("Cursor"), "English duplicate account error must format provider name");
         Check(AppStrings.Format("Reauth.DuplicateAccount", ptDisplay, ProviderKind.Cursor.Name()).Contains("Cursor"), "Portuguese duplicate account error must format provider name");
+        Check(AppStrings.Get("Common.Copied", enDisplay) == "Copied", "English copy confirmation must be Copied");
+        Check(AppStrings.Get("Common.Copied", ptDisplay) == "Copiado", "Portuguese copy confirmation must be Copiado");
+        Check(!string.IsNullOrWhiteSpace(AppStrings.Get("Error.Clipboard", enDisplay))
+            && !string.IsNullOrWhiteSpace(AppStrings.Get("Error.Clipboard", ptDisplay))
+            && AppStrings.Get("Error.Clipboard", enDisplay) != AppStrings.Get("Error.Clipboard", ptDisplay),
+            "Clipboard error message must be localized in both en and pt-BR");
 
         // 5c. Refresh interval status strings and option labels in English and Brazilian Portuguese.
         Check(AppStrings.RefreshStatusText(new DisplayPreferences { Language = AppLanguage.En, RefreshInterval = RefreshInterval.Manual }) == "Manual refresh", "English manual refresh status mismatch");

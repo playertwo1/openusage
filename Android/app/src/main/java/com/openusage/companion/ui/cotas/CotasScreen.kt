@@ -168,7 +168,9 @@ fun CotasScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
                             .clickable(role = Role.Button) { onEvent(CompanionEvent.DismissNotice) }
+                            .testTag("banner-transient-notice")
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
@@ -452,14 +454,22 @@ private fun ConnectionStatusSection(
                             Row(
                                 modifier = Modifier
                                     .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
-                                    .clickable(role = Role.Button, onClick = onRetry)
+                                    .clickable(
+                                        enabled = !uiState.isRefreshing,
+                                        role = Role.Button,
+                                        onClick = onRetry,
+                                    )
                                     .testTag("btn-retry-connection"),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = "Tentar novamente",
+                                    text = if (uiState.isRefreshing) "Tentando novamente…" else "Tentar novamente",
                                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = CompanionTokens.ActionAccent,
+                                    color = if (uiState.isRefreshing) {
+                                        CompanionTokens.DisabledAction
+                                    } else {
+                                        CompanionTokens.ActionAccent
+                                    },
                                 )
                             }
                             Row(
@@ -512,16 +522,18 @@ private fun ConnectionStatusSection(
                 modifier = Modifier.testTag("active-channel-label"),
             )
         }
-        if (latestObservedText != null) {
+        if (latestObservedText != null || !uiState.demoMode) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = if (dataAgeText != null) "Lido às $latestObservedText · $dataAgeText" else "Lido às $latestObservedText",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = CompanionTokens.TextSecondary,
-                )
+                if (latestObservedText != null) {
+                    Text(
+                        text = if (dataAgeText != null) "Lido às $latestObservedText · $dataAgeText" else "Lido às $latestObservedText",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = CompanionTokens.TextSecondary,
+                    )
+                }
                 if (!uiState.demoMode) {
                     CompanionTextAction(
                         text = if (uiState.isRefreshing) "Atualizando…" else "Atualizar",

@@ -291,6 +291,8 @@ public static partial class AppStrings
         ["Error.Crypto"] = "Windows Could Not Unlock This App's Credentials. Use The Windows Account That Added Them.",
         ["Error.ReauthOAuth"] = "Your sign-in has expired. Sign in again to keep your settings.",
         ["Error.ReauthApiKey"] = "Your API key was rejected. Update your API key to keep your settings.",
-        ["Error.Generic"] = "The Operation Failed. See The App's Error Log For The Error Type."
+        ["Error.Clipboard"] = "Could not access the clipboard. Another app may be using it. Try again.",
+        ["Error.Generic"] = "The Operation Failed. See The App's Error Log For The Error Type.",
+        ["Common.Copied"] = "Copied"
     };
 }

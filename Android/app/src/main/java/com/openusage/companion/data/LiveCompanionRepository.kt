@@ -49,6 +49,7 @@ class LiveCompanionRepository(
     private val cancelWork: () -> Unit = { CompanionRefreshWorker.cancel(appContext) },
     private val notifyAlerts: (List<LocalAlertRecord>) -> Unit = { CompanionNotificationHelper.postAlerts(appContext, it) },
     private val updateWidgets: suspend () -> Unit = { CompanionGlanceWidget.updateAll(appContext) },
+    private val isWifiConnected: () -> Boolean = { true },
 ) : CompanionRepository {
 
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
@@ -64,6 +65,7 @@ class LiveCompanionRepository(
         api = api,
         lanClient = lanClient,
         bluetoothClient = bluetoothClient,
+        isWifiConnected = isWifiConnected,
     )
     private val _state: MutableStateFlow<CompanionUiState>
     override val state: StateFlow<CompanionUiState>
@@ -228,6 +230,7 @@ class LiveCompanionRepository(
                                 )
                             }
                             persistConfig()
+                            sqliteStore.saveLastReachableChannel(ActiveChannel.TAILSCALE)
                             scheduleWork()
                             true
                         }
@@ -369,6 +372,7 @@ class LiveCompanionRepository(
                                 )
                             }
                             persistConfig()
+                            sqliteStore.saveLastReachableChannel(ActiveChannel.BLUETOOTH)
                             scheduleWork()
                             true
                         }
@@ -447,6 +451,10 @@ class LiveCompanionRepository(
             )
         }
         persistConfig()
+        val updatedState = _state.value
+        if (!updatedState.isPaired || sqliteStore.loadLastReachableChannel() == ActiveChannel.BLUETOOTH) {
+            sqliteStore.saveLastReachableChannel(null)
+        }
     }
 
     override fun disconnectAndClearLocalData() {
@@ -546,6 +554,7 @@ class LiveCompanionRepository(
         val coroutineContext = currentCoroutineContext()
         val epoch: Long
         val current: CompanionUiState
+        val preferredChannel: ActiveChannel?
         synchronized(sessionLock) {
             if (closed.get() || !coroutineContext.isActive) return
             epoch = expectedEpoch ?: sessionEpoch
@@ -553,6 +562,7 @@ class LiveCompanionRepository(
             current = _state.value
             if (!current.isPaired || current.demoMode) return
             if (!refreshInFlight.compareAndSet(false, true)) return
+            preferredChannel = sqliteStore.loadLastReachableChannel()
             _state.update {
                 it.copy(
                     isRefreshing = true,
@@ -570,6 +580,7 @@ class LiveCompanionRepository(
                     bluetoothDeviceAddress = current.bluetoothDeviceAddress,
                     transportMode = current.transportMode,
                     allowBluetooth = true,
+                    preferredChannel = preferredChannel,
                 ),
             )
 
@@ -633,6 +644,7 @@ class LiveCompanionRepository(
                     ttl = prev.ttl,
                     notificationsPermissionGranted = prev.alertPrefs.notificationsPermissionGranted,
                 )
+                sqliteStore.saveLastReachableChannel(channel)
                 notifyAlerts(commit.newAlerts)
                 _state.update { current ->
                     current.copy(
@@ -790,6 +802,7 @@ class LiveCompanionRepository(
                 bluetoothClient = BluetoothCompanionClient(AndroidBleGattTransport(app)),
                 lanClient = LanCompanionClient(),
                 fixtureReader = { path -> app.assets.open(path).bufferedReader(Charsets.UTF_8).use { it.readText() } },
+                isWifiConnected = { isWifiTransportActive(app) },
             )
         }
     }

@@ -51,6 +51,12 @@ internal static class MiniParts
         text.SetResourceReference(C.TextBlock.ForegroundProperty, brush); return text;
     }
     public static void Dark(W.FrameworkElement root) => PresentationTheme.Apply(root, new DisplayPreferences { Theme = ColorTheme.Dark });
+    public static void Apply(W.FrameworkElement root, DisplayPreferences display)
+    {
+        Dark(root);
+        var scale = display.TextSize / 100d;
+        root.LayoutTransform = new System.Windows.Media.ScaleTransform(scale, scale);
+    }
 }
 
 // The floating pill: a short label and two thin bars per account, horizontal or vertical.
@@ -64,6 +70,7 @@ public sealed class MiniWidgetView : C.UserControl
 
     public void Render(IReadOnlyList<MiniRow> rows, DisplayPreferences display, MiniDockEdges dockedEdges = MiniDockEdges.None)
     {
+        MiniParts.Apply(this, display);
         if (display.MiniCollapsed)
         {
             var iconPillVertical = VerticalFor(display, dockedEdges);
@@ -190,6 +197,7 @@ public sealed class MiniFlyoutView : C.UserControl
     public void Render(AccountStore store, IReadOnlyList<MiniRow> rows, DateTimeOffset? updated, string status)
     {
         var display = store.State.Display;
+        MiniParts.Apply(this, display);
         var panel = new C.StackPanel { Width = 400, Margin = new W.Thickness(0, 8, 0, 8) };
         var head = new C.Grid { Margin = new W.Thickness(14, 4, 14, 8) };
         head.Children.Add(MiniParts.Text("OpenUsage", 12, "Foreground", true));
@@ -199,11 +207,21 @@ public sealed class MiniFlyoutView : C.UserControl
             : AppStrings.Get("Metric.Window.Week", display);
         legend.Children.Add(Dot("S5h")); legend.Children.Add(MiniParts.Text(AppStrings.Get("Metric.Window.5hShort", display), 10, "Muted")); legend.Children.Add(Dot("Swk")); legend.Children.Add(MiniParts.Text(weekText, 10, "Muted"));
         head.Children.Add(legend); panel.Children.Add(head);
-        foreach (var row in rows) panel.Children.Add(Row(store, row, display, () =>
+        if (rows.Count == 0)
         {
-            expanded = expanded == row.Account.Id ? null : row.Account.Id;
-            Render(store, rows, updated, status); ContentChanged?.Invoke();
-        }));
+            panel.Children.Add(Rule());
+            var empty = MiniParts.Text(AppStrings.Get("Mini.NoUsageYet", display), 11, "Muted");
+            empty.Margin = new W.Thickness(14, 12, 14, 10);
+            panel.Children.Add(empty);
+        }
+        else
+        {
+            foreach (var row in rows) panel.Children.Add(Row(store, row, display, () =>
+            {
+                expanded = expanded == row.Account.Id ? null : row.Account.Id;
+                Render(store, rows, updated, status); ContentChanged?.Invoke();
+            }));
+        }
         var foot = new C.Grid { Margin = new W.Thickness(14, 8, 14, 2) };
         foot.ColumnDefinitions.Add(new() { Width = new W.GridLength(1, W.GridUnitType.Star) });
         foot.ColumnDefinitions.Add(new() { Width = W.GridLength.Auto });
