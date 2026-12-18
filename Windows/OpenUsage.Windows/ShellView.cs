@@ -270,10 +270,15 @@ public sealed partial class ShellView : WpfUserControl
         }
         catch (Exception error)
         {
-            AppLog.Error("SaveDisplay", error);
-            System.Windows.MessageBox.Show(AppLog.Friendly(error, store.State.Display), "OpenUsage", MessageBoxButton.OK, MessageBoxImage.Error);
-            Navigate(currentPage);
+            HandleSettingsError("SaveDisplay", error, currentPage);
         }
+    }
+
+    private void HandleSettingsError(string context, Exception error, string page)
+    {
+        AppLog.Error(context, error);
+        ErrorRequested(AppLog.Friendly(error, store.State.Display), "OpenUsage");
+        Navigate(page);
     }
 
     private void ApplyAppearance()
