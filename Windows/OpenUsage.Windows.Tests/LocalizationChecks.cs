@@ -92,6 +92,20 @@ public static class LocalizationChecks
         Check(AppStrings.Format("Reauth.DuplicateAccount", enDisplay, ProviderKind.Cursor.Name()).Contains("Cursor"), "English duplicate account error must format provider name");
         Check(AppStrings.Format("Reauth.DuplicateAccount", ptDisplay, ProviderKind.Cursor.Name()).Contains("Cursor"), "Portuguese duplicate account error must format provider name");
 
+        // 5c. Refresh interval status strings and option labels in English and Brazilian Portuguese.
+        Check(AppStrings.RefreshStatusText(new DisplayPreferences { Language = AppLanguage.En, RefreshInterval = RefreshInterval.Manual }) == "Manual refresh", "English manual refresh status mismatch");
+        Check(AppStrings.RefreshStatusText(new DisplayPreferences { Language = AppLanguage.En, RefreshInterval = RefreshInterval.OneMinute }) == "Refreshes every minute", "English 1m refresh status mismatch");
+        Check(AppStrings.RefreshStatusText(new DisplayPreferences { Language = AppLanguage.En, RefreshInterval = RefreshInterval.FiveMinutes }) == "Refreshes every 5 minutes", "English 5m refresh status mismatch");
+        Check(AppStrings.RefreshStatusText(new DisplayPreferences { Language = AppLanguage.En, RefreshInterval = RefreshInterval.ThirtyMinutes }) == "Refreshes every 30 minutes", "English 30m refresh status mismatch");
+        Check(AppStrings.RefreshStatusText(new DisplayPreferences { Language = AppLanguage.PtBr, RefreshInterval = RefreshInterval.Manual }) == "Atualização manual", "Portuguese manual refresh status mismatch");
+        Check(AppStrings.RefreshStatusText(new DisplayPreferences { Language = AppLanguage.PtBr, RefreshInterval = RefreshInterval.OneMinute }) == "Atualiza a cada minuto", "Portuguese 1m refresh status mismatch");
+        Check(AppStrings.RefreshStatusText(new DisplayPreferences { Language = AppLanguage.PtBr, RefreshInterval = RefreshInterval.FiveMinutes }) == "Atualiza a cada 5 minutos", "Portuguese 5m refresh status mismatch");
+        Check(AppStrings.RefreshStatusText(new DisplayPreferences { Language = AppLanguage.PtBr, RefreshInterval = RefreshInterval.FifteenMinutes }) == "Atualiza a cada 15 minutos", "Portuguese 15m refresh status mismatch");
+        Check(Enum.GetValues<RefreshInterval>().Select(v => AppStrings.RefreshIntervalOptionLabel(v, enDisplay)).SequenceEqual(["Manual", "1 min", "2 min", "5 min", "15 min", "30 min"]),
+            "English refresh interval option labels must match spec");
+        Check(Enum.GetValues<RefreshInterval>().Select(v => AppStrings.RefreshIntervalOptionLabel(v, ptDisplay)).SequenceEqual(["Manual", "1 min", "2 min", "5 min", "15 min", "30 min"]),
+            "Portuguese refresh interval option labels must match spec");
+
         // 6. UI Settings check on STA thread: language options, pt-BR copy, and LaunchAtSignIn untouched.
         Exception? failure = null;
         var thread = new Thread(() =>
@@ -132,6 +146,12 @@ public static class LocalizationChecks
         var options = languageBox.Items.OfType<C.ComboBoxItem>().Select(i => i.Content?.ToString()).ToArray();
         Check(options.SequenceEqual(["Automático (Windows)", "Português (Brasil)", "English"]), "Language options must match spec");
 
+        var refreshBox = Descendants(shell).OfType<C.ComboBox>().Single(c => AutomationProperties.GetName(c) == "Intervalo de atualização");
+        var refreshOptions = refreshBox.Items.OfType<C.ComboBoxItem>().Select(i => i.Content?.ToString()).ToArray();
+        Check(refreshOptions.SequenceEqual(["Manual", "1 min", "2 min", "5 min", "15 min", "30 min"]), "Refresh interval options must match spec");
+        refreshBox.SelectedIndex = 4; // 15 min
+        Check(store.State.Display.RefreshInterval == RefreshInterval.FifteenMinutes, "Selecting 15 min must persist RefreshInterval.FifteenMinutes");
+
         // Switch to English via UI ComboBox and verify LaunchAtLoginChanged is never fired.
         languageBox.SelectedIndex = 2; // English
         shell.Measure(new System.Windows.Size(440, 800));
@@ -139,7 +159,7 @@ public static class LocalizationChecks
         Check(store.State.Display.Language == AppLanguage.En, "Selecting English in Idioma must persist AppLanguage.En");
         Check(launchAtLoginChangedCount == 0, "Changing language must never toggle or alter LaunchAtSignIn");
         var enTexts = Descendants(shell).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
-        Check(enTexts.Contains("Settings") && enTexts.Contains("Launch At Sign-In"), "Settings must update live to English");
+        Check(enTexts.Contains("Settings") && enTexts.Contains("Launch At Sign-In") && enTexts.Contains("Refresh Interval"), "Settings must update live to English");
         foreach (var expectedEnTip in new[] { "Hide OpenUsage", "Refresh Usage", "Settings" })
         {
             var button = Descendants(shell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == expectedEnTip);

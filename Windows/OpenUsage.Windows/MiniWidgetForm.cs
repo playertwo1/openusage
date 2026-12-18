@@ -25,7 +25,7 @@ public sealed class MiniWidgetForm : Form
     public MiniWidgetForm(AccountStore store)
     {
         this.store = store;
-        status = AppStrings.Get("Status.RefreshesEveryFiveMinutes", store.State.Display);
+        status = AppStrings.RefreshStatusText(store.State.Display);
         FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; AutoScaleMode = AutoScaleMode.Dpi;
         BackColor = Color.FromArgb(0, 0, 0);
         Controls.Add(new ElementHost { Dock = DockStyle.Fill, Child = view, BackColor = BackColor });

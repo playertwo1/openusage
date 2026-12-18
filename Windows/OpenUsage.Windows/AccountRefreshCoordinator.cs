@@ -100,7 +100,11 @@ internal sealed class AccountRefreshCoordinator
             }
         }
         if (state.RetryAfter > now) return;
-        if (!force && state.FetchedAt > now.AddMinutes(-5)) return;
+        if (!force && state.FetchedAt is DateTimeOffset fetchedAt)
+        {
+            var interval = store.State.Display.PrimaryRefreshInterval();
+            if (interval is null || fetchedAt > now - interval.Value) return;
+        }
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetimeToken);
         activeRequests[account.Id] = timeout;
         timeout.CancelAfter(primaryTimeout);
