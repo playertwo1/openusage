@@ -41,9 +41,11 @@ public sealed record UsageSnapshot(string? Plan, IReadOnlyList<Metric> Metrics);
 public sealed record LoginResult(string Label, Credential Credential);
 public sealed record LoginPrompt(string Message, string? Url = null, string? Code = null, bool AcceptsPastedCode = false);
 
-public sealed class ProviderException(string message, int? statusCode = null, DateTimeOffset? retryAfter = null, bool requiresReauth = false) : Exception(message)
+public sealed class ProviderException(string message, int? statusCode = null, DateTimeOffset? retryAfter = null, bool requiresReauth = false, TimeSpan? retryAfterDelay = null) : Exception(message)
 {
     public int? StatusCode { get; } = statusCode;
     public DateTimeOffset? RetryAfter { get; } = retryAfter;
+    /// <summary>Atraso relativo do cabeçalho Retry-After; o coordenador o aplica sobre o relógio atual.</summary>
+    public TimeSpan? RetryAfterDelay { get; } = retryAfterDelay;
     public bool RequiresReauth { get; } = requiresReauth || statusCode == 401;
 }
