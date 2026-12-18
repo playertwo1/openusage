@@ -52,7 +52,7 @@ public sealed partial class DashboardView
         if (status?.FetchedAt is DateTimeOffset fetched)
         {
             list.Children.Add(Line());
-            var stale = status.FetchedAt < DateTimeOffset.UtcNow.AddMinutes(-5) ? AppStrings.Get("Dashboard.OutOfDateSuffix", display) : "";
+            var stale = display.IsStale(fetched, DateTimeOffset.UtcNow) ? AppStrings.Get("Dashboard.OutOfDateSuffix", display) : "";
             var updated = Text(AppStrings.Format("Dashboard.UpdatedAt", display, fetched.ToLocalTime().ToString("HH:mm", AppStrings.CultureFor(display)), stale), 10, "Muted"); updated.Margin = new W.Thickness(12, 0, 12, 0); updated.Height = 26; updated.VerticalAlignment = W.VerticalAlignment.Center; list.Children.Add(updated);
         }
         var card = new C.Border { CornerRadius = new W.CornerRadius(10), Child = list, ClipToBounds = true, Margin = new W.Thickness(0, 0, 0, 8) };

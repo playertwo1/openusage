@@ -2,6 +2,7 @@ package com.openusage.companion
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.openusage.companion.data.ActiveChannel
 import com.openusage.companion.data.AlertBand
 import com.openusage.companion.data.AlertWindow
 import com.openusage.companion.data.AtomicSnapshotCommitResult
@@ -146,6 +147,18 @@ class MainThreadIsolationTest {
                 ttl = ttl,
                 notificationsPermissionGranted = notificationsPermissionGranted,
             )
+        }
+
+        @Synchronized
+        override fun loadLastReachableChannel(): ActiveChannel? {
+            checkThread("loadLastReachableChannel")
+            return super.loadLastReachableChannel()
+        }
+
+        @Synchronized
+        override fun saveLastReachableChannel(channel: ActiveChannel?) {
+            checkThread("saveLastReachableChannel")
+            super.saveLastReachableChannel(channel)
         }
 
         @Synchronized

@@ -124,24 +124,43 @@ class LanCompanionClient(
     private val random: SecureRandom = SecureRandom(),
     private val timeoutMs: Int = 1_500,
 ) {
-    @Volatile
-    private var lastAddress: String? = null
+    private data class CachedHostAddress(
+        val hostId: String,
+        val address: String,
+    )
 
-    /** Tries the last known address, then discovery, with each paired token until one is accepted. */
-    fun fetchSnapshot(hostId: String, tokens: List<String>): LanSnapshotResult {
-        if (hostId.isBlank() || tokens.isEmpty()) return LanSnapshotResult.NotFound
-        val cached = lastAddress
-        if (cached != null) {
-            val result = runCatching { fetchFrom(cached, hostId, tokens) }.getOrNull()
-            if (result != null) return result
-            lastAddress = null
-        }
-        val found = runCatching { transport.discover(hostId, timeoutMs) }.getOrNull() ?: return LanSnapshotResult.NotFound
-        return runCatching { fetchFrom(found, hostId, tokens) }
-            .getOrElse { LanSnapshotResult.Error("PC encontrado no Wi-Fi, mas não respondeu.") }
+    private sealed interface FetchAttempt {
+        data class Resolved(val result: LanSnapshotResult) : FetchAttempt
+        data object HostMismatch : FetchAttempt
     }
 
-    private fun fetchFrom(address: String, hostId: String, tokens: List<String>): LanSnapshotResult {
+    @Volatile
+    private var cachedHost: CachedHostAddress? = null
+
+    /** Tries the last known address for this host, then discovery, with each paired token until one is accepted. */
+    fun fetchSnapshot(hostId: String, tokens: List<String>): LanSnapshotResult {
+        if (hostId.isBlank() || tokens.isEmpty()) return LanSnapshotResult.NotFound
+        val cached = cachedHost?.takeIf { it.hostId == hostId }
+        if (cached != null) {
+            val attempt = runCatching { fetchFrom(cached.address, hostId, tokens) }.getOrNull()
+            if (attempt is FetchAttempt.Resolved) return attempt.result
+            if (cachedHost == cached) {
+                cachedHost = null
+            }
+        }
+        val found = runCatching { transport.discover(hostId, timeoutMs) }.getOrNull() ?: return LanSnapshotResult.NotFound
+        return runCatching { fetchFrom(found, hostId, tokens) }.fold(
+            onSuccess = { attempt ->
+                when (attempt) {
+                    is FetchAttempt.Resolved -> attempt.result
+                    FetchAttempt.HostMismatch -> LanSnapshotResult.Error("PC recusou a leitura pelo Wi-Fi.")
+                }
+            },
+            onFailure = { LanSnapshotResult.Error("PC encontrado no Wi-Fi, mas não respondeu.") },
+        )
+    }
+
+    private fun fetchFrom(address: String, hostId: String, tokens: List<String>): FetchAttempt {
         var last: LanSnapshotResult = LanSnapshotResult.Unauthorized
         for (token in tokens.distinct()) {
             val key = LanCompanionProtocol.key(token)
@@ -153,20 +172,21 @@ class LanCompanionClient(
                 .put("mac", LanCompanionProtocol.mac(key, hostId, ts, nonce))
                 .toString().toByteArray(Charsets.UTF_8)
             val reply = JSONObject(String(transport.exchange(address, request, timeoutMs), Charsets.UTF_8))
-            lastAddress = address
             if (reply.optBoolean("ok")) {
                 // A forged reply cannot pass GCM authentication without K.
                 val json = LanCompanionProtocol.open(key, nonce, reply.getString("iv"), reply.getString("data"))
-                return LanSnapshotResult.Success(json, address)
+                cachedHost = CachedHostAddress(hostId, address)
+                return FetchAttempt.Resolved(LanSnapshotResult.Success(json, address))
             }
             last = when (reply.optString("error")) {
+                "host_mismatch" -> return FetchAttempt.HostMismatch
                 "unauthorized" -> LanSnapshotResult.Unauthorized
-                "initializing" -> return LanSnapshotResult.WarmingUp
-                "stale" -> return LanSnapshotResult.Error("Relógio do celular e do PC divergem.")
-                "disabled" -> return LanSnapshotResult.Error("Wi-Fi local desligado no OpenUsage Windows.")
-                else -> return LanSnapshotResult.Error("PC recusou a leitura pelo Wi-Fi.")
+                "initializing" -> return FetchAttempt.Resolved(LanSnapshotResult.WarmingUp)
+                "stale" -> return FetchAttempt.Resolved(LanSnapshotResult.Error("Relógio do celular e do PC divergem."))
+                "disabled" -> return FetchAttempt.Resolved(LanSnapshotResult.Error("Wi-Fi local desligado no OpenUsage Windows."))
+                else -> return FetchAttempt.Resolved(LanSnapshotResult.Error("PC recusou a leitura pelo Wi-Fi."))
             }
         }
-        return last
+        return FetchAttempt.Resolved(last)
     }
 }

@@ -74,11 +74,11 @@ The focusable provider action button supports keyboard reordering. The window ca
 edges. The header mark hides it in the tray. Existing account files load with display defaults;
 credentials and account/metric ordering are preserved.
 
-Usage refreshes every five minutes; **Refresh** starts a manual pass. Overlapping passes are skipped.
+Usage refreshes on the configured interval (**Settings → General → Refresh Interval**: Manual, 1 min, 2 min, 5 min, 15 min, or 30 min; default 5 min); **Refresh** starts a manual pass. Overlapping passes are skipped.
 Antigravity quota summaries are fetched on every pass; its plan/project lookup is cached for one hour.
-Claude's reset grants are read right after usage when due (at most once an hour, or after 15 minutes on manual refresh, retrying on the next pass if a connection error occurs before the first answer), while its hourly profile read runs 150 seconds after a usage pass. HTTP 429 waits survive app restarts: one hour for Claude and five minutes
+Claude's reset grants are read right after usage when due (at most once an hour, or after 15 minutes on manual refresh, retrying on the next pass if a connection error occurs before the first answer), while its hourly profile read runs halfway through the active refresh interval (150 seconds at the default 5 min cadence, disabled in Manual mode). HTTP 429 waits survive app restarts: one hour for Claude and five minutes
 for other providers. Manual refresh respects those waits. Errors appear under the affected account.
-Last successful values stay visible, marked out of date after five minutes. Removing an account
+Last successful values stay visible, marked out of date once older than the configured refresh interval (not flagged in Manual mode). Removing an account
 cancels its active refresh and discards late responses.
 
 ## Windows Integration And Storage

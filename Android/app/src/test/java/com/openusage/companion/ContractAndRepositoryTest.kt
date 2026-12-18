@@ -8,8 +8,13 @@ import com.openusage.companion.data.AlertPreferences
 import com.openusage.companion.data.FavoriteMetricRef
 import com.openusage.companion.data.SimulatedCompanionRepository
 import com.openusage.companion.data.SimulationScenario
+import com.openusage.companion.model.AccountSnapshot
+import com.openusage.companion.model.LimitKind
+import com.openusage.companion.model.LimitSnapshot
+import com.openusage.companion.model.LimitStatus
 import com.openusage.companion.model.SnapshotParseResult
 import com.openusage.companion.model.SnapshotParser
+import com.openusage.companion.model.SnapshotV1
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -207,5 +212,57 @@ class ContractAndRepositoryTest {
 
         repo.selectScenario(SimulationScenario.OFFLINE_STALE)
         assertFalse(repo.state.value.connectionOnline)
+    }
+
+    @Test
+    fun serializeRoundTripsStrictV1WithCurrentStaleAndUnavailableLimits() {
+        val original = SnapshotV1(
+            schemaVersion = 1,
+            generatedAt = Instant.parse("2026-12-01T12:41:00Z"),
+            accounts = listOf(
+                AccountSnapshot(
+                    accountId = "acc-1",
+                    provider = "claude",
+                    label = "Conta Principal",
+                    limits = listOf(
+                        LimitSnapshot(
+                            metricId = "5h",
+                            kind = LimitKind.SESSION,
+                            label = "Janela de 5 h",
+                            usedPercent = 72.5,
+                            observedAt = Instant.parse("2026-12-01T12:40:00Z"),
+                            resetsAt = Instant.parse("2026-12-01T17:40:00Z"),
+                            windowId = "win-5h-1",
+                            status = LimitStatus.CURRENT,
+                        ),
+                        LimitSnapshot(
+                            metricId = "weekly",
+                            kind = LimitKind.WEEKLY,
+                            label = "Semanal",
+                            usedPercent = 40.0,
+                            observedAt = Instant.parse("2026-12-01T12:00:00Z"),
+                            resetsAt = null,
+                            windowId = null,
+                            status = LimitStatus.STALE,
+                        ),
+                        LimitSnapshot(
+                            metricId = "extra",
+                            kind = LimitKind.OTHER,
+                            label = "Extra",
+                            usedPercent = null,
+                            observedAt = null,
+                            resetsAt = null,
+                            windowId = null,
+                            status = LimitStatus.UNAVAILABLE,
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        val serialized = SnapshotParser.serialize(original)
+        val parsed = SnapshotParser.parse(serialized, strictFields = true)
+        assertTrue("Serialized snapshot must parse strictly: $parsed", parsed is SnapshotParseResult.Success)
+        assertEquals(original, (parsed as SnapshotParseResult.Success).snapshot)
     }
 }

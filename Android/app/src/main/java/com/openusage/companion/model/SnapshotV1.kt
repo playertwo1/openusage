@@ -1,5 +1,6 @@
 package com.openusage.companion.model
 
+import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Duration
 import java.time.Instant
@@ -207,6 +208,36 @@ object SnapshotParser {
     private val LIMIT_KEYS = setOf(
         "metricId", "kind", "label", "usedPercent", "observedAt", "resetsAt", "windowId", "status",
     )
+
+    fun serialize(snapshot: SnapshotV1): String {
+        val accountsArray = JSONArray()
+        for (account in snapshot.accounts) {
+            val limitsArray = JSONArray()
+            for (limit in account.limits) {
+                val limitObj = JSONObject()
+                    .put("metricId", limit.metricId)
+                    .put("kind", limit.kind.wireName)
+                    .put("label", limit.label)
+                    .put("usedPercent", limit.usedPercent ?: JSONObject.NULL)
+                    .put("observedAt", limit.observedAt?.toString() ?: JSONObject.NULL)
+                    .put("resetsAt", limit.resetsAt?.toString() ?: JSONObject.NULL)
+                    .put("windowId", limit.windowId ?: JSONObject.NULL)
+                    .put("status", limit.status.wireName)
+                limitsArray.put(limitObj)
+            }
+            val accountObj = JSONObject()
+                .put("accountId", account.accountId)
+                .put("provider", account.provider)
+                .put("label", account.label)
+                .put("limits", limitsArray)
+            accountsArray.put(accountObj)
+        }
+        return JSONObject()
+            .put("schemaVersion", snapshot.schemaVersion)
+            .put("generatedAt", snapshot.generatedAt.toString())
+            .put("accounts", accountsArray)
+            .toString()
+    }
 
     fun parse(rawJson: String, strictFields: Boolean = true): SnapshotParseResult {
         if (rawJson.toByteArray(Charsets.UTF_8).size > MAX_PAYLOAD_BYTES) {

@@ -37,7 +37,7 @@ public sealed class Api : IDisposable
                 HttpStatusCode.Forbidden => "The Provider Denied Access. Check The Account's Plan And Permissions.",
                 HttpStatusCode.TooManyRequests => "The Provider Is Rate Limiting Requests. Try Again Later.",
                 _ => $"The Provider Returned HTTP {(int)response.StatusCode}. Try Again Later."
-            }, (int)response.StatusCode);
+            }, (int)response.StatusCode, retryAfterDelay: RetryAfterDelay(response));
         try
         {
             var content = await response.Content.ReadAsStringAsync(ct);
@@ -47,6 +47,14 @@ public sealed class Api : IDisposable
         }
         catch (System.Text.Json.JsonException) { throw new ProviderException("The Provider Returned An Invalid Response.", (int)response.StatusCode); }
     }
+    private static TimeSpan? RetryAfterDelay(HttpResponseMessage response)
+    {
+        var retry = response.Headers.RetryAfter;
+        if (retry is null) return null;
+        if (retry.Delta is { } delta) return delta;
+        return retry.Date is { } date ? date - DateTimeOffset.UtcNow : null;
+    }
+
     public Task<JsonNode> GetAsync(string url, string? token = null, Dictionary<string, string>? headers = null, CancellationToken ct = default)
         => SendAsync(HttpMethod.Get, url, token, headers: headers, ct: ct);
     public void Dispose() => client.Dispose();
