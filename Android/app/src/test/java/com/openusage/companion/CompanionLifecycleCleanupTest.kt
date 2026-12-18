@@ -248,6 +248,7 @@ class CompanionLifecycleCleanupTest {
 
             releaseFetch.countDown()
             refreshJob.await()
+            repo.awaitIdleForTest()
 
             val state = repo.state.value
             assertTrue(repo.isScopeActive)
@@ -310,8 +311,9 @@ class CompanionLifecycleCleanupTest {
             repo.disconnectAndClearLocalData()
             releaseFetch.countDown()
             assertTrue(fetchCompleted.await(5, TimeUnit.SECONDS))
-            // Allow post-transport cleanup on ioDispatcher to settle.
+            // Allow post-transport cleanup and queued disconnect wipe on ioDispatcher to settle.
             Thread.sleep(100)
+            repo.awaitIdleForTest()
 
             val state = repo.state.value
             assertTrue(repo.isScopeActive)
@@ -375,6 +377,7 @@ class CompanionLifecycleCleanupTest {
             releasePair.countDown()
             assertTrue(pairCompleted.await(5, TimeUnit.SECONDS))
             Thread.sleep(100)
+            repo.awaitIdleForTest()
 
             val state = repo.state.value
             assertTrue(repo.isScopeActive)
@@ -459,6 +462,7 @@ class CompanionLifecycleCleanupTest {
             repo.disconnectAndClearLocalData()
             assertTrue(pairCancelled.await(5, TimeUnit.SECONDS))
             assertTrue(wasCancelled.get())
+            repo.awaitIdleForTest()
 
             val state = repo.state.value
             assertTrue(repo.isScopeActive)
