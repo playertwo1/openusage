@@ -12,7 +12,9 @@ import com.openusage.companion.data.AlertBand
 import com.openusage.companion.data.AlertEvaluator
 import com.openusage.companion.data.AlertPreferences
 import com.openusage.companion.data.AlertWindow
+import com.openusage.companion.data.AlertWindowKey
 import com.openusage.companion.data.CompanionSqliteStore
+import com.openusage.companion.data.FavoriteMetricRef
 import com.openusage.companion.data.LiveCompanionRepository
 import com.openusage.companion.data.LocalAlertRecord
 import com.openusage.companion.data.TransportMode
@@ -50,6 +52,7 @@ import org.robolectric.annotation.Config
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
+import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.util.concurrent.CountDownLatch
@@ -643,5 +646,137 @@ class RemainingQuotaAlertTest {
         val result = worker.doWork()
         assertEquals(ListenableWorker.Result.success(), result)
         assertFalse(store.load().alertsEnabled)
+    }
+
+    @Test
+    fun evaluateAndCommitSnapshotPrunesExpiredAndStaleNullResetWindowsWhileKeepingActive() {
+        val dbName = "test_prune_expired_windows.db"
+        context.deleteDatabase(dbName)
+        val store = CompanionSqliteStore(context, dbName = dbName)
+        val host = "host-prune"
+        val now = Instant.parse("2026-12-20T12:00:00Z")
+
+        store.saveConfig(
+            isPaired = true,
+            demoMode = false,
+            hostUrl = "https://pc.tailnet.ts.net",
+            favorites = emptyList(),
+            hostId = host,
+        )
+
+        val expiredResetMs = now.minus(Duration.ofHours(25)).toEpochMilli()
+        val graceResetMs = now.minus(Duration.ofHours(12)).toEpochMilli()
+        val staleNullUpdatedMs = now.minus(Duration.ofDays(15)).toEpochMilli()
+        val recentNullUpdatedMs = now.minus(Duration.ofDays(10)).toEpochMilli()
+
+        val db = store.writableDatabase
+        db.execSQL(
+            """
+            INSERT INTO alert_window_state
+                (host, account_id, metric_id, window_id, last_level, last_observed_at_ms, resets_at_ms, updated_at_ms)
+            VALUES
+                (?, 'cl-1', '5h', 'w-expired', 20, ?, ?, ?),
+                (?, 'cl-1', '5h', 'w-grace', 30, ?, ?, ?),
+                (?, 'cl-1', 'weekly', 'w-null-stale', 20, NULL, NULL, ?),
+                (?, 'cl-1', 'weekly', 'w-null-recent', 30, NULL, NULL, ?)
+            """.trimIndent(),
+            arrayOf<Any>(
+                host, expiredResetMs, expiredResetMs, expiredResetMs,
+                host, graceResetMs, graceResetMs, graceResetMs,
+                host, staleNullUpdatedMs,
+                host, recentNullUpdatedMs,
+            ),
+        )
+
+        val activeSnapshot = SnapshotV1(
+            schemaVersion = 1,
+            generatedAt = now,
+            accounts = listOf(
+                AccountSnapshot(
+                    accountId = "cl-1",
+                    provider = "claude",
+                    label = "Conta 1",
+                    limits = listOf(
+                        limit(
+                            metricId = "5h",
+                            kind = LimitKind.SESSION,
+                            label = "Janela de 5 h",
+                            usedPercent = 82.0,
+                            observedAt = now.minusSeconds(30),
+                            resetsAt = now.plus(Duration.ofHours(3)),
+                            windowId = "w-active",
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        store.evaluateAndCommitSnapshot(
+            host = host,
+            snapshotJson = """{"schemaVersion":1}""",
+            incomingSnapshot = activeSnapshot,
+            now = now,
+            connectionOnline = true,
+            notificationsPermissionGranted = true,
+        )
+
+        val remainingKeys = store.load().windowStates.keys
+        assertFalse("Window past 24h reset grace period must be pruned", AlertWindowKey(host, "cl-1", "5h", "w-expired") in remainingKeys)
+        assertFalse("Null-reset window older than 14 days must be pruned", AlertWindowKey(host, "cl-1", "weekly", "w-null-stale") in remainingKeys)
+        assertTrue("Window within 24h reset grace period must be kept", AlertWindowKey(host, "cl-1", "5h", "w-grace") in remainingKeys)
+        assertTrue("Null-reset window within 14 days must be kept", AlertWindowKey(host, "cl-1", "weekly", "w-null-recent") in remainingKeys)
+        assertTrue("Active window must be kept", AlertWindowKey(host, "cl-1", "5h", "w-active") in remainingKeys)
+        assertEquals(3, remainingKeys.size)
+        store.close()
+    }
+
+    @Test
+    fun lightweightLoadSkipsAlertTablesWhilePreservingWidgetFields() {
+        val dbName = "test_lightweight_load.db"
+        context.deleteDatabase(dbName)
+        val store = CompanionSqliteStore(context, dbName = dbName)
+        val host = "host-widget"
+        val now = Instant.parse("2026-12-01T12:41:00Z")
+        val favorites = listOf(FavoriteMetricRef("cl-1", "5h"))
+        val snapshotJson = """{"schemaVersion":1,"generatedAt":"2026-12-01T12:41:00Z","accounts":[]}"""
+
+        store.saveConfig(
+            isPaired = true,
+            demoMode = false,
+            hostUrl = "https://pc.tailnet.ts.net",
+            favorites = favorites,
+            hostId = host,
+        )
+        store.evaluateAndCommitSnapshot(
+            host = host,
+            snapshotJson = snapshotJson,
+            incomingSnapshot = fiveAccountFixture(cl1Used5h = 82.0, observedAt = Instant.parse("2026-12-01T12:40:00Z")),
+            now = now,
+            connectionOnline = true,
+            notificationsPermissionGranted = true,
+        )
+
+        val full = store.load()
+        assertTrue(full.windowStates.isNotEmpty())
+        assertTrue(full.alertHistory.isNotEmpty())
+
+        val withoutWindows = store.load(includeWindowStates = false)
+        assertTrue(withoutWindows.windowStates.isEmpty())
+        assertEquals(full.alertHistory, withoutWindows.alertHistory)
+        assertEquals(true, withoutWindows.isPaired)
+        assertEquals(false, withoutWindows.demoMode)
+        assertEquals(snapshotJson, withoutWindows.lastSnapshotJson)
+        assertEquals(favorites, withoutWindows.favorites)
+
+        val widgetOnly = store.load(includeWindowStates = false, includeAlertHistory = false)
+        assertTrue(widgetOnly.windowStates.isEmpty())
+        assertTrue(widgetOnly.alertHistory.isEmpty())
+        assertEquals(true, widgetOnly.isPaired)
+        assertEquals(false, widgetOnly.demoMode)
+        assertEquals(snapshotJson, widgetOnly.lastSnapshotJson)
+        assertEquals(favorites, widgetOnly.favorites)
+        assertEquals(host, widgetOnly.hostId)
+        assertEquals("https://pc.tailnet.ts.net", widgetOnly.hostUrl)
+        store.close()
     }
 }

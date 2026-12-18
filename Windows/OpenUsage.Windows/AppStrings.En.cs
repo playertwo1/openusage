@@ -17,7 +17,6 @@ public static partial class AppStrings
         ["Footer.Refreshing"] = "Refreshing usage…",
         ["Status.RefreshesEveryFiveMinutes"] = "Refreshes every five minutes",
         ["Status.ShortcutInUse"] = "Shortcut in use · Open from the tray",
-        ["Status.NoAccountsYet"] = "No accounts yet",
 
         ["Quick.Remaining"] = "Remaining",
         ["Quick.Used"] = "Used",
@@ -163,6 +162,8 @@ public static partial class AppStrings
         ["Dashboard.Empty.DetailFirst"] = "Connect your accounts to see limits, balances and reset times in one quiet place.",
         ["Dashboard.Empty.TitleFavorites"] = "No Favorites To Show",
         ["Dashboard.Empty.DetailFavorites"] = "Star a metric or switch back to All to see your usage.",
+        ["Dashboard.Empty.ShowAll"] = "Show All Accounts",
+        ["Dashboard.Empty.OpenAccounts"] = "Open Accounts",
         ["Dashboard.AccountsCountSingular"] = "1 account",
         ["Dashboard.AccountsCountPlural"] = "{0} accounts",
         ["Dashboard.ProviderActionsA11y"] = "{0} Provider Actions",
@@ -176,9 +177,6 @@ public static partial class AppStrings
         ["Dashboard.A11y.AccountsGroup"] = "Accounts",
         ["Dashboard.WaitingProviderData"] = "Waiting for provider data",
         ["Dashboard.WeeklyAbovePace"] = "Weekly usage above pace",
-        ["Dashboard.WeeklyPaceNeedsReset"] = "Weekly pace needs a reset time",
-        ["Dashboard.WaitingRateLimitShort"] = "Waiting for rate limit",
-        ["Dashboard.FetchingShort"] = "Fetching",
         ["Dashboard.WeeklyPace"] = "Weekly Pace",
         ["Dashboard.WeeklyPaceState"] = "{0}% used · {1}",
         ["Dashboard.AbovePace"] = "above pace",
@@ -188,7 +186,6 @@ public static partial class AppStrings
 
         ["Pace.RunsOut"] = "Runs out {0}",
         ["Pace.LastsWeek"] = "Lasts week",
-        ["Pace.OnPace"] = "on pace",
 
         ["Alert.BodyBase"] = "{0}: {1}% left",
         ["Alert.RunsOutSuffix"] = " · At this pace it runs out {0}, before the week ends",
@@ -284,6 +281,8 @@ public static partial class AppStrings
         ["Error.Crypto"] = "Windows Could Not Unlock This App's Credentials. Use The Windows Account That Added Them.",
         ["Error.ReauthOAuth"] = "Your sign-in has expired. Sign in again to keep your settings.",
         ["Error.ReauthApiKey"] = "Your API key was rejected. Update your API key to keep your settings.",
-        ["Error.Generic"] = "The Operation Failed. See The App's Error Log For The Error Type."
+        ["Error.Clipboard"] = "Could not access the clipboard. Another app may be using it. Try again.",
+        ["Error.Generic"] = "The Operation Failed. See The App's Error Log For The Error Type.",
+        ["Common.Copied"] = "Copied"
     };
 }
