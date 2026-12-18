@@ -98,7 +98,9 @@ class NavigationAndAccountIsolationTest {
         composeRule.onNodeWithText("50% restante").assertIsDisplayed()
 
         // Tap emitted alert for Claude Conta 1 (test-cl-1 -> 84%) and verify exact account opens.
-        composeRule.onNodeWithTag("alert-history-test-cl-1-5h").performScrollTo().performClick()
+        composeRule.onNodeWithTag("screen-alerts")
+            .performScrollToNode(hasTestTag("alert-history-test-cl-1-5h"))
+        composeRule.onNodeWithTag("alert-history-test-cl-1-5h").performClick()
         composeRule.onNodeWithTag("screen-detail-test-cl-1").assertIsDisplayed()
         composeRule.onNodeWithText("84%").assertIsDisplayed()
 
