@@ -103,10 +103,17 @@ public static class MetricPresentation
     // Antigravity names its windows per model family; the first one present, in this order, stands for the account.
     private static readonly string[] SessionLabels = ["Session", "Gemini 5h", "Claude 5h"], WeeklyLabels = ["Weekly", "Gemini", "Claude Weekly"];
     public static bool IsWeekly(Metric metric) => WeeklyLabels.Contains(metric.Label);
-    public static Metric? Window(IEnumerable<Metric>? metrics, bool weekly, Func<Metric, bool>? usable = null)
+    public static Metric? Window(IEnumerable<Metric>? metrics, bool weekly, Func<Metric, bool>? usable = null, Func<Metric, bool>? prefer = null)
     {
         var list = metrics?.Where(m => m.Text is null && m.Percent is not null && (usable?.Invoke(m) ?? true)).ToList();
-        return (weekly ? WeeklyLabels : SessionLabels).Select(label => list?.FirstOrDefault(m => m.Label == label)).FirstOrDefault(m => m is not null);
+        if (list is null || list.Count == 0) return null;
+        var labels = weekly ? WeeklyLabels : SessionLabels;
+        if (prefer is not null)
+        {
+            var preferred = labels.Select(label => list.FirstOrDefault(m => m.Label == label && prefer(m))).FirstOrDefault(m => m is not null);
+            if (preferred is not null) return preferred;
+        }
+        return labels.Select(label => list.FirstOrDefault(m => m.Label == label)).FirstOrDefault(m => m is not null);
     }
     public static string AccountName(Account account, IReadOnlyList<Account> accounts, bool hide, DisplayPreferences? display = null)
     {
