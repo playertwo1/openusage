@@ -91,6 +91,7 @@ public static class RefreshConcurrencyChecks
         await SecondaryCached401RenewalRetryChecks(Path.Combine(directory, "retry-401-secondary"));
         await MultiEndpoint401RenewalRetryChecks(Path.Combine(directory, "retry-401-multi"));
         await RateLimit429BackoffPersistenceCheck(Path.Combine(directory, "backoff-429"));
+        await RefreshIntervalStalenessChecks(Path.Combine(directory, "refresh-interval-staleness"));
         await AccountRemovalCancellationCheck(Path.Combine(directory, "remove-cancel"));
         await WeeklyBatchOffUiThreadAndSingleWriteCheck(Path.Combine(directory, "weekly-batch"));
         await RenderCoalescingCheck(Path.Combine(directory, "render-coalesce"));
@@ -1653,6 +1654,82 @@ public static class RefreshConcurrencyChecks
         var lines = File.ReadAllLines(logPath);
         Check(lines.Length > 0 && lines.All(l => l.StartsWith("2026-12-01T00:00:00Z worker=", StringComparison.Ordinal)),
             "Concurrent AppLog lines must not interleave or corrupt");
+    }
+
+    private static async Task RefreshIntervalStalenessChecks(string dir)
+    {
+        Directory.CreateDirectory(dir);
+        var store = new AccountStore(dir);
+        var account = new Account(Guid.NewGuid(), ProviderKind.Codex, "Codex Cadence", new Credential("tok-cadence"));
+        store.Add(account);
+
+        var currentNow = DateTimeOffset.Parse("2026-12-28T12:00:00Z");
+        var fetchCount = 0;
+        var return429 = false;
+        using var api = new Api(new AsyncHandler((_, _) =>
+        {
+            Interlocked.Increment(ref fetchCount);
+            if (return429)
+            {
+                var limited = new HttpResponseMessage((HttpStatusCode)429);
+                limited.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromMinutes(10));
+                return Task.FromResult(limited);
+            }
+            return Task.FromResult(Ok(CodexFixture));
+        }));
+
+        await SingleThreadedContext.RunAsync(async _ =>
+        {
+            var statuses = new ConcurrentDictionary<Guid, AccountStatus>();
+            var coordinator = new AccountRefreshCoordinator(
+                store, new UsageService(api, () => currentNow), new ProviderLogin(api), statuses, CancellationToken.None,
+                (_, _) => { }, () => { }, clock: () => currentNow);
+
+            // Manual mode: initial pass loads usage once; subsequent non-forced pass skips; forced pass refreshes.
+            store.Edit(s => s.Display.RefreshInterval = RefreshInterval.Manual);
+            await coordinator.RefreshAsync(force: false);
+            Check(fetchCount == 1, $"Manual mode must fetch initial usage once (saw {fetchCount})");
+
+            currentNow = currentNow.AddHours(1);
+            await coordinator.RefreshAsync(force: false);
+            Check(fetchCount == 1, $"Manual mode must skip non-forced refresh after initial load (saw {fetchCount})");
+
+            await coordinator.RefreshAsync(force: true);
+            Check(fetchCount == 2, $"Manual mode must allow forced refresh (saw {fetchCount})");
+
+            // OneMinute mode: skips within 1m, refreshes after 1m.
+            store.Edit(s => s.Display.RefreshInterval = RefreshInterval.OneMinute);
+            currentNow = currentNow.AddSeconds(30);
+            await coordinator.RefreshAsync(force: false);
+            Check(fetchCount == 2, $"OneMinute mode must skip non-forced refresh at +30s (saw {fetchCount})");
+
+            currentNow = currentNow.AddSeconds(31);
+            await coordinator.RefreshAsync(force: false);
+            Check(fetchCount == 3, $"OneMinute mode must run non-forced refresh at +61s (saw {fetchCount})");
+
+            // FifteenMinutes mode: skips at +10m, refreshes at +16m.
+            store.Edit(s => s.Display.RefreshInterval = RefreshInterval.FifteenMinutes);
+            currentNow = currentNow.AddMinutes(10);
+            await coordinator.RefreshAsync(force: false);
+            Check(fetchCount == 3, $"FifteenMinutes mode must skip non-forced refresh at +10m (saw {fetchCount})");
+
+            currentNow = currentNow.AddMinutes(6);
+            await coordinator.RefreshAsync(force: false);
+            Check(fetchCount == 4, $"FifteenMinutes mode must run non-forced refresh at +16m (saw {fetchCount})");
+
+            // HTTP 429 RetryAfter backoff must still be respected under a shorter 1m interval.
+            store.Edit(s => s.Display.RefreshInterval = RefreshInterval.OneMinute);
+            return429 = true;
+            await coordinator.RefreshAsync(force: true);
+            Check(fetchCount == 5 && statuses[account.Id].RetryAfter == currentNow.AddMinutes(10),
+                "HTTP 429 must record RetryAfter backoff");
+
+            return429 = false;
+            currentNow = currentNow.AddMinutes(2);
+            await coordinator.RefreshAsync(force: false);
+            await coordinator.RefreshAsync(force: true);
+            Check(fetchCount == 5, $"RetryAfter backoff must still block refreshes at +2m under OneMinute mode (saw {fetchCount})");
+        });
     }
 
     private static HttpResponseMessage Ok(string json) =>
