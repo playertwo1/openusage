@@ -1,8 +1,10 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Data;
 using System.Windows.Documents;
 using System.Windows.Media;
 using C = System.Windows.Controls;
+using P = System.Windows.Controls.Primitives;
 using S = System.Windows.Shapes;
 
 namespace OpenUsage.Windows;
@@ -29,6 +31,10 @@ public static class PerformanceChecks
         CheckThemeResourceCache();
         CheckIconCache();
         CheckHiddenRenderGating(directory);
+        CheckDashboardAndMainFormRenderGating(directory);
+        CheckEditDisplaySingleRender(directory);
+        CheckTrayMenuSignatureGating(directory);
+        CheckMiniWidgetAndRegionGating(directory);
     }
 
     private static void CheckRegistryCache()
@@ -222,6 +228,291 @@ public static class PerformanceChecks
         form.Show();
         Check(form.Visible && !form.HasPendingRender && shell.RenderCount == 2,
             "Reopening MainForm Must Flush The Pending Render Exactly Once");
+    }
+
+    private static void CheckDashboardAndMainFormRenderGating(string directory)
+    {
+        var store = new AccountStore(Path.Combine(directory, "render-gating"));
+        var account = new Account(Guid.NewGuid(), ProviderKind.Codex, "Work", new Credential("fixture-token"));
+        store.Add(account);
+        store.Edit(s => { s.Display.Language = AppLanguage.En; s.Display.Theme = ColorTheme.Light; s.Display.MiniWidget = false; });
+
+        var now = new DateTimeOffset(2026, 12, 19, 12, 0, 0, TimeSpan.Zero);
+        var statuses = new Dictionary<Guid, AccountStatus>
+        {
+            [account.Id] = new()
+            {
+                Snapshot = new("Pro", [new("Session", 30, ResetsAt: now.AddHours(2).AddMinutes(15)), new("Weekly", 50, ResetsAt: now.AddDays(3))]),
+                FetchedAt = now
+            }
+        };
+
+        var dashboard = new DashboardView();
+        Check(dashboard.Render(store, statuses, now), "Initial DashboardView.Render Must Rebuild Visual Tree");
+        var rebuildsAfterFirst = dashboard.RebuildCount;
+        Check(!dashboard.Render(store, statuses, now), "Repeated DashboardView.Render With Identical State Must Skip Rebuild");
+        Check(dashboard.RebuildCount == rebuildsAfterFirst, "Skipped DashboardView.Render Must Not Increment RebuildCount");
+
+        // Metric value change invalidates signature.
+        statuses[account.Id].Snapshot = new("Pro", [new("Session", 35, ResetsAt: now.AddHours(2).AddMinutes(15)), new("Weekly", 50, ResetsAt: now.AddDays(3))]);
+        Check(dashboard.Render(store, statuses, now), "Metric Value Change Must Invalidate DashboardView Signature");
+
+        // Plan change invalidates signature.
+        statuses[account.Id].Snapshot = new("Plus", [new("Session", 35, ResetsAt: now.AddHours(2).AddMinutes(15)), new("Weekly", 50, ResetsAt: now.AddDays(3))]);
+        Check(dashboard.Render(store, statuses, now), "Plan Change Must Invalidate DashboardView Signature");
+
+        // Error and reauth flag changes invalidate signature.
+        statuses[account.Id].Error = "Temporary error";
+        Check(dashboard.Render(store, statuses, now), "Error Change Must Invalidate DashboardView Signature");
+        statuses[account.Id].NeedsReauth = true;
+        Check(dashboard.Render(store, statuses, now), "NeedsReauth Change Must Invalidate DashboardView Signature");
+        statuses[account.Id].Error = null;
+        statuses[account.Id].NeedsReauth = false;
+        Check(dashboard.Render(store, statuses, now), "Clearing Error Must Invalidate DashboardView Signature");
+
+        // Pin and hide changes invalidate signature.
+        store.Edit(s => s.Pins[AccountStore.MetricKey(account.Id, "Session")] = false);
+        Check(dashboard.Render(store, statuses, now), "Pin Change Must Invalidate DashboardView Signature");
+        store.Edit(s => s.Hidden.Add(AccountStore.MetricKey(account.Id, "Session")));
+        Check(dashboard.Render(store, statuses, now), "Hide Change Must Invalidate DashboardView Signature");
+        store.Edit(s => s.Hidden.Remove(AccountStore.MetricKey(account.Id, "Session")));
+        Check(dashboard.Render(store, statuses, now), "Unhide Change Must Invalidate DashboardView Signature");
+
+        // Minute-level countdown reset rollover invalidates signature.
+        Check(!dashboard.Render(store, statuses, now.AddSeconds(10)), "Sub-Minute Time Advance Without Text Change Must Skip Rebuild");
+        Check(dashboard.Render(store, statuses, now.AddMinutes(1)), "Minute-Level Reset Rollover Must Invalidate DashboardView Signature");
+
+        // System theme cache invalidation invalidates signature.
+        PresentationTheme.InvalidateSystemThemeCache();
+        Check(dashboard.Render(store, statuses, now.AddMinutes(1)), "System Theme Cache Invalidation Must Invalidate DashboardView Signature");
+
+        // Accounts mode stale indicator transition invalidates signature.
+        var accountsStatuses = new Dictionary<Guid, AccountStatus>
+        {
+            [account.Id] = new()
+            {
+                Snapshot = new("Plus", [new("Session", 35), new("Weekly", 50)]),
+                FetchedAt = now
+            }
+        };
+        var accountsView = new DashboardView(manage: true);
+        Check(accountsView.Render(store, accountsStatuses, now), "Initial Accounts DashboardView.Render Must Rebuild");
+        Check(!accountsView.Render(store, accountsStatuses, now.AddMinutes(2)), "Accounts View Within Fresh Window Must Skip Rebuild");
+        Check(accountsView.Render(store, accountsStatuses, now.AddMinutes(6)), "Accounts View Stale Indicator Transition Must Invalidate Signature");
+
+        // MainForm repeated visible Render with unchanged state skips Dashboard rebuilds, MeasureContentHeight, LocalizedChrome, and trayMenu rebuilds.
+        using var handler = new PendingHttpHandler();
+        using var api = new Api(handler);
+        using var form = new MainForm(store, api, background: false);
+        form.Statuses[account.Id] = accountsStatuses[account.Id];
+        form.Show();
+        form.Render();
+
+        var host = form.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single();
+        var shell = (ShellView)host.Child;
+        var trayItemsBefore = form.TrayMenu.Items.Cast<System.Windows.Forms.ToolStripItem>().ToArray();
+        var rebuildsBefore = shell.Dashboard.RebuildCount;
+        var measuresBefore = shell.Dashboard.MeasureContentHeightCount;
+        var chromeBefore = shell.LocalizedChromeUpdateCount;
+        var trayRebuildsBefore = form.TrayMenuRebuildCount;
+
+        for (var i = 0; i < 4; i++) form.Render();
+
+        Check(shell.Dashboard.RebuildCount == rebuildsBefore, "Repeated MainForm.Render With Unchanged Data Must Perform Zero DashboardView Rebuilds");
+        Check(shell.Dashboard.MeasureContentHeightCount == measuresBefore, "Repeated MainForm.Render With Unchanged Data Must Perform Zero MeasureContentHeight Calls");
+        Check(shell.LocalizedChromeUpdateCount == chromeBefore, "Repeated MainForm.Render With Unchanged Language Must Skip ApplyLocalizedChrome");
+        Check(form.TrayMenuRebuildCount == trayRebuildsBefore, "Repeated MainForm.Render With Unchanged Data Must Perform Zero TrayMenu Rebuilds");
+        var trayItemsAfter = form.TrayMenu.Items.Cast<System.Windows.Forms.ToolStripItem>().ToArray();
+        Check(trayItemsBefore.Length == trayItemsAfter.Length && trayItemsBefore.Zip(trayItemsAfter, ReferenceEquals).All(same => same),
+            "Repeated MainForm.Render Must Keep Existing TrayMenu ToolStripItem Instances");
+    }
+
+    private static void CheckEditDisplaySingleRender(string directory)
+    {
+        var store = new AccountStore(Path.Combine(directory, "edit-display"));
+        var account = new Account(Guid.NewGuid(), ProviderKind.Claude, "Personal", new Credential("fixture-token"));
+        store.Add(account);
+        store.Edit(s => { s.Display.Language = AppLanguage.En; s.Display.Theme = ColorTheme.Light; s.Display.Usage = UsageDisplay.Remaining; s.Display.MiniWidget = false; });
+
+        using var handler = new PendingHttpHandler();
+        using var api = new Api(handler);
+        using var form = new MainForm(store, api, background: false);
+        form.Statuses[account.Id] = new()
+        {
+            Snapshot = new("Max", [new("Session", 25, ResetsAt: DateTimeOffset.UtcNow.AddDays(2)), new("Weekly", 60, ResetsAt: DateTimeOffset.UtcNow.AddDays(4))]),
+            FetchedAt = DateTimeOffset.UtcNow
+        };
+        form.Show();
+        form.Render();
+
+        var host = form.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single();
+        var shell = (ShellView)host.Child;
+        LayoutElement(shell);
+
+        // QuickControls: Remaining -> Used must call Dashboard.Render exactly once.
+        var rendersBeforeUsage = shell.Dashboard.RenderCount;
+        var rebuildsBeforeUsage = shell.Dashboard.RebuildCount;
+        Click(Descendants(shell).OfType<C.Button>().First(b => Equals(b.Content, "Used")));
+        Check(store.State.Display.Usage == UsageDisplay.Used, "Clicking Used QuickControl Must Persist UsageDisplay.Used");
+        Check(shell.Dashboard.RenderCount == rendersBeforeUsage + 1, "QuickControls Usage Edit Must Trigger Dashboard.Render Exactly Once");
+        Check(shell.Dashboard.RebuildCount == rebuildsBeforeUsage + 1, "QuickControls Usage Edit Must Rebuild Dashboard Once");
+
+        // QuickControls: All -> Favorites must call Dashboard.Render exactly once.
+        var rendersBeforeFilter = shell.Dashboard.RenderCount;
+        Click(Descendants(shell).OfType<C.Button>().First(b => Equals(b.Content, "Favorites")));
+        Check(store.State.Display.FavoritesOnly, "Clicking Favorites QuickControl Must Persist FavoritesOnly");
+        Check(shell.Dashboard.RenderCount == rendersBeforeFilter + 1, "QuickControls Favorites Edit Must Trigger Dashboard.Render Exactly Once");
+
+        // Settings: Theme edit must not call Dashboard.Render more than once (0 times while on Settings page).
+        shell.Navigate("Settings");
+        LayoutElement(shell);
+        var rendersBeforeSettings = shell.Dashboard.RenderCount;
+        var accountsRendersBeforeSettings = shell.Accounts.RenderCount;
+        Click(Descendants(shell).OfType<C.Button>().First(b => Equals(b.DataContext, ColorTheme.Dark)));
+        Check(store.State.Display.Theme == ColorTheme.Dark, "Clicking Dark Theme In Settings Must Persist ColorTheme.Dark");
+        Check(shell.Dashboard.RenderCount <= rendersBeforeSettings + 1 && shell.Accounts.RenderCount <= accountsRendersBeforeSettings + 1,
+            "Settings Theme Edit Must Trigger Dashboard Or Accounts Render At Most Once");
+    }
+
+    private static void CheckTrayMenuSignatureGating(string directory)
+    {
+        var store = new AccountStore(Path.Combine(directory, "tray-gating"));
+        var account = new Account(Guid.NewGuid(), ProviderKind.Codex, "Work", new Credential("fixture-token"));
+        store.Add(account);
+        store.Edit(s => { s.Display.Language = AppLanguage.En; s.Display.MiniWidget = false; });
+
+        using var handler = new PendingHttpHandler();
+        using var api = new Api(handler);
+        using var form = new MainForm(store, api, background: true);
+        form.Statuses[account.Id] = new()
+        {
+            Snapshot = new("Pro", [new("Session", 20), new("Weekly", 40)]),
+            FetchedAt = DateTimeOffset.UtcNow
+        };
+        form.Render();
+
+        var itemsBefore = form.TrayMenu.Items.Cast<System.Windows.Forms.ToolStripItem>().ToArray();
+        var rebuildsBefore = form.TrayMenuRebuildCount;
+        for (var i = 0; i < 4; i++) form.Render();
+
+        Check(form.TrayMenuRebuildCount == rebuildsBefore, "Hidden Background Refreshes With Unchanged Pinned Metrics Must Perform Zero TrayMenu Rebuilds");
+        var itemsAfter = form.TrayMenu.Items.Cast<System.Windows.Forms.ToolStripItem>().ToArray();
+        Check(itemsBefore.Length == itemsAfter.Length && itemsBefore.Zip(itemsAfter, ReferenceEquals).All(same => same),
+            "Hidden Background Refreshes With Unchanged Pinned Metrics Must Keep TrayMenu Item Instances");
+
+        // Changing a pinned metric value must rebuild trayMenu.
+        form.Statuses[account.Id] = new()
+        {
+            Snapshot = new("Pro", [new("Session", 35), new("Weekly", 40)]),
+            FetchedAt = DateTimeOffset.UtcNow
+        };
+        form.Render();
+        Check(form.TrayMenuRebuildCount == rebuildsBefore + 1, "Changing A Pinned Metric Value Must Rebuild TrayMenu");
+
+        // Changing language must rebuild trayMenu.
+        store.Edit(s => s.Display.Language = AppLanguage.PtBr);
+        form.Render();
+        Check(form.TrayMenuRebuildCount == rebuildsBefore + 2, "Changing Language Must Rebuild TrayMenu");
+
+        // Hidden background refreshes with mini widget enabled and unchanged data perform zero trayMenu rebuilds and zero MiniWidgetForm.Fit / ReplaceRegion calls.
+        store.Edit(s => s.Display.MiniWidget = true);
+        form.Render();
+        Check(form.MiniWidget is not null, "Enabling MiniWidget Must Create MiniWidgetForm");
+        var miniFitsBefore = form.MiniWidget!.FitCount;
+        var miniRegionsBefore = form.MiniWidget.RegionReplaceCount;
+        var trayRebuildsWithMini = form.TrayMenuRebuildCount;
+        for (var i = 0; i < 4; i++) form.Render();
+        Check(form.TrayMenuRebuildCount == trayRebuildsWithMini, "Hidden Refreshes With MiniWidget Enabled Must Skip TrayMenu Rebuilds When Unchanged");
+        Check(form.MiniWidget.FitCount == miniFitsBefore && form.MiniWidget.RegionReplaceCount == miniRegionsBefore,
+            "Hidden Refreshes With Unchanged MiniWidget Data Must Skip Fit And ReplaceRegion");
+    }
+
+    private static void CheckMiniWidgetAndRegionGating(string directory)
+    {
+        var store = new AccountStore(Path.Combine(directory, "mini-gating"));
+        var account = new Account(Guid.NewGuid(), ProviderKind.Claude, "Work", new Credential("fixture-token"));
+        store.Add(account);
+        store.Edit(s => { s.Display.Language = AppLanguage.En; s.Display.MiniWidget = true; s.Display.MiniCollapsed = false; s.Display.TextSize = 100; });
+
+        var statuses = new Dictionary<Guid, AccountStatus>
+        {
+            [account.Id] = new()
+            {
+                Snapshot = new("Max", [new("Session", 25, ResetsAt: DateTimeOffset.UtcNow.AddHours(2)), new("Weekly", 50, ResetsAt: DateTimeOffset.UtcNow.AddDays(3))]),
+                FetchedAt = DateTimeOffset.UtcNow
+            }
+        };
+
+        using var widget = new MiniWidgetForm(store);
+        var view = (MiniWidgetView)widget.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
+        widget.Render(statuses, "Fixture");
+
+        var viewRendersAfterFirst = view.RenderCount;
+        var fitAfterFirst = widget.FitCount;
+        var regionReplacesAfterFirst = widget.RegionReplaceCount;
+        var applyCountAfterFirst = MiniParts.ApplyCount;
+        var regionBeforeNoOp = widget.Region;
+
+        for (var i = 0; i < 4; i++) widget.Render(statuses, "Fixture");
+
+        Check(view.RenderCount == viewRendersAfterFirst, "Repeated MiniWidgetForm.Render With Unchanged Data Must Skip MiniWidgetView.Render");
+        Check(widget.FitCount == fitAfterFirst, "Repeated MiniWidgetForm.Render With Unchanged Data Must Skip Fit");
+        Check(widget.RegionReplaceCount == regionReplacesAfterFirst && ReferenceEquals(regionBeforeNoOp, widget.Region),
+            "Repeated MiniWidgetForm.Render With Unchanged Data Must Skip ReplaceRegion");
+        Check(MiniParts.ApplyCount == applyCountAfterFirst, "Repeated MiniWidgetForm.Render Must Skip MiniParts.Apply");
+
+        // Changing metric value without changing pill dimensions rebuilds view & fits, but skips MiniParts.Apply and ReplaceRegion.
+        statuses[account.Id] = new()
+        {
+            Snapshot = new("Max", [new("Session", 26, ResetsAt: DateTimeOffset.UtcNow.AddHours(2)), new("Weekly", 50, ResetsAt: DateTimeOffset.UtcNow.AddDays(3))]),
+            FetchedAt = DateTimeOffset.UtcNow
+        };
+        widget.Render(statuses, "Fixture");
+        Check(view.RenderCount == viewRendersAfterFirst + 1 && widget.FitCount == fitAfterFirst + 1,
+            "Metric Change Must Update MiniWidgetView And Fit");
+        Check(MiniParts.ApplyCount == applyCountAfterFirst, "Metric Change Without TextSize Or HighContrast Change Must Skip MiniParts.Apply");
+        Check(widget.RegionReplaceCount == regionReplacesAfterFirst, "Metric Change With Identical Pill Dimensions Must Skip ReplaceRegion");
+
+        // Changing MiniCollapsed changes geometry and must replace Region.
+        store.Edit(s => s.Display.MiniCollapsed = true);
+        widget.Render(statuses, "Fixture");
+        Check(widget.RegionReplaceCount == regionReplacesAfterFirst + 1, "Collapsing Mini Widget Must Replace Region");
+
+        // Changing TextSize must re-run MiniParts.Apply and replace Region.
+        var applyBeforeTextSize = MiniParts.ApplyCount;
+        var regionBeforeTextSize = widget.RegionReplaceCount;
+        store.Edit(s => s.Display.TextSize = 125);
+        widget.Render(statuses, "Fixture");
+        Check(MiniParts.ApplyCount > applyBeforeTextSize, "TextSize Change Must Re-Apply MiniParts");
+        Check(widget.RegionReplaceCount == regionBeforeTextSize + 1, "TextSize Change Must Replace Region");
+    }
+
+    private static void LayoutElement(FrameworkElement element)
+    {
+        element.Measure(new System.Windows.Size(500, 700));
+        element.Arrange(new Rect(0, 0, 500, 700));
+        element.UpdateLayout();
+    }
+
+    private static void Click(C.Button button) => button.RaiseEvent(new RoutedEventArgs(P.ButtonBase.ClickEvent));
+
+    private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            yield return child;
+            foreach (var descendant in Descendants(child)) yield return descendant;
+        }
+    }
+
+    private sealed class PendingHttpHandler : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            throw new OperationCanceledException(cancellationToken);
+        }
     }
 
     private static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }

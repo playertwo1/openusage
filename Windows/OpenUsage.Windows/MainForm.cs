@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text;
 
 namespace OpenUsage.Windows;
 
@@ -31,7 +32,13 @@ public sealed class MainForm : Form
     private MiniWidgetForm? mini;
     private readonly bool background;
     private bool pendingRender;
+    private bool needsFit = true;
+    private string? trayMenuSignature;
     internal bool HasPendingRender => pendingRender;
+    internal ContextMenuStrip TrayMenu => trayMenu;
+    internal int TrayMenuRebuildCount { get; private set; }
+    internal MiniWidgetForm? MiniWidget => mini;
+    internal ConcurrentDictionary<Guid, AccountStatus> Statuses => statuses;
 
     public MainForm(AccountStore store, Api api, bool background = false)
     {
@@ -132,7 +139,9 @@ public sealed class MainForm : Form
 
     private void FitContent()
     {
-        if (IsDisposed || !Visible) return;
+        if (IsDisposed) return;
+        if (!Visible) { needsFit = true; return; }
+        needsFit = false;
         var area = Screen.FromRectangle(Bounds).WorkingArea;
         var scale = DeviceDpi / 96d;
         var height = ContentHeight(shell.MeasureContentHeight(Math.Max(1, ClientSize.Width - Padding.Horizontal) / scale), scale, area.Height - 16);
@@ -277,25 +286,47 @@ public sealed class MainForm : Form
             pendingRender = true;
         }
         SyncMini();
-        foreach (ToolStripItem item in trayMenu.Items.Cast<ToolStripItem>().ToList()) item.Dispose();
-        trayMenu.Items.Clear();
-        trayMenu.Items.Add(AppStrings.Get("Main.Tray.Open", store.State.Display), null, (_, _) => ShowPanel());
-        trayMenu.Items.Add(AppStrings.Get("Main.Tray.Refresh", store.State.Display), null, (_, _) => _ = RefreshAsync(force: true));
-        trayMenu.Items.Add(AppStrings.Get(store.State.Display.MiniWidget ? "Main.Tray.HideMini" : "Main.Tray.ShowMini", store.State.Display), null, (_, _) => ToggleMini());
-        trayMenu.Items.Add(new ToolStripSeparator());
+        var display = store.State.Display;
         var favorites = new List<string>();
         foreach (var account in store.State.Accounts)
             if (statuses.GetValueOrDefault(account.Id)?.Snapshot is UsageSnapshot snapshot)
                 foreach (var metric in store.Ordered(account, snapshot).Where(m => store.IsPinned(account, m)))
                 {
-                    var text = $"{account.Kind.Name()} · {MetricPresentation.AccountName(account, store.State.Accounts, store.State.Display.HideAccountNames, store.State.Display)} · {metric.Label}: {MetricPresentation.Value(metric, store.State.Display)}";
+                    var text = $"{account.Kind.Name()} · {MetricPresentation.AccountName(account, store.State.Accounts, display.HideAccountNames, display)} · {metric.Label}: {MetricPresentation.Value(metric, display)}";
                     favorites.Add(text);
-                    trayMenu.Items.Add(text, null, (_, _) => ShowPanel());
                 }
-        if (favorites.Count != 0) trayMenu.Items.Add(new ToolStripSeparator());
-        trayMenu.Items.Add(AppStrings.Get("Main.Tray.Exit", store.State.Display), null, (_, _) => { exiting = true; Close(); });
+        var traySignature = BuildTraySignature(display, favorites);
+        if (traySignature != trayMenuSignature)
+        {
+            trayMenuSignature = traySignature;
+            TrayMenuRebuildCount++;
+            foreach (ToolStripItem item in trayMenu.Items.Cast<ToolStripItem>().ToList()) item.Dispose();
+            trayMenu.Items.Clear();
+            trayMenu.Items.Add(AppStrings.Get("Main.Tray.Open", display), null, (_, _) => ShowPanel());
+            trayMenu.Items.Add(AppStrings.Get("Main.Tray.Refresh", display), null, (_, _) => _ = RefreshAsync(force: true));
+            trayMenu.Items.Add(AppStrings.Get(display.MiniWidget ? "Main.Tray.HideMini" : "Main.Tray.ShowMini", display), null, (_, _) => ToggleMini());
+            trayMenu.Items.Add(new ToolStripSeparator());
+            foreach (var text in favorites)
+                trayMenu.Items.Add(text, null, (_, _) => ShowPanel());
+            if (favorites.Count != 0) trayMenu.Items.Add(new ToolStripSeparator());
+            trayMenu.Items.Add(AppStrings.Get("Main.Tray.Exit", display), null, (_, _) => { exiting = true; Close(); });
+        }
         var summary = favorites.Count == 0 ? "OpenUsage" : string.Join(" | ", favorites);
-        tray.Text = summary.Length > 63 ? summary[..60] + "…" : summary;
+        var trayText = summary.Length > 63 ? summary[..60] + "…" : summary;
+        if (tray.Text != trayText) tray.Text = trayText;
+    }
+
+    private static string BuildTraySignature(DisplayPreferences display, IReadOnlyList<string> favorites)
+    {
+        const char field = '\u001f';
+        var sb = new StringBuilder(128);
+        sb.Append(AppStrings.ResolveLanguage(display.Language)).Append(field)
+          .Append(display.MiniWidget ? '1' : '0').Append(field)
+          .Append(PresentationTheme.SystemThemeVersion).Append(field)
+          .Append(favorites.Count);
+        foreach (var text in favorites)
+            sb.Append(field).Append(text);
+        return sb.ToString();
     }
     private void Toggle() { if (Visible) Hide(); else ShowPanel(); }
     private void ToggleMini() => EditMini(d => d.MiniWidget = !d.MiniWidget);
@@ -330,20 +361,33 @@ public sealed class MainForm : Form
         pendingRender = false;
         shell.Render(statuses, refreshing, statusText);
         ApplyAppearance();
+        if (needsFit) FitContent();
     }
     protected override void OnVisibleChanged(EventArgs e)
     {
         base.OnVisibleChanged(e);
-        if (Visible) FlushPendingRender();
+        if (Visible)
+        {
+            FlushPendingRender();
+            if (needsFit) FitContent();
+        }
+    }
+    internal void InvalidateSignatures()
+    {
+        shell.InvalidateSignatures();
+        trayMenuSignature = null;
+        mini?.InvalidateSignatures();
     }
     private void OnUserPreferenceChanged(object? sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
     {
         PresentationTheme.InvalidateSystemThemeCache();
         if (IsDisposed) return;
+        InvalidateSignatures();
         if (!IsHandleCreated) { pendingRender = true; return; }
         BeginInvoke(() =>
         {
             if (IsDisposed) return;
+            InvalidateSignatures();
             if (Visible)
             {
                 shell.Render(statuses, refreshing, statusText);
@@ -353,7 +397,25 @@ public sealed class MainForm : Form
             {
                 pendingRender = true;
             }
+            SyncMini();
         });
+    }
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        InvalidateSignatures();
+        ApplyAppearance(resize: true);
+        if (Visible)
+        {
+            shell.Render(statuses, refreshing, statusText);
+            FitContent();
+        }
+        else
+        {
+            pendingRender = true;
+            needsFit = true;
+        }
+        SyncMini();
     }
     protected override void OnHandleCreated(EventArgs e)
     {

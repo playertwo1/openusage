@@ -12,20 +12,23 @@ public sealed partial class DashboardView
     private Guid? expanded;
     private bool expansionInitialized;
 
-    private void RenderList(IReadOnlyDictionary<Guid, AccountStatus> statuses)
+    private void EnsureExpansionInitialized(IReadOnlyDictionary<Guid, AccountStatus> statuses)
     {
-        if (!expansionInitialized)
-        {
-            expanded = store.State.Accounts.FirstOrDefault(account =>
-                MetricPresentation.Window(statuses.GetValueOrDefault(account.Id)?.Snapshot?.Metrics, true, metric => !store.IsHidden(account, metric)) is not null)?.Id;
-            expansionInitialized = expanded is not null;
-        }
+        if (expansionInitialized) return;
+        expanded = store.State.Accounts.FirstOrDefault(account =>
+            MetricPresentation.Window(statuses.GetValueOrDefault(account.Id)?.Snapshot?.Metrics, true, metric => !store.IsHidden(account, metric)) is not null)?.Id;
+        expansionInitialized = expanded is not null;
+    }
+
+    private void RenderList(IReadOnlyDictionary<Guid, AccountStatus> statuses, DateTimeOffset now, IReadOnlyDictionary<Guid, WeeklyPace?> paces)
+    {
+        EnsureExpansionInitialized(statuses);
         var rows = new List<W.UIElement>();
         foreach (var account in store.State.Accounts)
         {
             var status = statuses.GetValueOrDefault(account.Id);
             if (display.FavoritesOnly && status?.Snapshot is UsageSnapshot snap && !snap.Metrics.Any(m => store.IsPinned(account, m) && !store.IsHidden(account, m))) continue;
-            rows.Add(ListItem(account, status));
+            rows.Add(ListItem(account, status, now, paces.GetValueOrDefault(account.Id)));
         }
         if (rows.Count == 0) { Empty(store.State.Accounts.Count == 0); return; }
         var list = new C.StackPanel();
@@ -38,10 +41,9 @@ public sealed partial class DashboardView
         card.SetResourceReference(C.Border.BackgroundProperty, "Surface"); A.AutomationProperties.SetName(card, AppStrings.Get("Dashboard.A11y.AccountsGroup", display)); groups.Children.Add(card);
     }
 
-    private W.UIElement ListItem(Account account, AccountStatus? status)
+    private W.UIElement ListItem(Account account, AccountStatus? status, DateTimeOffset now, WeeklyPace? pace)
     {
         var snapshot = status?.Snapshot; var session = MetricPresentation.Window(snapshot?.Metrics, false, m => !store.IsHidden(account, m)); var weekly = MetricPresentation.Window(snapshot?.Metrics, true, m => !store.IsHidden(account, m));
-        var pace = weekly is null ? null : WeeklyPace.From(weekly, store.State.History.GetValueOrDefault(account.Id) ?? [], DateTimeOffset.UtcNow);
         var open = expanded == account.Id;
         var item = new C.StackPanel(); var shown = AccountName(account);
         var row = Columns(new W.GridLength(1, W.GridUnitType.Star), W.GridLength.Auto, W.GridLength.Auto);
@@ -71,7 +73,7 @@ public sealed partial class DashboardView
             var metricRow = Columns(new W.GridLength(68), new W.GridLength(1, W.GridUnitType.Star));
             metricRow.Margin = new W.Thickness(0, 3, 0, 9);
             metricRow.Children.Add(Text(caption, 12, "Muted"));
-            Put(metricRow, Cell(metric), 1); item.Children.Add(metricRow);
+            Put(metricRow, Cell(metric, now), 1); item.Children.Add(metricRow);
         }
         if (status?.Error is string error)
         {
@@ -90,7 +92,7 @@ public sealed partial class DashboardView
     private string AccountName(Account account) => MetricPresentation.AccountName(account, store.State.Accounts, display.HideAccountNames, display);
 
     // Bars keep their window colour; the value carries any usage warning.
-    private W.UIElement Cell(Metric? metric)
+    private W.UIElement Cell(Metric? metric, DateTimeOffset now)
     {
         if (metric is null || MetricPresentation.Fill(metric, display) is not double fill) { var none = Text("-", 12, "Muted"); none.HorizontalAlignment = W.HorizontalAlignment.Center; return none; }
         var alert = MetricPresentation.Severity(metric.Percent, display);
@@ -103,20 +105,26 @@ public sealed partial class DashboardView
         cell.Children.Add(bar);
         var value = new C.StackPanel { HorizontalAlignment = W.HorizontalAlignment.Right, VerticalAlignment = W.VerticalAlignment.Center };
         value.Children.Add(Text($"{fill:0}%", 14, alert, true));
-        if (metric.ResetsAt is DateTimeOffset reset) value.Children.Add(Text(FormatReset(reset, display), 10, "Muted"));
+        if (metric.ResetsAt is DateTimeOffset reset) value.Children.Add(Text(FormatReset(reset, display, now), 10, "Muted"));
         Put(cell, value, 1);
         A.AutomationProperties.SetName(cell, $"{metric.Label}: {MetricPresentation.Value(metric, display)}");
         return cell;
     }
 
     internal static string FormatReset(DateTimeOffset reset, DisplayPreferences display)
+        => FormatReset(reset, display, DateTimeOffset.UtcNow);
+
+    internal static string FormatReset(DateTimeOffset reset, DisplayPreferences display, DateTimeOffset now)
         => display.Reset == ResetDisplay.Exact
             ? reset.ToLocalTime().ToString("ddd HH:mm", AppStrings.CultureFor(display))
-            : Compact(reset, display);
+            : Compact(reset, display, now);
 
     internal static string Compact(DateTimeOffset reset, DisplayPreferences? display = null)
+        => Compact(reset, display, DateTimeOffset.UtcNow);
+
+    internal static string Compact(DateTimeOffset reset, DisplayPreferences? display, DateTimeOffset now)
     {
-        var time = reset - DateTimeOffset.UtcNow;
+        var time = reset - now;
         if (time <= TimeSpan.Zero) return AppStrings.Get("Metric.CompactDue", display);
         return time.TotalDays >= 1 ? $"{(int)time.TotalDays}d {time.Hours}h" : time.TotalHours >= 1 ? $"{(int)time.TotalHours}h {time.Minutes}m" : $"{Math.Max(1, time.Minutes)}m";
     }
