@@ -42,7 +42,7 @@ public static class UiChecks
                 using (var graphics = System.Drawing.Graphics.FromImage(shot)) graphics.CopyFromScreen(form.Location, System.Drawing.Point.Empty, form.Size);
                 Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!); shot.Save(path);
                 Console.WriteLine($"Window Smoke: Size={form.Width}x{form.Height}");
-                var miniStore = new AccountStore(Path.Combine(directory, "mini"));
+                using var miniStore = new AccountStore(Path.Combine(directory, "mini"));
                 var one = new Account(Guid.NewGuid(), ProviderKind.Claude, "Work", new Credential("fixture-only"));
                 miniStore.Add(one); miniStore.Edit(s => { s.Display.MiniWidget = true; s.Display.MiniCollapsed = false; s.Display.MiniX = .5; s.Display.MiniY = .3; });
                 var miniStatuses = new Dictionary<Guid, AccountStatus> { [one.Id] = new() { Snapshot = new("Max", [new("Session", 34, ResetsAt: DateTimeOffset.UtcNow.AddHours(3)), new("Weekly", 83, ResetsAt: DateTimeOffset.UtcNow.AddDays(4))]), FetchedAt = DateTimeOffset.UtcNow } };
@@ -70,7 +70,7 @@ public static class UiChecks
 
     private static void CheckUi(string directory, string? renderPath)
     {
-        var toggleStore = new AccountStore(directory);
+        using var toggleStore = new AccountStore(directory);
         toggleStore.Edit(s => { s.Display.MiniCollapsed = true; s.Display.MiniLocked = true; s.Display.Language = AppLanguage.En; });
         using (var widget = new MiniWidgetForm(toggleStore))
         {
@@ -113,7 +113,7 @@ public static class UiChecks
             Check(!ReferenceEquals(menuBeforeNoOpRender, view.ContextMenu),
                 "MiniWidgetForm.Render Must Rebuild ContextMenu When Menu Preferences Change");
         }
-        var closeStore = new AccountStore(Path.Combine(directory, "close"));
+        using var closeStore = new AccountStore(Path.Combine(directory, "close"));
         closeStore.Edit(s => s.Display.Language = AppLanguage.En);
         using (var api = new Api())
         using (var form = new MainForm(closeStore, api))
@@ -141,7 +141,7 @@ public static class UiChecks
         Check(flushRight.Right == workArea.Right, "A Side Icon Pill Must Touch The Screen Edge");
         var free = new System.Drawing.Rectangle(-1000, 400, 200, 60);
         Check(MiniWidgetForm.SnapBounds(free, workArea, 1) == free, "Mini Must Move Freely Away From Edges");
-        var dockStore = new AccountStore(Path.Combine(directory, "docks"));
+        using var dockStore = new AccountStore(Path.Combine(directory, "docks"));
         var dockAccount = new Account(Guid.NewGuid(), ProviderKind.Claude, "Fixture", new Credential("fixture-only"));
         dockStore.Add(dockAccount);
         dockStore.Edit(s => { s.Display.MiniCollapsed = true; s.Display.MiniX = 0; s.Display.MiniY = 0.5; });
@@ -172,7 +172,7 @@ public static class UiChecks
             Check(dockWidget.Right == dockArea.Right && dockWidget.Bottom == dockArea.Bottom && dockWidget.Width > dockWidget.Height,
                 "Saved Bottom-Right Corner Must Attach On Both Edges");
         }
-        var store = new AccountStore(directory);
+        using var store = new AccountStore(directory);
         foreach (var existing in store.State.Accounts.ToArray()) store.Remove(existing.Id);
         var codex = new Account(Guid.NewGuid(), ProviderKind.Codex, "Personal", new Credential("fixture-only"));
         var claude = new Account(Guid.NewGuid(), ProviderKind.Claude, "Work", new Credential("fixture-only-claude"));
@@ -221,6 +221,7 @@ public static class UiChecks
         Click(Descendants(shell).OfType<C.Button>().First(b => Equals(b.Content, "Remaining")));
         Check(store.State.Display.Usage == UsageDisplay.Remaining, "Remaining Toggle Must Change Display Mode");
         Check(Descendants(shell).OfType<C.TextBlock>().Any(t => t.Text == "77%"), "Remaining Must Show Correct Complement");
+        store.Flush();
         Check(new AccountStore(directory).State.Display.Usage == UsageDisplay.Remaining, "Display Mode Must Persist");
         var behind = WeeklyPace.From(new Metric("Weekly", 3, ResetsAt: now.AddHours(77)), [], now)!;
         Check(Math.Round(behind.Expected) == 54 && Math.Round(behind.Delta) == -51 && !behind.RunsOut && behind.Trend == "-51%", "Pace Behind The Even Line");
@@ -298,6 +299,7 @@ public static class UiChecks
         var collapsed = false;
         pill.CollapseRequested += () => { store.Edit(s => s.Display.MiniCollapsed = !s.Display.MiniCollapsed); collapsed = true; };
         Click(Descendants(pill).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Collapse Mini Widget"));
+        store.Flush();
         Check(collapsed && new AccountStore(directory).State.Display.MiniCollapsed, "Collapse Button Must Persist The Provider Icon Mode");
         pill.Render(miniRows, store.State.Display, MiniDockEdges.Top);
         pill.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
@@ -424,7 +426,7 @@ public static class UiChecks
 
     private static void CheckReauthenticationAndInlineRecovery(string directory, string? renderPath)
     {
-        var reauthStore = new AccountStore(Path.Combine(directory, "reauth"));
+        using var reauthStore = new AccountStore(Path.Combine(directory, "reauth"));
         reauthStore.Edit(s => { s.Display.Theme = ColorTheme.Light; s.Display.Language = AppLanguage.En; });
         var accountsByKind = new Dictionary<ProviderKind, Account>();
         foreach (var kind in Enum.GetValues<ProviderKind>())
@@ -573,7 +575,7 @@ public static class UiChecks
 
     private static void CheckSettingsConfirmationsAndAccessibility(string directory)
     {
-        var settingsStore = new AccountStore(Path.Combine(directory, "settings-confirm"));
+        using var settingsStore = new AccountStore(Path.Combine(directory, "settings-confirm"));
         settingsStore.Edit(s =>
         {
             s.Display.Language = AppLanguage.En;
@@ -685,7 +687,7 @@ public static class UiChecks
 
     private static void CheckHighContrastResetsFavoritesAndTooltips(string directory)
     {
-        var fixStore = new AccountStore(Path.Combine(directory, "ux-fixes"));
+        using var fixStore = new AccountStore(Path.Combine(directory, "ux-fixes"));
         var account = new Account(Guid.NewGuid(), ProviderKind.Codex, "Work", new Credential("fixture-only"));
         fixStore.Add(account);
         fixStore.Edit(s =>
@@ -843,7 +845,7 @@ public static class UiChecks
         // 1. Settings preserves ScrollViewer.VerticalOffset on Companion toggles and RefreshPreferences,
         //    and resets scroll offset when navigating fresh from Overview.
         var settingsDir = Path.Combine(directory, "settings-ux");
-        var settingsStore = new AccountStore(settingsDir);
+        using var settingsStore = new AccountStore(settingsDir);
         var account = new Account(Guid.NewGuid(), ProviderKind.Claude, "Work", new Credential("fixture-only"));
         settingsStore.Add(account);
         settingsStore.Edit(s =>
@@ -963,7 +965,7 @@ public static class UiChecks
         }
 
         // 5. Mini Widget TextSize scaling, MenuSignature rebuild, AlertForm Surface brush, and Flyout empty state.
-        var miniStore = new AccountStore(Path.Combine(directory, "mini-ux"));
+        using var miniStore = new AccountStore(Path.Combine(directory, "mini-ux"));
         miniStore.Edit(s => { s.Display.Language = AppLanguage.En; s.Display.TextSize = 100; s.Display.MiniCollapsed = false; });
         var emptyFlyout = new MiniFlyoutView();
         emptyFlyout.Render(miniStore, [], null, "No accounts yet");

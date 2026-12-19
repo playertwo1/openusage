@@ -30,7 +30,9 @@ internal static class Program
         try
         {
             using var api = new Api();
-            Application.Run(new MainForm(new AccountStore(), api, args.Contains("--background")));
+            using var store = new AccountStore();
+            Application.Run(new MainForm(store, api, args.Contains("--background")));
+            store.Flush();
         }
         catch (Exception error) { Report(error); }
     }

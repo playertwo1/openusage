@@ -42,13 +42,16 @@ public static class LocalizationChecks
 
         // 4. Persistence across AccountStore restarts.
         var locDir = Path.Combine(directory, "localization");
-        var store = new AccountStore(locDir);
+        using var store = new AccountStore(locDir);
         Check(store.State.Display.Language == AppLanguage.Auto, "Default language must be Auto");
         store.Edit(s => s.Display.Language = AppLanguage.PtBr);
+        store.Flush();
         Check(new AccountStore(locDir).State.Display.Language == AppLanguage.PtBr, "pt-BR language preference must persist");
         store.Edit(s => s.Display.Language = AppLanguage.En);
+        store.Flush();
         Check(new AccountStore(locDir).State.Display.Language == AppLanguage.En, "en language preference must persist");
         store.Edit(s => s.Display.Language = AppLanguage.Auto);
+        store.Flush();
         Check(new AccountStore(locDir).State.Display.Language == AppLanguage.Auto, "Auto language preference must persist");
 
         // 5. Quota & alert labels in pt-BR.
@@ -71,7 +74,7 @@ public static class LocalizationChecks
         Check(DashboardView.FormatReset(pastReset, new DisplayPreferences { Language = AppLanguage.PtBr, Reset = ResetDisplay.Countdown }) == "agora",
             "FormatReset must render Portuguese 'agora' due text in countdown mode");
 
-        var alertStore = new AccountStore(Path.Combine(directory, "localization-alerts"));
+        using var alertStore = new AccountStore(Path.Combine(directory, "localization-alerts"));
         var acc = new Account(Guid.NewGuid(), ProviderKind.Claude, "Trabalho", new Credential("token-fixture"));
         alertStore.Add(acc);
         alertStore.Edit(s => { s.Notifications = true; s.Display.Language = AppLanguage.PtBr; });
@@ -127,7 +130,7 @@ public static class LocalizationChecks
 
     private static void CheckSettingsUi(string directory)
     {
-        var store = new AccountStore(directory);
+        using var store = new AccountStore(directory);
         store.Edit(s => s.Display.Language = AppLanguage.PtBr);
         var launchAtLoginChangedCount = 0;
         var shell = new ShellView(store, launchAtLogin: true);

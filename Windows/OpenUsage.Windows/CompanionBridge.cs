@@ -35,6 +35,19 @@ public sealed class CompanionSettings
             HostId = "host-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(12)).ToLowerInvariant();
         return HostId;
     }
+
+    internal CompanionSettings Clone() => new()
+    {
+        Enabled = Enabled,
+        BluetoothEnabled = BluetoothEnabled,
+        LanEnabled = LanEnabled,
+        HostId = HostId,
+        Port = Port,
+        SharedAccounts = new HashSet<Guid>(SharedAccounts),
+        AccountIds = new Dictionary<Guid, string>(AccountIds),
+        RetiredAccountIds = new Dictionary<ProviderKind, string>(RetiredAccountIds),
+        PairedDevices = new List<CompanionDevice>(PairedDevices)
+    };
 }
 
 public sealed record CompanionDevice(

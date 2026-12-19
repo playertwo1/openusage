@@ -312,7 +312,7 @@ public static class RefreshConcurrencyChecks
     private static async Task MultiAccountBarrierAndAffinityChecks(string dir)
     {
         Directory.CreateDirectory(dir);
-        var store = new AccountStore(dir);
+        using var store = new AccountStore(dir);
         var a1 = new Account(Guid.NewGuid(), ProviderKind.Codex, "Codex 1", new Credential("tok-codex"));
         var a2 = new Account(Guid.NewGuid(), ProviderKind.Copilot, "Copilot 1", new Credential("tok-copilot"));
         var a3 = new Account(Guid.NewGuid(), ProviderKind.OpenCode, "OpenCode 1", new Credential("tok-opencode"));
@@ -374,7 +374,7 @@ public static class RefreshConcurrencyChecks
     private static async Task SecondaryRefreshBarrierCheck(string dir)
     {
         Directory.CreateDirectory(dir);
-        var store = new AccountStore(dir);
+        using var store = new AccountStore(dir);
         var c1 = new Account(Guid.NewGuid(), ProviderKind.Claude, "Claude A", new Credential("claude-a"));
         var c2 = new Account(Guid.NewGuid(), ProviderKind.Claude, "Claude B", new Credential("claude-b"));
         store.Add(c1); store.Add(c2);
@@ -411,7 +411,7 @@ public static class RefreshConcurrencyChecks
         {
             var subDir = Path.Combine(dir, "proactive");
             Directory.CreateDirectory(subDir);
-            var store = new AccountStore(subDir);
+            using var store = new AccountStore(subDir);
             var now = DateTimeOffset.Parse("2026-12-28T12:00:00Z");
             var currentNow = now;
             var account = new Account(Guid.NewGuid(), ProviderKind.Claude, "Claude Proactive",
@@ -467,7 +467,7 @@ public static class RefreshConcurrencyChecks
         {
             var subDir = Path.Combine(dir, "retry-401");
             Directory.CreateDirectory(subDir);
-            var store = new AccountStore(subDir);
+            using var store = new AccountStore(subDir);
             var now = DateTimeOffset.Parse("2026-12-28T12:00:00Z");
             var account = new Account(Guid.NewGuid(), ProviderKind.Claude, "Claude Secondary 401",
                 new Credential("claude-old", "claude-refresh-1", now.AddHours(1)));
@@ -520,7 +520,7 @@ public static class RefreshConcurrencyChecks
         {
             var subDir = Path.Combine(dir, "no-refresh-token");
             Directory.CreateDirectory(subDir);
-            var store = new AccountStore(subDir);
+            using var store = new AccountStore(subDir);
             var now = DateTimeOffset.Parse("2026-12-28T12:00:00Z");
             var account = new Account(Guid.NewGuid(), ProviderKind.Claude, "Claude No Refresh",
                 new Credential("claude-no-refresh", null, now.AddHours(1)));
@@ -565,7 +565,7 @@ public static class RefreshConcurrencyChecks
         {
             var subDir = Path.Combine(dir, "failed-renewal");
             Directory.CreateDirectory(subDir);
-            var store = new AccountStore(subDir);
+            using var store = new AccountStore(subDir);
             var now = DateTimeOffset.Parse("2026-12-28T12:00:00Z");
             var account = new Account(Guid.NewGuid(), ProviderKind.Claude, "Claude Failed Renewal",
                 new Credential("claude-old", "claude-bad-refresh", now.AddHours(1)));
@@ -612,7 +612,7 @@ public static class RefreshConcurrencyChecks
         {
             var subDir = Path.Combine(dir, "persistent-401");
             Directory.CreateDirectory(subDir);
-            var store = new AccountStore(subDir);
+            using var store = new AccountStore(subDir);
             var now = DateTimeOffset.Parse("2026-12-28T12:00:00Z");
             var account = new Account(Guid.NewGuid(), ProviderKind.Claude, "Claude Persistent 401",
                 new Credential("claude-old", "claude-refresh-1", now.AddHours(1)));
@@ -657,7 +657,7 @@ public static class RefreshConcurrencyChecks
         {
             var subDir = Path.Combine(dir, "removed-before-retry");
             Directory.CreateDirectory(subDir);
-            var store = new AccountStore(subDir);
+            using var store = new AccountStore(subDir);
             var now = DateTimeOffset.Parse("2026-12-28T12:00:00Z");
             var account = new Account(Guid.NewGuid(), ProviderKind.Claude, "Claude Removed",
                 new Credential("claude-old", "claude-refresh-1", now.AddHours(1)));
@@ -706,7 +706,7 @@ public static class RefreshConcurrencyChecks
         {
             var subDir = Path.Combine(dir, "removed-during-proactive");
             Directory.CreateDirectory(subDir);
-            var store = new AccountStore(subDir);
+            using var store = new AccountStore(subDir);
             var now = DateTimeOffset.Parse("2026-12-28T12:00:00Z");
             var currentNow = now;
             var account = new Account(Guid.NewGuid(), ProviderKind.Claude, "Claude Removed Proactive",
@@ -758,7 +758,7 @@ public static class RefreshConcurrencyChecks
     private static async Task TimeoutIsolationCheck(string dir)
     {
         Directory.CreateDirectory(dir);
-        var store = new AccountStore(dir);
+        using var store = new AccountStore(dir);
         var fast = new Account(Guid.NewGuid(), ProviderKind.Codex, "Fast Codex", new Credential("fast-tok"));
         var stalled = new Account(Guid.NewGuid(), ProviderKind.Copilot, "Stalled Copilot", new Credential("stalled-tok"));
         store.Add(fast); store.Add(stalled);
@@ -799,7 +799,7 @@ public static class RefreshConcurrencyChecks
     private static async Task SingleAccount401RenewalRetryCheck(string dir)
     {
         Directory.CreateDirectory(dir);
-        var store = new AccountStore(dir);
+        using var store = new AccountStore(dir);
         var renewing = new Account(Guid.NewGuid(), ProviderKind.Codex, "Renewing Codex", new Credential("old-access", "refresh-1", DateTimeOffset.UtcNow.AddHours(1)));
         var healthy = new Account(Guid.NewGuid(), ProviderKind.Copilot, "Healthy Copilot", new Credential("copilot-tok"));
         store.Add(renewing); store.Add(healthy);
@@ -852,7 +852,7 @@ public static class RefreshConcurrencyChecks
         TaskScheduler.UnobservedTaskException += onUnobserved;
         try
         {
-            var store = new AccountStore(dir);
+            using var store = new AccountStore(dir);
             var futureExpiry = DateTimeOffset.UtcNow.AddDays(30);
             var claude = new Account(Guid.NewGuid(), ProviderKind.Claude, "Claude 401",
                 new Credential("old-claude", "claude-refresh", futureExpiry, new() { ["account_identity"] = "claude-401/org" }));
@@ -1004,7 +1004,7 @@ public static class RefreshConcurrencyChecks
         {
             var cursorDir = Path.Combine(dir, "cursor");
             Directory.CreateDirectory(cursorDir);
-            var store = new AccountStore(cursorDir);
+            using var store = new AccountStore(cursorDir);
             var exp = DateTimeOffset.UtcNow.AddDays(14);
             var oldToken = MakeCursorJwt("auth0|cursor_old", exp);
             var newToken = MakeCursorJwt("auth0|cursor_new", exp.AddDays(14));
@@ -1073,7 +1073,7 @@ public static class RefreshConcurrencyChecks
         {
             var claudeDir = Path.Combine(dir, "claude");
             Directory.CreateDirectory(claudeDir);
-            var store = new AccountStore(claudeDir);
+            using var store = new AccountStore(claudeDir);
             var account = new Account(Guid.NewGuid(), ProviderKind.Claude, "Renewing Claude",
                 new Credential("claude-old", "claude-refresh-1", DateTimeOffset.UtcNow.AddHours(1),
                     new() { ["account_identity"] = "claude-401-race" }));
@@ -1146,7 +1146,7 @@ public static class RefreshConcurrencyChecks
         {
             var grokDir = Path.Combine(dir, "grok");
             Directory.CreateDirectory(grokDir);
-            var store = new AccountStore(grokDir);
+            using var store = new AccountStore(grokDir);
             var account = new Account(Guid.NewGuid(), ProviderKind.Grok, "Renewing Grok",
                 new Credential("grok-old", "grok-refresh-1", DateTimeOffset.UtcNow.AddHours(1)));
             store.Add(account);
@@ -1208,7 +1208,7 @@ public static class RefreshConcurrencyChecks
     private static async Task RateLimit429BackoffPersistenceCheck(string dir)
     {
         Directory.CreateDirectory(dir);
-        var store = new AccountStore(dir);
+        using var store = new AccountStore(dir);
         var limited = new Account(Guid.NewGuid(), ProviderKind.Codex, "Limited Codex", new Credential("codex-429"));
         var healthy = new Account(Guid.NewGuid(), ProviderKind.Copilot, "Healthy Copilot", new Credential("copilot-ok"));
         store.Add(limited); store.Add(healthy);
@@ -1236,7 +1236,7 @@ public static class RefreshConcurrencyChecks
     private static async Task AccountRemovalCancellationCheck(string dir)
     {
         Directory.CreateDirectory(dir);
-        var store = new AccountStore(dir);
+        using var store = new AccountStore(dir);
         var removed = new Account(Guid.NewGuid(), ProviderKind.Codex, "To Remove", new Credential("remove-tok"));
         var kept = new Account(Guid.NewGuid(), ProviderKind.Copilot, "To Keep", new Credential("keep-tok"));
         store.Add(removed); store.Add(kept);
@@ -1297,12 +1297,13 @@ public static class RefreshConcurrencyChecks
     private static async Task WeeklyBatchOffUiThreadAndSingleWriteCheck(string dir)
     {
         Directory.CreateDirectory(dir);
-        var store = new AccountStore(dir);
+        using var store = new AccountStore(dir);
         const int accountCount = 6;
         var accounts = Enumerable.Range(0, accountCount)
             .Select(i => new Account(Guid.NewGuid(), ProviderKind.OpenCode, $"OpenCode {i}", new Credential($"tok-oc-{i}")))
             .ToArray();
         foreach (var account in accounts) store.Add(account);
+        store.Flush();
 
         var barrier = new AsyncBarrier(accountCount);
         using var api = new Api(new AsyncHandler(async (_, ct) =>
@@ -1329,13 +1330,14 @@ public static class RefreshConcurrencyChecks
                 clock: () => fixedNow);
 
             await coordinator.RefreshAsync(force: true);
+            await store.FlushAsync();
 
             var writes = writeThreadIds.ToArray();
             Check(writes.Length == 1, $"Expected exactly 1 batched accounts.dat write for {accountCount} accounts, saw {writes.Length}");
             Check(writes.All(id => id != uiThreadId), "Batched weekly persistence must execute on a non-UI thread");
             Check(Directory.GetFiles(dir, "*.tmp").Length == 0, "Batched weekly persistence must not leave orphan .tmp files");
 
-            var reloaded = new AccountStore(dir);
+            using var reloaded = new AccountStore(dir);
             foreach (var account in accounts)
             {
                 Check(store.State.History.TryGetValue(account.Id, out var samples) && samples.Count == 1,
@@ -1360,6 +1362,7 @@ public static class RefreshConcurrencyChecks
                 () => { },
                 clock: () => fixedNow.AddHours(1));
             await dedupCoordinator.RefreshAsync(force: true);
+            await store.FlushAsync();
 
             Check(writeThreadIds.IsEmpty, $"Expected 0 disk writes for deduplicated weekly batch, saw {writeThreadIds.Count}");
             Check(File.GetLastWriteTimeUtc(accountsPath) == sentinelTime,
@@ -1373,7 +1376,7 @@ public static class RefreshConcurrencyChecks
         {
             var burstDir = Path.Combine(dir, "burst");
             Directory.CreateDirectory(burstDir);
-            var store = new AccountStore(burstDir);
+            using var store = new AccountStore(burstDir);
             const int accountCount = 10;
             var accounts = Enumerable.Range(0, accountCount)
                 .Select(i => new Account(Guid.NewGuid(), ProviderKind.Codex, $"Codex {i}", new Credential($"tok-burst-{i}")))
@@ -1427,7 +1430,7 @@ public static class RefreshConcurrencyChecks
         {
             var progressiveDir = Path.Combine(dir, "progressive");
             Directory.CreateDirectory(progressiveDir);
-            var store = new AccountStore(progressiveDir);
+            using var store = new AccountStore(progressiveDir);
             var fast = new Account(Guid.NewGuid(), ProviderKind.Codex, "Fast", new Credential("tok-fast"));
             var slow = new Account(Guid.NewGuid(), ProviderKind.Copilot, "Slow", new Credential("tok-slow"));
             store.Add(fast); store.Add(slow);
@@ -1486,7 +1489,7 @@ public static class RefreshConcurrencyChecks
         const int cursorDelayMs = 100;
 
         // 4-account benchmark: sequential baseline vs parallel AccountRefreshCoordinator
-        var store = new AccountStore(dir);
+        using var store = new AccountStore(dir);
         var accounts = new[]
         {
             new Account(Guid.NewGuid(), ProviderKind.Codex, "Bench Codex", new Credential("b-codex")),
@@ -1565,11 +1568,12 @@ public static class RefreshConcurrencyChecks
 
         var beforeDir = Path.Combine(dir, "weekly-before");
         Directory.CreateDirectory(beforeDir);
-        var beforeStore = new AccountStore(beforeDir);
+        using var beforeStore = new AccountStore(beforeDir);
         var beforeAccounts = Enumerable.Range(0, weeklyAccountCount)
             .Select(i => new Account(Guid.NewGuid(), ProviderKind.OpenCode, $"Before {i}", new Credential($"tok-before-{i}")))
             .ToArray();
         foreach (var account in beforeAccounts) beforeStore.Add(account);
+        beforeStore.Flush();
 
         var baselineWrites = 0;
         var baselineUiWrites = 0;
@@ -1588,14 +1592,16 @@ public static class RefreshConcurrencyChecks
             baselineUiBlockMs = swUi.ElapsedMilliseconds;
             return Task.CompletedTask;
         });
+        beforeStore.Flush();
 
         var afterDir = Path.Combine(dir, "weekly-after");
         Directory.CreateDirectory(afterDir);
-        var afterStore = new AccountStore(afterDir);
+        using var afterStore = new AccountStore(afterDir);
         var afterAccounts = Enumerable.Range(0, weeklyAccountCount)
             .Select(i => new Account(Guid.NewGuid(), ProviderKind.OpenCode, $"After {i}", new Credential($"tok-after-{i}")))
             .ToArray();
         foreach (var account in afterAccounts) afterStore.Add(account);
+        afterStore.Flush();
 
         using var weeklyApi = new Api(new AsyncHandler(async (_, ct) =>
         {
@@ -1624,16 +1630,17 @@ public static class RefreshConcurrencyChecks
                 () => { },
                 clock: () => benchNow);
             await coordinator.RefreshAsync(force: true);
+            await afterStore.FlushAsync();
         });
 
-        Console.WriteLine($"BENCHMARK 10-account weekly persistence: before={baselineWrites} writes ({baselineUiBlockMs}ms on UI thread), after={afterWrites} write ({afterUiPersistenceMs}ms on UI thread)");
-        Check(baselineWrites == weeklyAccountCount && baselineUiWrites == weeklyAccountCount,
-            $"Baseline must perform {weeklyAccountCount} UI-thread writes, saw total={baselineWrites}, ui={baselineUiWrites}");
+        Console.WriteLine($"BENCHMARK 10-account weekly persistence: per_account={baselineWrites} writes ({baselineUiBlockMs}ms on UI thread), batched={afterWrites} write ({afterUiPersistenceMs}ms on UI thread)");
+        Check(baselineWrites >= 1 && baselineWrites <= weeklyAccountCount && baselineUiWrites == 0,
+            $"Coalesced RecordWeekly must perform 0 UI-thread writes and <= {weeklyAccountCount} background writes, saw total={baselineWrites}, ui={baselineUiWrites}");
         Check(afterWrites == 1, $"Batched refresh must perform 1 disk write for {weeklyAccountCount} accounts, saw {afterWrites}");
         Check(afterUiWrites == 0 && afterUiPersistenceMs == 0,
             $"Batched refresh must perform 0 UI-thread disk writes, saw {afterUiWrites}");
         Check(Directory.GetFiles(afterDir, "*.tmp").Length == 0, "Batched benchmark must leave 0 orphan .tmp files");
-        var reloadedAfter = new AccountStore(afterDir);
+        using var reloadedAfter = new AccountStore(afterDir);
         foreach (var account in afterAccounts)
             Check(reloadedAfter.State.History.TryGetValue(account.Id, out var samples) && samples.Count == 1,
                 $"Reloaded store must contain weekly sample for {account.Label}");
@@ -1659,7 +1666,7 @@ public static class RefreshConcurrencyChecks
     private static async Task RefreshIntervalStalenessChecks(string dir)
     {
         Directory.CreateDirectory(dir);
-        var store = new AccountStore(dir);
+        using var store = new AccountStore(dir);
         var account = new Account(Guid.NewGuid(), ProviderKind.Codex, "Codex Cadence", new Credential("tok-cadence"));
         store.Add(account);
 

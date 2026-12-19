@@ -94,6 +94,31 @@ public sealed class DisplayPreferences
         var clamped = Math.Clamp(value, min, max);
         return (clamped - min + 2) / 5 * 5 + min;
     }
+
+    internal DisplayPreferences Clone() => new()
+    {
+        SoftTransparency = SoftTransparency,
+        Theme = Theme,
+        Density = Density,
+        Layout = Layout,
+        Usage = Usage,
+        Reset = Reset,
+        Language = Language,
+        RefreshInterval = RefreshInterval,
+        FavoritesOnly = FavoritesOnly,
+        HideAccountNames = HideAccountNames,
+        TextSize = TextSize,
+        WarningLeft = WarningLeft,
+        CriticalLeft = CriticalLeft,
+        MiniWidget = MiniWidget,
+        MiniCollapsed = MiniCollapsed,
+        MiniVertical = MiniVertical,
+        MiniOnTop = MiniOnTop,
+        MiniLocked = MiniLocked,
+        MiniMonitor = MiniMonitor,
+        MiniX = MiniX,
+        MiniY = MiniY
+    };
 }
 
 public static class MetricPresentation

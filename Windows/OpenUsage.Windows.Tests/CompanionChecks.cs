@@ -24,7 +24,7 @@ public static class CompanionChecks
     {
         var dir = Path.Combine(rootDir, "companion-m2");
         Directory.CreateDirectory(dir);
-        var store = new AccountStore(dir);
+        using var store = new AccountStore(dir);
         Check(!store.State.Companion.Enabled && store.State.Companion.Port == CompanionSettings.DefaultPort, "Companion must start disabled by default");
 
         var now = DateTimeOffset.Parse("2026-12-01T12:41:00Z");
@@ -183,7 +183,7 @@ public static class CompanionChecks
         {
             blocker.Start();
             var occupiedPort = ((IPEndPoint)blocker.LocalEndpoint).Port;
-            var fallbackStore = new AccountStore(Path.Combine(rootDir, "companion-fallback"));
+            using var fallbackStore = new AccountStore(Path.Combine(rootDir, "companion-fallback"));
             fallbackStore.Edit(s => { s.Companion.Enabled = true; s.Companion.Port = occupiedPort; });
             using var fallbackBridge = new CompanionBridgeServer(fallbackStore, () => statuses, () => now);
             fallbackBridge.Sync(allowPortFallback: true);
@@ -202,7 +202,7 @@ public static class CompanionChecks
         Directory.CreateDirectory(errDir);
         Directory.CreateDirectory(errLogDir);
         var errPort = FreePort();
-        var errStore = new AccountStore(errDir);
+        using var errStore = new AccountStore(errDir);
         errStore.Edit(s => { s.Companion.Enabled = true; s.Companion.Port = errPort; });
         using (var errBridge = new CompanionBridgeServer(errStore, () => statuses, () => now))
         {
