@@ -248,8 +248,12 @@ internal sealed class AccountRefreshCoordinator
 
     private void SaveBackoff(Account account, AccountStatus state, ProviderException error)
     {
-        state.RetryAfter = error.RetryAfter
-            ?? (error.RetryAfterDelay is { } delay ? clock() + delay : clock().AddMinutes(account.Kind == ProviderKind.Claude ? 60 : 5));
+        var now = clock();
+        state.RetryAfter = error.RetryAfter is { } retryAfter && retryAfter > now
+            ? retryAfter
+            : error.RetryAfterDelay is { } delay && delay > TimeSpan.Zero
+                ? now + delay
+                : now.AddMinutes(account.Kind == ProviderKind.Claude ? 60 : 5);
         try
         {
             if (store.State.Accounts.Any(a => a.Id == account.Id))

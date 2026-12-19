@@ -51,8 +51,8 @@ public sealed class Api : IDisposable
     {
         var retry = response.Headers.RetryAfter;
         if (retry is null) return null;
-        if (retry.Delta is { } delta) return delta;
-        return retry.Date is { } date ? date - DateTimeOffset.UtcNow : null;
+        var delay = retry.Delta is { } delta ? delta : retry.Date is { } date ? date - DateTimeOffset.UtcNow : (TimeSpan?)null;
+        return delay is { } value && value > TimeSpan.Zero ? value : null;
     }
 
     public Task<JsonNode> GetAsync(string url, string? token = null, Dictionary<string, string>? headers = null, CancellationToken ct = default)
