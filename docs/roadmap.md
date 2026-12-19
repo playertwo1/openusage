@@ -181,3 +181,51 @@ refresh cache.
 **Upstream basis:** [Grok cap units](https://github.com/robinebers/openusage/commit/b7d81db2b99d13c145ad0f4c5e4583373d53510b),
 [Cursor budget pairing](https://github.com/robinebers/openusage/commit/b3f6e7920d54318b4fb02ccd08d878abaea139e5),
 [Claude grant retry](https://github.com/robinebers/openusage/releases/tag/v0.8.0-beta.8).
+
+## Follow-up: Google Colab Compute Units
+
+**Status:** Planned.  
+**Scope:** Windows first; Android Companion after verifying the Windows collection and alert.
+
+### Stage 1: Read-only Windows card and idle-runtime warning
+
+- Use the installed Google Colab CLI's documented `colab usage`, through the Windows/WSL
+  launcher, to report the signed-in account's remaining compute units (CU), aggregate CU/hour
+  and active assignment count. The public `getSubscription` response gives the plan tier, not
+  these metrics; do not call a private Google endpoint or scrape the web UI.
+- Send validated, timestamped values and an opaque account identity to OpenUsage through a local,
+  versioned snapshot. Keep OAuth, tokens and raw CLI output in the launcher/credential store;
+  never open a VM, reauthenticate silently or switch accounts to refresh a metric. Do not use
+  Colab balances to route Antigravity, Claude or Codex requests.
+- Show the card and last successful read in Windows; keep it separate from AGY, 5-hour/weekly
+  percentages, and Google Cloud credits. Show estimated time remaining only with fresh balance
+  and a positive provider-reported rate (balance divided by aggregate rate; not a guarantee).
+  Use configurable low-balance alerts in CU, not percentages, unless the actual allowance is
+  verified. Never treat a balance reading as the allowance.
+- Offer an opt-in warning if the launcher-owned VM is confirmed active while its tunnel remains
+  down for two consecutive checks. Do not infer the status of that VM from the aggregate count.
+  De-duplicate per disconnect episode; re-arm on verified recovery. No auto-stop or GPU allocation
+  from OpenUsage.
+
+**Acceptance:** Synthetic fixtures cover active/idle, aggregate vs. launcher-owned status, a fresh
+zero vs. missing/stale data, malformed CLI output, account change, and duplicate warning suppression.
+A failed read or unavailable WSL retains the previous value labeled stale and sends no false
+warning. Reads do not allocate compute or expose credentials. On a user-started test runtime,
+Windows reports active and then inactive after an explicit stop; no live GPU test runs in CI.
+
+### Stage 2: Read-only Android Companion card
+
+- Extend the existing companion snapshot compatibly for opted-in, paired devices. Share only the
+  derived metrics, freshness, and any verified status; no Google credentials, raw logs or required
+  new login on Android. Reuse the existing Wi-Fi/Bluetooth/Tailscale transports.
+- When the PC is offline or the data is stale, label the last reading clearly; never report zero
+  or a stopped GPU merely because the source is unreachable. Keep Android observability separate
+  from any future runtime controls.
+
+**Acceptance:** A paired S25 shows the same values and observation time as Windows, gracefully
+renders a snapshot from an older host, and labels cached values on disconnection. No tokens,
+tunnel credentials, raw logs, or machine commands cross the companion bridge.
+
+**References:** [Colab CLI usage](https://github.com/googlecolab/google-colab-cli/blob/main/docs/04_automation_and_utility.md#5-compute-unit-usage-colab-usage),
+[Colab subscription API](https://developers.google.com/colab/api/reference/rest/v1beta/TopLevel/getSubscription),
+and [existing companion architecture](../README.md#architecture--companion-protocols).
