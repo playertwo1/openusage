@@ -136,7 +136,6 @@ class M2M3M4IntegrationTest {
         )
         val commit1 = store.evaluateAndCommitSnapshot(
             host = host,
-            snapshotJson = validJson,
             incomingSnapshot = snap,
             now = Instant.parse("2026-12-01T12:41:00Z"),
             connectionOnline = true,
@@ -238,7 +237,6 @@ class M2M3M4IntegrationTest {
 
         store.evaluateAndCommitSnapshot(
             host = host,
-            snapshotJson = SnapshotParser.serialize(newer),
             incomingSnapshot = newer,
             now = Instant.parse("2026-12-01T12:41:00Z"),
             connectionOnline = true,
@@ -247,7 +245,6 @@ class M2M3M4IntegrationTest {
 
         val commitAfterOlder = store.evaluateAndCommitSnapshot(
             host = host,
-            snapshotJson = SnapshotParser.serialize(older),
             incomingSnapshot = older,
             now = Instant.parse("2026-12-01T12:42:00Z"),
             connectionOnline = true,
@@ -267,7 +264,6 @@ class M2M3M4IntegrationTest {
         // A subsequent commit with another older reading (12:38, still < 12:40) must continue preserving 12:40 (82%).
         val commitAfterEvenOlder = store.evaluateAndCommitSnapshot(
             host = host,
-            snapshotJson = SnapshotParser.serialize(evenOlder),
             incomingSnapshot = evenOlder,
             now = Instant.parse("2026-12-01T12:43:00Z"),
             connectionOnline = true,

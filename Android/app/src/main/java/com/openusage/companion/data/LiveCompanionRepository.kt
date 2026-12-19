@@ -151,7 +151,6 @@ class LiveCompanionRepository(
         if (parsed != null) {
             val commit = sqliteStore.evaluateAndCommitSnapshot(
                 host = CompanionUiState.DEFAULT_SIMULATED_HOST,
-                snapshotJson = raw,
                 incomingSnapshot = parsed,
                 now = now,
                 connectionOnline = online,
@@ -637,7 +636,6 @@ class LiveCompanionRepository(
                 val prev = _state.value
                 val commit = sqliteStore.evaluateAndCommitSnapshot(
                     host = prev.canonicalHostKey,
-                    snapshotJson = rawJson,
                     incomingSnapshot = parsed.snapshot,
                     now = now,
                     connectionOnline = true,
@@ -794,13 +792,17 @@ class LiveCompanionRepository(
     companion object {
         fun fromContext(context: Context): LiveCompanionRepository {
             val app = context.applicationContext
+            val sqliteStore = CompanionSqliteStore(app)
             return LiveCompanionRepository(
                 appContext = app,
-                sqliteStore = CompanionSqliteStore(app),
+                sqliteStore = sqliteStore,
                 vault = KeystoreSecretVault(app),
                 api = CompanionApiClient(),
                 bluetoothClient = BluetoothCompanionClient(AndroidBleGattTransport(app)),
-                lanClient = LanCompanionClient(),
+                lanClient = LanCompanionClient(
+                    loadCachedAddress = sqliteStore::loadLastLanHostAddress,
+                    saveCachedAddress = sqliteStore::saveLastLanHostAddress,
+                ),
                 fixtureReader = { path -> app.assets.open(path).bufferedReader(Charsets.UTF_8).use { it.readText() } },
                 isWifiConnected = { isWifiTransportActive(app) },
             )
