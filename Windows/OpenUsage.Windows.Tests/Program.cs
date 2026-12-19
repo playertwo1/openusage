@@ -8,11 +8,12 @@ Directory.CreateDirectory(directory);
 try
 {
     void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
-    var store = new AccountStore(directory);
+    using var store = new AccountStore(directory);
     var a = new Account(Guid.NewGuid(), ProviderKind.Codex, "First", new Credential("test-secret-one"));
     var b = new Account(Guid.NewGuid(), ProviderKind.Claude, "Second", new Credential("test-secret-two"));
     var c = new Account(Guid.NewGuid(), ProviderKind.Codex, "Third", new Credential("test-secret-three"));
     store.Add(a); store.Add(b); store.Add(c);
+    store.Flush();
     Check(store.State.Accounts.Select(x => x.Id).SequenceEqual(new[] { a.Id, c.Id, b.Id }), "Accounts Must Stay In Provider Insertion Order");
     Check(!Encoding.UTF8.GetString(File.ReadAllBytes(Path.Combine(directory, "accounts.dat"))).Contains("test-secret"), "Credentials Must Be Encrypted At Rest");
     Check(new AccountStore(directory).State.Accounts[0].Credential.AccessToken == "test-secret-one", "DPAPI Round Trip");
@@ -39,7 +40,7 @@ try
     Check(ReauthenticateForm.IsDuplicateIdentity(store, identifiedClaude, duplicateClaude.Credential), "Re-Login Must Reject Another Existing Account Identity");
     foreach (var oauthKind in new[] { ProviderKind.Claude, ProviderKind.Codex, ProviderKind.Cursor, ProviderKind.Antigravity, ProviderKind.Copilot, ProviderKind.Grok })
     {
-        var dupStore = new AccountStore(Path.Combine(directory, "dup-" + oauthKind));
+        using var dupStore = new AccountStore(Path.Combine(directory, "dup-" + oauthKind));
         var first = new Account(Guid.NewGuid(), oauthKind, "First", new Credential("t1", Extras: new() { ["account_identity"] = "id-one" }));
         var second = new Account(Guid.NewGuid(), oauthKind, "Second", new Credential("t2", Extras: new() { ["account_identity"] = "id-two" }));
         var otherKind = oauthKind == ProviderKind.Claude ? ProviderKind.Codex : ProviderKind.Claude;
@@ -103,11 +104,12 @@ try
     foreach (var candidateInterval in Enum.GetValues<RefreshInterval>())
     {
         store.Edit(s => s.Display.RefreshInterval = candidateInterval);
+        store.Flush();
         Check(new AccountStore(directory).State.Display.RefreshInterval == candidateInterval, $"RefreshInterval {candidateInterval} Must Persist Across Restarts");
     }
     store.Edit(s => s.Display.RefreshInterval = RefreshInterval.FiveMinutes);
 
-    var alertStore = new AccountStore(Path.Combine(directory, "alerts"));
+    using var alertStore = new AccountStore(Path.Combine(directory, "alerts"));
     var profileOne = new Account(Guid.NewGuid(), ProviderKind.Codex, "Profile One", new Credential("token-one"));
     var profileTwo = new Account(Guid.NewGuid(), ProviderKind.Claude, "Profile Two", new Credential("token-two"));
     alertStore.Add(profileOne); alertStore.Add(profileTwo);
@@ -133,11 +135,13 @@ try
     Check(store.State.Accounts.Count == oldCount, "Failed Saves Must Not Mutate State");
     var until = DateTimeOffset.UtcNow.AddHours(1);
     store.Edit(s => s.RetryAfter[c.Id] = until);
+    store.Flush();
     Check(new AccountStore(directory).State.RetryAfter[c.Id] == until, "Rate Limit Wait Must Survive Relaunch");
     Check(!AccountStore.ValidSecret("secret\r\nInjected: value"), "Reject Header Injection");
     var rotated = new Credential("rotated-access", "rotated-refresh");
     store.Replace(c with { Credential = rotated });
     store.Rename(c.Id, "New Name");
+    store.Flush();
     Check(store.State.Accounts.First(x => x.Id == c.Id).Credential.RefreshToken == "rotated-refresh", "Rename Must Preserve Concurrently Rotated Credentials");
     Check(JsonNode.Parse("true").Number() is null, "Booleans Are Not Numbers");
     Check(JsonValue.Create(42).Number() == 42, "CLR Integer JSON Values Are Numbers");
@@ -174,7 +178,7 @@ try
 
     var concurrentDir = Path.Combine(directory, "concurrent");
     Directory.CreateDirectory(concurrentDir);
-    var concurrentStore = new AccountStore(concurrentDir);
+    using var concurrentStore = new AccountStore(concurrentDir);
     var weeklyAccount = new Account(Guid.NewGuid(), ProviderKind.Codex, "Weekly Worker", new Credential("weekly-token"));
     var replaceAccountA = new Account(Guid.NewGuid(), ProviderKind.Claude, "Replace A", new Credential("replace-a-0"));
     var replaceAccountB = new Account(Guid.NewGuid(), ProviderKind.Cursor, "Replace B", new Credential("replace-b-0"));
@@ -246,9 +250,10 @@ try
 
     var metricSnapshot = new UsageSnapshot("Pro", [new("Session", 10), new("Weekly", 20), new("Sonnet", 30)]);
     concurrentStore.MoveMetric(weeklyAccount, metricSnapshot, "Sonnet", -1);
+    concurrentStore.Flush();
     Check(Directory.GetFiles(concurrentDir, "*.tmp").Length == 0, "Concurrent Edits Must Not Leave Temporary Files Behind");
 
-    var reloadedConcurrent = new AccountStore(concurrentDir);
+    using var reloadedConcurrent = new AccountStore(concurrentDir);
     for (var worker = 0; worker < editWorkers; worker++)
         for (var i = 0; i < editsPerWorker; i++)
             Check(reloadedConcurrent.State.Hidden.Contains($"concurrent-{worker}/{i}"), $"Concurrent Edit Lost Key concurrent-{worker}/{i}");

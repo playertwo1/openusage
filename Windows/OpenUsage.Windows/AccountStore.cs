@@ -19,13 +19,20 @@ public sealed class AppState
 
 public sealed record WeekSample(DateTimeOffset At, double Percent);
 
-public sealed class AccountStore
+public sealed class AccountStore : IDisposable
 {
     public static readonly string DataDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "OpenUsage.Windows");
     private readonly Lock gate = new();
     private readonly string path;
+    private readonly AutoResetEvent workSignal = new(false);
+    private readonly List<(long TargetVersion, TaskCompletionSource Signal)> flushWaiters = [];
     private volatile AppState state;
+    private long version;
+    private long completedVersion;
+    private bool disposed;
+    private Thread? writerThread;
     public AppState State => state;
+    public Action<Exception>? OnPersistError { get; set; }
     internal Action<int>? OnDiskWrite { get; set; }
     public AccountStore(string? directory = null)
     {
@@ -69,38 +76,181 @@ public sealed class AccountStore
         }
     }
 
+    private static AppState CloneState(AppState source)
+    {
+        var accounts = new List<Account>(source.Accounts.Count);
+        foreach (var account in source.Accounts)
+        {
+            accounts.Add(account.Credential.Extras is { } extras
+                ? account with { Credential = account.Credential with { Extras = new Dictionary<string, string>(extras) } }
+                : account);
+        }
+
+        var metricOrder = new Dictionary<Guid, List<string>>(source.MetricOrder.Count);
+        foreach (var (id, labels) in source.MetricOrder)
+            metricOrder[id] = labels is null ? [] : new List<string>(labels);
+
+        var history = new Dictionary<Guid, List<WeekSample>>(source.History.Count);
+        foreach (var (id, samples) in source.History)
+            history[id] = samples is null ? [] : new List<WeekSample>(samples);
+
+        return new AppState
+        {
+            Schema = source.Schema,
+            Accounts = accounts,
+            Pins = new Dictionary<string, bool>(source.Pins),
+            Hidden = new HashSet<string>(source.Hidden),
+            MetricOrder = metricOrder,
+            RetryAfter = new Dictionary<Guid, DateTimeOffset>(source.RetryAfter),
+            Notifications = source.Notifications,
+            Display = source.Display.Clone(),
+            History = history,
+            Companion = source.Companion.Clone()
+        };
+    }
+
     private void EditLocked(Action<AppState> edit)
     {
-        var cloneBytes = JsonSerializer.SerializeToUtf8Bytes(state);
-        AppState next;
-        try { next = JsonSerializer.Deserialize<AppState>(cloneBytes)!; }
-        finally { CryptographicOperations.ZeroMemory(cloneBytes); }
+        ObjectDisposedException.ThrowIf(disposed, this);
+        var next = CloneState(state);
         edit(next);
         Validate(next);
-        var plain = JsonSerializer.SerializeToUtf8Bytes(next);
-        byte[] encrypted;
-        try { encrypted = ProtectedData.Protect(plain, null, DataProtectionScope.CurrentUser); }
-        finally { CryptographicOperations.ZeroMemory(plain); }
+        state = next;
+        version++;
+        EnsureWriterStartedLocked();
+        workSignal.Set();
+    }
+
+    private void EnsureWriterStartedLocked()
+    {
+        if (writerThread is not null) return;
+        writerThread = new Thread(WriterLoop)
+        {
+            IsBackground = true,
+            Name = "AccountStore.Writer"
+        };
+        writerThread.Start();
+    }
+
+    private void WriterLoop()
+    {
+        while (true)
+        {
+            AppState snapshot;
+            long targetVersion;
+            lock (gate)
+            {
+                if (version <= completedVersion)
+                {
+                    if (disposed) return;
+                    goto wait;
+                }
+                snapshot = state;
+                targetVersion = version;
+            }
+
+            try
+            {
+                PersistSnapshot(snapshot);
+            }
+            finally
+            {
+                lock (gate)
+                {
+                    completedVersion = targetVersion;
+                    NotifyFlushWaitersLocked();
+                }
+            }
+
+            lock (gate)
+            {
+                if (version > completedVersion) continue;
+                if (disposed) return;
+            }
+
+        wait:
+            workSignal.WaitOne();
+        }
+    }
+
+    private void PersistSnapshot(AppState snapshot)
+    {
         var directory = Path.GetDirectoryName(path)!;
-        Directory.CreateDirectory(directory);
         var temporary = Path.Combine(directory, $"{Path.GetFileName(path)}.{Guid.NewGuid():N}.tmp");
         try
         {
+            var plain = JsonSerializer.SerializeToUtf8Bytes(snapshot);
+            byte[] encrypted;
+            try { encrypted = ProtectedData.Protect(plain, null, DataProtectionScope.CurrentUser); }
+            finally { CryptographicOperations.ZeroMemory(plain); }
+            Directory.CreateDirectory(directory);
             using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 file.Write(encrypted);
                 file.Flush(flushToDisk: true);
             }
             File.Move(temporary, path, overwrite: true);
-            state = next;
             OnDiskWrite?.Invoke(Environment.CurrentManagedThreadId);
+        }
+        catch (Exception error)
+        {
+            CleanupTemporary(temporary);
+            AppLog.Error("AccountStore.Persist", error);
+            try { OnPersistError?.Invoke(error); }
+            catch (Exception callbackError) { AppLog.Error("AccountStore.PersistCallback", callbackError); }
         }
         finally
         {
-            try { if (File.Exists(temporary)) File.Delete(temporary); }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            CleanupTemporary(temporary);
         }
+    }
+
+    private static void CleanupTemporary(string temporary)
+    {
+        try { if (File.Exists(temporary)) File.Delete(temporary); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+    }
+
+    private void NotifyFlushWaitersLocked()
+    {
+        for (var i = flushWaiters.Count - 1; i >= 0; i--)
+        {
+            if (flushWaiters[i].TargetVersion <= completedVersion)
+            {
+                flushWaiters[i].Signal.TrySetResult();
+                flushWaiters.RemoveAt(i);
+            }
+        }
+    }
+
+    public void Flush() => FlushAsync().GetAwaiter().GetResult();
+
+    public Task FlushAsync(CancellationToken cancellationToken = default)
+    {
+        TaskCompletionSource signal;
+        lock (gate)
+        {
+            if (completedVersion >= version)
+                return Task.CompletedTask;
+            signal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            flushWaiters.Add((version, signal));
+        }
+        return cancellationToken.CanBeCanceled ? signal.Task.WaitAsync(cancellationToken) : signal.Task;
+    }
+
+    public void Dispose()
+    {
+        Thread? thread;
+        lock (gate)
+        {
+            if (disposed) return;
+            disposed = true;
+            thread = writerThread;
+            if (thread is not null) workSignal.Set();
+        }
+        thread?.Join();
+        workSignal.Dispose();
     }
 
     public void Add(Account account) => Edit(state =>
@@ -124,13 +274,17 @@ public sealed class AccountStore
         if (index < 0) throw new InvalidOperationException("This Account Has Been Removed.");
         state.Accounts[index] = account;
     });
-    public void UpdateCredential(Guid id, ProviderKind expectedKind, Credential credential) => Edit(state =>
+    public void UpdateCredential(Guid id, ProviderKind expectedKind, Credential credential)
+        => UpdateCredential(id, expectedKind, credential, clearRetryAfter: false);
+
+    public void UpdateCredential(Guid id, ProviderKind expectedKind, Credential credential, bool clearRetryAfter) => Edit(state =>
     {
         var index = state.Accounts.FindIndex(a => a.Id == id);
         if (index < 0) throw new InvalidOperationException("This Account Has Been Removed.");
         if (state.Accounts[index].Kind != expectedKind)
             throw new InvalidOperationException("The New Credential Does Not Match This Account's Provider.");
         state.Accounts[index] = state.Accounts[index] with { Credential = credential };
+        if (clearRetryAfter) state.RetryAfter.Remove(id);
     });
     public void Rename(Guid id, string label) => Edit(state =>
     {

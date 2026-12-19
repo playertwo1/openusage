@@ -193,7 +193,7 @@ public static class PerformanceChecks
 
     private static void CheckHiddenRenderGating(string directory)
     {
-        var store = new AccountStore(Path.Combine(directory, "hidden-render"));
+        using var store = new AccountStore(Path.Combine(directory, "hidden-render"));
         store.Edit(s => { s.Display.Language = AppLanguage.En; s.Display.Theme = ColorTheme.Light; s.Display.MiniWidget = false; });
         using var api = new Api();
         using var form = new MainForm(store, api, background: true);

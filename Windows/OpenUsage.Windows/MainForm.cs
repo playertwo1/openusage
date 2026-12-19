@@ -109,7 +109,7 @@ public sealed class MainForm : Form
         FormClosing += (_, e) =>
         {
             if (!exiting && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); }
-            else { AppLog.Event($"Exit reason={e.CloseReason} requested={exiting}"); lifetime.Cancel(); }
+            else { AppLog.Event($"Exit reason={e.CloseReason} requested={exiting}"); lifetime.Cancel(); store.Flush(); }
         };
         Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
         Render();
@@ -161,9 +161,8 @@ public sealed class MainForm : Form
             if (lifetime.IsCancellationRequested) return;
             if (!store.State.Accounts.Any(saved => saved.Id == account.Id))
                 throw new ProviderException(AppStrings.Get("Main.AccountRemovedError", store.State.Display));
-            store.UpdateCredential(account.Id, reauth.Kind, reauth.Credential);
+            store.UpdateCredential(account.Id, reauth.Kind, reauth.Credential, clearRetryAfter: true);
             credentialUpdated = true;
-            store.Edit(state => state.RetryAfter.Remove(account.Id));
             if (statuses.TryGetValue(account.Id, out var state))
             {
                 state.Error = null;
@@ -463,6 +462,7 @@ public sealed class MainForm : Form
             bluetoothCompanion.Dispose();
             lanCompanion.Dispose();
             lifetime.Cancel(); timer.Stop(); timer.Dispose(); secondaryTimer.Stop(); secondaryTimer.Dispose();
+            store.Flush();
             if (hotkeyRegistered) WindowsIntegration.UnregisterHotKey(Handle, 1);
             mini?.Dispose();
             tray.Visible = false; tray.Dispose(); trayMenu.Dispose(); lifetime.Dispose();

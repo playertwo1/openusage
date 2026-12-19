@@ -357,7 +357,7 @@ await Test("Contrato real: pareamento dedicado → snapshot → recomendação �
     Directory.CreateDirectory(root);
     try
     {
-        var store = new W.AccountStore(root);
+        using var store = new W.AccountStore(root);
         var clock = DateTimeOffset.UtcNow;
         var statuses = new Dictionary<Guid, W.AccountStatus>();
         using var bridge = new W.CompanionBridgeServer(store, () => statuses, () => clock);

@@ -64,7 +64,7 @@ public static class BluetoothCompanionChecks
     {
         var dir = Path.Combine(rootDir, "companion-ble");
         Directory.CreateDirectory(dir);
-        var store = new AccountStore(dir);
+        using var store = new AccountStore(dir);
         Check(!store.State.Companion.BluetoothEnabled, "Bluetooth sharing must start disabled by default");
 
         var now = DateTimeOffset.Parse("2026-12-01T12:41:00Z");

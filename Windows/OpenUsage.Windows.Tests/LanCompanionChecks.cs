@@ -32,7 +32,7 @@ public static class LanCompanionChecks
     {
         var dir = Path.Combine(rootDir, "companion-lan");
         Directory.CreateDirectory(dir);
-        var store = new AccountStore(dir);
+        using var store = new AccountStore(dir);
         Check(store.State.Companion.LanEnabled, "Same Wi-Fi sharing must default on (it only runs while a companion channel is on)");
         Check(!LanCompanionServer.ShouldRun(store.State.Companion), "Must not listen while every companion channel is off");
 
