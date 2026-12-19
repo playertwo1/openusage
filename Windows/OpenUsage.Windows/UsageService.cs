@@ -229,7 +229,8 @@ public sealed class UsageService(Api api, Func<DateTimeOffset>? clock = null)
         try { return await request(); }
         catch (ProviderException error) when (error.StatusCode == 429)
         {
-            until = Now().AddHours(1);
+            var now = Now();
+            until = error.RetryAfterDelay is { } delay && delay > TimeSpan.Zero ? now + delay : now.AddHours(1);
             claudeBackoff[key] = until;
             throw new ProviderException(error.Message, 429, until);
         }

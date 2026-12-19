@@ -91,6 +91,7 @@ public static class RefreshConcurrencyChecks
         await SecondaryCached401RenewalRetryChecks(Path.Combine(directory, "retry-401-secondary"));
         await MultiEndpoint401RenewalRetryChecks(Path.Combine(directory, "retry-401-multi"));
         await RateLimit429BackoffPersistenceCheck(Path.Combine(directory, "backoff-429"));
+        await RateLimit429RetryAfterBackoffChecks(Path.Combine(directory, "backoff-429-retry-after"));
         await RefreshIntervalStalenessChecks(Path.Combine(directory, "refresh-interval-staleness"));
         await AccountRemovalCancellationCheck(Path.Combine(directory, "remove-cancel"));
         await WeeklyBatchOffUiThreadAndSingleWriteCheck(Path.Combine(directory, "weekly-batch"));
@@ -1231,6 +1232,106 @@ public static class RefreshConcurrencyChecks
             Check(!store.State.RetryAfter.ContainsKey(healthy.Id) && statuses[healthy.Id].Snapshot is not null && statuses[healthy.Id].Error is null,
                 "429 on one account must not affect other accounts");
         });
+    }
+
+    private static async Task RateLimit429RetryAfterBackoffChecks(string dir)
+    {
+        // 1. Claude positive Retry-After is persisted and enforced until expiry, instead of a 1-hour lockout.
+        {
+            var caseDir = Path.Combine(dir, "claude-positive");
+            Directory.CreateDirectory(caseDir);
+            var store = new AccountStore(caseDir);
+            var claude = new Account(Guid.NewGuid(), ProviderKind.Claude, "Claude Positive", new Credential("claude-pos-429"));
+            store.Add(claude);
+
+            var currentNow = DateTimeOffset.Parse("2026-12-28T14:00:00Z");
+            var calls = 0;
+            var return429 = true;
+            using var api = new Api(new AsyncHandler((req, _) =>
+            {
+                if (req.RequestUri!.AbsolutePath == "/api/oauth/usage" && string.IsNullOrEmpty(req.RequestUri.Query))
+                {
+                    Interlocked.Increment(ref calls);
+                    if (return429)
+                    {
+                        var limited = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+                        limited.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromMinutes(12));
+                        return Task.FromResult(limited);
+                    }
+                    return Task.FromResult(Ok(ClaudeFixture));
+                }
+                return Task.FromResult(Ok(ClaudeGrantsFixture));
+            }));
+
+            await SingleThreadedContext.RunAsync(async _ =>
+            {
+                var statuses = new ConcurrentDictionary<Guid, AccountStatus>();
+                var coordinator = new AccountRefreshCoordinator(
+                    store, new UsageService(api, () => currentNow), new ProviderLogin(api), statuses, CancellationToken.None,
+                    (_, _) => { }, () => { }, clock: () => currentNow);
+
+                await coordinator.RefreshAsync(force: true);
+                var expectedUntil = currentNow.AddMinutes(12);
+                Check(calls == 1 && statuses[claude.Id].RetryAfter == expectedUntil && store.State.RetryAfter[claude.Id] == expectedUntil,
+                    $"Claude 429 with Retry-After must persist exact 12m deadline (got {statuses[claude.Id].RetryAfter})");
+
+                return429 = false;
+                currentNow = currentNow.AddMinutes(5);
+                await coordinator.RefreshAsync(force: true);
+                Check(calls == 1, $"Claude 429 must stay blocked at +5m within 12m Retry-After window (saw {calls})");
+
+                currentNow = currentNow.AddMinutes(8);
+                await coordinator.RefreshAsync(force: true);
+                Check(calls == 2 && statuses[claude.Id].Snapshot is not null && statuses[claude.Id].RetryAfter is null,
+                    $"Claude must recover once 12m Retry-After expires (calls={calls}, retryAfter={statuses[claude.Id].RetryAfter})");
+            });
+        }
+
+        // 2. Non-positive Retry-After (0s or past HTTP-date) must fall back to provider defaults and block immediate retries.
+        foreach (var (name, kind, path, header, expectedMinutes) in new (string Name, ProviderKind Kind, string Path, System.Net.Http.Headers.RetryConditionHeaderValue Header, int ExpectedMinutes)[]
+        {
+            ("claude-zero", ProviderKind.Claude, "/api/oauth/usage", new(TimeSpan.Zero), 60),
+            ("codex-zero", ProviderKind.Codex, "/backend-api/wham/usage", new(TimeSpan.Zero), 5),
+            ("codex-past-date", ProviderKind.Codex, "/backend-api/wham/usage", new(DateTimeOffset.UtcNow.AddMinutes(-5)), 5)
+        })
+        {
+            var caseDir = Path.Combine(dir, name);
+            Directory.CreateDirectory(caseDir);
+            var store = new AccountStore(caseDir);
+            var account = new Account(Guid.NewGuid(), kind, name, new Credential($"tok-{name}"));
+            store.Add(account);
+
+            var currentNow = DateTimeOffset.Parse("2026-12-28T15:00:00Z");
+            var calls = 0;
+            using var api = new Api(new AsyncHandler((req, _) =>
+            {
+                if (req.RequestUri!.AbsolutePath == path && string.IsNullOrEmpty(req.RequestUri.Query))
+                {
+                    Interlocked.Increment(ref calls);
+                    var limited = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+                    limited.Headers.RetryAfter = header;
+                    return Task.FromResult(limited);
+                }
+                return Task.FromResult(Ok("{}"));
+            }));
+
+            await SingleThreadedContext.RunAsync(async _ =>
+            {
+                var statuses = new ConcurrentDictionary<Guid, AccountStatus>();
+                var coordinator = new AccountRefreshCoordinator(
+                    store, new UsageService(api, () => currentNow), new ProviderLogin(api), statuses, CancellationToken.None,
+                    (_, _) => { }, () => { }, clock: () => currentNow);
+
+                await coordinator.RefreshAsync(force: true);
+                var expectedUntil = currentNow.AddMinutes(expectedMinutes);
+                Check(calls == 1 && statuses[account.Id].RetryAfter == expectedUntil && store.State.RetryAfter[account.Id] == expectedUntil,
+                    $"{name} 429 must fall back to {expectedMinutes}m persisted backoff (got {statuses[account.Id].RetryAfter})");
+
+                currentNow = currentNow.AddMinutes(2);
+                await coordinator.RefreshAsync(force: true);
+                Check(calls == 1, $"{name} fallback backoff must block forced refresh at +2m (saw {calls})");
+            });
+        }
     }
 
     private static async Task AccountRemovalCancellationCheck(string dir)

@@ -228,6 +228,7 @@ public static class UsageChecks
         await SecondaryAndGrants401NoCachePoisoningChecks();
         await ClaudeForgetAccountWithIdentityChecks();
         await ClaudeForgetAccountChecks();
+        await ClaudeRetryAfterChecks();
     }
 
     private static async Task SecondaryCacheStabilityChecks()
@@ -871,6 +872,106 @@ public static class UsageChecks
         await inFlightGrantsCanceled.Task.WaitAsync(TimeSpan.FromSeconds(5));
         try { await inFlightFetch; }
         catch (OperationCanceledException) { }
+    }
+
+    private static async Task ClaudeRetryAfterChecks()
+    {
+        // 1. Positive delta Retry-After must be honored instead of a 1-hour lockout, then expire cleanly.
+        {
+            var now = DateTimeOffset.Parse("2026-12-19T10:00:00Z");
+            var calls = 0;
+            var return429 = true;
+            using var api = new Api(new Handler(request =>
+            {
+                if (request.RequestUri!.AbsolutePath == "/api/oauth/usage" && string.IsNullOrEmpty(request.RequestUri.Query))
+                {
+                    calls++;
+                    if (return429)
+                    {
+                        var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+                        response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromMinutes(7));
+                        return response;
+                    }
+                    return new(HttpStatusCode.OK) { Content = new StringContent(ClaudeFixture) };
+                }
+                return new(HttpStatusCode.OK) { Content = new StringContent("{}") };
+            }));
+            var service = new UsageService(api, () => now);
+            var cred = new Credential("claude-delta-token");
+
+            try { await service.FetchAsync(ProviderKind.Claude, cred); throw new Exception("Delta 429 accepted"); }
+            catch (ProviderException error) when (error.StatusCode == 429)
+            {
+                Check(error.RetryAfter == now.AddMinutes(7), $"Claude must honor positive delta Retry-After (got {error.RetryAfter})");
+            }
+
+            now = now.AddMinutes(3);
+            try { await service.FetchAsync(ProviderKind.Claude, cred); throw new Exception("Blocked Claude call accepted"); }
+            catch (ProviderException error) when (error.StatusCode == 429)
+            {
+                Check(error.RetryAfter == DateTimeOffset.Parse("2026-12-19T10:07:00Z"),
+                    $"Blocked Claude call must preserve delta deadline (got {error.RetryAfter})");
+            }
+            Check(calls == 1, $"Claude must block retries during positive Retry-After window (saw {calls})");
+
+            return429 = false;
+            now = now.AddMinutes(5);
+            var recovered = await service.FetchAsync(ProviderKind.Claude, cred);
+            Check(calls == 2 && Row(recovered, "Session").Value == 15,
+                "Claude must allow retry after positive Retry-After window expires");
+        }
+
+        // 2. Future HTTP-date Retry-After must be honored instead of a 1-hour lockout.
+        {
+            var now = DateTimeOffset.Parse("2026-12-19T11:00:00Z");
+            using var api = new Api(new Handler(_ =>
+            {
+                var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+                response.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(DateTimeOffset.UtcNow.AddMinutes(8));
+                return response;
+            }));
+            var service = new UsageService(api, () => now);
+            try { await service.FetchAsync(ProviderKind.Claude, new Credential("claude-future-date-token")); throw new Exception("Future date 429 accepted"); }
+            catch (ProviderException error) when (error.StatusCode == 429)
+            {
+                Check(error.RetryAfter > now.AddMinutes(6) && error.RetryAfter < now.AddMinutes(10),
+                    $"Claude must honor future HTTP-date Retry-After instead of 1-hour fallback (got {error.RetryAfter})");
+            }
+        }
+
+        // 3. Zero delta and past HTTP-date Retry-After headers must fall back to the 1-hour Claude cooldown.
+        foreach (var (name, header) in new (string Name, System.Net.Http.Headers.RetryConditionHeaderValue Header)[]
+        {
+            ("zero delta", new(TimeSpan.Zero)),
+            ("past HTTP-date", new(DateTimeOffset.UtcNow.AddMinutes(-5)))
+        })
+        {
+            var now = DateTimeOffset.Parse("2026-12-19T12:00:00Z");
+            var calls = 0;
+            using var api = new Api(new Handler(_ =>
+            {
+                calls++;
+                var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests);
+                response.Headers.RetryAfter = header;
+                return response;
+            }));
+            var service = new UsageService(api, () => now);
+            var cred = new Credential($"claude-{name}-token");
+            try { await service.FetchAsync(ProviderKind.Claude, cred); throw new Exception($"Claude {name} 429 accepted"); }
+            catch (ProviderException error) when (error.StatusCode == 429)
+            {
+                Check(error.RetryAfter == now.AddHours(1),
+                    $"Claude {name} Retry-After must fall back to 1-hour cooldown (got {error.RetryAfter})");
+            }
+
+            try { await service.FetchAsync(ProviderKind.Claude, cred); throw new Exception($"Claude {name} cached 429 accepted"); }
+            catch (ProviderException error) when (error.StatusCode == 429)
+            {
+                Check(error.RetryAfter == now.AddHours(1),
+                    $"Claude {name} cached backoff must preserve 1-hour deadline (got {error.RetryAfter})");
+            }
+            Check(calls == 1, $"Claude {name} Retry-After must still block immediate retries (saw {calls})");
+        }
     }
 
     private sealed class Handler(Func<HttpRequestMessage, HttpResponseMessage> reply) : HttpMessageHandler
