@@ -925,4 +925,60 @@ class AccountRepositoryTest {
         assertEquals("tok-3", repo.accounts.value[0].credential.accessToken)
         assertEquals("tok-2", repo.accounts.value[1].credential.accessToken)
     }
+
+    @Test
+    fun onAccountCountChangedFiresOnAddAndRemoveCountChangesButNotOnRefreshOrReplace() = runTest {
+        val counts = mutableListOf<Int>()
+        var failWrite = false
+        val store = object : SecretStore {
+            @Volatile var value: String? = null
+            override fun read(): String? = value
+            override fun write(text: String) {
+                if (failWrite) throw IllegalStateException("disk full")
+                value = text
+            }
+        }
+        val http = FakeHttp().on("https://chatgpt.com/backend-api/wham/usage", body = codexUsage)
+        val api = ProviderApi(http)
+        val now = 10_000_000L
+        val repo = AccountRepository(
+            store = store,
+            login = ProviderLogin(api) { now },
+            usage = UsageService(api) { now },
+            clock = { now },
+            onAccountCountChanged = { counts += it },
+        )
+
+        val first = repo.add(Provider.CODEX, LoginResult("a", Credential("tok-a", extras = mapOf(Credential.IDENTITY to "id-a"))))
+        assertEquals(listOf(1), counts)
+
+        val second = repo.add(Provider.CODEX, LoginResult("b", Credential("tok-b", extras = mapOf(Credential.IDENTITY to "id-b"))))
+        assertEquals(listOf(1, 2), counts)
+
+        // Replacing an existing account does not change count.
+        repo.add(Provider.CODEX, LoginResult("a2", Credential("tok-a2", extras = mapOf(Credential.IDENTITY to "id-a"))))
+        assertEquals(listOf(1, 2), counts)
+
+        // Refresh and weekly renewal checks do not trigger count change callbacks.
+        repo.refresh(first.id)
+        repo.refreshAll()
+        repo.checkWeeklyRenewals()
+        assertEquals(listOf(1, 2), counts)
+
+        // Removing a non-existent id does not trigger count change callbacks.
+        repo.remove("missing-id")
+        assertEquals(listOf(1, 2), counts)
+
+        // A failed store write does not trigger count change callbacks.
+        failWrite = true
+        assertTrue(runCatching { repo.remove(second.id) }.isFailure)
+        assertEquals(listOf(1, 2), counts)
+        failWrite = false
+
+        repo.remove(second.id)
+        assertEquals(listOf(1, 2, 1), counts)
+
+        repo.remove(first.id)
+        assertEquals(listOf(1, 2, 1, 0), counts)
+    }
 }

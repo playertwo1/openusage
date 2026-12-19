@@ -274,4 +274,129 @@ class LanCompanionClientTest {
         assertEquals(LanSnapshotResult.Unauthorized, client.fetchSnapshot(hostId, listOf(token)))
         assertEquals(1, lan.discoveredHostIds.size)
     }
+
+    @Test
+    fun persistedAddressIsReusedAcrossFreshClientInstancesWithoutDiscovery() {
+        val persisted = mutableMapOf<String, String>()
+        val lan = FakeLan("192.168.18.42") { okReply() }
+
+        val firstClient = LanCompanionClient(
+            transport = lan,
+            clock = { Instant.ofEpochSecond(ts) },
+            random = zeroRandom,
+            loadCachedAddress = { persisted[it] },
+            saveCachedAddress = { id, addr ->
+                if (addr == null) persisted.remove(id) else persisted[id] = addr
+            },
+        )
+        assertEquals(
+            LanSnapshotResult.Success("""{"schemaVersion":1}""", "192.168.18.42"),
+            firstClient.fetchSnapshot(hostId, listOf(token)),
+        )
+        assertEquals(1, lan.discoveries)
+        assertEquals("192.168.18.42", persisted[hostId])
+
+        // Simulates a fresh 15-minute WorkManager run with a new LanCompanionClient instance.
+        val secondClient = LanCompanionClient(
+            transport = lan,
+            clock = { Instant.ofEpochSecond(ts) },
+            random = zeroRandom,
+            loadCachedAddress = { persisted[it] },
+            saveCachedAddress = { id, addr ->
+                if (addr == null) persisted.remove(id) else persisted[id] = addr
+            },
+        )
+        assertEquals(
+            LanSnapshotResult.Success("""{"schemaVersion":1}""", "192.168.18.42"),
+            secondClient.fetchSnapshot(hostId, listOf(token)),
+        )
+        assertEquals("Fresh client must reuse persisted IP without UDP discovery", 1, lan.discoveries)
+        assertEquals(listOf("192.168.18.42", "192.168.18.42"), lan.requests.map { it.first })
+    }
+
+    @Test
+    fun stalePersistedAddressIsEvictedOnConnectionFailureAndRediscovered() {
+        val persisted = mutableMapOf(hostId to "192.168.18.10")
+        val saveEvents = mutableListOf<Pair<String, String?>>()
+        var discoveredIp: String? = "192.168.18.55"
+        val lan = RoutingFakeLan(
+            onDiscover = { discoveredIp },
+            onExchange = { address, _ ->
+                if (address == "192.168.18.55") {
+                    okReply()
+                } else {
+                    throw java.net.ConnectException("Connection refused: $address")
+                }
+            },
+        )
+
+        val client = LanCompanionClient(
+            transport = lan,
+            clock = { Instant.ofEpochSecond(ts) },
+            random = zeroRandom,
+            loadCachedAddress = { persisted[it] },
+            saveCachedAddress = { id, addr ->
+                saveEvents += id to addr
+                if (addr == null) persisted.remove(id) else persisted[id] = addr
+            },
+        )
+        assertEquals(
+            LanSnapshotResult.Success("""{"schemaVersion":1}""", "192.168.18.55"),
+            client.fetchSnapshot(hostId, listOf(token)),
+        )
+        assertEquals(listOf(hostId to null, hostId to "192.168.18.55"), saveEvents)
+        assertEquals("192.168.18.55", persisted[hostId])
+        assertEquals(listOf(hostId), lan.discoveredHostIds)
+
+        // When persisted IP fails and discovery finds nothing, persisted entry stays cleared.
+        discoveredIp = null
+        val offlineLan = RoutingFakeLan(
+            onDiscover = { null },
+            onExchange = { address, _ -> throw java.net.ConnectException("Unreachable: $address") },
+        )
+        val offlineClient = LanCompanionClient(
+            transport = offlineLan,
+            clock = { Instant.ofEpochSecond(ts) },
+            random = zeroRandom,
+            loadCachedAddress = { persisted[it] },
+            saveCachedAddress = { id, addr ->
+                if (addr == null) persisted.remove(id) else persisted[id] = addr
+            },
+        )
+        assertEquals(LanSnapshotResult.NotFound, offlineClient.fetchSnapshot(hostId, listOf(token)))
+        assertFalse(persisted.containsKey(hostId))
+    }
+
+    @Test
+    fun stalePersistedAddressIsEvictedOnHostMismatchAndReplacedAfterDiscovery() {
+        val persisted = mutableMapOf(hostId to "192.168.18.10")
+        val saveEvents = mutableListOf<Pair<String, String?>>()
+        val lan = RoutingFakeLan(
+            onDiscover = { "192.168.18.77" },
+            onExchange = { address, _ ->
+                if (address == "192.168.18.77") {
+                    okReply()
+                } else {
+                    JSONObject().put("ok", false).put("error", "host_mismatch")
+                }
+            },
+        )
+
+        val client = LanCompanionClient(
+            transport = lan,
+            clock = { Instant.ofEpochSecond(ts) },
+            random = zeroRandom,
+            loadCachedAddress = { persisted[it] },
+            saveCachedAddress = { id, addr ->
+                saveEvents += id to addr
+                if (addr == null) persisted.remove(id) else persisted[id] = addr
+            },
+        )
+        assertEquals(
+            LanSnapshotResult.Success("""{"schemaVersion":1}""", "192.168.18.77"),
+            client.fetchSnapshot(hostId, listOf(token)),
+        )
+        assertEquals(listOf(hostId to null, hostId to "192.168.18.77"), saveEvents)
+        assertEquals("192.168.18.77", persisted[hostId])
+    }
 }
