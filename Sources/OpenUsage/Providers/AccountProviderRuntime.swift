@@ -7,6 +7,7 @@ final class AccountProviderRuntime: ProviderRuntime {
     let vault: any CredentialVault
     let http: any HTTPClient
     let now: () -> Date
+    let antigravityHedgeDelay: Duration
     var planRead = SecondaryRead<String>()
     var planBodyRead = SecondaryRead<Data>()
     var cursorStripeRead = SecondaryRead<Data>()
@@ -20,13 +21,15 @@ final class AccountProviderRuntime: ProviderRuntime {
         vault: any CredentialVault,
         http: any HTTPClient = URLSessionHTTPClient(),
         now: @escaping () -> Date = Date.init,
-        claudeSessions: ClaudeSessions = ClaudeSessions()
+        claudeSessions: ClaudeSessions = ClaudeSessions(),
+        antigravityHedgeDelay: Duration = AntigravityUsageClient.defaultHedgeDelay
     ) {
         self.account = account
         claude = ClaudeAccountState(sessions: claudeSessions)
         self.vault = vault
         self.http = http
         self.now = now
+        self.antigravityHedgeDelay = antigravityHedgeDelay
         provider = Self.provider(for: account)
     }
 
@@ -168,12 +171,31 @@ final class AccountProviderRuntime: ProviderRuntime {
 
     private func refreshGrok(_ credential: AccountCredential) async throws -> ProviderUsage {
         let client = GrokUsageClient(httpClient: http)
-        let (tokens, usage) = try await authorizedRead(credential, grant: GrokLogin.refresh) { tokens in
-            try await client.fetchCreditsConfig(accessToken: tokens.accessToken)
+        var tokens = try await freshTokens(credential, grant: GrokLogin.refresh)
+        let initialToken = tokens.accessToken
+        let planDue = planRead.isDue(at: now())
+        async let initialUsage = client.fetchCreditsConfig(accessToken: initialToken)
+        async let initialSettings = Self.optionalResponse(when: planDue) {
+            try await client.fetchSettings(accessToken: initialToken)
+        }
+
+        var usage = try await initialUsage
+        var refreshed = false
+        if usage.statusCode == 401, tokens.refreshToken != nil {
+            AppLog.debug(.auth, "\(account.cardID) usage read unauthorized; renewing the sign-in once")
+            tokens = try await renewedTokens(tokens, grant: GrokLogin.refresh)
+            refreshed = true
+            usage = try await client.fetchCreditsConfig(accessToken: tokens.accessToken)
         }
         let mapped = try GrokUsageMapper.mapCreditsConfig(usage)
-        if planRead.isDue(at: now()) {
-            let settings = try? await client.fetchSettings(accessToken: tokens.accessToken)
+        if planDue {
+            let settings: HTTPResponse?
+            if refreshed {
+                _ = await initialSettings
+                settings = try? await client.fetchSettings(accessToken: tokens.accessToken)
+            } else {
+                settings = await initialSettings
+            }
             planRead.record(settings.flatMap(GrokUsageMapper.planName(from:)), at: now())
         }
         return ProviderUsage(plan: planRead.value, lines: mapped.lines)
@@ -182,40 +204,116 @@ final class AccountProviderRuntime: ProviderRuntime {
     private func refreshCursor(_ credential: AccountCredential) async throws -> ProviderUsage {
         var tokens = try await cursorTokens(credential)
         let client = CursorUsageClient(http: http)
-        var usageResponse = try await client.fetchUsage(accessToken: tokens.accessToken)
+        let initialToken = tokens.accessToken
+        let planDue = planRead.isDue(at: now())
+
+        async let initialUsage = client.fetchUsage(accessToken: initialToken)
+        async let initialPlanBody = Self.optionalSuccessBody(when: planDue) {
+            try await client.fetchPlan(accessToken: initialToken)
+        }
+        async let initialGrokBotBody = Self.optionalSuccessBody {
+            try await client.fetchGrokBotUsage(accessToken: initialToken)
+        }
+
+        var usageResponse = try await initialUsage
+        var refreshed = false
         if ProviderError.isAuthFailure(usageResponse) {
             tokens = try await refreshCursorTokens(tokens)
+            refreshed = true
             usageResponse = try await client.fetchUsage(accessToken: tokens.accessToken)
         }
         try ProviderError.requireSuccess(usageResponse, kind: .cursor)
         guard let usage = ProviderParse.jsonObject(usageResponse.body) else {
             throw ProviderError.invalidResponse
         }
-        return try await cursorUsage(usage, client: client, accessToken: tokens.accessToken)
+
+        if refreshed {
+            let renewedToken = tokens.accessToken
+            async let retriedPlanBody = Self.optionalSuccessBody(when: planDue) {
+                try await client.fetchPlan(accessToken: renewedToken)
+            }
+            async let retriedGrokBotBody = Self.optionalSuccessBody {
+                try await client.fetchGrokBotUsage(accessToken: renewedToken)
+            }
+            if planDue {
+                recordCursorPlan(await retriedPlanBody)
+            }
+            var mapped = try await cursorUsage(usage, client: client, accessToken: renewedToken)
+            if let grokBot = (await retriedGrokBotBody).flatMap(ProviderParse.jsonObject),
+               let line = CursorUsageMapper.mapGrokBotUsage(grokBot) {
+                mapped.lines.append(line)
+            }
+            _ = await (initialPlanBody, initialGrokBotBody)
+            return mapped
+        }
+
+        if planDue {
+            recordCursorPlan(await initialPlanBody)
+        }
+        var mapped = try await cursorUsage(usage, client: client, accessToken: initialToken)
+        if let grokBot = (await initialGrokBotBody).flatMap(ProviderParse.jsonObject),
+           let line = CursorUsageMapper.mapGrokBotUsage(grokBot) {
+            mapped.lines.append(line)
+        }
+        return mapped
     }
 
     private func refreshAntigravity(_ credential: AccountCredential) async throws -> ProviderUsage {
         let tokens = try await freshTokens(credential, grant: AntigravityLogin.refresh)
-        let client = AntigravityUsageClient(http: http)
-        if planBodyRead.isDue(at: now()) {
-            planBodyRead.record(try? await client.loadCodeAssist(token: tokens.accessToken), at: now())
+        let client = AntigravityUsageClient(http: http, hedgeDelay: antigravityHedgeDelay)
+        let accessToken = tokens.accessToken
+        let planDue = planBodyRead.isDue(at: now())
+        let cachedProject = planBodyRead.value.flatMap(AntigravityUsageMapper.parseProject)
+
+        let bodies: [Data]
+        var loadedCodeAssist: Data?
+        if planDue, let cachedProject {
+            async let freshCodeAssist = Self.captureResult {
+                try await client.loadCodeAssist(token: accessToken)
+            }
+            async let speculativeBodies = Self.captureResult {
+                try await client.quotaSummary(token: accessToken, project: cachedProject)
+            }
+            let codeAssistResult = await freshCodeAssist
+            loadedCodeAssist = try? codeAssistResult.get()
+            let freshProject = loadedCodeAssist.flatMap(AntigravityUsageMapper.parseProject)
+            if let freshProject, freshProject != cachedProject {
+                _ = await speculativeBodies
+                bodies = try await client.quotaSummary(token: accessToken, project: freshProject)
+            } else {
+                let speculativeResult = await speculativeBodies
+                bodies = try speculativeResult.get()
+            }
+        } else if planDue {
+            loadedCodeAssist = try? await client.loadCodeAssist(token: accessToken)
+            let project = (loadedCodeAssist ?? planBodyRead.value).flatMap(AntigravityUsageMapper.parseProject)
+            bodies = try await client.quotaSummary(token: accessToken, project: project)
+        } else {
+            bodies = try await client.quotaSummary(token: accessToken, project: cachedProject)
         }
-        let codeAssist = planBodyRead.value
-        let bodies = try await client.quotaSummary(
-            token: tokens.accessToken,
-            project: codeAssist.flatMap(AntigravityUsageMapper.parseProject)
-        )
+
         guard let lines = AntigravityUsageMapper.parseQuotaSummaries(bodies) else { throw ProviderError.invalidResponse }
-        return ProviderUsage(plan: codeAssist.flatMap(AntigravityUsageMapper.parseLoadCodeAssistPlan), lines: lines)
+        if planDue {
+            planBodyRead.record(loadedCodeAssist, at: now())
+        }
+        return ProviderUsage(
+            plan: planBodyRead.value.flatMap(AntigravityUsageMapper.parseLoadCodeAssistPlan),
+            lines: lines
+        )
     }
 
     private func refreshOllama(_ credential: AccountCredential) async throws -> ProviderUsage {
         guard case .apiKey(let key) = credential else { throw ProviderError.invalidResponse }
         let client = OllamaUsageClient(http: http)
-        let balance = try await client.fetchBalance(apiKey: key)
+        let planDue = planBodyRead.isDue(at: now())
+        async let balanceResponse = client.fetchBalance(apiKey: key)
+        async let accountBody = Self.optionalSuccessBody(when: planDue) {
+            try await client.fetchAccount(apiKey: key)
+        }
+        let balance = try await balanceResponse
         try ProviderError.requireSuccess(balance, kind: .ollama)
-        if planBodyRead.isDue(at: now()) {
-            planBodyRead.record(successBody(try? await client.fetchAccount(apiKey: key)), at: now())
+        if planDue {
+            planBodyRead.record(await accountBody, at: now())
         }
         return try OllamaUsageMapper.map(balanceBody: balance.body, accountBody: planBodyRead.value)
     }
@@ -236,14 +334,31 @@ final class AccountProviderRuntime: ProviderRuntime {
         case failed(Error)
     }
 
-    nonisolated private static func fetchOpenRouter(
-        _ call: @Sendable () async throws -> HTTPResponse
-    ) async -> Result<HTTPResponse, any Error> {
+    nonisolated static func captureResult<Value: Sendable>(
+        _ call: @Sendable () async throws -> Value
+    ) async -> Result<Value, any Error> {
         do {
             return .success(try await call())
         } catch {
             return .failure(error)
         }
+    }
+
+    nonisolated static func optionalResponse(
+        when shouldFetch: Bool = true,
+        _ request: @Sendable () async throws -> HTTPResponse
+    ) async -> HTTPResponse? {
+        guard shouldFetch else { return nil }
+        return try? await request()
+    }
+
+    nonisolated static func optionalSuccessBody(
+        when shouldFetch: Bool = true,
+        _ request: @Sendable () async throws -> HTTPResponse?
+    ) async -> Data? {
+        guard shouldFetch else { return nil }
+        guard let response = try? await request(), (200..<300).contains(response.statusCode) else { return nil }
+        return response.body
     }
 
     private func openRouterEndpoint(_ result: Result<HTTPResponse, any Error>) -> OpenRouterEndpoint {
@@ -263,8 +378,8 @@ final class AccountProviderRuntime: ProviderRuntime {
     private func refreshOpenRouter(_ credential: AccountCredential) async throws -> ProviderUsage {
         guard case .apiKey(let key) = credential else { throw ProviderError.invalidResponse }
         let client = OpenRouterUsageClient(http: http)
-        async let creditsResult = Self.fetchOpenRouter { try await client.fetchCredits(apiKey: key) }
-        async let keyInfoResult = Self.fetchOpenRouter { try await client.fetchKey(apiKey: key) }
+        async let creditsResult = Self.captureResult { try await client.fetchCredits(apiKey: key) }
+        async let keyInfoResult = Self.captureResult { try await client.fetchKey(apiKey: key) }
         let credits = openRouterEndpoint(await creditsResult)
         let keyInfo = openRouterEndpoint(await keyInfoResult)
         var lines: [MetricLine] = []
@@ -293,17 +408,17 @@ final class AccountProviderRuntime: ProviderRuntime {
     private func refreshZAI(_ credential: AccountCredential) async throws -> ProviderUsage {
         guard case .apiKey(let key) = credential else { throw ProviderError.invalidResponse }
         let client = ZAIUsageClient(http: http)
-        let quota = try await client.fetchQuota(apiKey: key)
+        let planDue = planBodyRead.isDue(at: now())
+        async let quotaResponse = client.fetchQuota(apiKey: key)
+        async let subscriptionBody = Self.optionalSuccessBody(when: planDue) {
+            try await client.fetchSubscription(apiKey: key)
+        }
+        let quota = try await quotaResponse
         try ProviderError.requireSuccess(quota, kind: .zai)
-        if planBodyRead.isDue(at: now()) {
-            planBodyRead.record(successBody(try? await client.fetchSubscription(apiKey: key)), at: now())
+        if planDue {
+            planBodyRead.record(await subscriptionBody, at: now())
         }
         return try ZAIUsageMapper.map(quotaBody: quota.body, subscriptionBody: planBodyRead.value)
-    }
-
-    private func successBody(_ response: HTTPResponse?) -> Data? {
-        guard let response, (200..<300).contains(response.statusCode) else { return nil }
-        return response.body
     }
 
     func replaceCredential(_ credential: AccountCredential) async throws {
