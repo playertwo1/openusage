@@ -13,6 +13,7 @@ final class ClaudeSession {
     fileprivate(set) var key: String
     private unowned let sessions: ClaudeSessions
     private var usageInFlight: Task<HTTPResponse, Error>?
+    private var rateLimitEpoch: UInt64 = 0
     var resetGrants = ClaudeResetGrantsState()
     var planRead = SecondaryRead<String>()
     var organizationUUID: String?
@@ -29,14 +30,18 @@ final class ClaudeSession {
 
     func send(at now: Date, _ request: @escaping @MainActor () async throws -> HTTPResponse) async throws -> HTTPResponse {
         if let wait = wait(at: now) { throw ProviderError.rateLimited(retryAfter: wait) }
+        let epoch = rateLimitEpoch
         let response = try await request()
         if response.statusCode == 429 {
+            rateLimitEpoch &+= 1
             let strikes = (sessions.windows[key]?.strikes ?? 0) + 1
             let wait = max(response.retryAfter(now: now) ?? 0, RefreshBackoff.delay(failures: strikes))
             sessions.setWindow(ClaudeRateLimitWindow(until: now.addingTimeInterval(wait), strikes: strikes), for: key)
             throw ProviderError.rateLimited(retryAfter: wait)
         }
-        if (200..<300).contains(response.statusCode) { sessions.setWindow(nil, for: key) }
+        if (200..<300).contains(response.statusCode), rateLimitEpoch == epoch {
+            sessions.setWindow(nil, for: key)
+        }
         return response
     }
 
@@ -71,10 +76,12 @@ final class ClaudeSessions {
 
     func rekey(_ session: ClaudeSession, to identity: String) {
         guard session.key != identity, sessions[identity] == nil else { return }
+        let window = windows[session.key]
         sessions[session.key] = nil
         setWindow(nil, for: session.key)
         session.key = identity
         sessions[identity] = session
+        if let window { setWindow(window, for: identity) }
     }
 
     fileprivate func setWindow(_ window: ClaudeRateLimitWindow?, for key: String) {

@@ -23,10 +23,8 @@ extension AccountProviderRuntime {
         }
         var lines = try ClaudeUsageMapper.mapUsageResponse(response)
         if forced {
-            if session.resetGrants.isOlder(than: RefreshSetting.forcedResetGrantsMinimumAge, at: now()) {
-                await readClaudeResetGrants(session, accessToken: tokens.accessToken)
-            }
-            try? await readClaudeProfile(session, tokens: tokens)
+            let grantsDue = session.resetGrants.isOlder(than: RefreshSetting.forcedResetGrantsMinimumAge, at: now())
+            await readClaudeSecondary(session, tokens: tokens, profileDue: true, grantsDue: grantsDue)
         }
         if let resets = claudeResetsLine(session) { lines.append(resets) }
         return ProviderUsage(plan: session.planRead.value, lines: lines)
@@ -46,13 +44,33 @@ extension AccountProviderRuntime {
         guard profileDue || grantsDue, session.wait(at: now()) == nil,
               let tokens = try? await freshTokens(credential, grant: ClaudeLogin.refresh)
         else { return nil }
-        if profileDue { try? await readClaudeProfile(session, tokens: tokens) }
-        if grantsDue { await readClaudeResetGrants(session, accessToken: tokens.accessToken) }
+        await readClaudeSecondary(session, tokens: tokens, profileDue: profileDue, grantsDue: grantsDue)
         var updated = snapshot
         updated.plan = session.planRead.value
         updated.lines.removeAll { $0.label == ClaudeResetGrantStatus.lineLabel }
         if let resets = claudeResetsLine(session) { updated.lines.append(resets) }
         return updated == snapshot ? nil : updated
+    }
+
+    private func readClaudeSecondary(
+        _ session: ClaudeSession,
+        tokens: OAuthTokens,
+        profileDue: Bool,
+        grantsDue: Bool
+    ) async {
+        async let profile: Void = readClaudeProfileIfDue(session, tokens: tokens, isDue: profileDue)
+        async let grants: Void = readClaudeResetGrantsIfDue(session, accessToken: tokens.accessToken, isDue: grantsDue)
+        _ = await (profile, grants)
+    }
+
+    private func readClaudeProfileIfDue(_ session: ClaudeSession, tokens: OAuthTokens, isDue: Bool) async {
+        guard isDue else { return }
+        try? await readClaudeProfile(session, tokens: tokens)
+    }
+
+    private func readClaudeResetGrantsIfDue(_ session: ClaudeSession, accessToken: String, isDue: Bool) async {
+        guard isDue else { return }
+        await readClaudeResetGrants(session, accessToken: accessToken)
     }
 
     func readClaudeProfile(_ session: ClaudeSession, tokens: OAuthTokens) async throws {
