@@ -47,6 +47,7 @@ class AccountRepository(
     private val onAlerts: (Account, List<QuotaAlert>) -> Unit = { _, _ -> },
     private val onWeeklyRenewals: (Account, List<WeeklyRenewalReminder>) -> Unit = { _, _ -> },
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val onAccountCountChanged: (Int) -> Unit = {},
 ) {
     private val mutex = Mutex()
     private val refreshLocks = ConcurrentHashMap<String, Mutex>()
@@ -99,12 +100,16 @@ class AccountRepository(
             needsReauth = false,
             retryAfterMillis = null,
         ) ?: Account(UUID.randomUUID().toString(), provider, result.label, result.credential)
+        val updated = if (existing != null) current.map { if (it.id == existing.id) account else it } else current + account
         save(
-            if (existing != null) current.map { if (it.id == existing.id) account else it } else current + account,
+            updated,
             onCommitted = {
                 if (existing != null) {
                     credentialGenerations[existing.id] = (credentialGenerations[existing.id] ?: 0L) + 1L
                     usage.forgetAccount(existing.id)
+                }
+                if (updated.size != current.size) {
+                    onAccountCountChanged(updated.size)
                 }
             },
         )
@@ -114,12 +119,17 @@ class AccountRepository(
     private fun Credential.identity(): String? = extras[Credential.IDENTITY]?.takeIf { it.isNotBlank() }
 
     suspend fun remove(id: String) = mutex.withLock {
+        val current = state.value
+        val updated = current.filterNot { it.id == id }
         save(
-            state.value.filterNot { it.id == id },
+            updated,
             onCommitted = {
                 refreshLocks.remove(id)
                 credentialGenerations.remove(id)
                 usage.forgetAccount(id)
+                if (updated.size != current.size) {
+                    onAccountCountChanged(updated.size)
+                }
             },
         )
     }
