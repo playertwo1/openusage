@@ -194,17 +194,51 @@ final class AccountProviderRuntime: ProviderRuntime {
         return try await cursorUsage(usage, client: client, accessToken: tokens.accessToken)
     }
 
+    private func antigravityRead<T>(
+        tokens: inout OAuthTokens,
+        renewed: inout Bool,
+        read: (OAuthTokens) async throws -> T
+    ) async throws -> T {
+        do {
+            return try await read(tokens)
+        } catch is AntigravityUsageClient.UnauthorizedError {
+            guard !renewed, tokens.refreshToken != nil else {
+                throw ProviderError.signInExpired(.antigravity)
+            }
+            AppLog.debug(.auth, "\(account.cardID) usage read unauthorized; renewing the sign-in once")
+            renewed = true
+            tokens = try await renewedTokens(tokens, grant: AntigravityLogin.refresh)
+            do {
+                return try await read(tokens)
+            } catch is AntigravityUsageClient.UnauthorizedError {
+                throw ProviderError.signInExpired(.antigravity)
+            }
+        }
+    }
+
     private func refreshAntigravity(_ credential: AccountCredential) async throws -> ProviderUsage {
-        let tokens = try await freshTokens(credential, grant: AntigravityLogin.refresh)
+        var tokens = try await freshTokens(credential, grant: AntigravityLogin.refresh)
         let client = AntigravityUsageClient(http: http)
+        var renewed = false
         if planBodyRead.isDue(at: now()) {
-            planBodyRead.record(try? await client.loadCodeAssist(token: tokens.accessToken), at: now())
+            let body: Data? = try await antigravityRead(tokens: &tokens, renewed: &renewed) { currentTokens in
+                do {
+                    return try await client.loadCodeAssist(token: currentTokens.accessToken)
+                } catch is AntigravityUsageClient.UnauthorizedError {
+                    throw AntigravityUsageClient.UnauthorizedError()
+                } catch let error as ProviderError where error == .signInExpired(.antigravity) {
+                    throw error
+                } catch {
+                    return nil
+                }
+            }
+            planBodyRead.record(body, at: now())
         }
         let codeAssist = planBodyRead.value
-        let bodies = try await client.quotaSummary(
-            token: tokens.accessToken,
-            project: codeAssist.flatMap(AntigravityUsageMapper.parseProject)
-        )
+        let project = codeAssist.flatMap(AntigravityUsageMapper.parseProject)
+        let bodies = try await antigravityRead(tokens: &tokens, renewed: &renewed) { currentTokens in
+            try await client.quotaSummary(token: currentTokens.accessToken, project: project)
+        }
         guard let lines = AntigravityUsageMapper.parseQuotaSummaries(bodies) else { throw ProviderError.invalidResponse }
         return ProviderUsage(plan: codeAssist.flatMap(AntigravityUsageMapper.parseLoadCodeAssistPlan), lines: lines)
     }

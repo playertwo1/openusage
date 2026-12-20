@@ -36,6 +36,8 @@ extension AntigravityLogin {
 }
 
 struct AntigravityUsageClient: Sendable {
+    struct UnauthorizedError: Error, Equatable {}
+
     static let unavailableMessage = "Antigravity usage is temporarily unavailable. Try again shortly."
     // The daily endpoint can omit Gemini quotas from a successful response; prefer production.
     static let cloudCodeURLs = [
@@ -49,14 +51,16 @@ struct AntigravityUsageClient: Sendable {
 
     /// `loadCodeAssist` with Antigravity's client metadata. Without it the response carries only
     /// `allowedTiers` — no `currentTier`/`paidTier` — so the plan can't be read. Each base URL is tried in
-    /// turn: a 401/403 is an expired sign-in (the same token would fail on the other base); other non-2xx
-    /// and transport errors fall through to the next base and finally "unavailable".
+    /// turn: a 401 signals that the access token needs renewal and a 403 is an expired sign-in (the same
+    /// token would fail on the other base); other non-2xx and transport errors fall through to the next
+    /// base and finally "unavailable".
     func loadCodeAssist(token: String) async throws -> Data {
         for base in Self.cloudCodeURLs {
             guard let url = URL(string: base + Self.loadCodeAssistPath) else { continue }
             let request = Self.cloudCodeRequest(url: url, token: token, payload: Self.loadCodeAssistPayload)
             guard let response = try? await http.send(request) else { continue }
-            if ProviderError.isAuthFailure(response) { throw ProviderError.signInExpired(.antigravity) }
+            if response.statusCode == 401 { throw UnauthorizedError() }
+            if response.statusCode == 403 { throw ProviderError.signInExpired(.antigravity) }
             if (200..<300).contains(response.statusCode) { return response.body }
         }
         throw ProviderError.unavailable(Self.unavailableMessage)
@@ -85,12 +89,16 @@ struct AntigravityUsageClient: Sendable {
             guard let url = URL(string: base + Self.quotaSummaryPath) else { continue }
             let request = Self.cloudCodeRequest(url: url, token: token, payload: payload)
             guard let response = try? await http.send(request) else { continue }
+            if response.statusCode == 401 {
+                if responses.contains(where: { (200..<300).contains($0.statusCode) }) { break }
+                throw UnauthorizedError()
+            }
             responses.append(response)
             if index == 0, (200..<300).contains(response.statusCode), AntigravityUsageMapper.isCompleteSummary(response.body) { break }
         }
         let bodies = responses.filter { (200..<300).contains($0.statusCode) }.map(\.body)
         if !bodies.isEmpty { return bodies }
-        if responses.contains(where: ProviderError.isAuthFailure) { throw ProviderError.signInExpired(.antigravity) }
+        if responses.contains(where: { $0.statusCode == 403 }) { throw ProviderError.signInExpired(.antigravity) }
         throw ProviderError.unavailable(Self.unavailableMessage)
     }
 
