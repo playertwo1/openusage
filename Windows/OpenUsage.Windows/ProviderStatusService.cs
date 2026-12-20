@@ -4,6 +4,7 @@ namespace OpenUsage.Windows;
 
 internal sealed class ProviderStatusService
 {
+    internal const int MaxFeedBytes = 1024 * 1024;
     private readonly Func<IEnumerable<ProviderKind>> configuredProviders;
     private readonly Func<bool> isEnabled;
     private readonly Api api;
@@ -121,7 +122,7 @@ internal sealed class ProviderStatusService
         try
         {
             // Strictly public read-only GET with zero credentials or account headers.
-            var json = await api.GetAsync(feed.FeedUrl, token: null, headers: null, ct: timeout.Token).ConfigureAwait(false);
+            var json = await api.GetAsync(feed.FeedUrl, token: null, headers: null, ct: timeout.Token, maxResponseBytes: MaxFeedBytes).ConfigureAwait(false);
             var snapshot = ProviderStatusParser.Parse(kind, feed, json, clock());
             if (!isEnabled() || !configuredProviders().Contains(kind)) return;
             statuses[kind] = snapshot;

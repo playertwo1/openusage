@@ -16,6 +16,7 @@ public static class ProviderStatusChecks
     {
         RunParserChecks();
         RunCorePollingChecksAsync(Path.Combine(directory, "provider-status-core")).GetAwaiter().GetResult();
+        RunFeedSizeCapChecksAsync(Path.Combine(directory, "provider-status-size")).GetAwaiter().GetResult();
         RunStorePollingChecksAsync(Path.Combine(directory, "provider-status-store")).GetAwaiter().GetResult();
     }
 
@@ -304,6 +305,56 @@ public static class ProviderStatusChecks
         requests.Clear();
         await service.PollAsync();
         Check(requests.IsEmpty && providerStatuses.IsEmpty, "Store-backed polling must respect CheckProviderStatus=false");
+    }
+
+    internal static async Task RunFeedSizeCapChecksAsync(string directory)
+    {
+        Directory.CreateDirectory(directory);
+        var previousLogDir = AppLog.LogDirectoryOverride;
+        AppLog.LogDirectoryOverride = directory;
+        try
+        {
+            const string statusJson = """{"status":{"indicator":"none","description":"All Systems Operational"}}""";
+            var limit = ProviderStatusService.MaxFeedBytes;
+            string Pad(int bytes) => statusJson + new string(' ', bytes - Encoding.UTF8.GetByteCount(statusJson));
+            var overLength = Pad(limit + 1);
+            var overStream = Pad(limit + 1);
+            var exact = Pad(limit);
+
+            using var api = new Api(new AsyncHandler((req, ct) =>
+            {
+                var url = req.RequestUri!.AbsoluteUri;
+                // Content-Length is known and above 1 MiB: rejected before reading.
+                if (url.Contains("status.claude.com"))
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(overLength, Encoding.UTF8, "application/json") });
+                // No Content-Length, streamed body above 1 MiB: rejected while streaming.
+                if (url.Contains("status.openai.com"))
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new MemoryStream(Encoding.UTF8.GetBytes(overStream))) });
+                // Exactly 1 MiB is still accepted.
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new MemoryStream(Encoding.UTF8.GetBytes(exact))) });
+            }));
+
+            var statuses = new ConcurrentDictionary<ProviderKind, ProviderStatusSnapshot>();
+            var service = new ProviderStatusService(
+                () => new[] { ProviderKind.Claude, ProviderKind.Codex, ProviderKind.Cursor },
+                () => true,
+                api,
+                statuses,
+                CancellationToken.None,
+                () => { },
+                clock: () => DateTimeOffset.Parse("2026-12-18T12:00:00Z"),
+                requestTimeout: TimeSpan.FromSeconds(10));
+
+            await service.PollAsync();
+
+            Check(!statuses.ContainsKey(ProviderKind.Claude), "Oversized status feed with Content-Length must be rejected and leave no banner");
+            Check(!statuses.ContainsKey(ProviderKind.Codex), "Oversized streamed status feed must be rejected and leave no banner");
+            Check(statuses.ContainsKey(ProviderKind.Cursor), "Status feed of exactly 1 MiB must still be accepted");
+        }
+        finally
+        {
+            AppLog.LogDirectoryOverride = previousLogDir;
+        }
     }
 
     private static HttpResponseMessage Ok(string json)

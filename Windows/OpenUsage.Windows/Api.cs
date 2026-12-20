@@ -16,7 +16,8 @@ public sealed class Api : IDisposable
         client.DefaultRequestHeaders.UserAgent.ParseAdd("OpenUsage");
     }
     public async Task<JsonNode> SendAsync(HttpMethod method, string url, string? token = null,
-        object? body = null, Dictionary<string, string>? headers = null, CancellationToken ct = default, bool allowOAuthError = false)
+        object? body = null, Dictionary<string, string>? headers = null, CancellationToken ct = default, bool allowOAuthError = false,
+        int? maxResponseBytes = null)
     {
         using var request = new HttpRequestMessage(method, url);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
@@ -29,7 +30,9 @@ public sealed class Api : IDisposable
             }
         if (body is Dictionary<string, string> form) request.Content = new FormUrlEncodedContent(form);
         else if (body is not null) request.Content = new StringContent(System.Text.Json.JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
-        using var response = await client.SendAsync(request, ct);
+        using var response = maxResponseBytes is null
+            ? await client.SendAsync(request, ct)
+            : await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         if (!response.IsSuccessStatusCode && !(allowOAuthError && response.StatusCode == HttpStatusCode.BadRequest))
             throw new ProviderException(response.StatusCode switch
             {
@@ -40,12 +43,32 @@ public sealed class Api : IDisposable
             }, (int)response.StatusCode, retryAfterDelay: RetryAfterDelay(response));
         try
         {
-            var content = await response.Content.ReadAsStringAsync(ct);
+            var content = maxResponseBytes is { } limit
+                ? await ReadCappedAsync(response, limit, ct)
+                : await response.Content.ReadAsStringAsync(ct);
             if (allowOAuthError && response.StatusCode == HttpStatusCode.Accepted && string.IsNullOrWhiteSpace(content)) return new JsonObject();
             return JsonNode.Parse(content)
                 ?? throw new ProviderException("The Provider Returned An Empty Response.", (int)response.StatusCode);
         }
         catch (System.Text.Json.JsonException) { throw new ProviderException("The Provider Returned An Invalid Response.", (int)response.StatusCode); }
+    }
+    private static async Task<string> ReadCappedAsync(HttpResponseMessage response, int limit, CancellationToken ct)
+    {
+        if (response.Content.Headers.ContentLength is { } length && length > limit)
+            throw new ProviderException("The Provider Returned An Oversized Response.", (int)response.StatusCode);
+        await using var stream = await response.Content.ReadAsStreamAsync(ct);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[8192];
+        int read;
+        while ((read = await stream.ReadAsync(chunk.AsMemory(), ct)) > 0)
+        {
+            if (buffer.Length + read > limit)
+                throw new ProviderException("The Provider Returned An Oversized Response.", (int)response.StatusCode);
+            buffer.Write(chunk, 0, read);
+        }
+        buffer.Position = 0;
+        using var reader = new StreamReader(buffer, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        return reader.ReadToEnd();
     }
     private static TimeSpan? RetryAfterDelay(HttpResponseMessage response)
     {
@@ -55,8 +78,8 @@ public sealed class Api : IDisposable
         return retry.Date is { } date ? date - DateTimeOffset.UtcNow : null;
     }
 
-    public Task<JsonNode> GetAsync(string url, string? token = null, Dictionary<string, string>? headers = null, CancellationToken ct = default)
-        => SendAsync(HttpMethod.Get, url, token, headers: headers, ct: ct);
+    public Task<JsonNode> GetAsync(string url, string? token = null, Dictionary<string, string>? headers = null, CancellationToken ct = default, int? maxResponseBytes = null)
+        => SendAsync(HttpMethod.Get, url, token, headers: headers, ct: ct, maxResponseBytes: maxResponseBytes);
     public void Dispose() => client.Dispose();
 }
 
