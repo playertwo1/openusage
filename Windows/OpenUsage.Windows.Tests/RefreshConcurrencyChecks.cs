@@ -1288,11 +1288,14 @@ public static class RefreshConcurrencyChecks
         }
 
         // 2. Non-positive Retry-After (0s or past HTTP-date) must fall back to provider defaults and block immediate retries.
+        //    Oversized Retry-After (days, or a far-future HTTP-date) must be clamped to 24 hours.
         foreach (var (name, kind, path, header, expectedMinutes) in new (string Name, ProviderKind Kind, string Path, System.Net.Http.Headers.RetryConditionHeaderValue Header, int ExpectedMinutes)[]
         {
             ("claude-zero", ProviderKind.Claude, "/api/oauth/usage", new(TimeSpan.Zero), 60),
             ("codex-zero", ProviderKind.Codex, "/backend-api/wham/usage", new(TimeSpan.Zero), 5),
-            ("codex-past-date", ProviderKind.Codex, "/backend-api/wham/usage", new(DateTimeOffset.UtcNow.AddMinutes(-5)), 5)
+            ("codex-past-date", ProviderKind.Codex, "/backend-api/wham/usage", new(DateTimeOffset.UtcNow.AddMinutes(-5)), 5),
+            ("claude-huge-delta", ProviderKind.Claude, "/api/oauth/usage", new(TimeSpan.FromDays(400)), 24 * 60),
+            ("codex-huge-date", ProviderKind.Codex, "/backend-api/wham/usage", new(DateTimeOffset.UtcNow.AddDays(400)), 24 * 60)
         })
         {
             var caseDir = Path.Combine(dir, name);

@@ -47,12 +47,13 @@ public sealed class Api : IDisposable
         }
         catch (System.Text.Json.JsonException) { throw new ProviderException("The Provider Returned An Invalid Response.", (int)response.StatusCode); }
     }
+    private static readonly TimeSpan MaxRetryAfterDelay = TimeSpan.FromHours(24);
     private static TimeSpan? RetryAfterDelay(HttpResponseMessage response)
     {
         var retry = response.Headers.RetryAfter;
         if (retry is null) return null;
         var delay = retry.Delta is { } delta ? delta : retry.Date is { } date ? date - DateTimeOffset.UtcNow : (TimeSpan?)null;
-        return delay is { } value && value > TimeSpan.Zero ? value : null;
+        return delay is { } value && value > TimeSpan.Zero ? TimeSpan.FromTicks(Math.Min(value.Ticks, MaxRetryAfterDelay.Ticks)) : null;
     }
 
     public Task<JsonNode> GetAsync(string url, string? token = null, Dictionary<string, string>? headers = null, CancellationToken ct = default)
