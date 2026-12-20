@@ -12,10 +12,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -30,20 +32,27 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
 import com.openusage.mobile.core.Provider
 import com.openusage.ui.CompanionTokens
 import com.openusage.ui.GroupItemDivider
 import com.openusage.ui.resolveProviderVisual
+import kotlinx.coroutines.delay
 
 @Composable
 fun ProviderPicker(onPick: (Provider) -> Unit, onDismiss: () -> Unit) {
@@ -132,7 +141,11 @@ fun SignInDialog(
     AlertDialog(
         shape = RoundedCornerShape(CompanionTokens.GroupCornerRadius),
         containerColor = CompanionTokens.SurfaceGrouped,
-        onDismissRequest = {},
+        onDismissRequest = onCancel,
+        properties = DialogProperties(
+            dismissOnBackPress = true,
+            dismissOnClickOutside = state is SignInState.Failed,
+        ),
         title = { Text("Entrar em ${provider.displayName}") },
         text = {
             Column {
@@ -177,8 +190,24 @@ fun SignInContent(
             is SignInState.Browser -> BrowserStep(state, open, onPaste, onUseDeviceCode)
             is SignInState.Device -> DeviceStep(state, context, open)
             is SignInState.Working -> {
-                CircularProgressIndicator()
-                Text("Concluindo o login…")
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(24.dp),
+                        strokeWidth = 2.5.dp,
+                    )
+                    Text("Concluindo o login…")
+                }
+                Text(
+                    "Use Cancelar ou o botão Voltar do Android para interromper o login.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             is SignInState.Failed -> Text(state.message, color = MaterialTheme.colorScheme.error)
             SignInState.Idle -> Unit
@@ -221,6 +250,21 @@ private fun BrowserStep(
 
 @Composable
 private fun DeviceStep(state: SignInState.Device, context: Context, open: (String) -> Unit) {
+    var copiedTick by remember(state.userCode) { mutableIntStateOf(0) }
+    var showCopied by remember(state.userCode) { mutableStateOf(false) }
+    LaunchedEffect(state.userCode, copiedTick) {
+        if (copiedTick > 0) {
+            delay(3_000L)
+            showCopied = false
+        }
+    }
+    val copyCode = {
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        clipboard?.setPrimaryClip(ClipData.newPlainText("Código", state.userCode))
+        showCopied = true
+        copiedTick += 1
+    }
+
     Text("Abra a página abaixo, entre na sua conta e digite este código:")
     SelectionContainer {
         Text(
@@ -233,12 +277,23 @@ private fun DeviceStep(state: SignInState.Device, context: Context, open: (Strin
     }
     Button(
         onClick = {
-            val clipboard = context.getSystemService(ClipboardManager::class.java)
-            clipboard?.setPrimaryClip(ClipData.newPlainText("Código", state.userCode))
+            copyCode()
             open(state.url)
         },
         modifier = Modifier.fillMaxWidth(),
     ) { Text("Copiar código e abrir página") }
+    OutlinedButton(
+        onClick = copyCode,
+        modifier = Modifier.fillMaxWidth(),
+    ) { Text("Copiar código") }
+    if (showCopied) {
+        Text(
+            "Código copiado",
+            style = MaterialTheme.typography.bodySmall,
+            color = CompanionTokens.ConnectedAccent,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
+    }
     Text(state.url, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Text("Após aprovar, volte ao OpenUsage Mobile pelo botão Voltar do Android.", style = MaterialTheme.typography.bodySmall)
 }

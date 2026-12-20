@@ -21,8 +21,18 @@ import com.openusage.mobile.core.WeeklyRenewals
 import com.openusage.mobile.ui.metricLabel
 import com.openusage.mobile.ui.resetText
 
+sealed interface TestNotificationResult {
+    data object Sent : TestNotificationResult
+    data object Blocked : TestNotificationResult
+    data object SecurityFailure : TestNotificationResult
+}
+
 /** Posts account-specific quota and weekly renewal notifications, filtered by the user's settings. */
-class QuotaNotifier(private val context: Context, private val settings: NotificationSettingsStore) {
+class QuotaNotifier(
+    private val context: Context,
+    private val settings: NotificationSettingsStore,
+    private val dispatchNotification: ((Int, android.app.Notification) -> Unit)? = null,
+) {
     init {
         val channel = NotificationChannel(CHANNEL, "Alertas de cota", NotificationManager.IMPORTANCE_DEFAULT).apply {
             description = "Avisa sobre cotas restantes e renovações semanais."
@@ -72,10 +82,17 @@ class QuotaNotifier(private val context: Context, private val settings: Notifica
     }
 
     /** Lets the user check from Settings that notifications reach the phone. */
-    fun postTest(): Boolean = notify(TEST_ID, "OpenUsage", "As notificações estão funcionando.", "OpenUsage")
+    fun postTest(): Boolean = postTestResult() == TestNotificationResult.Sent
 
-    private fun notify(id: Int, title: String, body: String, publicTitle: String): Boolean {
-        if (!systemAllows()) return false
+    /** Posts a test notification and returns a typed outcome for inline Settings feedback. */
+    fun postTestResult(): TestNotificationResult =
+        notifyResult(TEST_ID, "OpenUsage", "As notificações estão funcionando.", "OpenUsage")
+
+    private fun notify(id: Int, title: String, body: String, publicTitle: String): Boolean =
+        notifyResult(id, title, body, publicTitle) == TestNotificationResult.Sent
+
+    private fun notifyResult(id: Int, title: String, body: String, publicTitle: String): TestNotificationResult {
+        if (!systemAllows()) return TestNotificationResult.Blocked
         val open = PendingIntent.getActivity(
             context, 0,
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
@@ -91,11 +108,15 @@ class QuotaNotifier(private val context: Context, private val settings: Notifica
             .setPublicVersion(NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_notification).setContentTitle(publicTitle).build())
             .build()
         return try {
-            NotificationManagerCompat.from(context).notify(id, notification)
-            true
+            if (dispatchNotification != null) {
+                dispatchNotification.invoke(id, notification)
+            } else {
+                NotificationManagerCompat.from(context).notify(id, notification)
+            }
+            TestNotificationResult.Sent
         } catch (error: SecurityException) {
             Log.w(TAG, "Notification permission was revoked before posting", error)
-            false
+            TestNotificationResult.SecurityFailure
         }
     }
 
