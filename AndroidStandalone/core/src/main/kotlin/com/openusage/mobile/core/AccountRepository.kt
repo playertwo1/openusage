@@ -8,6 +8,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,6 +18,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 
 /** Where the encrypted account list lives. The Android app backs this with the Keystore. */
 interface SecretStore {
@@ -125,9 +127,42 @@ class AccountRepository(
     }
 
     /** Refreshes every account in parallel; one account's failure shows on its card only. */
-    suspend fun refreshAll() = coroutineScope {
-        state.value.map { account -> async { refresh(account.id) } }.awaitAll()
-        Unit
+    suspend fun refreshAll() {
+        val pending = ConcurrentLinkedQueue<FetchedRefresh>()
+        val rotatedCallbacks = ConcurrentLinkedQueue<RefreshCallbacks>()
+        val batchCallbacks: RefreshCallbacks
+        try {
+            coroutineScope {
+                state.value.map { account ->
+                    async {
+                        refreshLocks.getOrPut(account.id) { Mutex() }.withLock {
+                            val fetched = fetchRefresh(account.id) ?: return@withLock
+                            if (fetched.outcome.credentialRotated) {
+                                rotatedCallbacks.add(
+                                    withContext(NonCancellable) { commitRefreshes(listOf(fetched)) },
+                                )
+                            } else {
+                                pending.add(fetched)
+                            }
+                        }
+                    }
+                }.awaitAll()
+            }
+        } finally {
+            val remaining = mutableListOf<FetchedRefresh>()
+            while (true) {
+                remaining.add(pending.poll() ?: break)
+            }
+            batchCallbacks = withContext(NonCancellable) {
+                commitRefreshes(remaining)
+            }
+        }
+        if (currentCoroutineContext().isActive) {
+            while (true) {
+                (rotatedCallbacks.poll() ?: break).dispatch(onAlerts, onWeeklyRenewals)
+            }
+            batchCallbacks.dispatch(onAlerts, onWeeklyRenewals)
+        }
     }
 
     /**
@@ -155,60 +190,118 @@ class AccountRepository(
     }
 
     private suspend fun refreshLocked(id: String) {
+        val fetched = fetchRefresh(id) ?: return
+        val callbacks = commitRefreshes(listOf(fetched))
+        callbacks.dispatch(onAlerts, onWeeklyRenewals)
+    }
+
+    private suspend fun fetchRefresh(id: String): FetchedRefresh? {
         val (account, generation) = mutex.withLock {
-            val current = state.value.firstOrNull { it.id == id } ?: return
+            val current = state.value.firstOrNull { it.id == id } ?: return null
             val retryAfter = current.retryAfterMillis
-            if (retryAfter != null && retryAfter > clock()) return
+            if (retryAfter != null && retryAfter > clock()) return null
             current to (credentialGenerations[id] ?: 0L)
         }
         val outcome = withContext(ioDispatcher) { read(account) }
-        var alerts: Pair<Account, List<QuotaAlert>>? = null
-        var weeklyAlerts: Pair<Account, List<WeeklyRenewalReminder>>? = null
+        return FetchedRefresh(id, account, generation, outcome)
+    }
+
+    private suspend fun commitRefreshes(items: List<FetchedRefresh>): RefreshCallbacks {
+        if (items.isEmpty()) return RefreshCallbacks(emptyList(), emptyList())
+        val alerts = mutableListOf<Pair<Account, List<QuotaAlert>>>()
+        val weeklyAlerts = mutableListOf<Pair<Account, List<WeeklyRenewalReminder>>>()
         mutex.withLock {
-            val current = state.value.firstOrNull { it.id == id } ?: return@withLock
-            if ((credentialGenerations[id] ?: 0L) != generation || current.credential != account.credential) {
-                return@withLock
-            }
-            val updated = when (outcome) {
-                is Outcome.Success -> {
-                    val (marks, fired) = QuotaAlerts.evaluate(current.alertMarks, outcome.snapshot, notify = current.lastSnapshot != null)
-                    val now = clock()
-                    val (renewalMarks, renewals) = WeeklyRenewals.evaluate(current.weeklyRenewalMarks, outcome.snapshot, now)
-                    current.copy(
-                        credential = outcome.credential,
-                        lastSnapshot = outcome.snapshot,
-                        lastUpdatedMillis = now,
-                        lastError = null,
-                        needsReauth = false,
-                        retryAfterMillis = null,
-                        alertMarks = marks,
-                        usageHistory = UsageHistoryRecorder.append(current.usageHistory, outcome.snapshot, now),
-                        weeklyRenewalMarks = renewalMarks,
-                    ).also {
-                        if (fired.isNotEmpty()) alerts = it to fired
-                        if (renewals.isNotEmpty()) weeklyAlerts = it to renewals
-                    }
+            var currentAccounts: List<Account> = state.value
+            var changed = false
+            for (item in items) {
+                val index = currentAccounts.indexOfFirst { it.id == item.id }
+                if (index == -1) continue
+                val current = currentAccounts[index]
+                if ((credentialGenerations[item.id] ?: 0L) != item.generation || current.credential != item.account.credential) {
+                    continue
                 }
-                is Outcome.Failure -> current.copy(
-                    credential = outcome.credential ?: current.credential,
-                    lastError = outcome.message,
-                    needsReauth = outcome.isAuthFailure,
-                    retryAfterMillis = outcome.retryAfterMillis,
-                )
+                val updated = applyOutcome(current, item.outcome, alerts, weeklyAlerts)
+                if (!changed) {
+                    currentAccounts = currentAccounts.toMutableList()
+                    changed = true
+                }
+                (currentAccounts as MutableList<Account>)[index] = updated
             }
-            save(state.value.map { if (it.id == id) updated else it })
+            if (changed) {
+                save(currentAccounts)
+            }
         }
-        alerts?.let { (account, fired) -> onAlerts(account, fired) }
-        weeklyAlerts?.let { (account, reminders) -> onWeeklyRenewals(account, reminders) }
+        return RefreshCallbacks(alerts, weeklyAlerts)
+    }
+
+    private fun applyOutcome(
+        current: Account,
+        outcome: Outcome,
+        alerts: MutableList<Pair<Account, List<QuotaAlert>>>,
+        weeklyAlerts: MutableList<Pair<Account, List<WeeklyRenewalReminder>>>,
+    ): Account = when (outcome) {
+        is Outcome.Success -> {
+            val (marks, fired) = QuotaAlerts.evaluate(current.alertMarks, outcome.snapshot, notify = current.lastSnapshot != null)
+            val now = clock()
+            val (renewalMarks, renewals) = WeeklyRenewals.evaluate(current.weeklyRenewalMarks, outcome.snapshot, now)
+            current.copy(
+                credential = outcome.credential,
+                lastSnapshot = outcome.snapshot,
+                lastUpdatedMillis = now,
+                lastError = null,
+                needsReauth = false,
+                retryAfterMillis = null,
+                alertMarks = marks,
+                usageHistory = UsageHistoryRecorder.append(current.usageHistory, outcome.snapshot, now),
+                weeklyRenewalMarks = renewalMarks,
+            ).also {
+                if (fired.isNotEmpty()) alerts += it to fired
+                if (renewals.isNotEmpty()) weeklyAlerts += it to renewals
+            }
+        }
+        is Outcome.Failure -> current.copy(
+            credential = outcome.credential ?: current.credential,
+            lastError = outcome.message,
+            needsReauth = outcome.isAuthFailure,
+            retryAfterMillis = outcome.retryAfterMillis,
+        )
+    }
+
+    private data class FetchedRefresh(
+        val id: String,
+        val account: Account,
+        val generation: Long,
+        val outcome: Outcome,
+    )
+
+    private data class RefreshCallbacks(
+        val alerts: List<Pair<Account, List<QuotaAlert>>>,
+        val weeklyRenewals: List<Pair<Account, List<WeeklyRenewalReminder>>>,
+    ) {
+        fun dispatch(
+            onAlerts: (Account, List<QuotaAlert>) -> Unit,
+            onWeeklyRenewals: (Account, List<WeeklyRenewalReminder>) -> Unit,
+        ) {
+            alerts.forEach { (account, fired) -> onAlerts(account, fired) }
+            weeklyRenewals.forEach { (account, reminders) -> onWeeklyRenewals(account, reminders) }
+        }
     }
 
     private sealed interface Outcome {
-        data class Success(val credential: Credential, val snapshot: UsageSnapshot) : Outcome
+        val credentialRotated: Boolean
+
+        data class Success(
+            val credential: Credential,
+            val snapshot: UsageSnapshot,
+            override val credentialRotated: Boolean = false,
+        ) : Outcome
+
         data class Failure(
             val message: String,
             val credential: Credential?,
             val retryAfterMillis: Long? = null,
             val isAuthFailure: Boolean = false,
+            override val credentialRotated: Boolean = false,
         ) : Outcome
     }
 
@@ -229,7 +322,7 @@ class AccountRepository(
                 refreshed = true
                 usage.fetch(account.provider, credential, account.id)
             }
-            Outcome.Success(credential, snapshot)
+            Outcome.Success(credential, snapshot, credentialRotated = refreshed)
         } catch (error: ProviderException) {
             log("${account.provider.displayName} refresh failed (HTTP ${error.statusCode ?: "-"})", null)
             // Claude limits its usage endpoint hard; the desktop app also waits an hour after a 429.
@@ -239,10 +332,15 @@ class AccountRepository(
                 credential.takeIf { refreshed },
                 if (error.statusCode == 429) clock() + wait else null,
                 isAuthFailure = error.isAuthFailure,
+                credentialRotated = refreshed,
             )
         } catch (error: RuntimeException) {
             log("${account.provider.displayName} refresh failed", error)
-            Outcome.Failure("Falha inesperada ao atualizar. Tente de novo.", credential.takeIf { refreshed })
+            Outcome.Failure(
+                "Falha inesperada ao atualizar. Tente de novo.",
+                credential.takeIf { refreshed },
+                credentialRotated = refreshed,
+            )
         }
     }
 }

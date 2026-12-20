@@ -925,4 +925,250 @@ class AccountRepositoryTest {
         assertEquals("tok-3", repo.accounts.value[0].credential.accessToken)
         assertEquals("tok-2", repo.accounts.value[1].credential.accessToken)
     }
+
+    @Test
+    fun refreshAllBatchesNonRotatedUpdatesIntoSingleStoreWrite() = runTest {
+        val writes = AtomicInteger(0)
+        val store = object : SecretStore {
+            @Volatile var value: String? = null
+            override fun read(): String? = value
+            override fun write(text: String) {
+                writes.incrementAndGet()
+                value = text
+            }
+        }
+        var highUsage = false
+        val http = FakeHttp().on("https://chatgpt.com/backend-api/wham/usage") { req ->
+            val used = when (req.headers["Authorization"]) {
+                "Bearer tok-a" -> if (highUsage) 96 else 10
+                "Bearer tok-b" -> if (highUsage) 96 else 20
+                "Bearer tok-c" -> if (highUsage) 96 else 30
+                else -> 0
+            }
+            HttpResponse(200, """{"rate_limit":{"primary_window":{"used_percent":$used,"limit_window_seconds":18000,"reset_at":20000}}}""")
+        }
+        val fired = mutableListOf<Pair<String, List<Int>>>()
+        val now = 10_000_000L
+        val api = ProviderApi(http)
+        val repo = AccountRepository(
+            store = store,
+            login = ProviderLogin(api) { now },
+            usage = UsageService(api) { now },
+            clock = { now },
+            onAlerts = { account, alerts -> synchronized(fired) { fired += account.label to alerts.map { it.threshold } } },
+        )
+
+        repo.add(Provider.CODEX, LoginResult("a", Credential("tok-a")))
+        repo.add(Provider.CODEX, LoginResult("b", Credential("tok-b")))
+        repo.add(Provider.CODEX, LoginResult("c", Credential("tok-c")))
+        writes.set(0)
+
+        repo.refreshAll()
+
+        assertEquals(1, writes.get())
+        assertEquals(listOf(10.0, 20.0, 30.0), repo.accounts.value.map { it.lastSnapshot!!.metrics.single().value })
+        val reloaded = repository(FakeHttp(), store).accounts.value
+        assertEquals(listOf(10.0, 20.0, 30.0), reloaded.map { it.lastSnapshot!!.metrics.single().value })
+        assertEquals(emptyList<Pair<String, List<Int>>>(), fired)
+
+        highUsage = true
+        writes.set(0)
+        repo.refreshAll()
+
+        assertEquals(1, writes.get())
+        assertEquals(listOf(96.0, 96.0, 96.0), repo.accounts.value.map { it.lastSnapshot!!.metrics.single().value })
+        assertEquals(setOf("a", "b", "c"), fired.map { it.first }.toSet())
+    }
+
+    @Test
+    fun refreshAllSkipsStoreWriteWhenAllAccountsAreRateLimited() = runTest {
+        val writes = AtomicInteger(0)
+        val store = object : SecretStore {
+            @Volatile var value: String? = null
+            override fun read(): String? = value
+            override fun write(text: String) {
+                writes.incrementAndGet()
+                value = text
+            }
+        }
+        val http = FakeHttp().on("https://chatgpt.com/backend-api/wham/usage", status = 429, body = "")
+        val repo = repository(http, store)
+        repo.add(Provider.CODEX, LoginResult("a", Credential("tok-a")))
+        repo.add(Provider.CODEX, LoginResult("b", Credential("tok-b")))
+
+        repo.refreshAll()
+        writes.set(0)
+
+        repo.refreshAll()
+        assertEquals(0, writes.get())
+    }
+
+    @Test
+    fun refreshAllCancellationFlushesCompletedUpdatesAndSkipsAlerts() = runTest {
+        val fastDone = CountDownLatch(1)
+        val slowStarted = CountDownLatch(1)
+        val releaseSlow = CountDownLatch(1)
+        val secondRound = AtomicBoolean(false)
+        val store = MemorySecretStore()
+        val http = FakeHttp().on("https://chatgpt.com/backend-api/wham/usage") { req ->
+            if (!secondRound.get()) {
+                HttpResponse(200, """{"rate_limit":{"primary_window":{"used_percent":85,"limit_window_seconds":18000,"reset_at":20000}}}""")
+            } else {
+                when (req.headers["Authorization"]) {
+                    "Bearer tok-fast" -> {
+                        fastDone.countDown()
+                        HttpResponse(200, """{"rate_limit":{"primary_window":{"used_percent":96,"limit_window_seconds":18000,"reset_at":20000}}}""")
+                    }
+                    else -> {
+                        slowStarted.countDown()
+                        assertTrue(releaseSlow.await(5, TimeUnit.SECONDS))
+                        HttpResponse(200, """{"rate_limit":{"primary_window":{"used_percent":96,"limit_window_seconds":18000,"reset_at":20000}}}""")
+                    }
+                }
+            }
+        }
+        val fired = mutableListOf<Int>()
+        val now = 10_000_000L
+        val api = ProviderApi(http)
+        val repo = AccountRepository(
+            store = store,
+            login = ProviderLogin(api) { now },
+            usage = UsageService(api) { now },
+            clock = { now },
+            onAlerts = { _, alerts -> synchronized(fired) { fired += alerts.map { it.threshold } } },
+        )
+
+        val fastAccount = repo.add(Provider.CODEX, LoginResult("fast", Credential("tok-fast")))
+        val slowAccount = repo.add(Provider.CODEX, LoginResult("slow", Credential("tok-slow")))
+        repo.refreshAll()
+        assertEquals(emptyList<Int>(), fired)
+
+        secondRound.set(true)
+        val refreshJob = launch(Dispatchers.Default) { repo.refreshAll() }
+        assertTrue(fastDone.await(5, TimeUnit.SECONDS))
+        assertTrue(slowStarted.await(5, TimeUnit.SECONDS))
+        // Allow the fast coroutine to finish enqueuing its outcome before cancelling the scope.
+        Thread.sleep(100)
+        refreshJob.cancel()
+        releaseSlow.countDown()
+        refreshJob.join()
+
+        assertTrue(refreshJob.isCancelled)
+        val inMemoryFast = repo.accounts.value.first { it.id == fastAccount.id }
+        val inMemorySlow = repo.accounts.value.first { it.id == slowAccount.id }
+        assertEquals(96.0, inMemoryFast.lastSnapshot!!.metrics.single().value, 0.0)
+        assertEquals(85.0, inMemorySlow.lastSnapshot!!.metrics.single().value, 0.0)
+
+        val onDisk = repository(FakeHttp(), store).accounts.value
+        assertEquals(96.0, onDisk.first { it.id == fastAccount.id }.lastSnapshot!!.metrics.single().value, 0.0)
+        assertEquals(85.0, onDisk.first { it.id == slowAccount.id }.lastSnapshot!!.metrics.single().value, 0.0)
+        assertEquals(emptyList<Int>(), fired)
+    }
+
+    @Test
+    fun refreshAllPersistsRotatedCredentialImmediatelyBeforeReleasingAccountLock() = runTest {
+        val writes = AtomicInteger(0)
+        val rotatedWriteDone = CountDownLatch(1)
+        val watchWrites = AtomicBoolean(false)
+        val store = object : SecretStore {
+            @Volatile var value: String? = null
+            override fun read(): String? = value
+            override fun write(text: String) {
+                value = text
+                writes.incrementAndGet()
+                if (watchWrites.compareAndSet(true, false)) {
+                    rotatedWriteDone.countDown()
+                }
+            }
+        }
+        val slowStarted = CountDownLatch(1)
+        val releaseSlow = CountDownLatch(1)
+        val tokenRefreshCalls = AtomicInteger(0)
+        val http = FakeHttp()
+            .on(ProviderLogin.CODEX_TOKEN) {
+                tokenRefreshCalls.incrementAndGet()
+                HttpResponse(200, """{"access_token":"fresh-a","refresh_token":"new-r-a","expires_in":3600}""")
+            }
+            .on("https://chatgpt.com/backend-api/wham/usage") { req ->
+                when (req.headers["Authorization"]) {
+                    "Bearer fresh-a" -> HttpResponse(200, """{"rate_limit":{"primary_window":{"used_percent":42,"limit_window_seconds":18000}}}""")
+                    "Bearer tok-b" -> {
+                        slowStarted.countDown()
+                        assertTrue(releaseSlow.await(5, TimeUnit.SECONDS))
+                        HttpResponse(200, """{"rate_limit":{"primary_window":{"used_percent":18,"limit_window_seconds":18000}}}""")
+                    }
+                    else -> HttpResponse(401, "")
+                }
+            }
+        val now = 10_000_000L
+        val repo = repository(http, store, now = now)
+        val rotatingAccount = repo.add(Provider.CODEX, LoginResult("a", Credential("stale-a", "old-r-a", now)))
+        val slowAccount = repo.add(Provider.CODEX, LoginResult("b", Credential("tok-b", expiresAtMillis = now + 3_600_000L)))
+        writes.set(0)
+        watchWrites.set(true)
+
+        val refreshAllJob = launch(Dispatchers.Default) { repo.refreshAll() }
+        assertTrue(slowStarted.await(5, TimeUnit.SECONDS))
+        assertTrue(rotatedWriteDone.await(5, TimeUnit.SECONDS))
+
+        // While account B is still in flight, account A's rotated credential must already be persisted.
+        assertEquals(1, writes.get())
+        val onDiskA = repository(FakeHttp(), store).accounts.value.first { it.id == rotatingAccount.id }
+        assertEquals("fresh-a", onDiskA.credential.accessToken)
+        assertEquals("new-r-a", onDiskA.credential.refreshToken)
+
+        // A concurrent single-account refresh on A acquires refreshLocks[A] only after the rotated
+        // credential is committed to state, so it must reuse "fresh-a" and not re-spend "old-r-a".
+        repo.refresh(rotatingAccount.id)
+        assertEquals(1, tokenRefreshCalls.get())
+        val updatedA = repo.accounts.value.first { it.id == rotatingAccount.id }
+        assertEquals("fresh-a", updatedA.credential.accessToken)
+        assertEquals("new-r-a", updatedA.credential.refreshToken)
+
+        releaseSlow.countDown()
+        refreshAllJob.join()
+
+        val updatedB = repo.accounts.value.first { it.id == slowAccount.id }
+        assertEquals(18.0, updatedB.lastSnapshot!!.metrics.single().value, 0.0)
+    }
+
+    @Test
+    fun refreshAllSkipsRemovedAndReplacedAccountsDuringBatchCommit() = runTest {
+        val started = CountDownLatch(2)
+        val release = CountDownLatch(1)
+        val writes = AtomicInteger(0)
+        val store = object : SecretStore {
+            @Volatile var value: String? = null
+            override fun read(): String? = value
+            override fun write(text: String) {
+                writes.incrementAndGet()
+                value = text
+            }
+        }
+        val http = FakeHttp().on("https://chatgpt.com/backend-api/wham/usage") {
+            started.countDown()
+            assertTrue(release.await(5, TimeUnit.SECONDS))
+            HttpResponse(200, """{"rate_limit":{"primary_window":{"used_percent":99,"limit_window_seconds":18000}}}""")
+        }
+        val repo = repository(http, store)
+        val accountA = repo.add(Provider.CODEX, LoginResult("a", Credential("tok-a", extras = mapOf(Credential.IDENTITY to "id-a"))))
+        val accountB = repo.add(Provider.CODEX, LoginResult("b", Credential("tok-b", extras = mapOf(Credential.IDENTITY to "id-b"))))
+
+        val refreshJob = launch(Dispatchers.Default) { repo.refreshAll() }
+        assertTrue(started.await(5, TimeUnit.SECONDS))
+
+        repo.remove(accountA.id)
+        repo.add(Provider.CODEX, LoginResult("b-fresh", Credential("tok-b-fresh", extras = mapOf(Credential.IDENTITY to "id-b"))))
+        writes.set(0)
+
+        release.countDown()
+        refreshJob.join()
+
+        // Both queued outcomes were stale/removed, so refreshAll() should not write again.
+        assertEquals(0, writes.get())
+        val remaining = repo.accounts.value.single()
+        assertEquals(accountB.id, remaining.id)
+        assertEquals("tok-b-fresh", remaining.credential.accessToken)
+        assertNull(remaining.lastSnapshot)
+    }
 }
