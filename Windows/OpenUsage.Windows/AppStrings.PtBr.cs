@@ -15,7 +15,9 @@ public static partial class AppStrings
         ["Header.Settings"] = "Configurações",
         ["Footer.AddAccount"] = "Adicionar conta",
         ["Footer.Refreshing"] = "Atualizando uso…",
-        ["Status.RefreshesEveryFiveMinutes"] = "Atualiza a cada cinco minutos",
+        ["Status.RefreshManual"] = "Atualização manual",
+        ["Status.RefreshesEveryOneMinute"] = "Atualiza a cada minuto",
+        ["Status.RefreshesEveryMinutes"] = "Atualiza a cada {0} minutos",
         ["Status.ShortcutInUse"] = "Atalho em uso · Abra pela bandeja",
 
         ["Quick.Remaining"] = "Restante",
@@ -59,6 +61,14 @@ public static partial class AppStrings
         ["Settings.Group.General"] = "Geral",
         ["Settings.LaunchAtSignIn"] = "Iniciar com o Windows",
         ["Settings.LaunchAtSignIn.Hint"] = "Ao entrar na sua conta do Windows, o OpenUsage fica na bandeja",
+        ["Settings.RefreshInterval"] = "Intervalo de atualização",
+        ["Settings.RefreshInterval.Hint"] = "Com que frequência o OpenUsage consulta seus provedores em segundo plano",
+        ["Settings.RefreshInterval.Manual"] = "Manual",
+        ["Settings.RefreshInterval.OneMinute"] = "1 min",
+        ["Settings.RefreshInterval.TwoMinutes"] = "2 min",
+        ["Settings.RefreshInterval.FiveMinutes"] = "5 min",
+        ["Settings.RefreshInterval.FifteenMinutes"] = "15 min",
+        ["Settings.RefreshInterval.ThirtyMinutes"] = "30 min",
         ["Settings.LowUsageAlerts"] = "Alertas de cota baixa",
         ["Settings.LowUsageAlerts.Hint"] = "Notificar com 50%, 40%, 30%, 20% e 10% restantes nas janelas de 5 horas e semanal",
         ["Settings.GlobalShortcut"] = "Atalho global",
@@ -162,6 +172,8 @@ public static partial class AppStrings
         ["Dashboard.Empty.DetailFirst"] = "Conecte suas contas para ver limites, saldos e horários de reinício em um só lugar.",
         ["Dashboard.Empty.TitleFavorites"] = "Nenhuma favorita para mostrar",
         ["Dashboard.Empty.DetailFavorites"] = "Favorite uma métrica ou volte para Todas para ver seu uso.",
+        ["Dashboard.Empty.ShowAll"] = "Mostrar todas as contas",
+        ["Dashboard.Empty.OpenAccounts"] = "Abrir Contas",
         ["Dashboard.AccountsCountSingular"] = "1 conta",
         ["Dashboard.AccountsCountPlural"] = "{0} contas",
         ["Dashboard.ProviderActionsA11y"] = "Ações do provedor {0}",
@@ -184,7 +196,6 @@ public static partial class AppStrings
 
         ["Pace.RunsOut"] = "Acaba {0}",
         ["Pace.LastsWeek"] = "Dura a semana",
-        ["Pace.OnPace"] = "no ritmo",
 
         ["Alert.BodyBase"] = "{0}: restam {1}%",
         ["Alert.RunsOutSuffix"] = " · Nesse ritmo acaba {0}, antes do fim da semana",
@@ -280,6 +291,8 @@ public static partial class AppStrings
         ["Error.Crypto"] = "O Windows não conseguiu desbloquear as credenciais deste aplicativo. Use a conta do Windows que as adicionou.",
         ["Error.ReauthOAuth"] = "Seu login expirou. Entre novamente para manter suas configurações.",
         ["Error.ReauthApiKey"] = "Sua chave de API foi rejeitada. Atualize sua chave de API para manter suas configurações.",
-        ["Error.Generic"] = "A operação falhou. Veja o tipo do erro no log do aplicativo."
+        ["Error.Clipboard"] = "Não foi possível acessar a área de transferência. Outro aplicativo pode estar usando-a. Tente novamente.",
+        ["Error.Generic"] = "A operação falhou. Veja o tipo do erro no log do aplicativo.",
+        ["Common.Copied"] = "Copiado"
     };
 }

@@ -152,7 +152,7 @@ fun CotasScreen(
                     text = if (uiState.connectionOnline && uiState.isPaired) {
                         "Selecione uma conta para ver todos os limites."
                     } else if (!uiState.isPaired) {
-                        "Conecte seu celular ao PC pela rede Tailscale."
+                        "Conecte seu celular ao PC por Tailscale ou Bluetooth."
                     } else {
                         "Últimos valores guardados neste celular."
                     },
@@ -168,7 +168,9 @@ fun CotasScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
                             .clickable(role = Role.Button) { onEvent(CompanionEvent.DismissNotice) }
+                            .testTag("banner-transient-notice")
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
@@ -291,31 +293,64 @@ private fun ConnectionStatusSection(
         GroupedCard {
             Column(
                 modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
                     text = "Sem conexão configurada",
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
                     color = CompanionTokens.TextPrimary,
                 )
                 Text(
-                    text = "Informe o endereço HTTPS do Tailscale Serve e o código descartável do PC.",
+                    text = "Conecte pela rede Tailscale ou pareie direto por Bluetooth perto do notebook sem precisar de Wi-Fi.",
                     style = MaterialTheme.typography.bodySmall,
                     color = CompanionTokens.TextSecondary,
                 )
-                Row(
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
-                        .clickable(role = Role.Button, onClick = onOpenPairing)
-                        .testTag("btn-cta-pair"),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "Conectar ao PC",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = CompanionTokens.ActionAccent,
-                    )
-                }
+            }
+            GroupItemDivider()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                    .clickable(role = Role.Button, onClick = onOpenPairing)
+                    .testTag("btn-cta-pair")
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Conectar via Tailscale",
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = CompanionTokens.ActionAccent,
+                )
+                Text(
+                    text = "›",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = CompanionTokens.TextSecondary,
+                    modifier = Modifier.clearAndSetSemantics {},
+                )
+            }
+            GroupItemDivider()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                    .clickable(role = Role.Button, onClick = onOpenBluetoothPairing)
+                    .testTag("btn-cta-bluetooth-pair")
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Parear por Bluetooth",
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = CompanionTokens.ActionAccent,
+                )
+                Text(
+                    text = "›",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = CompanionTokens.TextSecondary,
+                    modifier = Modifier.clearAndSetSemantics {},
+                )
             }
         }
         return
@@ -419,14 +454,22 @@ private fun ConnectionStatusSection(
                             Row(
                                 modifier = Modifier
                                     .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
-                                    .clickable(role = Role.Button, onClick = onRetry)
+                                    .clickable(
+                                        enabled = !uiState.isRefreshing,
+                                        role = Role.Button,
+                                        onClick = onRetry,
+                                    )
                                     .testTag("btn-retry-connection"),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = "Tentar novamente",
+                                    text = if (uiState.isRefreshing) "Tentando novamente…" else "Tentar novamente",
                                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = CompanionTokens.ActionAccent,
+                                    color = if (uiState.isRefreshing) {
+                                        CompanionTokens.DisabledAction
+                                    } else {
+                                        CompanionTokens.ActionAccent
+                                    },
                                 )
                             }
                             Row(
@@ -479,16 +522,18 @@ private fun ConnectionStatusSection(
                 modifier = Modifier.testTag("active-channel-label"),
             )
         }
-        if (latestObservedText != null) {
+        if (latestObservedText != null || !uiState.demoMode) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = if (dataAgeText != null) "Lido às $latestObservedText · $dataAgeText" else "Lido às $latestObservedText",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = CompanionTokens.TextSecondary,
-                )
+                if (latestObservedText != null) {
+                    Text(
+                        text = if (dataAgeText != null) "Lido às $latestObservedText · $dataAgeText" else "Lido às $latestObservedText",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = CompanionTokens.TextSecondary,
+                    )
+                }
                 if (!uiState.demoMode) {
                     CompanionTextAction(
                         text = if (uiState.isRefreshing) "Atualizando…" else "Atualizar",

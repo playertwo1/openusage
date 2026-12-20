@@ -106,7 +106,7 @@ class CompanionGlanceWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val store = CompanionSqliteStore(context)
         val persisted = try {
-            store.load()
+            store.load(includeWindowStates = false, includeAlertHistory = false)
         } finally {
             store.close()
         }

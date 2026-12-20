@@ -22,7 +22,13 @@ Session limits, weekly usage, pace projections, and reset times — in your syst
 
 This fork extends [Robin Ebers' OpenUsage](https://github.com/robinebers/openusage) with a native **Windows** desktop edition (C# / .NET 10 WinForms + WPF), a native **Android Companion** app (Kotlin / Jetpack Compose + Glance Widget), **multi-transport local & remote sync** (Same-Wi-Fi LAN, Bluetooth LE GATT, and Tailscale Serve), and an optional local **Quota Router** for AI coding agents.
 
-> **Latest Release — Windows v0.2.9:**
+> **Latest Release — Windows v0.2.11:**
+> - **Configurable refresh interval:** choose how often Windows refreshes usage in Settings; the polling timers follow it.
+> - **Settings, dialog and Mini Widget UX:** fixes to the Windows Settings page, dialogs and the Mini Widget.
+> - **High Contrast and tooltips:** High Contrast Mini backgrounds, exact reset times, empty Favorites recovery and icon tooltips are fixed.
+> - **Internal cleanup:** cached SVG geometries and brushes, shared companion server helpers, and removed unused helpers, icons, strings and the orphaned `Pace.OnPace` key.
+>
+> **Previous — Windows v0.2.9:**
 > - **Signing in again keeps the companion bridge:** removing the only account of a provider and adding it back keeps it shared with the same opaque ID, so it no longer vanishes from the Android Companion and the Quota Router. Other new accounts still stay private until you share them.
 > - **Quota Router — Grok:** the optional router now reads Grok's weekly window and recommends it for agents that call Grok through the `grok-cli` MCP.
 >
@@ -34,7 +40,7 @@ This fork extends [Robin Ebers' OpenUsage](https://github.com/robinebers/openusa
 > - **Automatic Same-Wi-Fi Connection (`openusage-lan-v1`):** Paired phones automatically discover and sync with the Windows PC on the same Wi-Fi network over port `18737`, authenticated with **HMAC-SHA256** and encrypted with **AES-256-GCM** (tokens never cross the network).
 > - **Smart Auto-Transport Priority:** Android `Auto` mode now tries **Same Wi-Fi → Bluetooth LE → Tailscale Serve** seamlessly, falling back to cached SQLite readings when offline.
 > - **Windows Lifecycle Hardening:** Added WPF `Dispatcher.UnhandledException` handling, multi-monitor sleep/wake guards in the Mini Widget, and structured lifecycle event logging (`Start`, `Exit`, `ProcessExit`, `SessionEnding`, `WpfDispatcher`) in `%LOCALAPPDATA%\OpenUsage.Windows\errors.log`.
-> - See releases: [Windows v0.2.9](https://github.com/playertwo1/openusage/releases/tag/windows-v0.2.9) · [Android v0.2.9](https://github.com/playertwo1/openusage/releases/tag/android-v0.2.9).
+> - See releases: [Windows v0.2.11](https://github.com/playertwo1/openusage/releases/tag/windows-v0.2.11) · [Android v0.2.11](https://github.com/playertwo1/openusage/releases/tag/android-v0.2.11).
 
 ---
 
@@ -42,7 +48,7 @@ This fork extends [Robin Ebers' OpenUsage](https://github.com/robinebers/openusa
 
 | | Windows | Android Companion | macOS |
 |---|---|---|---|
-| **Download** | [Installer x64 · v0.2.9](https://github.com/playertwo1/openusage/releases/download/windows-v0.2.9/OpenUsage-Setup-x64.exe) · [Portable](https://github.com/playertwo1/openusage/releases/download/windows-v0.2.9/OpenUsage-windows-x64-v0.2.9.exe) | [Signed APK · v0.2.8](https://github.com/playertwo1/openusage/releases/download/android-v0.2.8/OpenUsage-android-0.2.8.apk) | [Universal DMG](https://github.com/robinebers/openusage/releases/latest) |
+| **Download** | [Installer x64 · v0.2.11](https://github.com/playertwo1/openusage/releases/download/windows-v0.2.11/OpenUsage-Setup-x64.exe) · [Portable](https://github.com/playertwo1/openusage/releases/download/windows-v0.2.11/OpenUsage-windows-x64-v0.2.11.exe) | [Signed APK · v0.2.11](https://github.com/playertwo1/openusage/releases/download/android-v0.2.11/OpenUsage-android-0.2.11.apk) | [Universal DMG](https://github.com/robinebers/openusage/releases/latest) |
 | **Requirements** | Windows 10 or 11 (x64) | Android 10+ (API 29+) | macOS 15 Sequoia or later (Apple Silicon / Intel) |
 | **Install** | Run `OpenUsage-Setup-x64.exe`: installs for your user (no admin), adds a Start menu entry, an uninstaller in Apps and launch at sign-in. The portable `.exe` also runs without installing. No separate .NET runtime needed. | Install the signed APK and pair with OpenUsage Windows via QR Code, Bluetooth, or pairing code. | Open the DMG and drag OpenUsage to Applications (or `brew install --cask openusage`). |
 | **Updates** | Download a newer release and replace the `.exe`. | Install the newer signed APK over the existing app (preserves keystore & paired hosts). | Signed, notarized in-app Sparkle updates. |
@@ -121,10 +127,14 @@ sequenceDiagram
 
 ### Android Automatic Channel Selection (`TransportMode.AUTO`)
 
+In `TransportMode.AUTO`, the companion remembers the last reachable channel (`Wi-Fi local`, `Bluetooth`, or `Tailscale`) and tries it first on subsequent foreground and 15-minute background refreshes. When the device has no active Wi-Fi transport (`NetworkCapabilities.TRANSPORT_WIFI`), local LAN discovery is skipped automatically. If the preferred channel fails, the fetcher falls back sequentially through the remaining eligible channels in `Wi-Fi → Bluetooth → Tailscale` order.
+
 ```mermaid
 flowchart TD
     Start["Refresh Triggered (App / Pull / 15m Worker)"] --> Mode{"Transport Mode"}
-    Mode -- "AUTO" --> Wifi["1. Try Same Wi-Fi (openusage-lan-v1 :18737)"]
+    Mode -- "AUTO" --> Pref["Try Last Reachable Channel First<br/>(skip LAN when off Wi-Fi)"]
+    Pref -- "Success" --> DonePref["Connected & Persist Channel"]
+    Pref -- "Fallback" --> Wifi["1. Try Same Wi-Fi (openusage-lan-v1 :18737)"]
     Wifi -- "Success" --> DoneWifi["Connected: Wi-Fi local conectado"]
     Wifi -- "Not found / timeout" --> Ble["2. Try Bluetooth LE GATT (MTU 517)"]
     Ble -- "Success" --> DoneBle["Connected: Bluetooth conectado"]
@@ -236,7 +246,7 @@ Monitor all your PC accounts from your phone — at home over **Same Wi-Fi** or 
 
 ## OpenUsage Mobile (Standalone Android)
 
-[Download OpenUsage Mobile 0.1.7 for Android](https://github.com/playertwo1/openusage/releases/download/android-mobile-v0.1.7/OpenUsage-Mobile-0.1.7-release.apk).
+[Download OpenUsage Mobile 0.1.9 for Android](https://github.com/playertwo1/openusage/releases/download/android-mobile-v0.1.9/OpenUsage-Mobile-0.1.9-release.apk).
 
 Codex and Grok start with a device code. Return to the app to finish sign-in. In Firefox, keep localhost redirects in the browser. Use **Voltar ao OpenUsage Mobile** after authorization or Android Back after approving a device code.
 

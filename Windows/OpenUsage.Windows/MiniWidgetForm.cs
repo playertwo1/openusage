@@ -16,7 +16,8 @@ public sealed class MiniWidgetForm : Form
     private DateTimeOffset? updated;
     private string status;
     private DateTime suppressHoverUntil;
-    private (AppLanguage Language, bool MiniOnTop, bool MiniCollapsed, bool MiniLocked, bool MiniVertical) menuSignature;
+    private (AppLanguage Language, bool MiniOnTop, bool MiniCollapsed, bool MiniLocked, bool MiniVertical, bool HighContrast, int TextSize) menuSignature;
+    internal System.Windows.Controls.UserControl? AlertView => alert.CurrentView;
     public event Action? OpenRequested;
     public event Action? RefreshRequested;
     public event Action? HideRequested;
@@ -25,7 +26,7 @@ public sealed class MiniWidgetForm : Form
     public MiniWidgetForm(AccountStore store)
     {
         this.store = store;
-        status = AppStrings.Get("Status.RefreshesEveryFiveMinutes", store.State.Display);
+        status = AppStrings.RefreshStatusText(store.State.Display);
         FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; AutoScaleMode = AutoScaleMode.Dpi;
         BackColor = Color.FromArgb(0, 0, 0);
         Controls.Add(new ElementHost { Dock = DockStyle.Fill, Child = view, BackColor = BackColor });
@@ -84,12 +85,13 @@ public sealed class MiniWidgetForm : Form
         view.UpdateLayout();
         view.InvalidateMeasure();
         view.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
-        var scale = DeviceDpi / 96d; var size = view.DesiredSize;
+        var scale = DeviceDpi / 96d; var textScale = store.State.Display.TextSize / 100d; var size = view.DesiredSize;
         var wasVisible = Visible;
         ClientSize = new Size((int)Math.Ceiling(size.Width * scale), (int)Math.Ceiling(size.Height * scale));
+        var radius = (int)Math.Round(14 * scale * textScale);
         using var path = store.State.Display.MiniCollapsed
-            ? DockedPath(new Rectangle(0, 0, Width, Height), (int)(14 * scale), dockedEdges)
-            : RoundedPath(new Rectangle(0, 0, Width, Height), (int)(14 * scale));
+            ? DockedPath(new Rectangle(0, 0, Width, Height), radius, dockedEdges)
+            : RoundedPath(new Rectangle(0, 0, Width, Height), radius);
         ReplaceRegion(this, path);
         Place(wasVisible || store.State.Display.MiniWidget);
     }
@@ -101,8 +103,8 @@ public sealed class MiniWidgetForm : Form
         previous?.Dispose();
     }
 
-    private static (AppLanguage Language, bool MiniOnTop, bool MiniCollapsed, bool MiniLocked, bool MiniVertical) MenuSignature(DisplayPreferences display) =>
-        (display.Language, display.MiniOnTop, display.MiniCollapsed, display.MiniLocked, display.MiniVertical);
+    private static (AppLanguage Language, bool MiniOnTop, bool MiniCollapsed, bool MiniLocked, bool MiniVertical, bool HighContrast, int TextSize) MenuSignature(DisplayPreferences display) =>
+        (display.Language, display.MiniOnTop, display.MiniCollapsed, display.MiniLocked, display.MiniVertical, System.Windows.SystemParameters.HighContrast, display.TextSize);
 
     private static GraphicsPath RoundedPath(Rectangle area, int radius)
     {
@@ -265,7 +267,7 @@ public sealed class MiniWidgetForm : Form
     public void ShowAlert(ProviderKind kind, string title, string text, bool danger)
     {
         if (flyout.Visible) flyout.Hide();
-        alert.Present(kind, title, text, danger);
+        alert.Present(kind, title, text, danger, store.State.Display);
         PositionBeside(alert);
         alert.Show();
     }
@@ -295,7 +297,7 @@ public sealed class MiniWidgetForm : Form
     {
         var display = store.State.Display;
         var menu = new System.Windows.Controls.ContextMenu();
-        MiniParts.Dark(menu);
+        MiniParts.Apply(menu, display);
         menu.SetResourceReference(System.Windows.Controls.Control.BackgroundProperty, "Raised"); menu.SetResourceReference(System.Windows.Controls.Control.ForegroundProperty, "Foreground");
         System.Windows.Controls.MenuItem Item(string title, Action action, bool? check = null, string? gesture = null)
         {
@@ -346,10 +348,18 @@ public sealed class MiniWidgetForm : Form
         }
         private void FitContent()
         {
-            content.MaxHeight = (Screen.FromPoint(Cursor.Position).WorkingArea.Height - 16) / (DeviceDpi / 96d);
+            var dpiScale = DeviceDpi / 96d;
+            var textScale = store.State.Display.TextSize / 100d;
+            var workingArea = Screen.FromPoint(Cursor.Position).WorkingArea;
+            content.MaxHeight = Math.Max(1, (workingArea.Height - 16) / (dpiScale * textScale));
+            content.MaxWidth = Math.Max(1, (workingArea.Width - 16) / (dpiScale * textScale));
+            content.UpdateLayout();
+            content.InvalidateMeasure();
             content.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
-            var scale = DeviceDpi / 96d; ClientSize = new Size((int)Math.Ceiling(content.DesiredSize.Width * scale), (int)Math.Ceiling(content.DesiredSize.Height * scale));
-            using var path = RoundedPath(new Rectangle(0, 0, Width, Height), (int)(8 * scale)); ReplaceRegion(this, path);
+            var width = Math.Min(workingArea.Width - 16, (int)Math.Ceiling(content.DesiredSize.Width * dpiScale));
+            var height = Math.Min(workingArea.Height - 16, (int)Math.Ceiling(content.DesiredSize.Height * dpiScale));
+            ClientSize = new Size(Math.Max(1, width), Math.Max(1, height));
+            using var path = RoundedPath(new Rectangle(0, 0, Width, Height), (int)Math.Round(8 * dpiScale * textScale)); ReplaceRegion(this, path);
         }
     }
 
@@ -367,11 +377,12 @@ public sealed class MiniWidgetForm : Form
             VisibleChanged += (_, _) => { timer.Stop(); if (Visible) timer.Start(); };
             _ = Handle; // DeviceDpi is only correct once the window exists, and Present sizes from it
         }
+        public System.Windows.Controls.UserControl? CurrentView { get; private set; }
         protected override bool ShowWithoutActivation => true;
         protected override CreateParams CreateParams { get { var p = base.CreateParams; p.ExStyle |= 0x08000000 | 0x00000080; return p; } }
-        public void Present(ProviderKind kind, string title, string text, bool danger)
+        public void Present(ProviderKind kind, string title, string text, bool danger, DisplayPreferences display)
         {
-            var view = new System.Windows.Controls.UserControl(); MiniParts.Dark(view);
+            var view = new System.Windows.Controls.UserControl(); MiniParts.Apply(view, display);
             var accent = new System.Windows.Controls.Border { Width = 3, CornerRadius = new System.Windows.CornerRadius(2), Margin = new System.Windows.Thickness(0, 0, 10, 0) };
             accent.SetResourceReference(System.Windows.Controls.Border.BackgroundProperty, danger ? "Danger" : "Warning");
             var heading = new System.Windows.Controls.StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
@@ -380,14 +391,19 @@ public sealed class MiniWidgetForm : Form
             var body = MiniParts.Text(text, 10, "Muted"); body.TextTrimming = System.Windows.TextTrimming.None; body.TextWrapping = System.Windows.TextWrapping.Wrap; body.MaxWidth = 240; body.VerticalAlignment = System.Windows.VerticalAlignment.Top; body.Margin = new System.Windows.Thickness(0, 4, 0, 0);
             var stack = new System.Windows.Controls.StackPanel(); stack.Children.Add(heading); stack.Children.Add(body);
             var row = new System.Windows.Controls.Grid(); row.ColumnDefinitions.Add(new() { Width = System.Windows.GridLength.Auto }); row.ColumnDefinitions.Add(new() { Width = System.Windows.GridLength.Auto }); System.Windows.Controls.Grid.SetColumn(stack, 1); row.Children.Add(accent); row.Children.Add(stack);
-            var pill = new System.Windows.Controls.Border { CornerRadius = new System.Windows.CornerRadius(8), BorderThickness = new System.Windows.Thickness(1), Background = System.Windows.Media.Brushes.Black, Padding = new System.Windows.Thickness(10), Child = row, Cursor = System.Windows.Input.Cursors.Hand };
+            var pill = new System.Windows.Controls.Border { CornerRadius = new System.Windows.CornerRadius(8), BorderThickness = new System.Windows.Thickness(1), Padding = new System.Windows.Thickness(10), Child = row, Cursor = System.Windows.Input.Cursors.Hand };
+            pill.SetResourceReference(System.Windows.Controls.Border.BackgroundProperty, "Surface");
             pill.SetResourceReference(System.Windows.Controls.Border.BorderBrushProperty, "Border");
             pill.MouseLeftButtonDown += (_, _) => Clicked?.Invoke();
             System.Windows.Automation.AutomationProperties.SetName(pill, $"{title}. {text}");
-            view.Content = pill; host.Child = view;
+            view.Content = pill; CurrentView = view; host.Child = view;
+            var dpiScale = DeviceDpi / 96d;
+            var textScale = display.TextSize / 100d;
+            view.UpdateLayout();
+            view.InvalidateMeasure();
             view.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
-            var scale = DeviceDpi / 96d; ClientSize = new Size((int)Math.Ceiling(view.DesiredSize.Width * scale), (int)Math.Ceiling(view.DesiredSize.Height * scale));
-            using var path = RoundedPath(new Rectangle(0, 0, Width, Height), (int)(8 * scale)); ReplaceRegion(this, path);
+            ClientSize = new Size((int)Math.Ceiling(view.DesiredSize.Width * dpiScale), (int)Math.Ceiling(view.DesiredSize.Height * dpiScale));
+            using var path = RoundedPath(new Rectangle(0, 0, Width, Height), (int)Math.Round(8 * dpiScale * textScale)); ReplaceRegion(this, path);
             timer.Stop(); if (Visible) timer.Start();
         }
         protected override void Dispose(bool disposing) { if (disposing) timer.Dispose(); base.Dispose(disposing); }

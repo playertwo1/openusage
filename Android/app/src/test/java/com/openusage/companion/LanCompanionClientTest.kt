@@ -93,4 +93,185 @@ class LanCompanionClientTest {
         val client = LanCompanionClient(FakeLan(null) { error("unreachable") })
         assertEquals(LanSnapshotResult.NotFound, client.fetchSnapshot(hostId, listOf(token)))
     }
+
+    private fun okReply(): JSONObject =
+        JSONObject().put("ok", true).put("iv", "AAAAAAAAAAAAAAAA").put("data", sealedEmptyIv)
+
+    private class RoutingFakeLan(
+        private val onDiscover: (String) -> String?,
+        private val onExchange: (String, JSONObject) -> JSONObject,
+    ) : LanTransport {
+        val discoveredHostIds = mutableListOf<String>()
+        val requests = mutableListOf<Pair<String, JSONObject>>()
+
+        override fun discover(hostId: String, timeoutMs: Int): String? {
+            discoveredHostIds += hostId
+            return onDiscover(hostId)
+        }
+
+        override fun exchange(address: String, request: ByteArray, timeoutMs: Int): ByteArray {
+            val json = JSONObject(String(request, Charsets.UTF_8))
+            requests += address to json
+            return onExchange(address, json).toString().toByteArray(Charsets.UTF_8)
+        }
+    }
+
+    @Test
+    fun switchingHostIdOnOneClientSkipsStaleCacheAndRediscovers() {
+        val hostB = "host-lan-other"
+        val lan = RoutingFakeLan(
+            onDiscover = { id ->
+                when (id) {
+                    hostId -> "192.168.18.10"
+                    hostB -> "192.168.18.20"
+                    else -> null
+                }
+            },
+            onExchange = { address, req ->
+                when (address) {
+                    "192.168.18.10" -> if (req.getString("hostId") == hostId) okReply() else JSONObject().put("ok", false).put("error", "host_mismatch")
+                    "192.168.18.20" -> if (req.getString("hostId") == hostB) okReply() else JSONObject().put("ok", false).put("error", "host_mismatch")
+                    else -> error("unexpected address $address")
+                }
+            },
+        )
+        val client = LanCompanionClient(lan, clock = { Instant.ofEpochSecond(ts) }, random = zeroRandom)
+
+        assertEquals(LanSnapshotResult.Success("""{"schemaVersion":1}""", "192.168.18.10"), client.fetchSnapshot(hostId, listOf(token)))
+        assertEquals(LanSnapshotResult.Success("""{"schemaVersion":1}""", "192.168.18.20"), client.fetchSnapshot(hostB, listOf(token)))
+
+        assertEquals(listOf(hostId, hostB), lan.discoveredHostIds)
+        assertEquals(listOf("192.168.18.10", "192.168.18.20"), lan.requests.map { it.first })
+
+        // Subsequent refresh for hostB reuses its cached address without rediscovering.
+        assertEquals(LanSnapshotResult.Success("""{"schemaVersion":1}""", "192.168.18.20"), client.fetchSnapshot(hostB, listOf(token)))
+        assertEquals(listOf(hostId, hostB), lan.discoveredHostIds)
+    }
+
+    @Test
+    fun cachedHostMismatchClearsCacheAndRecoversViaDiscovery() {
+        var currentHostIp = "192.168.18.10"
+        val lan = RoutingFakeLan(
+            onDiscover = { currentHostIp },
+            onExchange = { address, _ ->
+                if (address == currentHostIp) {
+                    okReply()
+                } else {
+                    JSONObject().put("ok", false).put("error", "host_mismatch")
+                }
+            },
+        )
+        val client = LanCompanionClient(lan, clock = { Instant.ofEpochSecond(ts) }, random = zeroRandom)
+
+        assertEquals(LanSnapshotResult.Success("""{"schemaVersion":1}""", "192.168.18.10"), client.fetchSnapshot(hostId, listOf(token)))
+
+        // DHCP swap: another PC now holds .10 and replies host_mismatch; our PC moved to .25.
+        currentHostIp = "192.168.18.25"
+        assertEquals(LanSnapshotResult.Success("""{"schemaVersion":1}""", "192.168.18.25"), client.fetchSnapshot(hostId, listOf(token)))
+        assertEquals(2, lan.discoveredHostIds.size)
+        assertEquals(listOf("192.168.18.10", "192.168.18.10", "192.168.18.25"), lan.requests.map { it.first })
+
+        // Next refresh uses the newly cached .25 without another discovery.
+        assertEquals(LanSnapshotResult.Success("""{"schemaVersion":1}""", "192.168.18.25"), client.fetchSnapshot(hostId, listOf(token)))
+        assertEquals(2, lan.discoveredHostIds.size)
+    }
+
+    @Test
+    fun cachedHostMismatchReturnsNotFoundAndClearsCacheWhenDiscoveryFindsNothing() {
+        var discoveredIp: String? = "192.168.18.10"
+        var oldIpMismatched = false
+        val lan = RoutingFakeLan(
+            onDiscover = { discoveredIp },
+            onExchange = { _, _ ->
+                if (oldIpMismatched) {
+                    JSONObject().put("ok", false).put("error", "host_mismatch")
+                } else {
+                    okReply()
+                }
+            },
+        )
+        val client = LanCompanionClient(lan, clock = { Instant.ofEpochSecond(ts) }, random = zeroRandom)
+
+        assertEquals(LanSnapshotResult.Success("""{"schemaVersion":1}""", "192.168.18.10"), client.fetchSnapshot(hostId, listOf(token)))
+
+        oldIpMismatched = true
+        discoveredIp = null
+        assertEquals(LanSnapshotResult.NotFound, client.fetchSnapshot(hostId, listOf(token)))
+        assertEquals(2, lan.discoveredHostIds.size)
+
+        // Stale cache was cleared, so a subsequent refresh goes straight to discovery without re-probing .10.
+        assertEquals(LanSnapshotResult.NotFound, client.fetchSnapshot(hostId, listOf(token)))
+        assertEquals(3, lan.discoveredHostIds.size)
+        assertEquals(2, lan.requests.size)
+    }
+
+    @Test
+    fun discoveredHostMismatchReturnsErrorWithoutCachingOrLooping() {
+        val lan = RoutingFakeLan(
+            onDiscover = { "192.168.18.99" },
+            onExchange = { _, _ -> JSONObject().put("ok", false).put("error", "host_mismatch") },
+        )
+        val client = LanCompanionClient(lan, clock = { Instant.ofEpochSecond(ts) }, random = zeroRandom)
+
+        assertEquals(
+            LanSnapshotResult.Error("PC recusou a leitura pelo Wi-Fi."),
+            client.fetchSnapshot(hostId, listOf(token)),
+        )
+        assertEquals(1, lan.discoveredHostIds.size)
+        assertEquals(1, lan.requests.size)
+
+        // Address was not cached, so next call discovers again rather than skipping discovery.
+        assertEquals(
+            LanSnapshotResult.Error("PC recusou a leitura pelo Wi-Fi."),
+            client.fetchSnapshot(hostId, listOf(token)),
+        )
+        assertEquals(2, lan.discoveredHostIds.size)
+    }
+
+    @Test
+    fun forgedAndErrorRepliesDoNotPopulateCache() {
+        val forgedLan = FakeLan("10.0.0.3") { okReply() }
+        val forgedClient = LanCompanionClient(forgedLan, clock = { Instant.ofEpochSecond(ts) }, random = zeroRandom)
+        assertTrue(forgedClient.fetchSnapshot(hostId, listOf("attacker-does-not-know-k")) is LanSnapshotResult.Error)
+        assertTrue(forgedClient.fetchSnapshot(hostId, listOf("attacker-does-not-know-k")) is LanSnapshotResult.Error)
+        assertEquals(2, forgedLan.discoveries)
+
+        for (errorCode in listOf("unauthorized", "initializing", "stale", "disabled")) {
+            val errorLan = FakeLan("10.0.0.4") { JSONObject().put("ok", false).put("error", errorCode) }
+            val errorClient = LanCompanionClient(errorLan, clock = { Instant.ofEpochSecond(ts) }, random = zeroRandom)
+            errorClient.fetchSnapshot(hostId, listOf(token))
+            errorClient.fetchSnapshot(hostId, listOf(token))
+            assertEquals("Expected $errorCode reply not to cache address", 2, errorLan.discoveries)
+        }
+    }
+
+    @Test
+    fun cachedHostErrorRepliesReturnImmediatelyWithoutDiscovery() {
+        var replyMode = "ok"
+        val lan = RoutingFakeLan(
+            onDiscover = { "192.168.18.10" },
+            onExchange = { _, _ ->
+                if (replyMode == "ok") okReply() else JSONObject().put("ok", false).put("error", replyMode)
+            },
+        )
+        val client = LanCompanionClient(lan, clock = { Instant.ofEpochSecond(ts) }, random = zeroRandom)
+        assertTrue(client.fetchSnapshot(hostId, listOf(token)) is LanSnapshotResult.Success)
+        assertEquals(1, lan.discoveredHostIds.size)
+
+        replyMode = "disabled"
+        assertEquals(
+            LanSnapshotResult.Error("Wi-Fi local desligado no OpenUsage Windows."),
+            client.fetchSnapshot(hostId, listOf(token)),
+        )
+        replyMode = "stale"
+        assertEquals(
+            LanSnapshotResult.Error("Relógio do celular e do PC divergem."),
+            client.fetchSnapshot(hostId, listOf(token)),
+        )
+        replyMode = "initializing"
+        assertEquals(LanSnapshotResult.WarmingUp, client.fetchSnapshot(hostId, listOf(token)))
+        replyMode = "unauthorized"
+        assertEquals(LanSnapshotResult.Unauthorized, client.fetchSnapshot(hostId, listOf(token)))
+        assertEquals(1, lan.discoveredHostIds.size)
+    }
 }

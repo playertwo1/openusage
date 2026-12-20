@@ -3,6 +3,13 @@ package com.openusage.companion
 import android.Manifest
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.camera.lifecycle.ProcessCameraProvider
+import com.google.common.util.concurrent.ListenableFuture
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -28,20 +35,28 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.openusage.companion.data.ActiveChannel
 import com.openusage.companion.data.AlertBand
+import com.openusage.companion.data.CompanionUiState
+import com.openusage.companion.data.ConnectionIssue
 import com.openusage.companion.data.SimulatedCompanionRepository
 import com.openusage.companion.data.SimulationScenario
 import com.openusage.companion.data.TransportMode
 import com.openusage.companion.network.DiscoveredBluetoothHost
 import com.openusage.companion.ui.CompanionApp
+import com.openusage.companion.ui.CompanionEvent
 import com.openusage.companion.ui.CompanionViewModel
 import com.openusage.companion.ui.alerts.AlertsScreen
 import com.openusage.companion.ui.cotas.CotasScreen
 import com.openusage.companion.ui.settings.BluetoothPairingScreen
+import com.openusage.companion.ui.settings.CAMERA_INIT_ERROR_MESSAGE
 import com.openusage.companion.ui.settings.FavoritesScreen
+import com.openusage.companion.ui.settings.QrScannerOverlayContent
 import com.openusage.companion.ui.settings.SettingsScreen
 import com.openusage.companion.ui.theme.CompanionTheme
 import com.openusage.ui.CompanionTokens
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -325,6 +340,231 @@ class AccessibleControlsAndScannerBackTest {
         composeRule.onNodeWithTag("qr-scanner-overlay").assertDoesNotExist()
         composeRule.onNodeWithTag("screen-pairing").assertIsDisplayed()
         composeRule.onNodeWithText("ABCD-1234").assertIsDisplayed()
+    }
+
+    @Test
+    fun cotasShowsManualRefreshWithoutSnapshotAndHidesItInDemoMode() {
+        val events = mutableListOf<CompanionEvent>()
+        var uiState by mutableStateOf(
+            CompanionUiState(
+                isPaired = true,
+                demoMode = false,
+                connectionOnline = true,
+                snapshot = null,
+                isRefreshing = false,
+            ),
+        )
+
+        composeRule.setContent {
+            CompanionTheme {
+                CotasScreen(
+                    uiState = uiState,
+                    onOpenAccount = {},
+                    onOpenAlerts = {},
+                    onOpenSettings = {},
+                    onOpenPairing = {},
+                    onEvent = { events += it },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("btn-refresh-now")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertEquals(listOf(CompanionEvent.RetryConnection), events)
+
+        uiState = uiState.copy(demoMode = true)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("btn-refresh-now").assertDoesNotExist()
+    }
+
+    @Test
+    fun cotasOfflineRetryDisablesClicksAndShowsLoadingLabelWhileRefreshing() {
+        val events = mutableListOf<CompanionEvent>()
+        var uiState by mutableStateOf(
+            CompanionUiState(
+                isPaired = true,
+                demoMode = false,
+                connectionOnline = false,
+                connectionIssue = ConnectionIssue.TransportError(
+                    channel = ActiveChannel.TAILSCALE,
+                    message = "Sem resposta do PC.",
+                ),
+                isRefreshing = false,
+            ),
+        )
+
+        composeRule.setContent {
+            CompanionTheme {
+                CotasScreen(
+                    uiState = uiState,
+                    onOpenAccount = {},
+                    onOpenAlerts = {},
+                    onOpenSettings = {},
+                    onOpenPairing = {},
+                    onEvent = { events += it },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("btn-retry-connection")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithText("Tentar novamente").assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-retry-connection").performClick()
+        assertEquals(listOf(CompanionEvent.RetryConnection), events)
+
+        uiState = uiState.copy(isRefreshing = true)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("btn-retry-connection")
+            .assertIsDisplayed()
+            .assertIsNotEnabled()
+            .performClick()
+        composeRule.onNodeWithText("Tentando novamente…").assertIsDisplayed()
+        composeRule.onNodeWithText("Tentar novamente").assertDoesNotExist()
+        assertEquals("Disabled retry button must ignore duplicate taps", 1, events.size)
+    }
+
+    @Test
+    fun cotasTransientNoticeRowMeets48dpMinimumTouchTargetAndDismissesOnClick() {
+        val events = mutableListOf<CompanionEvent>()
+        val uiState = CompanionUiState(
+            isPaired = true,
+            demoMode = false,
+            connectionOnline = true,
+            transientNotice = "Aviso",
+        )
+
+        composeRule.setContent {
+            CompanionTheme {
+                CotasScreen(
+                    uiState = uiState,
+                    onOpenAccount = {},
+                    onOpenAlerts = {},
+                    onOpenSettings = {},
+                    onOpenPairing = {},
+                    onEvent = { events += it },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("banner-transient-notice")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertEquals(listOf(CompanionEvent.DismissNotice), events)
+    }
+
+    @Test
+    fun qrScannerCancelButtonMeets48dpAndShowsErrorOnCameraProviderFailure() {
+        val failingFuture = ImmediateListenableFuture<ProcessCameraProvider>(
+            failure = ExecutionException(IllegalStateException("CameraX init failed")),
+        )
+
+        composeRule.setContent {
+            CompanionTheme {
+                QrScannerOverlayContent(
+                    errorMessage = null,
+                    onQrDecoded = { false },
+                    onClose = {},
+                    cameraProviderFutureFactory = { failingFuture },
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("qr-scanner-error").assertIsDisplayed()
+        composeRule.onNodeWithText(CAMERA_INIT_ERROR_MESSAGE).assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-close-qr-scanner")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test
+    fun qrScannerShowsErrorWhenBindToLifecycleThrowsAndIgnoresLateFailureAfterDispose() {
+        val readyFuture = ImmediateListenableFuture<ProcessCameraProvider>(failure = null)
+
+        var showOverlay by mutableStateOf(true)
+        var delayedListener: Runnable? = null
+        val delayedFailingFuture = object : ListenableFuture<ProcessCameraProvider> {
+            override fun addListener(listener: Runnable, executor: Executor) {
+                delayedListener = listener
+            }
+            override fun cancel(mayInterruptIfRunning: Boolean): Boolean = false
+            override fun isCancelled(): Boolean = false
+            override fun isDone(): Boolean = true
+            override fun get(): ProcessCameraProvider = throw ExecutionException(IllegalStateException("Late failure"))
+            override fun get(timeout: Long, unit: TimeUnit): ProcessCameraProvider = get()
+        }
+
+        var useDelayedFuture by mutableStateOf(false)
+
+        composeRule.setContent {
+            CompanionTheme {
+                if (showOverlay) {
+                    QrScannerOverlayContent(
+                        errorMessage = null,
+                        onQrDecoded = { false },
+                        onClose = {},
+                        cameraProviderFutureFactory = {
+                            if (useDelayedFuture) delayedFailingFuture else readyFuture
+                        },
+                        bindCamera = { future, _, _, _, _ ->
+                            if (useDelayedFuture) {
+                                future.get()
+                            }
+                            throw IllegalStateException("bindToLifecycle failed")
+                        },
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("qr-scanner-error").assertIsDisplayed()
+        composeRule.onNodeWithText(CAMERA_INIT_ERROR_MESSAGE).assertIsDisplayed()
+
+        // Re-mount with a delayed future, dispose before callback fires, and verify late failure is ignored safely.
+        showOverlay = false
+        composeRule.waitForIdle()
+        useDelayedFuture = true
+        showOverlay = true
+        composeRule.waitForIdle()
+        showOverlay = false
+        composeRule.waitForIdle()
+
+        var callbackRan = false
+        composeRule.runOnUiThread {
+            delayedListener?.run()
+            callbackRan = true
+        }
+        composeRule.waitForIdle()
+        assertTrue(callbackRan)
+        assertFalse(showOverlay)
+        composeRule.onNodeWithTag("qr-scanner-error").assertDoesNotExist()
+    }
+
+    private class ImmediateListenableFuture<T>(
+        private val failure: Throwable?,
+    ) : ListenableFuture<T> {
+        override fun addListener(listener: Runnable, executor: Executor) {
+            executor.execute(listener)
+        }
+
+        override fun cancel(mayInterruptIfRunning: Boolean): Boolean = false
+        override fun isCancelled(): Boolean = false
+        override fun isDone(): Boolean = true
+
+        override fun get(): T {
+            if (failure != null) throw failure
+            throw IllegalStateException("No value provided")
+        }
+
+        override fun get(timeout: Long, unit: TimeUnit): T = get()
     }
 
     private fun wcagContrastRatio(foreground: Color, background: Color): Double {

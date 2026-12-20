@@ -21,6 +21,7 @@ data class PersistedCompanionState(
     val bluetoothDeviceAddress: String = "",
     val bluetoothHostLabel: String = "",
     val transportMode: TransportMode = TransportMode.AUTO,
+    val lastReachableChannel: ActiveChannel? = null,
     val lastSnapshotJson: String? = null,
     val alertsEnabled: Boolean = true,
     val enable5hWindow: Boolean = true,
@@ -198,16 +199,28 @@ class CompanionSqliteStore(
     }
 
     @Synchronized
-    fun load(): PersistedCompanionState {
+    fun load(
+        includeWindowStates: Boolean = true,
+        includeAlertHistory: Boolean = true,
+    ): PersistedCompanionState {
         val db = readableDatabase
         val kv = loadKvMap(db)
-        val windowStates = loadWindowStates(db, hostFilter = null)
-        val history = loadAlertHistory(db)
+        val windowStates = if (includeWindowStates) {
+            loadWindowStates(db, hostFilter = null)
+        } else {
+            emptyMap()
+        }
+        val history = if (includeAlertHistory) {
+            loadAlertHistory(db)
+        } else {
+            emptyList()
+        }
         val prefs = decodePreferences(kv, notificationsPermissionGranted = true)
 
         val mode = kv[K_TRANSPORT_MODE]
             ?.let { raw -> runCatching { TransportMode.valueOf(raw) }.getOrNull() }
             ?: TransportMode.AUTO
+        val lastReachableChannel = decodeReachableChannel(kv[K_LAST_REACHABLE_CHANNEL])
 
         return PersistedCompanionState(
             isPaired = kv[K_PAIRED] == "1",
@@ -217,6 +230,7 @@ class CompanionSqliteStore(
             bluetoothDeviceAddress = kv[K_BLE_ADDRESS].orEmpty(),
             bluetoothHostLabel = kv[K_BLE_LABEL].orEmpty(),
             transportMode = mode,
+            lastReachableChannel = lastReachableChannel,
             lastSnapshotJson = kv[K_SNAPSHOT],
             alertsEnabled = prefs.alertsEnabled,
             enable5hWindow = prefs.enable5hWindow,
@@ -301,7 +315,7 @@ class CompanionSqliteStore(
                 existingStates = existingStates,
             )
 
-            putKv(db, K_SNAPSHOT, snapshotJson)
+            putKv(db, K_SNAPSHOT, SnapshotParser.serialize(merged))
 
             val nowMs = now.toEpochMilli()
             for ((key, state) in evaluation.updatedStates) {
@@ -319,6 +333,13 @@ class CompanionSqliteStore(
                 }
                 db.insertWithOnConflict("alert_window_state", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
             }
+            db.execSQL(
+                "DELETE FROM alert_window_state WHERE (resets_at_ms IS NOT NULL AND resets_at_ms < ?) OR (resets_at_ms IS NULL AND updated_at_ms < ?)",
+                arrayOf<Any>(
+                    nowMs - EXPIRED_WINDOW_GRACE_MS,
+                    nowMs - NULL_RESET_WINDOW_RETENTION_MS,
+                ),
+            )
 
             for (record in evaluation.emitted) {
                 val cv = ContentValues().apply {
@@ -347,6 +368,34 @@ class CompanionSqliteStore(
                 newAlerts = evaluation.emitted,
                 alertHistory = history,
             )
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    @Synchronized
+    fun loadLastReachableChannel(): ActiveChannel? {
+        val db = readableDatabase
+        db.rawQuery(
+            "SELECT v FROM kv_state WHERE k = ?",
+            arrayOf(K_LAST_REACHABLE_CHANNEL),
+        ).use { c ->
+            if (!c.moveToFirst()) return null
+            return decodeReachableChannel(c.getString(0))
+        }
+    }
+
+    @Synchronized
+    fun saveLastReachableChannel(channel: ActiveChannel?) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            if (channel == null || channel == ActiveChannel.LAST_READING) {
+                db.delete("kv_state", "k = ?", arrayOf(K_LAST_REACHABLE_CHANNEL))
+            } else {
+                putKv(db, K_LAST_REACHABLE_CHANNEL, channel.name)
+            }
+            db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
         }
@@ -448,6 +497,10 @@ class CompanionSqliteStore(
         return history
     }
 
+    private fun decodeReachableChannel(raw: String?): ActiveChannel? = raw
+        ?.let { runCatching { ActiveChannel.valueOf(it) }.getOrNull() }
+        ?.takeIf { it != ActiveChannel.LAST_READING }
+
     private fun parseBand(raw: String): AlertBand? = when (raw) {
         "WARN_80" -> AlertBand.REM_20
         "CRIT_95" -> AlertBand.REM_10
@@ -532,6 +585,8 @@ class CompanionSqliteStore(
     companion object {
         private const val DB_NAME = "openusage_companion.db"
         private const val DB_VERSION = 2
+        private const val EXPIRED_WINDOW_GRACE_MS = 24L * 60 * 60 * 1000
+        private const val NULL_RESET_WINDOW_RETENTION_MS = 14L * 24 * 60 * 60 * 1000
         private const val K_PAIRED = "is_paired"
         private const val K_DEMO = "demo_mode"
         private const val K_HOST = "host_url"
@@ -539,6 +594,7 @@ class CompanionSqliteStore(
         private const val K_BLE_ADDRESS = "ble_address"
         private const val K_BLE_LABEL = "ble_label"
         private const val K_TRANSPORT_MODE = "transport_mode"
+        private const val K_LAST_REACHABLE_CHANNEL = "last_reachable_channel"
         private const val K_SNAPSHOT = "last_snapshot_json"
         private const val K_ALERT_80 = "alert_80"
         private const val K_ALERT_95 = "alert_95"

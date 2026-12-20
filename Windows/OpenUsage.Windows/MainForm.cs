@@ -23,6 +23,7 @@ public sealed class MainForm : Form
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 5 * 60 * 1000 };
     private readonly System.Windows.Forms.Timer secondaryTimer = new() { Interval = 150 * 1000 };
     private readonly CancellationTokenSource lifetime = new();
+    private RefreshInterval activeRefreshInterval;
     private string statusText;
     private bool refreshing;
     private bool exiting;
@@ -35,7 +36,8 @@ public sealed class MainForm : Form
     public MainForm(AccountStore store, Api api, bool background = false)
     {
         this.store = store; this.api = api; this.background = background;
-        statusText = AppStrings.Get("Status.RefreshesEveryFiveMinutes", store.State.Display);
+        activeRefreshInterval = store.State.Display.RefreshInterval;
+        statusText = AppStrings.RefreshStatusText(store.State.Display);
         usage = new UsageService(api); login = new ProviderLogin(api);
         renderScheduler = new CoalescedRenderScheduler(Render);
         refreshCoordinator = new AccountRefreshCoordinator(store, usage, login, statuses, lifetime.Token, Notify, renderScheduler.RequestRender);
@@ -60,7 +62,7 @@ public sealed class MainForm : Form
         shell.RefreshRequested += () => _ = RefreshAsync(force: true);
         shell.HideRequested += Hide;
         shell.ExitRequested += () => { exiting = true; Close(); };
-        shell.DisplayChanged += () => { statusText = IdleStatusText(); ApplyAppearance(); Render(); };
+        shell.DisplayChanged += () => { statusText = IdleStatusText(); SyncRefreshTimers(); ApplyAppearance(); Render(); };
         shell.CompanionChanged += SyncCompanion;
         shell.CompanionPairRequested = () => companionBridge.StartPairing();
         shell.CompanionRevokeRequested = () =>
@@ -101,7 +103,7 @@ public sealed class MainForm : Form
         Shown += (_, _) =>
         {
             if (background) Hide();
-            timer.Start();
+            SyncRefreshTimers(restart: true, startSecondary: false);
             _ = RefreshAsync();
         };
         FormClosing += (_, e) =>
@@ -176,10 +178,7 @@ public sealed class MainForm : Form
         finally
         {
             if (!refreshing && !lifetime.IsCancellationRequested)
-            {
-                secondaryTimer.Start();
-                timer.Start();
-            }
+                SyncRefreshTimers(restart: true);
         }
         if (credentialUpdated) usage.ForgetAccount(account.Id);
         if (credentialUpdated && !lifetime.IsCancellationRequested && store.State.Accounts.Any(saved => saved.Id == account.Id))
@@ -235,8 +234,7 @@ public sealed class MainForm : Form
             if (!IsDisposed && !lifetime.IsCancellationRequested)
             {
                 statusText = IdleStatusText();
-                secondaryTimer.Start();
-                timer.Start();
+                SyncRefreshTimers(restart: true);
                 Render();
             }
         }
@@ -430,8 +428,29 @@ public sealed class MainForm : Form
             }
         }
     }
+    private void SyncRefreshTimers(bool restart = false, bool startSecondary = true)
+    {
+        var interval = store.State.Display.RefreshInterval;
+        var changed = interval != activeRefreshInterval;
+        activeRefreshInterval = interval;
+        if (!restart && !changed) return;
+
+        timer.Stop();
+        secondaryTimer.Stop();
+        var primary = DisplayPreferences.PrimaryRefreshInterval(interval);
+        var secondary = DisplayPreferences.SecondaryRefreshInterval(interval);
+        if (primary is null || secondary is null) return;
+
+        timer.Interval = (int)primary.Value.TotalMilliseconds;
+        secondaryTimer.Interval = (int)secondary.Value.TotalMilliseconds;
+        if (!refreshing && !IsDisposed && !lifetime.IsCancellationRequested)
+        {
+            if (startSecondary) secondaryTimer.Start();
+            timer.Start();
+        }
+    }
     private string IdleStatusText() => hotkeyRegistered
-        ? AppStrings.Get("Status.RefreshesEveryFiveMinutes", store.State.Display)
+        ? AppStrings.RefreshStatusText(store.State.Display)
         : AppStrings.Get("Status.ShortcutInUse", store.State.Display);
     private void ShowError(Exception error) => MessageBox.Show(this, AppLog.Friendly(error, store.State.Display), "OpenUsage", MessageBoxButtons.OK, MessageBoxIcon.Error);
     protected override void Dispose(bool disposing)

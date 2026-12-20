@@ -58,6 +58,19 @@ public static class LocalizationChecks
         Check(MetricPresentation.Value(new Metric("Session", 70), usedDisplay) == "70% usado", "Used percent must render as '70% usado'");
         Check(MetricPresentation.Reset(DateTimeOffset.UtcNow.AddMinutes(25), ptDisplay, DateTimeOffset.UtcNow).StartsWith("Reinicia em "), "Countdown reset must localize in pt-BR");
 
+        var fixedReset = new DateTimeOffset(2026, 12, 18, 15, 30, 0, TimeSpan.Zero);
+        var enExact = new DisplayPreferences { Language = AppLanguage.En, Reset = ResetDisplay.Exact };
+        var ptExact = new DisplayPreferences { Language = AppLanguage.PtBr, Reset = ResetDisplay.Exact };
+        Check(DashboardView.FormatReset(fixedReset, enExact) == fixedReset.ToLocalTime().ToString("ddd HH:mm", AppStrings.CultureFor(enExact)),
+            "FormatReset must format exact day and time using en-US culture");
+        Check(DashboardView.FormatReset(fixedReset, ptExact) == fixedReset.ToLocalTime().ToString("ddd HH:mm", AppStrings.CultureFor(ptExact)),
+            "FormatReset must format exact day and time using pt-BR culture");
+        var pastReset = DateTimeOffset.UtcNow.AddMinutes(-5);
+        Check(DashboardView.FormatReset(pastReset, new DisplayPreferences { Language = AppLanguage.En, Reset = ResetDisplay.Countdown }) == "due",
+            "FormatReset must render English due text in countdown mode");
+        Check(DashboardView.FormatReset(pastReset, new DisplayPreferences { Language = AppLanguage.PtBr, Reset = ResetDisplay.Countdown }) == "agora",
+            "FormatReset must render Portuguese 'agora' due text in countdown mode");
+
         var alertStore = new AccountStore(Path.Combine(directory, "localization-alerts"));
         var acc = new Account(Guid.NewGuid(), ProviderKind.Claude, "Trabalho", new Credential("token-fixture"));
         alertStore.Add(acc);
@@ -78,6 +91,26 @@ public static class LocalizationChecks
         Check(AppStrings.Format("Reauth.HeadingApiKey", ptDisplay, ProviderKind.OpenRouter.Name()) == "Atualizar chave de API de OpenRouter", "Portuguese API-key reauth heading must format provider name");
         Check(AppStrings.Format("Reauth.DuplicateAccount", enDisplay, ProviderKind.Cursor.Name()).Contains("Cursor"), "English duplicate account error must format provider name");
         Check(AppStrings.Format("Reauth.DuplicateAccount", ptDisplay, ProviderKind.Cursor.Name()).Contains("Cursor"), "Portuguese duplicate account error must format provider name");
+        Check(AppStrings.Get("Common.Copied", enDisplay) == "Copied", "English copy confirmation must be Copied");
+        Check(AppStrings.Get("Common.Copied", ptDisplay) == "Copiado", "Portuguese copy confirmation must be Copiado");
+        Check(!string.IsNullOrWhiteSpace(AppStrings.Get("Error.Clipboard", enDisplay))
+            && !string.IsNullOrWhiteSpace(AppStrings.Get("Error.Clipboard", ptDisplay))
+            && AppStrings.Get("Error.Clipboard", enDisplay) != AppStrings.Get("Error.Clipboard", ptDisplay),
+            "Clipboard error message must be localized in both en and pt-BR");
+
+        // 5c. Refresh interval status strings and option labels in English and Brazilian Portuguese.
+        Check(AppStrings.RefreshStatusText(new DisplayPreferences { Language = AppLanguage.En, RefreshInterval = RefreshInterval.Manual }) == "Manual refresh", "English manual refresh status mismatch");
+        Check(AppStrings.RefreshStatusText(new DisplayPreferences { Language = AppLanguage.En, RefreshInterval = RefreshInterval.OneMinute }) == "Refreshes every minute", "English 1m refresh status mismatch");
+        Check(AppStrings.RefreshStatusText(new DisplayPreferences { Language = AppLanguage.En, RefreshInterval = RefreshInterval.FiveMinutes }) == "Refreshes every 5 minutes", "English 5m refresh status mismatch");
+        Check(AppStrings.RefreshStatusText(new DisplayPreferences { Language = AppLanguage.En, RefreshInterval = RefreshInterval.ThirtyMinutes }) == "Refreshes every 30 minutes", "English 30m refresh status mismatch");
+        Check(AppStrings.RefreshStatusText(new DisplayPreferences { Language = AppLanguage.PtBr, RefreshInterval = RefreshInterval.Manual }) == "Atualização manual", "Portuguese manual refresh status mismatch");
+        Check(AppStrings.RefreshStatusText(new DisplayPreferences { Language = AppLanguage.PtBr, RefreshInterval = RefreshInterval.OneMinute }) == "Atualiza a cada minuto", "Portuguese 1m refresh status mismatch");
+        Check(AppStrings.RefreshStatusText(new DisplayPreferences { Language = AppLanguage.PtBr, RefreshInterval = RefreshInterval.FiveMinutes }) == "Atualiza a cada 5 minutos", "Portuguese 5m refresh status mismatch");
+        Check(AppStrings.RefreshStatusText(new DisplayPreferences { Language = AppLanguage.PtBr, RefreshInterval = RefreshInterval.FifteenMinutes }) == "Atualiza a cada 15 minutos", "Portuguese 15m refresh status mismatch");
+        Check(Enum.GetValues<RefreshInterval>().Select(v => AppStrings.RefreshIntervalOptionLabel(v, enDisplay)).SequenceEqual(["Manual", "1 min", "2 min", "5 min", "15 min", "30 min"]),
+            "English refresh interval option labels must match spec");
+        Check(Enum.GetValues<RefreshInterval>().Select(v => AppStrings.RefreshIntervalOptionLabel(v, ptDisplay)).SequenceEqual(["Manual", "1 min", "2 min", "5 min", "15 min", "30 min"]),
+            "Portuguese refresh interval option labels must match spec");
 
         // 6. UI Settings check on STA thread: language options, pt-BR copy, and LaunchAtSignIn untouched.
         Exception? failure = null;
@@ -109,9 +142,21 @@ public static class LocalizationChecks
         Check(texts.Contains("Ao entrar na sua conta do Windows, o OpenUsage fica na bandeja"), "Launch At Sign-In description must match spec");
         Check(texts.Contains("Idioma"), "Language row must be Idioma");
 
+        foreach (var expectedPtTip in new[] { "Ocultar OpenUsage", "Atualizar uso", "Configurações" })
+        {
+            var button = Descendants(shell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == expectedPtTip);
+            Check(Equals(button.ToolTip, expectedPtTip), $"Header button '{expectedPtTip}' must expose matching pt-BR ToolTip");
+        }
+
         var languageBox = Descendants(shell).OfType<C.ComboBox>().Single(c => AutomationProperties.GetName(c) == "Idioma");
         var options = languageBox.Items.OfType<C.ComboBoxItem>().Select(i => i.Content?.ToString()).ToArray();
         Check(options.SequenceEqual(["Automático (Windows)", "Português (Brasil)", "English"]), "Language options must match spec");
+
+        var refreshBox = Descendants(shell).OfType<C.ComboBox>().Single(c => AutomationProperties.GetName(c) == "Intervalo de atualização");
+        var refreshOptions = refreshBox.Items.OfType<C.ComboBoxItem>().Select(i => i.Content?.ToString()).ToArray();
+        Check(refreshOptions.SequenceEqual(["Manual", "1 min", "2 min", "5 min", "15 min", "30 min"]), "Refresh interval options must match spec");
+        refreshBox.SelectedIndex = 4; // 15 min
+        Check(store.State.Display.RefreshInterval == RefreshInterval.FifteenMinutes, "Selecting 15 min must persist RefreshInterval.FifteenMinutes");
 
         // Switch to English via UI ComboBox and verify LaunchAtLoginChanged is never fired.
         languageBox.SelectedIndex = 2; // English
@@ -120,7 +165,12 @@ public static class LocalizationChecks
         Check(store.State.Display.Language == AppLanguage.En, "Selecting English in Idioma must persist AppLanguage.En");
         Check(launchAtLoginChangedCount == 0, "Changing language must never toggle or alter LaunchAtSignIn");
         var enTexts = Descendants(shell).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
-        Check(enTexts.Contains("Settings") && enTexts.Contains("Launch At Sign-In"), "Settings must update live to English");
+        Check(enTexts.Contains("Settings") && enTexts.Contains("Launch At Sign-In") && enTexts.Contains("Refresh Interval"), "Settings must update live to English");
+        foreach (var expectedEnTip in new[] { "Hide OpenUsage", "Refresh Usage", "Settings" })
+        {
+            var button = Descendants(shell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == expectedEnTip);
+            Check(Equals(button.ToolTip, expectedEnTip), $"Header button '{expectedEnTip}' must update ToolTip to English");
+        }
     }
 
     private static IEnumerable<DependencyObject> Descendants(DependencyObject root)

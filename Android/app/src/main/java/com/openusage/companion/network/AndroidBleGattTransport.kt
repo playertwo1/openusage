@@ -19,9 +19,10 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.ParcelUuid
 import androidx.core.content.ContextCompat
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -59,6 +60,7 @@ class AndroidBleGattTransport(
 
     @SuppressLint("MissingPermission")
     override suspend fun scanForHosts(timeoutMs: Long): List<DiscoveredBluetoothHost> {
+        val startedAtNanos = System.nanoTime()
         if (!hasScanPermission() || !hasConnectPermission()) {
             throw SecurityException("Permissão de dispositivos próximos não concedida.")
         }
@@ -70,15 +72,50 @@ class AndroidBleGattTransport(
         val scanner = adapter.bluetoothLeScanner
             ?: throw IllegalStateException("Scanner BLE indisponível.")
 
+        return executeBleScan(
+            scanWindowMs = timeoutMs,
+            startedAtNanos = startedAtNanos,
+            startScan = { filters, settings, callback -> scanner.startScan(filters, settings, callback) },
+            stopScan = { callback -> scanner.stopScan(callback) },
+        )
+    }
+
+    @SuppressLint("MissingPermission")
+    internal suspend fun executeBleScan(
+        scanWindowMs: Long,
+        startedAtNanos: Long = System.nanoTime(),
+        startScan: (List<ScanFilter>, ScanSettings, ScanCallback) -> Unit,
+        stopScan: (ScanCallback) -> Unit,
+    ): List<DiscoveredBluetoothHost> {
+        val cappedWindowMs = scanWindowMs.coerceIn(0L, MAX_SCAN_WINDOW_MS)
+        val scanLock = Any()
         val discovered = LinkedHashMap<String, DiscoveredBluetoothHost>()
+        val scanFailure = CompletableDeferred<Int>()
+
+        fun recordResult(result: ScanResult) {
+            val device = result.device ?: return
+            val address = device.address ?: return
+            val name = runCatching { device.name }.getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?: "OpenUsage Windows"
+            synchronized(scanLock) {
+                discovered[address] = DiscoveredBluetoothHost(address = address, displayName = name)
+            }
+        }
+
         val callback = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
-                val device = result.device ?: return
-                val address = device.address ?: return
-                val name = runCatching { device.name }.getOrNull()
-                    ?.takeIf { it.isNotBlank() }
-                    ?: "OpenUsage Windows"
-                discovered[address] = DiscoveredBluetoothHost(address = address, displayName = name)
+                recordResult(result)
+            }
+
+            override fun onBatchScanResults(results: MutableList<ScanResult>) {
+                for (result in results) {
+                    recordResult(result)
+                }
+            }
+
+            override fun onScanFailed(errorCode: Int) {
+                scanFailure.complete(errorCode)
             }
         }
 
@@ -89,13 +126,22 @@ class AndroidBleGattTransport(
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
             .build()
 
-        scanner.startScan(listOf(filter), settings, callback)
+        startScan(listOf(filter), settings, callback)
         try {
-            delay(timeoutMs.coerceIn(1_500L, 6_000L))
+            val elapsedMs = ((System.nanoTime() - startedAtNanos) / 1_000_000L).coerceAtLeast(0L)
+            val remainingMs = (cappedWindowMs - elapsedMs).coerceAtLeast(0L)
+            val failedErrorCode = when {
+                scanFailure.isCompleted -> scanFailure.await()
+                remainingMs > 0L -> withTimeoutOrNull(remainingMs) { scanFailure.await() }
+                else -> null
+            }
+            if (failedErrorCode != null) {
+                throw IllegalStateException("Falha na busca Bluetooth (código $failedErrorCode).")
+            }
         } finally {
-            runCatching { scanner.stopScan(callback) }
+            runCatching { stopScan(callback) }
         }
-        return discovered.values.toList()
+        return synchronized(scanLock) { discovered.values.toList() }
     }
 
     @SuppressLint("MissingPermission")
@@ -384,5 +430,9 @@ class AndroidBleGattTransport(
         if (shouldCloseImmediately) {
             runCatching { connectedGatt.close() }
         }
+    }
+
+    companion object {
+        internal const val MAX_SCAN_WINDOW_MS = 6_000L
     }
 }

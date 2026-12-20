@@ -15,7 +15,9 @@ public static partial class AppStrings
         ["Header.Settings"] = "Settings",
         ["Footer.AddAccount"] = "Add Account",
         ["Footer.Refreshing"] = "Refreshing usage…",
-        ["Status.RefreshesEveryFiveMinutes"] = "Refreshes every five minutes",
+        ["Status.RefreshManual"] = "Manual refresh",
+        ["Status.RefreshesEveryOneMinute"] = "Refreshes every minute",
+        ["Status.RefreshesEveryMinutes"] = "Refreshes every {0} minutes",
         ["Status.ShortcutInUse"] = "Shortcut in use · Open from the tray",
 
         ["Quick.Remaining"] = "Remaining",
@@ -59,6 +61,14 @@ public static partial class AppStrings
         ["Settings.Group.General"] = "General",
         ["Settings.LaunchAtSignIn"] = "Launch At Sign-In",
         ["Settings.LaunchAtSignIn.Hint"] = "Keep OpenUsage in the Windows tray",
+        ["Settings.RefreshInterval"] = "Refresh Interval",
+        ["Settings.RefreshInterval.Hint"] = "How often OpenUsage checks your providers in the background",
+        ["Settings.RefreshInterval.Manual"] = "Manual",
+        ["Settings.RefreshInterval.OneMinute"] = "1 min",
+        ["Settings.RefreshInterval.TwoMinutes"] = "2 min",
+        ["Settings.RefreshInterval.FiveMinutes"] = "5 min",
+        ["Settings.RefreshInterval.FifteenMinutes"] = "15 min",
+        ["Settings.RefreshInterval.ThirtyMinutes"] = "30 min",
         ["Settings.LowUsageAlerts"] = "Low Usage Alerts",
         ["Settings.LowUsageAlerts.Hint"] = "Notify at 50%, 40%, 30%, 20% and 10% left in the 5h and weekly windows",
         ["Settings.GlobalShortcut"] = "Global Shortcut",
@@ -162,6 +172,8 @@ public static partial class AppStrings
         ["Dashboard.Empty.DetailFirst"] = "Connect your accounts to see limits, balances and reset times in one quiet place.",
         ["Dashboard.Empty.TitleFavorites"] = "No Favorites To Show",
         ["Dashboard.Empty.DetailFavorites"] = "Star a metric or switch back to All to see your usage.",
+        ["Dashboard.Empty.ShowAll"] = "Show All Accounts",
+        ["Dashboard.Empty.OpenAccounts"] = "Open Accounts",
         ["Dashboard.AccountsCountSingular"] = "1 account",
         ["Dashboard.AccountsCountPlural"] = "{0} accounts",
         ["Dashboard.ProviderActionsA11y"] = "{0} Provider Actions",
@@ -184,7 +196,6 @@ public static partial class AppStrings
 
         ["Pace.RunsOut"] = "Runs out {0}",
         ["Pace.LastsWeek"] = "Lasts week",
-        ["Pace.OnPace"] = "on pace",
 
         ["Alert.BodyBase"] = "{0}: {1}% left",
         ["Alert.RunsOutSuffix"] = " · At this pace it runs out {0}, before the week ends",
@@ -280,6 +291,8 @@ public static partial class AppStrings
         ["Error.Crypto"] = "Windows Could Not Unlock This App's Credentials. Use The Windows Account That Added Them.",
         ["Error.ReauthOAuth"] = "Your sign-in has expired. Sign in again to keep your settings.",
         ["Error.ReauthApiKey"] = "Your API key was rejected. Update your API key to keep your settings.",
-        ["Error.Generic"] = "The Operation Failed. See The App's Error Log For The Error Type."
+        ["Error.Clipboard"] = "Could not access the clipboard. Another app may be using it. Try again.",
+        ["Error.Generic"] = "The Operation Failed. See The App's Error Log For The Error Type.",
+        ["Common.Copied"] = "Copied"
     };
 }

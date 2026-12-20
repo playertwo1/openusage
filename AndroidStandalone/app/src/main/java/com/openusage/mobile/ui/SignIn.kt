@@ -136,7 +136,13 @@ fun SignInDialog(
         title = { Text("Entrar em ${provider.displayName}") },
         text = {
             Column {
-                SignInContent(state, onPaste, onUseDeviceCode, open)
+                SignInContent(
+                    state = state,
+                    onPaste = onPaste,
+                    onUseDeviceCode = onUseDeviceCode,
+                    open = open,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
                 if (provider == Provider.CODEX && onUseBrowser != null &&
                     (state is SignInState.Device || state is SignInState.Failed)
                 ) {
@@ -160,9 +166,13 @@ fun SignInContent(
     onPaste: (String) -> Unit,
     onUseDeviceCode: (Provider) -> Unit,
     open: (String) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(
+        modifier = modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         when (state) {
             is SignInState.Browser -> BrowserStep(state, open, onPaste, onUseDeviceCode)
             is SignInState.Device -> DeviceStep(state, context, open)

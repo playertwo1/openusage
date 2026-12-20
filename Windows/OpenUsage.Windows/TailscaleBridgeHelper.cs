@@ -18,9 +18,6 @@ public static class TailscaleBridgeHelper
     public static string BuildPairingPayload(string httpsHostUrl, string code) =>
         $"openusage://pair?host={Uri.EscapeDataString(httpsHostUrl.Trim().TrimEnd('/'))}&code={Uri.EscapeDataString(code.Trim())}";
 
-    public static string? FindServeHttpsUrl(int localPort) =>
-        FindServeHttpsUrlAsync(localPort).GetAwaiter().GetResult();
-
     public static Task<string?> FindServeHttpsUrlAsync(int localPort, CancellationToken cancellationToken = default) =>
         FindServeHttpsUrlAsync(localPort, RunTailscaleAsync, cancellationToken);
 
@@ -34,9 +31,6 @@ public static class TailscaleBridgeHelper
             ? ParseServeHttpsUrlFromJson(result.Output, localPort)
             : null;
     }
-
-    public static (bool Ok, string? Url, string? Error) EnsureServeHttpsUrl(int localPort) =>
-        EnsureServeHttpsUrlAsync(localPort).GetAwaiter().GetResult();
 
     public static Task<(bool Ok, string? Url, string? Error)> EnsureServeHttpsUrlAsync(
         int localPort,
