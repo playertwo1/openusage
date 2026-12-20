@@ -15,6 +15,7 @@ import com.openusage.companion.security.SecretVault
 import com.openusage.companion.widget.CompanionGlanceWidget
 import com.openusage.companion.work.CompanionRefreshWorker
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -22,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -52,12 +54,49 @@ class LiveCompanionRepository(
     private val isWifiConnected: () -> Boolean = { true },
 ) : CompanionRepository {
 
+    private data class PersistedConfigSnapshot(
+        val isPaired: Boolean,
+        val demoMode: Boolean,
+        val hostUrl: String,
+        val hostId: String,
+        val bluetoothDeviceAddress: String,
+        val bluetoothHostLabel: String,
+        val transportMode: TransportMode,
+        val alertsEnabled: Boolean,
+        val enable5hWindow: Boolean,
+        val enableWeeklyWindow: Boolean,
+        val enabledRemainingBands: Set<AlertBand>,
+        val favorites: List<FavoriteMetricRef>,
+    )
+
+    private sealed interface PersistenceOp {
+        data class SaveConfig(
+            val epoch: Long,
+            val version: Long,
+            val config: PersistedConfigSnapshot,
+        ) : PersistenceOp
+
+        data class WipeAll(
+            val epoch: Long,
+            val done: CompletableDeferred<Unit>,
+        ) : PersistenceOp
+
+        data class UpdateWidgets(val epoch: Long) : PersistenceOp
+
+        data class Barrier(val done: CompletableDeferred<Unit>) : PersistenceOp
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val closed = AtomicBoolean(false)
     private val sessionLock = Any()
     @Volatile
     private var sessionEpoch = 0L
+    private var configVersion = 0L
+    private var lastWrittenConfigVersion = 0L
+    private var permissionOverridden = false
+    private var pendingWipe: CompletableDeferred<Unit>? = null
     private val activeSessionJobs = mutableSetOf<Job>()
+    private val persistenceChannel = Channel<PersistenceOp>(Channel.UNLIMITED)
     private val refreshInFlight = AtomicBoolean(false)
     private val pairingInFlight = AtomicBoolean(false)
     private val snapshotFetcher = CompanionSnapshotFetcher(
@@ -69,49 +108,125 @@ class LiveCompanionRepository(
     )
     private val _state: MutableStateFlow<CompanionUiState>
     override val state: StateFlow<CompanionUiState>
+    private val hydrationJob: Job
 
     init {
-        val persisted = sqliteStore.load(includeWindowStates = false)
-        val parsedSnapshot = persisted.lastSnapshotJson
-            ?.let { SnapshotParser.parse(it) as? SnapshotParseResult.Success }
-            ?.snapshot
-        val hasPerm = CompanionNotificationHelper.hasPermission(appContext)
-        val credentials = snapshotFetcher.inspectCredentials()
         _state = MutableStateFlow(
             CompanionUiState(
-                isPaired = persisted.isPaired,
-                demoMode = persisted.demoMode,
-                hostUrl = persisted.hostUrl,
-                hostId = persisted.hostId,
-                bluetoothDeviceAddress = persisted.bluetoothDeviceAddress,
-                bluetoothHostLabel = persisted.bluetoothHostLabel,
-                transportMode = persisted.transportMode,
+                isHydrated = false,
+                isPaired = false,
+                demoMode = false,
+                hostUrl = "",
                 activeChannel = ActiveChannel.LAST_READING,
                 connectionOnline = false,
-                snapshot = parsedSnapshot,
-                hasTailscaleToken = credentials.hasTailscaleToken,
-                hasBluetoothToken = credentials.hasBluetoothToken,
-                hasLanToken = credentials.hasLanToken,
-                alertPrefs = AlertPreferences(
-                    alertsEnabled = persisted.alertsEnabled,
-                    enable5hWindow = persisted.enable5hWindow,
-                    enableWeeklyWindow = persisted.enableWeeklyWindow,
-                    enabledRemainingBands = persisted.enabledRemainingBands,
-                    notificationsPermissionGranted = hasPerm,
-                ),
-                alertHistory = persisted.alertHistory,
-                favorites = persisted.favorites,
+                snapshot = null,
+                favorites = emptyList(),
                 now = clock(),
                 zoneId = ZoneId.systemDefault(),
             ),
         )
         state = _state.asStateFlow()
-        if (persisted.demoMode) {
-            selectScenario(SimulationScenario.VALID)
+
+        scope.launch {
+            for (op in persistenceChannel) {
+                when (op) {
+                    is PersistenceOp.SaveConfig -> {
+                        synchronized(sessionLock) {
+                            if (!isSessionCurrent(op.epoch) || op.version <= lastWrittenConfigVersion) return@synchronized
+                            writeConfigLocked(op.config, op.version)
+                        }
+                    }
+
+                    is PersistenceOp.WipeAll -> {
+                        try {
+                            synchronized(sessionLock) {
+                                if (closed.get() || sessionEpoch != op.epoch) return@synchronized
+                                cancelWork()
+                                vault.clear()
+                                sqliteStore.wipeAll()
+                            }
+                            if (isSessionCurrent(op.epoch)) {
+                                updateWidgets()
+                            }
+                        } finally {
+                            op.done.complete(Unit)
+                        }
+                    }
+
+                    is PersistenceOp.UpdateWidgets -> {
+                        if (isSessionCurrent(op.epoch)) {
+                            updateWidgets()
+                        }
+                    }
+
+                    is PersistenceOp.Barrier -> {
+                        op.done.complete(Unit)
+                    }
+                }
+            }
         }
+
+        hydrationJob = launchSessionJob { epoch ->
+            val persisted = synchronized(sessionLock) {
+                if (!isSessionCurrent(epoch) || !isActive) return@launchSessionJob
+                sqliteStore.load(includeWindowStates = false)
+            }
+            val parsedSnapshot = persisted.lastSnapshotJson
+                ?.let { SnapshotParser.parse(it) as? SnapshotParseResult.Success }
+                ?.snapshot
+            val hasPerm = CompanionNotificationHelper.hasPermission(appContext)
+            val credentials = snapshotFetcher.inspectCredentials()
+            val shouldSelectDemo = synchronized(sessionLock) {
+                if (!isSessionCurrent(epoch) || !isActive) return@launchSessionJob
+                _state.update { prev ->
+                    prev.copy(
+                        isHydrated = true,
+                        isPaired = persisted.isPaired,
+                        demoMode = persisted.demoMode,
+                        hostUrl = persisted.hostUrl,
+                        hostId = persisted.hostId,
+                        bluetoothDeviceAddress = persisted.bluetoothDeviceAddress,
+                        bluetoothHostLabel = persisted.bluetoothHostLabel,
+                        transportMode = persisted.transportMode,
+                        activeChannel = ActiveChannel.LAST_READING,
+                        connectionOnline = false,
+                        snapshot = parsedSnapshot,
+                        hasTailscaleToken = credentials.hasTailscaleToken,
+                        hasBluetoothToken = credentials.hasBluetoothToken,
+                        hasLanToken = credentials.hasLanToken,
+                        alertPrefs = AlertPreferences(
+                            alertsEnabled = persisted.alertsEnabled,
+                            enable5hWindow = persisted.enable5hWindow,
+                            enableWeeklyWindow = persisted.enableWeeklyWindow,
+                            enabledRemainingBands = persisted.enabledRemainingBands,
+                            notificationsPermissionGranted = if (permissionOverridden) {
+                                prev.alertPrefs.notificationsPermissionGranted
+                            } else {
+                                hasPerm
+                            },
+                        ),
+                        alertHistory = persisted.alertHistory,
+                        favorites = persisted.favorites,
+                        now = clock(),
+                        zoneId = ZoneId.systemDefault(),
+                    )
+                }
+                persisted.demoMode
+            }
+            if (shouldSelectDemo) {
+                selectScenarioInternal(SimulationScenario.VALID, expectedEpoch = epoch)
+            }
+        }!!
     }
 
     override fun selectScenario(scenario: SimulationScenario) {
+        launchSessionJob { epoch ->
+            selectScenarioInternal(scenario, expectedEpoch = epoch)
+        }
+    }
+
+    private suspend fun selectScenarioInternal(scenario: SimulationScenario, expectedEpoch: Long) {
+        val coroutineContext = currentCoroutineContext()
         val raw = fixtureReader(scenario.assetPath)
         val now = when (scenario) {
             SimulationScenario.VALID -> CompanionUiState.VALID_FIXTURE_NOW
@@ -120,46 +235,53 @@ class LiveCompanionRepository(
         }
         val online = scenario != SimulationScenario.OFFLINE_STALE
         val parsed = (SnapshotParser.parse(raw) as? SnapshotParseResult.Success)?.snapshot
-        if (scenario == SimulationScenario.VALID) {
-            sqliteStore.clearWindowStatesForHost(CompanionUiState.DEFAULT_SIMULATED_HOST)
-        }
 
-        val favorites = _state.value.favorites.ifEmpty { CompanionUiState.DEFAULT_FAVORITES }
-
-        _state.update { prev ->
-            prev.copy(
-                activeScenario = scenario,
-                isPaired = true,
-                demoMode = true,
-                hostUrl = CompanionUiState.DEFAULT_SIMULATED_HOST,
-                activeChannel = if (online) ActiveChannel.TAILSCALE else ActiveChannel.LAST_READING,
-                connectionOnline = online,
-                snapshot = parsed,
-                connectionIssue = null,
-                schemaWarning = null,
-                pairingError = null,
-                bluetoothError = null,
-                hasTailscaleToken = true,
-                hasBluetoothToken = false,
-                hasLanToken = false,
-                transientNotice = null,
-                favorites = favorites,
-                now = now,
-            )
+        var shouldUpdateWidgets = false
+        synchronized(sessionLock) {
+            if (!isSessionCurrent(expectedEpoch) || !coroutineContext.isActive) return
+            if (scenario == SimulationScenario.VALID) {
+                sqliteStore.clearWindowStatesForHost(CompanionUiState.DEFAULT_SIMULATED_HOST)
+            }
+            val favorites = _state.value.favorites.ifEmpty { CompanionUiState.DEFAULT_FAVORITES }
+            _state.update { prev ->
+                prev.copy(
+                    isHydrated = true,
+                    activeScenario = scenario,
+                    isPaired = true,
+                    demoMode = true,
+                    hostUrl = CompanionUiState.DEFAULT_SIMULATED_HOST,
+                    activeChannel = if (online) ActiveChannel.TAILSCALE else ActiveChannel.LAST_READING,
+                    connectionOnline = online,
+                    snapshot = parsed,
+                    connectionIssue = null,
+                    schemaWarning = null,
+                    pairingError = null,
+                    bluetoothError = null,
+                    hasTailscaleToken = true,
+                    hasBluetoothToken = false,
+                    hasLanToken = false,
+                    transientNotice = null,
+                    favorites = favorites,
+                    now = now,
+                )
+            }
+            persistConfigLocked()
+            if (parsed != null) {
+                val commit = sqliteStore.evaluateAndCommitSnapshot(
+                    host = CompanionUiState.DEFAULT_SIMULATED_HOST,
+                    snapshotJson = raw,
+                    incomingSnapshot = parsed,
+                    now = now,
+                    connectionOnline = online,
+                    ttl = _state.value.ttl,
+                    notificationsPermissionGranted = _state.value.alertPrefs.notificationsPermissionGranted,
+                )
+                _state.update { it.copy(alertHistory = commit.alertHistory) }
+                shouldUpdateWidgets = true
+            }
         }
-        persistConfig()
-        if (parsed != null) {
-            val commit = sqliteStore.evaluateAndCommitSnapshot(
-                host = CompanionUiState.DEFAULT_SIMULATED_HOST,
-                snapshotJson = raw,
-                incomingSnapshot = parsed,
-                now = now,
-                connectionOnline = online,
-                ttl = _state.value.ttl,
-                notificationsPermissionGranted = _state.value.alertPrefs.notificationsPermissionGranted,
-            )
-            _state.update { it.copy(alertHistory = commit.alertHistory) }
-            scope.launch { updateWidgets() }
+        if (shouldUpdateWidgets && isSessionCurrent(expectedEpoch) && coroutineContext.isActive) {
+            updateWidgets()
         }
     }
 
@@ -187,6 +309,8 @@ class LiveCompanionRepository(
             try {
                 when (val result = api.pair(validatedUrl, trimmedCode)) {
                     is PairResult.Success -> {
+                        val wipeToAwait = synchronized(sessionLock) { pendingWipe }
+                        wipeToAwait?.await()
                         committed = synchronized(sessionLock) {
                             if (!isSessionCurrent(epoch) || !isActive) return@synchronized false
                             val prev = _state.value
@@ -214,6 +338,7 @@ class LiveCompanionRepository(
                             val credentials = snapshotFetcher.inspectCredentials()
                             _state.update {
                                 it.copy(
+                                    isHydrated = true,
                                     isPaired = true,
                                     demoMode = false,
                                     hostUrl = validatedUrl,
@@ -229,7 +354,7 @@ class LiveCompanionRepository(
                                     transientNotice = "Conectado ao OpenUsage Windows.",
                                 )
                             }
-                            persistConfig()
+                            persistConfigLocked()
                             sqliteStore.saveLastReachableChannel(ActiveChannel.TAILSCALE)
                             scheduleWork()
                             true
@@ -330,6 +455,8 @@ class LiveCompanionRepository(
             try {
                 when (val result = ble.pair(deviceAddress, rawCode)) {
                     is BluetoothPairResult.Success -> {
+                        val wipeToAwait = synchronized(sessionLock) { pendingWipe }
+                        wipeToAwait?.await()
                         committed = synchronized(sessionLock) {
                             if (!isSessionCurrent(epoch) || !isActive) return@synchronized false
                             val prev = _state.value
@@ -355,6 +482,7 @@ class LiveCompanionRepository(
                             val credentials = snapshotFetcher.inspectCredentials()
                             _state.update {
                                 it.copy(
+                                    isHydrated = true,
                                     isPaired = true,
                                     demoMode = false,
                                     hostId = result.hostId,
@@ -371,7 +499,7 @@ class LiveCompanionRepository(
                                     transientNotice = "Bluetooth pareado (${result.hostId}).",
                                 )
                             }
-                            persistConfig()
+                            persistConfigLocked()
                             sqliteStore.saveLastReachableChannel(ActiveChannel.BLUETOOTH)
                             scheduleWork()
                             true
@@ -407,53 +535,62 @@ class LiveCompanionRepository(
     }
 
     override fun setTransportMode(mode: TransportMode) {
-        _state.update { it.copy(transportMode = mode) }
-        persistConfig()
-        val current = _state.value
-        if (current.isPaired && !current.demoMode) {
+        val shouldRefresh = synchronized(sessionLock) {
+            _state.update { it.copy(transportMode = mode) }
+            enqueuePersistConfigLocked()
+            val current = _state.value
+            current.isPaired && !current.demoMode
+        }
+        if (shouldRefresh) {
             launchSessionJob { epoch -> refreshNowInternal(expectedEpoch = epoch) }
         }
     }
 
     override fun clearBluetoothPairing() {
-        vault.clearBluetoothToken()
-        val credentials = snapshotFetcher.inspectCredentials()
-        _state.update { prev ->
-            val stillHasTailscale = prev.hostUrl.isNotBlank() && credentials.hasTailscaleToken
-            val updatedMode = when (prev.transportMode) {
-                TransportMode.BLUETOOTH -> TransportMode.AUTO
-                TransportMode.WIFI -> if (prev.hostId.isNotBlank() && credentials.hasLanToken) prev.transportMode else TransportMode.AUTO
-                else -> prev.transportMode
+        launchSessionJob { epoch ->
+            hydrationJob.join()
+            synchronized(sessionLock) {
+                if (!isSessionCurrent(epoch) || !isActive) return@synchronized
+                vault.clearBluetoothToken()
+                val credentials = snapshotFetcher.inspectCredentials()
+                _state.update { prev ->
+                    val stillHasTailscale = prev.hostUrl.isNotBlank() && credentials.hasTailscaleToken
+                    val updatedMode = when (prev.transportMode) {
+                        TransportMode.BLUETOOTH -> TransportMode.AUTO
+                        TransportMode.WIFI -> if (prev.hostId.isNotBlank() && credentials.hasLanToken) prev.transportMode else TransportMode.AUTO
+                        else -> prev.transportMode
+                    }
+                    prev.copy(
+                        bluetoothDeviceAddress = "",
+                        bluetoothHostLabel = "",
+                        bluetoothError = null,
+                        isPaired = stillHasTailscale,
+                        transportMode = updatedMode,
+                        hasTailscaleToken = credentials.hasTailscaleToken,
+                        hasBluetoothToken = credentials.hasBluetoothToken,
+                        hasLanToken = credentials.hasLanToken,
+                        connectionIssue = if (prev.connectionIssue is ConnectionIssue.Revoked &&
+                            prev.connectionIssue.channel == ActiveChannel.BLUETOOTH
+                        ) {
+                            null
+                        } else {
+                            prev.connectionIssue
+                        },
+                        activeChannel = if (prev.activeChannel == ActiveChannel.BLUETOOTH) {
+                            ActiveChannel.LAST_READING
+                        } else {
+                            prev.activeChannel
+                        },
+                        connectionOnline = if (prev.activeChannel == ActiveChannel.BLUETOOTH) false else prev.connectionOnline,
+                        transientNotice = "Pareamento Bluetooth removido.",
+                    )
+                }
+                persistConfigLocked()
+                val updatedState = _state.value
+                if (!updatedState.isPaired || sqliteStore.loadLastReachableChannel() == ActiveChannel.BLUETOOTH) {
+                    sqliteStore.saveLastReachableChannel(null)
+                }
             }
-            prev.copy(
-                bluetoothDeviceAddress = "",
-                bluetoothHostLabel = "",
-                bluetoothError = null,
-                isPaired = stillHasTailscale,
-                transportMode = updatedMode,
-                hasTailscaleToken = credentials.hasTailscaleToken,
-                hasBluetoothToken = credentials.hasBluetoothToken,
-                hasLanToken = credentials.hasLanToken,
-                connectionIssue = if (prev.connectionIssue is ConnectionIssue.Revoked &&
-                    prev.connectionIssue.channel == ActiveChannel.BLUETOOTH
-                ) {
-                    null
-                } else {
-                    prev.connectionIssue
-                },
-                activeChannel = if (prev.activeChannel == ActiveChannel.BLUETOOTH) {
-                    ActiveChannel.LAST_READING
-                } else {
-                    prev.activeChannel
-                },
-                connectionOnline = if (prev.activeChannel == ActiveChannel.BLUETOOTH) false else prev.connectionOnline,
-                transientNotice = "Pareamento Bluetooth removido.",
-            )
-        }
-        persistConfig()
-        val updatedState = _state.value
-        if (!updatedState.isPaired || sqliteStore.loadLastReachableChannel() == ActiveChannel.BLUETOOTH) {
-            sqliteStore.saveLastReachableChannel(null)
         }
     }
 
@@ -461,15 +598,14 @@ class LiveCompanionRepository(
         val jobsToCancel: List<Job>
         synchronized(sessionLock) {
             sessionEpoch += 1
+            val wipeEpoch = sessionEpoch
             refreshInFlight.set(false)
             pairingInFlight.set(false)
             jobsToCancel = activeSessionJobs.toList()
             activeSessionJobs.clear()
-            cancelWork()
-            vault.clear()
-            sqliteStore.wipeAll()
             _state.update {
                 it.copy(
+                    isHydrated = true,
                     isPaired = false,
                     demoMode = false,
                     isRefreshing = false,
@@ -496,32 +632,57 @@ class LiveCompanionRepository(
                     transientNotice = "Credencial, cache e favoritos removidos.",
                 )
             }
+            if (!closed.get()) {
+                val wipeDone = CompletableDeferred<Unit>()
+                pendingWipe = wipeDone
+                persistenceChannel.trySend(PersistenceOp.WipeAll(wipeEpoch, wipeDone))
+            }
         }
         jobsToCancel.forEach { it.cancel() }
-        scope.launch { updateWidgets() }
     }
 
     override fun retryConnection() {
-        val current = _state.value
-        if (current.demoMode) {
-            selectScenario(SimulationScenario.VALID)
-            return
+        launchSessionJob { epoch ->
+            hydrationJob.join()
+            val current = synchronized(sessionLock) {
+                if (!isSessionCurrent(epoch) || !isActive) return@launchSessionJob
+                _state.value
+            }
+            if (current.demoMode) {
+                selectScenarioInternal(SimulationScenario.VALID, expectedEpoch = epoch)
+                return@launchSessionJob
+            }
+            if (!current.isPaired) return@launchSessionJob
+            refreshNowInternal(expectedEpoch = epoch)
         }
-        if (!current.isPaired) return
-        launchSessionJob { epoch -> refreshNowInternal(expectedEpoch = epoch) }
     }
 
     override fun refreshOnForeground() {
-        val current = _state.value
-        val hasPerm = CompanionNotificationHelper.hasPermission(appContext)
-        if (current.alertPrefs.notificationsPermissionGranted != hasPerm && !current.demoMode) {
-            _state.update { it.copy(alertPrefs = it.alertPrefs.copy(notificationsPermissionGranted = hasPerm)) }
+        launchSessionJob { epoch ->
+            hydrationJob.join()
+            val current = synchronized(sessionLock) {
+                if (!isSessionCurrent(epoch) || !isActive) return@launchSessionJob
+                val hasPerm = CompanionNotificationHelper.hasPermission(appContext)
+                val latest = _state.value
+                if (latest.alertPrefs.notificationsPermissionGranted != hasPerm && !latest.demoMode) {
+                    _state.update { it.copy(alertPrefs = it.alertPrefs.copy(notificationsPermissionGranted = hasPerm)) }
+                }
+                _state.value
+            }
+            if (!current.isPaired || current.demoMode) return@launchSessionJob
+            refreshNowInternal(expectedEpoch = epoch)
         }
-        if (!current.isPaired || current.demoMode) return
-        launchSessionJob { epoch -> refreshNowInternal(expectedEpoch = epoch) }
     }
 
     internal suspend fun refreshNowForTest() = refreshNowInternal()
+
+    internal suspend fun awaitPendingPersistenceForTest() {
+        hydrationJob.join()
+        val barrier = CompletableDeferred<Unit>()
+        if (persistenceChannel.trySend(PersistenceOp.Barrier(barrier)).isSuccess) {
+            barrier.await()
+        }
+    }
 
     private fun isSessionCurrent(epoch: Long): Boolean = !closed.get() && sessionEpoch == epoch
 
@@ -551,6 +712,9 @@ class LiveCompanionRepository(
     }
 
     private suspend fun refreshNowInternal(expectedEpoch: Long? = null) {
+        if (expectedEpoch == null) {
+            hydrationJob.join()
+        }
         val coroutineContext = currentCoroutineContext()
         val epoch: Long
         val current: CompanionUiState
@@ -681,70 +845,82 @@ class LiveCompanionRepository(
     }
 
     override fun updateAlertsEnabled(enabled: Boolean) {
-        _state.update { it.copy(alertPrefs = it.alertPrefs.copy(alertsEnabled = enabled)) }
-        persistConfig()
+        synchronized(sessionLock) {
+            _state.update { it.copy(alertPrefs = it.alertPrefs.copy(alertsEnabled = enabled)) }
+            enqueuePersistConfigLocked()
+        }
     }
 
     override fun updateAlertWindow(window: AlertWindow, enabled: Boolean) {
-        _state.update { prev ->
-            val updated = when (window) {
-                AlertWindow.FIVE_HOURS -> prev.alertPrefs.copy(enable5hWindow = enabled)
-                AlertWindow.WEEKLY -> prev.alertPrefs.copy(enableWeeklyWindow = enabled)
+        synchronized(sessionLock) {
+            _state.update { prev ->
+                val updated = when (window) {
+                    AlertWindow.FIVE_HOURS -> prev.alertPrefs.copy(enable5hWindow = enabled)
+                    AlertWindow.WEEKLY -> prev.alertPrefs.copy(enableWeeklyWindow = enabled)
+                }
+                prev.copy(alertPrefs = updated)
             }
-            prev.copy(alertPrefs = updated)
+            enqueuePersistConfigLocked()
         }
-        persistConfig()
     }
 
     override fun updateAlertBand(band: AlertBand, enabled: Boolean) {
-        _state.update { prev ->
-            val updatedBands = if (enabled) {
-                prev.alertPrefs.enabledRemainingBands + band
-            } else {
-                prev.alertPrefs.enabledRemainingBands - band
+        synchronized(sessionLock) {
+            _state.update { prev ->
+                val updatedBands = if (enabled) {
+                    prev.alertPrefs.enabledRemainingBands + band
+                } else {
+                    prev.alertPrefs.enabledRemainingBands - band
+                }
+                prev.copy(alertPrefs = prev.alertPrefs.copy(enabledRemainingBands = updatedBands))
             }
-            prev.copy(alertPrefs = prev.alertPrefs.copy(enabledRemainingBands = updatedBands))
+            enqueuePersistConfigLocked()
         }
-        persistConfig()
     }
 
     override fun updateNotificationPermission(granted: Boolean) {
-        _state.update { it.copy(alertPrefs = it.alertPrefs.copy(notificationsPermissionGranted = granted)) }
+        synchronized(sessionLock) {
+            permissionOverridden = true
+            _state.update { it.copy(alertPrefs = it.alertPrefs.copy(notificationsPermissionGranted = granted)) }
+        }
     }
 
     override fun addOrReplaceFavorite(candidate: FavoriteMetricRef, replaceIndex: Int?) {
-        _state.update { current ->
-            if (current.favorites.contains(candidate)) return@update current
-            val updated = when {
-                current.favorites.size < CompanionUiState.MAX_FAVORITES -> current.favorites + candidate
-                replaceIndex != null && replaceIndex in current.favorites.indices ->
-                    current.favorites.toMutableList().also { list -> list[replaceIndex] = candidate }
-                else -> current.favorites
+        synchronized(sessionLock) {
+            _state.update { current ->
+                if (current.favorites.contains(candidate)) return@update current
+                val updated = when {
+                    current.favorites.size < CompanionUiState.MAX_FAVORITES -> current.favorites + candidate
+                    replaceIndex != null && replaceIndex in current.favorites.indices ->
+                        current.favorites.toMutableList().also { list -> list[replaceIndex] = candidate }
+                    else -> current.favorites
+                }
+                current.copy(favorites = updated)
             }
-            current.copy(favorites = updated)
+            enqueuePersistConfigLocked(updateWidgetsAfter = true)
         }
-        persistConfig()
-        scope.launch { updateWidgets() }
     }
 
     override fun removeFavorite(target: FavoriteMetricRef) {
-        _state.update { current ->
-            current.copy(favorites = current.favorites.filterNot { it == target })
+        synchronized(sessionLock) {
+            _state.update { current ->
+                current.copy(favorites = current.favorites.filterNot { it == target })
+            }
+            enqueuePersistConfigLocked(updateWidgetsAfter = true)
         }
-        persistConfig()
-        scope.launch { updateWidgets() }
     }
 
     override fun moveFavorite(fromIndex: Int, toIndex: Int) {
-        _state.update { current ->
-            if (fromIndex !in current.favorites.indices || toIndex !in current.favorites.indices) return@update current
-            val list = current.favorites.toMutableList()
-            val item = list.removeAt(fromIndex)
-            list.add(toIndex, item)
-            current.copy(favorites = list)
+        synchronized(sessionLock) {
+            _state.update { current ->
+                if (fromIndex !in current.favorites.indices || toIndex !in current.favorites.indices) return@update current
+                val list = current.favorites.toMutableList()
+                val item = list.removeAt(fromIndex)
+                list.add(toIndex, item)
+                current.copy(favorites = list)
+            }
+            enqueuePersistConfigLocked(updateWidgetsAfter = true)
         }
-        persistConfig()
-        scope.launch { updateWidgets() }
     }
 
     override fun notifyMissingAccountRedirect() {
@@ -767,15 +943,17 @@ class LiveCompanionRepository(
             pairingInFlight.set(false)
             jobsToCancel = activeSessionJobs.toList()
             activeSessionJobs.clear()
+            pendingWipe?.complete(Unit)
+            persistenceChannel.close()
             sqliteStore.close()
         }
         jobsToCancel.forEach { it.cancel() }
         scope.cancel()
     }
 
-    private fun persistConfig() {
+    private fun captureConfigSnapshot(): PersistedConfigSnapshot {
         val current = _state.value
-        sqliteStore.saveConfig(
+        return PersistedConfigSnapshot(
             isPaired = current.isPaired,
             demoMode = current.demoMode,
             hostUrl = current.hostUrl,
@@ -789,6 +967,47 @@ class LiveCompanionRepository(
             enabledRemainingBands = current.alertPrefs.enabledRemainingBands,
             favorites = current.favorites,
         )
+    }
+
+    private fun enqueuePersistConfigLocked(updateWidgetsAfter: Boolean = false) {
+        if (closed.get()) return
+        val epoch = sessionEpoch
+        configVersion += 1
+        val version = configVersion
+        persistenceChannel.trySend(
+            PersistenceOp.SaveConfig(
+                epoch = epoch,
+                version = version,
+                config = captureConfigSnapshot(),
+            ),
+        )
+        if (updateWidgetsAfter) {
+            persistenceChannel.trySend(PersistenceOp.UpdateWidgets(epoch))
+        }
+    }
+
+    private fun persistConfigLocked() {
+        if (closed.get()) return
+        configVersion += 1
+        writeConfigLocked(captureConfigSnapshot(), configVersion)
+    }
+
+    private fun writeConfigLocked(config: PersistedConfigSnapshot, version: Long) {
+        sqliteStore.saveConfig(
+            isPaired = config.isPaired,
+            demoMode = config.demoMode,
+            hostUrl = config.hostUrl,
+            hostId = config.hostId,
+            bluetoothDeviceAddress = config.bluetoothDeviceAddress,
+            bluetoothHostLabel = config.bluetoothHostLabel,
+            transportMode = config.transportMode,
+            alertsEnabled = config.alertsEnabled,
+            enable5hWindow = config.enable5hWindow,
+            enableWeeklyWindow = config.enableWeeklyWindow,
+            enabledRemainingBands = config.enabledRemainingBands,
+            favorites = config.favorites,
+        )
+        lastWrittenConfigVersion = maxOf(lastWrittenConfigVersion, version)
     }
 
     companion object {

@@ -115,10 +115,12 @@ fun CompanionApp(
         is CompanionRoute.AccountDetail -> {
             val targetAccount = uiState.findAccount(currentRoute.accountId)
             if (targetAccount == null) {
-                LaunchedEffect(currentRoute.accountId, uiState.snapshot) {
-                    backStack.clear()
-                    backStack.add(CompanionRoute.Cotas)
-                    onEvent(CompanionEvent.MissingAccountRedirected)
+                if (uiState.isHydrated) {
+                    LaunchedEffect(currentRoute.accountId, uiState.snapshot) {
+                        backStack.clear()
+                        backStack.add(CompanionRoute.Cotas)
+                        onEvent(CompanionEvent.MissingAccountRedirected)
+                    }
                 }
             } else {
                 AccountDetailScreen(

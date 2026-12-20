@@ -45,7 +45,8 @@ class MainViewModel(
     private val login: ProviderLogin,
 ) : ViewModel() {
     val accounts: StateFlow<List<Account>> = repository.accounts
-    val loadError: String? = repository.loadError
+    val loadError: StateFlow<String?> = repository.loadError
+    val loaded: StateFlow<Boolean> = repository.loaded
 
     private val refreshingState = MutableStateFlow(false)
     val refreshing: StateFlow<Boolean> = refreshingState.asStateFlow()
@@ -59,6 +60,10 @@ class MainViewModel(
     private var signInJob: Job? = null
     private var pendingTargetAccountId: String? = null
     private var pastes = Channel<String>(Channel.CONFLATED)
+
+    init {
+        viewModelScope.launch { repository.ensureLoaded() }
+    }
 
     fun refreshAll() {
         if (refreshingState.value) return
@@ -74,9 +79,12 @@ class MainViewModel(
 
     /** On opening the app, refresh when the newest value is over a minute old. */
     fun refreshIfStale() {
-        viewModelScope.launch { repository.checkWeeklyRenewals() }
-        val now = System.currentTimeMillis()
-        if (accounts.value.any { now - (it.lastUpdatedMillis ?: 0L) > 60_000 }) refreshAll()
+        viewModelScope.launch {
+            repository.ensureLoaded()
+            repository.checkWeeklyRenewals()
+            val now = System.currentTimeMillis()
+            if (accounts.value.any { now - (it.lastUpdatedMillis ?: 0L) > 60_000 }) refreshAll()
+        }
     }
 
     fun refresh(account: Account) {

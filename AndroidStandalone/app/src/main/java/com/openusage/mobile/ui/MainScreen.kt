@@ -74,6 +74,8 @@ fun MainScreen(
     clock: () -> Long = System::currentTimeMillis,
 ) {
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
+    val loadError by viewModel.loadError.collectAsStateWithLifecycle()
+    val loaded by viewModel.loaded.collectAsStateWithLifecycle()
     val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
     val refreshingAccountIds by viewModel.refreshingAccountIds.collectAsStateWithLifecycle()
     val signIn by viewModel.signIn.collectAsStateWithLifecycle()
@@ -116,9 +118,9 @@ fun MainScreen(
                     }
                 }
 
-                if (accounts.isEmpty()) {
+                if (loaded && accounts.isEmpty()) {
                     item(key = "empty") {
-                        EmptyState(Modifier.fillMaxWidth().padding(vertical = 32.dp), viewModel.loadError) { choosingProvider = true }
+                        EmptyState(Modifier.fillMaxWidth().padding(vertical = 32.dp), loadError) { choosingProvider = true }
                     }
                 }
 
@@ -339,7 +341,7 @@ private fun NotificationPermissionRequest(hasAccounts: Boolean) {
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     LaunchedEffect(hasAccounts) {
         val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-        if (hasAccounts && !granted && !store.permissionPromptShown) {
+        if (hasAccounts && !granted && !store.isPermissionPromptShown()) {
             store.permissionPromptShown = true
             launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }

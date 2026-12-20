@@ -9,12 +9,16 @@ import com.openusage.mobile.core.MemorySecretStore
 import com.openusage.mobile.core.Provider
 import com.openusage.mobile.core.ProviderApi
 import com.openusage.mobile.core.ProviderLogin
+import com.openusage.mobile.core.SecretStore
 import com.openusage.mobile.core.UsageService
 import com.openusage.mobile.ui.MainViewModel
 import com.openusage.mobile.ui.SignInState
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import java.net.URI
@@ -25,8 +29,10 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = android.app.Application::class)
@@ -154,6 +160,106 @@ class MainViewModelTest {
         assertEquals(initial.alertMarks, updated.alertMarks)
         assertEquals(initial.weeklyRenewalMarks, updated.weeklyRenewalMarks)
         assertTrue(updated.usageHistory.containsAll(initial.usageHistory))
+    }
+
+    @Test
+    fun loadsAccountsOffCallerThreadAndRefreshIfStaleWaitsForHydration() {
+        val callerThread = Thread.currentThread().name
+        val readThread = AtomicReference<String?>(null)
+        val readStarted = CountDownLatch(1)
+        val releaseRead = CountDownLatch(1)
+        val usageCalls = AtomicInteger(0)
+
+        val seedStore = MemorySecretStore()
+        val seedApi = ProviderApi(HttpClient { HttpResponse(200, "{}") })
+        val seedRepo = AccountRepository(seedStore, ProviderLogin(seedApi), UsageService(seedApi))
+        runBlocking {
+            seedRepo.add(Provider.CODEX, LoginResult("voce@exemplo.com", Credential("token")))
+        }
+
+        val blockingStore = object : SecretStore {
+            override fun read(): String? {
+                readThread.set(Thread.currentThread().name)
+                readStarted.countDown()
+                assertTrue("Timed out waiting to release store read", releaseRead.await(5, TimeUnit.SECONDS))
+                return seedStore.value
+            }
+
+            override fun write(text: String) {
+                seedStore.value = text
+            }
+        }
+        val http = HttpClient {
+            usageCalls.incrementAndGet()
+            HttpResponse(200, """{"plan_type":"plus","rate_limit":{"primary_window":{"used_percent":42.0}}}""")
+        }
+        val executor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "viewmodel-test-io")
+        }
+        try {
+            val api = ProviderApi(http)
+            val login = ProviderLogin(api)
+            val repository = AccountRepository(
+                store = blockingStore,
+                login = login,
+                usage = UsageService(api),
+                ioDispatcher = executor.asCoroutineDispatcher(),
+            )
+            // Repository creation must not run store.read synchronously.
+            assertNull(readThread.get())
+            assertFalse(repository.loaded.value)
+
+            val viewModel = MainViewModel(repository, login)
+            assertFalse(viewModel.loaded.value)
+            assertTrue(viewModel.accounts.value.isEmpty())
+
+            // Trigger refreshIfStale while hydration is still blocked; it must await load and then refresh.
+            viewModel.refreshIfStale()
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertTrue("Expected store.read to begin on ioDispatcher", readStarted.await(5, TimeUnit.SECONDS))
+            assertTrue("Expected viewmodel-test-io thread, got ${readThread.get()}", readThread.get()!!.startsWith("viewmodel-test-io"))
+            assertNotEquals(callerThread, readThread.get())
+
+            releaseRead.countDown()
+            waitUntil {
+                viewModel.loaded.value &&
+                    viewModel.accounts.value.size == 1 &&
+                    viewModel.accounts.value.single().lastSnapshot != null &&
+                    !viewModel.refreshing.value
+            }
+            assertEquals(1, usageCalls.get())
+            assertNull(viewModel.loadError.value)
+        } finally {
+            releaseRead.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun exposesLoadErrorAsStateFlowWhenStoreReadFails() {
+        val failingStore = object : SecretStore {
+            override fun read(): String = throw IllegalStateException("keystore broken")
+            override fun write(text: String) = Unit
+        }
+        val executor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "viewmodel-error-io")
+        }
+        try {
+            val api = ProviderApi(HttpClient { HttpResponse(200, "{}") })
+            val login = ProviderLogin(api)
+            val repository = AccountRepository(
+                store = failingStore,
+                login = login,
+                usage = UsageService(api),
+                ioDispatcher = executor.asCoroutineDispatcher(),
+            )
+            val viewModel = MainViewModel(repository, login)
+            waitUntil { viewModel.loaded.value }
+            assertTrue(viewModel.accounts.value.isEmpty())
+            assertNotNull(viewModel.loadError.value)
+        } finally {
+            executor.shutdownNow()
+        }
     }
 
     private fun waitUntil(timeoutMs: Long = 5_000L, predicate: () -> Boolean) {

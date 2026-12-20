@@ -25,12 +25,15 @@ import com.openusage.companion.ui.CompanionViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -40,6 +43,7 @@ import org.robolectric.annotation.Config
 import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -248,6 +252,7 @@ class CompanionLifecycleCleanupTest {
 
             releaseFetch.countDown()
             refreshJob.await()
+            repo.awaitPendingPersistenceForTest()
 
             val state = repo.state.value
             assertTrue(repo.isScopeActive)
@@ -473,6 +478,257 @@ class CompanionLifecycleCleanupTest {
             assertEquals(0, onSuccessCalls.get())
         } finally {
             releasePair.complete(Unit)
+            repo.close()
+        }
+    }
+
+    @Test
+    fun constructorAndUiEventsRunVaultAndSqliteOffCallingThreadInOrder() = runBlocking {
+        val callerThread = Thread.currentThread().name
+        val sqliteStore = newCleanStore("companion_offload_ordering.db")
+        seedPairedTailscaleConfig(sqliteStore)
+
+        val ioThreads = CopyOnWriteArrayList<String>()
+        val blockHydration = CountDownLatch(1)
+        val hydrationStarted = CountDownLatch(1)
+        val vault = object : SecretVault {
+            @Volatile private var token: String? = "tailscale-token-1234567890"
+            @Volatile private var bleToken: String? = "ble-token-1234567890"
+
+            override fun saveToken(token: String) {
+                ioThreads.add(Thread.currentThread().name)
+                this.token = token
+            }
+
+            override fun readToken(): String? {
+                ioThreads.add(Thread.currentThread().name)
+                hydrationStarted.countDown()
+                blockHydration.await(5, TimeUnit.SECONDS)
+                return token
+            }
+
+            override fun saveBluetoothToken(token: String) {
+                ioThreads.add(Thread.currentThread().name)
+                bleToken = token
+            }
+
+            override fun readBluetoothToken(): String? {
+                ioThreads.add(Thread.currentThread().name)
+                return bleToken
+            }
+
+            override fun clearBluetoothToken() {
+                ioThreads.add(Thread.currentThread().name)
+                bleToken = null
+            }
+
+            override fun clear() {
+                ioThreads.add(Thread.currentThread().name)
+                token = null
+                bleToken = null
+            }
+        }
+
+        val executor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "companion-test-io")
+        }
+        val api = CompanionApiClient(object : CompanionTransport {
+            override fun execute(method: String, url: String, bearerToken: String?, jsonBody: String?): HttpResponseData =
+                HttpResponseData(200, validLowRemainingSnapshotJson())
+        })
+        val repo = LiveCompanionRepository(
+            appContext = context,
+            sqliteStore = sqliteStore,
+            vault = vault,
+            api = api,
+            fixtureReader = { path ->
+                ioThreads.add(Thread.currentThread().name)
+                fixtureReader()(path)
+            },
+            ioDispatcher = executor.asCoroutineDispatcher(),
+            mainDispatcher = Dispatchers.Unconfined,
+            scheduleWork = {},
+            cancelWork = { ioThreads.add(Thread.currentThread().name) },
+            notifyAlerts = {},
+            updateWidgets = {},
+        )
+
+        try {
+            // Constructor returned immediately without blocking on the single-threaded ioDispatcher.
+            assertFalse(repo.state.value.isHydrated)
+            assertTrue(hydrationStarted.await(5, TimeUnit.SECONDS))
+            blockHydration.countDown()
+            repo.awaitPendingPersistenceForTest()
+            assertTrue(repo.state.value.isHydrated)
+            assertTrue(repo.state.value.isPaired)
+
+            // Rapidly toggle alerts, favorites, and transport mode; in-memory state updates immediately
+            // and persisted config reflects the final state in exact order.
+            val favA = FavoriteMetricRef("cl-1", "session")
+            val favB = FavoriteMetricRef("co-1", "5h")
+            repo.updateAlertsEnabled(false)
+            repo.updateAlertsEnabled(true)
+            repo.updateAlertWindow(AlertWindow.FIVE_HOURS, false)
+            repo.updateAlertBand(AlertBand.REM_20, false)
+            repo.addOrReplaceFavorite(favA)
+            repo.addOrReplaceFavorite(favB)
+            repo.moveFavorite(0, 1)
+            repo.setTransportMode(TransportMode.AUTO)
+
+            assertEquals(listOf(favB, favA), repo.state.value.favorites)
+            assertTrue(repo.state.value.alertPrefs.alertsEnabled)
+            assertFalse(repo.state.value.alertPrefs.enable5hWindow)
+            assertFalse(AlertBand.REM_20 in repo.state.value.alertPrefs.enabledRemainingBands)
+            assertEquals(TransportMode.AUTO, repo.state.value.transportMode)
+
+            repo.awaitPendingPersistenceForTest()
+            val persisted = sqliteStore.load(includeWindowStates = false)
+            assertEquals(listOf(favB, favA), persisted.favorites)
+            assertTrue(persisted.alertsEnabled)
+            assertFalse(persisted.enable5hWindow)
+            assertFalse(AlertBand.REM_20 in persisted.enabledRemainingBands)
+            assertEquals(TransportMode.AUTO, persisted.transportMode)
+
+            // Offload clearBluetoothPairing, selectScenario, and disconnectAndClearLocalData off caller thread.
+            repo.clearBluetoothPairing()
+            repo.selectScenario(SimulationScenario.VALID)
+            repo.awaitPendingPersistenceForTest()
+            assertTrue(repo.state.value.demoMode)
+
+            repo.disconnectAndClearLocalData()
+            assertFalse(repo.state.value.isPaired)
+            assertFalse(repo.state.value.demoMode)
+            repo.awaitPendingPersistenceForTest()
+            assertFalse(sqliteStore.load(includeWindowStates = false).isPaired)
+
+            assertTrue(ioThreads.isNotEmpty())
+            ioThreads.forEach { threadName ->
+                assertTrue("Expected companion-test-io thread, got $threadName", threadName.startsWith("companion-test-io"))
+                assertNotEquals(callerThread, threadName)
+            }
+        } finally {
+            blockHydration.countDown()
+            repo.close()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun disconnectInvalidatesInFlightHydrationAndQueuedConfigWrites() = runBlocking {
+        val sqliteStore = newCleanStore("companion_disconnect_hydration_race.db")
+        seedPairedTailscaleConfig(sqliteStore)
+
+        val hydrationStarted = CountDownLatch(1)
+        val releaseHydration = CountDownLatch(1)
+        val vault = object : SecretVault {
+            @Volatile private var token: String? = "tailscale-token-1234567890"
+            override fun saveToken(token: String) { this.token = token }
+            override fun readToken(): String? {
+                hydrationStarted.countDown()
+                releaseHydration.await(5, TimeUnit.SECONDS)
+                return token
+            }
+            override fun clear() { token = null }
+        }
+        val api = CompanionApiClient(object : CompanionTransport {
+            override fun execute(method: String, url: String, bearerToken: String?, jsonBody: String?): HttpResponseData =
+                HttpResponseData(503, "")
+        })
+        val repo = LiveCompanionRepository(
+            appContext = context,
+            sqliteStore = sqliteStore,
+            vault = vault,
+            api = api,
+            fixtureReader = fixtureReader(),
+            ioDispatcher = Dispatchers.IO,
+            mainDispatcher = Dispatchers.Unconfined,
+            scheduleWork = {},
+            cancelWork = {},
+            notifyAlerts = {},
+            updateWidgets = {},
+        )
+
+        try {
+            assertTrue(hydrationStarted.await(5, TimeUnit.SECONDS))
+            // Queue a config write while hydration is still in flight, then disconnect.
+            repo.updateAlertsEnabled(false)
+            repo.disconnectAndClearLocalData()
+            assertTrue(repo.state.value.isHydrated)
+            assertFalse(repo.state.value.isPaired)
+
+            releaseHydration.countDown()
+            repo.awaitPendingPersistenceForTest()
+
+            assertFalse(repo.state.value.isPaired)
+            assertNull(vault.readToken())
+            assertFalse(sqliteStore.load(includeWindowStates = false).isPaired)
+        } finally {
+            releaseHydration.countDown()
+            repo.close()
+        }
+    }
+
+    @Test
+    fun refreshOnForegroundAwaitsInitialHydrationBeforeCheckingPairedState() = runBlocking {
+        val sqliteStore = newCleanStore("companion_foreground_awaits_hydration.db")
+        seedPairedTailscaleConfig(sqliteStore)
+
+        val hydrationStarted = CountDownLatch(1)
+        val releaseHydration = CountDownLatch(1)
+        val fetchCalled = CountDownLatch(1)
+        val vault = object : SecretVault {
+            @Volatile private var token: String? = "tailscale-token-1234567890"
+            private val firstRead = AtomicBoolean(true)
+            override fun saveToken(token: String) { this.token = token }
+            override fun readToken(): String? {
+                if (firstRead.compareAndSet(true, false)) {
+                    hydrationStarted.countDown()
+                    releaseHydration.await(5, TimeUnit.SECONDS)
+                }
+                return token
+            }
+            override fun clear() { token = null }
+        }
+        val api = CompanionApiClient(object : CompanionTransport {
+            override fun execute(method: String, url: String, bearerToken: String?, jsonBody: String?): HttpResponseData {
+                fetchCalled.countDown()
+                return HttpResponseData(200, validLowRemainingSnapshotJson())
+            }
+        })
+        val repo = LiveCompanionRepository(
+            appContext = context,
+            sqliteStore = sqliteStore,
+            vault = vault,
+            api = api,
+            fixtureReader = fixtureReader(),
+            clock = { Instant.parse("2026-12-01T12:41:30Z") },
+            ioDispatcher = Dispatchers.IO,
+            mainDispatcher = Dispatchers.Unconfined,
+            scheduleWork = {},
+            cancelWork = {},
+            notifyAlerts = {},
+            updateWidgets = {},
+        )
+
+        try {
+            assertTrue(hydrationStarted.await(5, TimeUnit.SECONDS))
+            assertFalse(repo.state.value.isHydrated)
+            assertFalse(repo.state.value.isPaired)
+
+            // Called before hydration finishes; must await hydration and then fetch.
+            repo.refreshOnForeground()
+            releaseHydration.countDown()
+
+            assertTrue("Expected foreground refresh to fetch after hydration", fetchCalled.await(5, TimeUnit.SECONDS))
+            val deadline = System.currentTimeMillis() + 5_000L
+            while (System.currentTimeMillis() < deadline && repo.state.value.snapshot == null) {
+                Thread.sleep(10)
+            }
+            assertNotNull(repo.state.value.snapshot)
+            assertTrue(repo.state.value.isPaired)
+            assertTrue(repo.state.value.isHydrated)
+        } finally {
+            releaseHydration.countDown()
             repo.close()
         }
     }

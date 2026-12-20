@@ -52,20 +52,40 @@ class AccountRepository(
     private val refreshLocks = ConcurrentHashMap<String, Mutex>()
     private val credentialGenerations = mutableMapOf<String, Long>()
 
+    private val loadErrorState = MutableStateFlow<String?>(null)
     /** Set when the saved accounts could not be decrypted or read; the list starts empty and the user signs in again. */
-    var loadError: String? = null
-        private set
+    val loadError: StateFlow<String?> = loadErrorState.asStateFlow()
 
-    private val state = MutableStateFlow(load())
+    private val loadedState = MutableStateFlow(false)
+    /** True once the initial read from [store] has completed (whether it succeeded or failed). */
+    val loaded: StateFlow<Boolean> = loadedState.asStateFlow()
+
+    private val state = MutableStateFlow<List<Account>>(emptyList())
     val accounts: StateFlow<List<Account>> = state.asStateFlow()
 
-    private fun load(): List<Account> = try {
+    private data class LoadResult(val accounts: List<Account>, val error: String?)
+
+    /** Loads persisted accounts from [store] on [ioDispatcher] once. Safe to call concurrently. */
+    suspend fun ensureLoaded() {
+        if (loadedState.value) return
+        mutex.withLock { ensureLoadedLocked() }
+    }
+
+    private suspend fun ensureLoadedLocked() {
+        if (loadedState.value) return
+        val result = withContext(ioDispatcher) { load() }
+        state.value = result.accounts
+        loadErrorState.value = result.error
+        loadedState.value = true
+    }
+
+    private fun load(): LoadResult = try {
         val text = store.read()
-        if (text == null) emptyList() else LenientJson.decodeFromString(StoredAccounts.serializer(), text).accounts
+        val accounts = if (text == null) emptyList() else LenientJson.decodeFromString(StoredAccounts.serializer(), text).accounts
+        LoadResult(accounts, null)
     } catch (error: Exception) {
         log("Stored accounts could not be read", error)
-        loadError = "Não foi possível ler as contas salvas neste aparelho. Adicione as contas de novo."
-        emptyList()
+        LoadResult(emptyList(), "Não foi possível ler as contas salvas neste aparelho. Adicione as contas de novo.")
     }
 
     private suspend fun save(accounts: List<Account>, onCommitted: () -> Unit = {}) {
@@ -81,6 +101,7 @@ class AccountRepository(
 
     /** Adds a signed-in account at the bottom. Signing in to an account already in the list replaces its sign-in. */
     suspend fun add(provider: Provider, result: LoginResult, targetAccountId: String? = null): Account = mutex.withLock {
+        ensureLoadedLocked()
         val identity = result.credential.identity()
         val current = state.value
         val existing = identity?.let { id ->
@@ -114,6 +135,7 @@ class AccountRepository(
     private fun Credential.identity(): String? = extras[Credential.IDENTITY]?.takeIf { it.isNotBlank() }
 
     suspend fun remove(id: String) = mutex.withLock {
+        ensureLoadedLocked()
         save(
             state.value.filterNot { it.id == id },
             onCommitted = {
@@ -126,6 +148,7 @@ class AccountRepository(
 
     /** Refreshes every account in parallel; one account's failure shows on its card only. */
     suspend fun refreshAll() = coroutineScope {
+        ensureLoaded()
         state.value.map { account -> async { refresh(account.id) } }.awaitAll()
         Unit
     }
@@ -135,6 +158,7 @@ class AccountRepository(
      * same single-use refresh token twice.
      */
     suspend fun refresh(id: String) {
+        ensureLoaded()
         refreshLocks.getOrPut(id) { Mutex() }.withLock { refreshLocked(id) }
     }
 
@@ -142,6 +166,7 @@ class AccountRepository(
     suspend fun checkWeeklyRenewals() {
         val callbacks = mutableListOf<Pair<Account, List<WeeklyRenewalReminder>>>()
         mutex.withLock {
+            ensureLoadedLocked()
             val now = clock()
             val updated = state.value.map { account ->
                 val snapshot = account.lastSnapshot ?: return@map account

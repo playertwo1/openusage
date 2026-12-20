@@ -149,7 +149,9 @@ fun CotasScreen(
                     color = CompanionTokens.TextPrimary,
                 )
                 Text(
-                    text = if (uiState.connectionOnline && uiState.isPaired) {
+                    text = if (!uiState.isHydrated) {
+                        "Carregando dados salvos..."
+                    } else if (uiState.connectionOnline && uiState.isPaired) {
                         "Selecione uma conta para ver todos os limites."
                     } else if (!uiState.isPaired) {
                         "Conecte seu celular ao PC por Tailscale ou Bluetooth."
@@ -205,22 +207,24 @@ fun CotasScreen(
             }
         }
 
-        item(key = "connection-status") {
-            val ageText = latestObserved?.let { formatDataAge(it, uiState.now) }
-            ConnectionStatusSection(
-                uiState = uiState,
-                latestObservedText = latestObserved?.let {
-                    SnapshotFormatting.formatClockTime(it, uiState.zoneId)
-                },
-                dataAgeText = ageText,
-                onRetry = { onEvent(CompanionEvent.RetryConnection) },
-                onOpenSettings = onOpenSettings,
-                onOpenPairing = onOpenPairing,
-                onOpenBluetoothPairing = onOpenBluetoothPairing,
-            )
+        if (uiState.isHydrated) {
+            item(key = "connection-status") {
+                val ageText = latestObserved?.let { formatDataAge(it, uiState.now) }
+                ConnectionStatusSection(
+                    uiState = uiState,
+                    latestObservedText = latestObserved?.let {
+                        SnapshotFormatting.formatClockTime(it, uiState.zoneId)
+                    },
+                    dataAgeText = ageText,
+                    onRetry = { onEvent(CompanionEvent.RetryConnection) },
+                    onOpenSettings = onOpenSettings,
+                    onOpenPairing = onOpenPairing,
+                    onOpenBluetoothPairing = onOpenBluetoothPairing,
+                )
+            }
         }
 
-        if (uiState.isPaired && groups.isEmpty()) {
+        if (uiState.isHydrated && uiState.isPaired && groups.isEmpty()) {
             item(key = "empty-accounts") {
                 GroupedCard {
                     Column(

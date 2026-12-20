@@ -1,10 +1,18 @@
 package com.openusage.mobile.data
 
 import android.content.Context
+import android.content.SharedPreferences
 import com.openusage.mobile.core.QuotaAlerts
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 /** What the user wants to be notified about. Everything starts on. */
 data class NotificationSettings(
@@ -17,30 +25,88 @@ data class NotificationSettings(
 )
 
 /** Persists [NotificationSettings] in the app's private preferences. */
-class NotificationSettingsStore(context: Context) {
-    private val prefs = context.getSharedPreferences("notification_settings", Context.MODE_PRIVATE)
-    private val state = MutableStateFlow(load())
+class NotificationSettingsStore(
+    context: Context,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher),
+) {
+    private val appContext = context.applicationContext
+    private val prefs: SharedPreferences by lazy {
+        appContext.getSharedPreferences("notification_settings", Context.MODE_PRIVATE)
+    }
+    private val lock = Any()
+    private var hasLocalSettingsUpdate = false
+    private var promptShownCache: Boolean? = null
+    private val pendingSettings = Channel<NotificationSettings>(Channel.CONFLATED)
+    private val pendingPromptShown = Channel<Boolean>(Channel.CONFLATED)
+
+    private val state = MutableStateFlow(NotificationSettings())
     val settings: StateFlow<NotificationSettings> = state.asStateFlow()
 
     val current: NotificationSettings get() = state.value
 
+    private val hydrationJob: Job
+
+    init {
+        hydrationJob = scope.launch {
+            val loadedSettings = load()
+            val loadedPromptShown = prefs.getBoolean(PROMPT_SHOWN, false)
+            synchronized(lock) {
+                if (!hasLocalSettingsUpdate) {
+                    state.value = loadedSettings
+                }
+                if (promptShownCache == null) {
+                    promptShownCache = loadedPromptShown
+                }
+            }
+        }
+        scope.launch {
+            for (next in pendingSettings) {
+                prefs.edit()
+                    .putBoolean(ENABLED, next.enabled)
+                    .putBoolean(FIVE_HOUR, next.fiveHour)
+                    .putBoolean(WEEKLY, next.weekly)
+                    .putStringSet(THRESHOLDS, next.thresholds.map(Int::toString).toSet())
+                    .putBoolean(RENEWAL_48, next.renewal48h)
+                    .putBoolean(RENEWAL_24, next.renewal24h)
+                    .apply()
+            }
+        }
+        scope.launch {
+            for (shown in pendingPromptShown) {
+                prefs.edit().putBoolean(PROMPT_SHOWN, shown).apply()
+            }
+        }
+    }
+
+    suspend fun ensureLoaded() {
+        hydrationJob.join()
+    }
+
     fun update(change: (NotificationSettings) -> NotificationSettings) {
-        val next = change(state.value)
-        prefs.edit()
-            .putBoolean(ENABLED, next.enabled)
-            .putBoolean(FIVE_HOUR, next.fiveHour)
-            .putBoolean(WEEKLY, next.weekly)
-            .putStringSet(THRESHOLDS, next.thresholds.map(Int::toString).toSet())
-            .putBoolean(RENEWAL_48, next.renewal48h)
-            .putBoolean(RENEWAL_24, next.renewal24h)
-            .apply()
-        state.value = next
+        val next = synchronized(lock) {
+            hasLocalSettingsUpdate = true
+            val updated = change(state.value)
+            state.value = updated
+            updated
+        }
+        pendingSettings.trySend(next)
     }
 
     /** The automatic permission prompt is shown once per install; Settings can ask again. */
     var permissionPromptShown: Boolean
-        get() = prefs.getBoolean(PROMPT_SHOWN, false)
-        set(value) { prefs.edit().putBoolean(PROMPT_SHOWN, value).apply() }
+        get() = synchronized(lock) { promptShownCache } ?: false
+        set(value) {
+            synchronized(lock) {
+                promptShownCache = value
+            }
+            pendingPromptShown.trySend(value)
+        }
+
+    suspend fun isPermissionPromptShown(): Boolean {
+        ensureLoaded()
+        return permissionPromptShown
+    }
 
     private fun load(): NotificationSettings {
         val defaults = NotificationSettings()

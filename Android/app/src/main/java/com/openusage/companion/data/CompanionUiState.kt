@@ -34,6 +34,7 @@ sealed interface ConnectionIssue {
 }
 
 data class CompanionUiState(
+    val isHydrated: Boolean = true,
     val activeScenario: SimulationScenario = SimulationScenario.VALID,
     val isPaired: Boolean = true,
     val demoMode: Boolean = true,

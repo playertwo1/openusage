@@ -39,7 +39,9 @@ class AccountRepositoryTest {
     fun persistsAndReloads() = runTest {
         val store = MemorySecretStore()
         repository(FakeHttp(), store).add(Provider.CODEX, LoginResult("c", Credential("t", "r", 5)))
-        val reloaded = repository(FakeHttp(), store).accounts.value.single()
+        val reloadedRepo = repository(FakeHttp(), store)
+        reloadedRepo.ensureLoaded()
+        val reloaded = reloadedRepo.accounts.value.single()
         assertEquals("c", reloaded.label)
         assertEquals("r", reloaded.credential.refreshToken)
     }
@@ -109,14 +111,18 @@ class AccountRepositoryTest {
     }
 
     @Test
-    fun anUnreadableStoreStartsEmptyAndSaysSo() {
+    fun anUnreadableStoreStartsEmptyAndSaysSo() = runTest {
         val store = object : SecretStore {
             override fun read(): String = throw IllegalStateException("bad tag")
             override fun write(text: String) = Unit
         }
         val repo = repository(FakeHttp(), store)
+        assertFalse(repo.loaded.value)
+        assertNull(repo.loadError.value)
+        repo.ensureLoaded()
+        assertTrue(repo.loaded.value)
         assertEquals(emptyList<Account>(), repo.accounts.value)
-        assertEquals(true, repo.loadError != null)
+        assertTrue(repo.loadError.value != null)
     }
 
     @Test
@@ -463,7 +469,8 @@ class AccountRepositoryTest {
 
         assertTrue(addJob.isCancelled)
         assertEquals("c-updated", repo.accounts.value.single().label)
-        assertEquals("c-updated", repository(FakeHttp(), store).accounts.value.single().label)
+        val reloadedRepo = repository(FakeHttp(), store).also { it.ensureLoaded() }
+        assertEquals("c-updated", reloadedRepo.accounts.value.single().label)
         assertEquals(0, usage.hourlyCacheSize)
 
         // Releasing the stale 429 refresh must be discarded because credentialGenerations was bumped.
@@ -513,7 +520,8 @@ class AccountRepositoryTest {
 
         assertTrue(removeJob.isCancelled)
         assertEquals(emptyList<Account>(), repo.accounts.value)
-        assertEquals(emptyList<Account>(), repository(FakeHttp(), store).accounts.value)
+        val reloadedRepo = repository(FakeHttp(), store).also { it.ensureLoaded() }
+        assertEquals(emptyList<Account>(), reloadedRepo.accounts.value)
         assertEquals(0, usage.hourlyCacheSize)
     }
 
@@ -565,7 +573,7 @@ class AccountRepositoryTest {
 
         assertTrue(refreshJob.isCancelled)
         val inMemory = repo.accounts.value.single()
-        val onDisk = repository(FakeHttp(), store).accounts.value.single()
+        val onDisk = repository(FakeHttp(), store).also { it.ensureLoaded() }.accounts.value.single()
         assertEquals("fresh", inMemory.credential.accessToken)
         assertEquals("fresh-r", inMemory.credential.refreshToken)
         assertEquals(96.0, inMemory.lastSnapshot!!.metrics.single().value, 0.0)
@@ -632,13 +640,13 @@ class AccountRepositoryTest {
         }.exceptionOrNull()
         assertTrue(addError is IllegalStateException)
         assertEquals("tok-1", repo.accounts.value.single().credential.accessToken)
-        assertEquals("tok-1", repository(FakeHttp(), store).accounts.value.single().credential.accessToken)
+        assertEquals("tok-1", repository(FakeHttp(), store).also { it.ensureLoaded() }.accounts.value.single().credential.accessToken)
         assertEquals(1, usage.hourlyCacheSize)
 
         val removeError = runCatching { repo.remove(account.id) }.exceptionOrNull()
         assertTrue(removeError is IllegalStateException)
         assertEquals(account.id, repo.accounts.value.single().id)
-        assertEquals(account.id, repository(FakeHttp(), store).accounts.value.single().id)
+        assertEquals(account.id, repository(FakeHttp(), store).also { it.ensureLoaded() }.accounts.value.single().id)
         assertEquals(1, usage.hourlyCacheSize)
     }
 
@@ -657,7 +665,7 @@ class AccountRepositoryTest {
         assertTrue(failed.needsReauth)
         assertEquals("Sessão expirada. Entre de novo para atualizar esta conta.", failed.lastError)
 
-        val reloaded = repository(FakeHttp(), store).accounts.value.single()
+        val reloaded = repository(FakeHttp(), store).also { it.ensureLoaded() }.accounts.value.single()
         assertTrue(reloaded.needsReauth)
         assertEquals("Sessão expirada. Entre de novo para atualizar esta conta.", reloaded.lastError)
 
@@ -669,9 +677,9 @@ class AccountRepositoryTest {
     }
 
     @Test
-    fun legacyStoredAccountWithoutNeedsReauthDefaultsToFalse() {
+    fun legacyStoredAccountWithoutNeedsReauthDefaultsToFalse() = runTest {
         val legacyJson = """{"version":1,"accounts":[{"id":"legacy-1","provider":"CODEX","label":"ana@empresa.com","credential":{"accessToken":"tok"}}]}"""
-        val reloaded = repository(FakeHttp(), MemorySecretStore(legacyJson)).accounts.value.single()
+        val reloaded = repository(FakeHttp(), MemorySecretStore(legacyJson)).also { it.ensureLoaded() }.accounts.value.single()
         assertFalse(reloaded.needsReauth)
         assertNull(reloaded.lastError)
     }
@@ -924,5 +932,95 @@ class AccountRepositoryTest {
         assertEquals(first.id, updatedFirst.id)
         assertEquals("tok-3", repo.accounts.value[0].credential.accessToken)
         assertEquals("tok-2", repo.accounts.value[1].credential.accessToken)
+    }
+
+    @Test
+    fun constructorDoesNotReadStoreAndEnsureLoadedRunsOnIoDispatcherOnce() = runTest {
+        val callerThread = Thread.currentThread().name
+        val readThreads = mutableListOf<String>()
+        val readCount = AtomicInteger(0)
+        val initialStore = MemorySecretStore()
+        repository(FakeHttp(), initialStore).add(Provider.CODEX, LoginResult("persisted@exemplo.com", Credential("tok")))
+
+        val store = object : SecretStore {
+            override fun read(): String? {
+                readCount.incrementAndGet()
+                synchronized(readThreads) { readThreads += Thread.currentThread().name }
+                return initialStore.value
+            }
+
+            override fun write(text: String) {
+                initialStore.value = text
+            }
+        }
+        val executor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "test-load-io")
+        }
+        try {
+            val api = ProviderApi(FakeHttp())
+            val repo = AccountRepository(
+                store = store,
+                login = ProviderLogin(api) { 10_000_000L },
+                usage = UsageService(api) { 10_000_000L },
+                clock = { 10_000_000L },
+                ioDispatcher = executor.asCoroutineDispatcher(),
+            )
+
+            // Construction must not touch SecretStore synchronously.
+            assertEquals(0, readCount.get())
+            assertFalse(repo.loaded.value)
+            assertEquals(emptyList<Account>(), repo.accounts.value)
+
+            val first = launch(Dispatchers.Default) { repo.ensureLoaded() }
+            val second = launch(Dispatchers.Default) { repo.ensureLoaded() }
+            first.join()
+            second.join()
+
+            assertEquals(1, readCount.get())
+            assertTrue(repo.loaded.value)
+            assertNull(repo.loadError.value)
+            assertEquals(listOf("persisted@exemplo.com"), repo.accounts.value.map { it.label })
+            assertEquals(1, readThreads.size)
+            assertTrue("Expected test-load-io thread, got ${readThreads.single()}", readThreads.single().startsWith("test-load-io"))
+            assertNotEquals(callerThread, readThreads.single())
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun refreshAllAndCheckWeeklyRenewalsLoadPersistedAccountsBeforeRunning() = runTest {
+        val now = 10_000_000L
+        val resetAt = now + 20 * 3_600_000L
+        val persistedAccount = Account(
+            id = "acct-1",
+            provider = Provider.CODEX,
+            label = "worker@exemplo.com",
+            credential = Credential("tok"),
+            lastSnapshot = UsageSnapshot("Plus", listOf(Metric("Weekly", 40.0, resetsAtMillis = resetAt))),
+        )
+        val encoded = """{"version":1,"accounts":[${LenientJson.encodeToString(Account.serializer(), persistedAccount)}]}"""
+        val store = MemorySecretStore(encoded)
+
+        val renewalCallbacks = mutableListOf<String>()
+        val api1 = ProviderApi(FakeHttp())
+        val renewalRepo = AccountRepository(
+            store = store,
+            login = ProviderLogin(api1) { now },
+            usage = UsageService(api1) { now },
+            clock = { now },
+            onWeeklyRenewals = { account, reminders ->
+                if (reminders.isNotEmpty()) renewalCallbacks += account.id
+            },
+        )
+        renewalRepo.checkWeeklyRenewals()
+        assertTrue(renewalRepo.loaded.value)
+        assertEquals(listOf("acct-1"), renewalCallbacks)
+
+        val http = FakeHttp().on("https://chatgpt.com/backend-api/wham/usage", body = codexUsage)
+        val refreshRepo = repository(http, MemorySecretStore(encoded), now = now)
+        refreshRepo.refreshAll()
+        assertTrue(refreshRepo.loaded.value)
+        assertEquals(7.0, refreshRepo.accounts.value.single().lastSnapshot!!.metrics.single().value, 0.0)
     }
 }
