@@ -2,7 +2,9 @@ package com.openusage.mobile.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.util.Log
 import com.openusage.mobile.core.QuotaAlerts
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -62,19 +64,31 @@ class NotificationSettingsStore(
         }
         scope.launch {
             for (next in pendingSettings) {
-                prefs.edit()
-                    .putBoolean(ENABLED, next.enabled)
-                    .putBoolean(FIVE_HOUR, next.fiveHour)
-                    .putBoolean(WEEKLY, next.weekly)
-                    .putStringSet(THRESHOLDS, next.thresholds.map(Int::toString).toSet())
-                    .putBoolean(RENEWAL_48, next.renewal48h)
-                    .putBoolean(RENEWAL_24, next.renewal24h)
-                    .apply()
+                try {
+                    prefs.edit()
+                        .putBoolean(ENABLED, next.enabled)
+                        .putBoolean(FIVE_HOUR, next.fiveHour)
+                        .putBoolean(WEEKLY, next.weekly)
+                        .putStringSet(THRESHOLDS, next.thresholds.map(Int::toString).toSet())
+                        .putBoolean(RENEWAL_48, next.renewal48h)
+                        .putBoolean(RENEWAL_24, next.renewal24h)
+                        .apply()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to persist notification settings", e)
+                }
             }
         }
         scope.launch {
             for (shown in pendingPromptShown) {
-                prefs.edit().putBoolean(PROMPT_SHOWN, shown).apply()
+                try {
+                    prefs.edit().putBoolean(PROMPT_SHOWN, shown).apply()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to persist notification prompt state", e)
+                }
             }
         }
     }
@@ -123,6 +137,7 @@ class NotificationSettingsStore(
     }
 
     private companion object {
+        const val TAG = "NotificationSettings"
         const val ENABLED = "enabled"
         const val FIVE_HOUR = "five_hour"
         const val WEEKLY = "weekly"

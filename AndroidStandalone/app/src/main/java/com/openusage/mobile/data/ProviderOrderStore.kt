@@ -2,6 +2,8 @@ package com.openusage.mobile.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -43,7 +45,13 @@ class ProviderOrderStore(
         }
         scope.launch {
             for (next in pendingOrder) {
-                prefs.edit().putString(KEY, next.joinToString(",")).apply()
+                try {
+                    prefs.edit().putString(KEY, next.joinToString(",")).apply()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to persist provider order", e)
+                }
             }
         }
     }
@@ -63,6 +71,7 @@ class ProviderOrderStore(
     private fun load(): List<String> = prefs.getString(KEY, null)?.split(',')?.filter(String::isNotBlank).orEmpty()
 
     private companion object {
+        const val TAG = "ProviderOrderStore"
         const val KEY = "provider_order"
     }
 }

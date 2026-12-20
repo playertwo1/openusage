@@ -732,4 +732,168 @@ class CompanionLifecycleCleanupTest {
             repo.close()
         }
     }
+
+    @Test
+    fun saveConfigFailureDoesNotKillPersistenceConsumerAndSubsequentWipeClearsVaultAndStore() = runBlocking {
+        val sqliteStore = newCleanStore("companion_save_config_failure_recovery.db")
+        seedPairedTailscaleConfig(sqliteStore)
+        val vault = InMemoryVault(initialToken = "tailscale-token-1234567890")
+        val api = CompanionApiClient(object : CompanionTransport {
+            override fun execute(method: String, url: String, bearerToken: String?, jsonBody: String?): HttpResponseData =
+                HttpResponseData(503, "")
+        })
+        val repo = LiveCompanionRepository(
+            appContext = context,
+            sqliteStore = sqliteStore,
+            vault = vault,
+            api = api,
+            fixtureReader = fixtureReader(),
+            ioDispatcher = Dispatchers.IO,
+            mainDispatcher = Dispatchers.Unconfined,
+            scheduleWork = {},
+            cancelWork = {},
+            notifyAlerts = {},
+            updateWidgets = {},
+        )
+
+        try {
+            repo.awaitPendingPersistenceForTest()
+            assertTrue(repo.state.value.isPaired)
+
+            // Force sqliteStore.saveConfig(...) to throw on INSERT into kv_state.
+            sqliteStore.writableDatabase.execSQL(
+                "CREATE TRIGGER fail_save_config BEFORE INSERT ON kv_state BEGIN SELECT RAISE(ABORT, 'simulated saveConfig failure'); END",
+            )
+
+            // Enqueue SaveConfig (throws) and wait for a barrier to prove it ran and the consumer survived.
+            repo.updateAlertsEnabled(false)
+            repo.awaitPendingPersistenceForTest()
+            assertTrue(sqliteStore.load(includeWindowStates = false).alertsEnabled)
+
+            // Subsequent WipeAll must still be consumed and clear both vault and SQLite store.
+            repo.disconnectAndClearLocalData()
+            repo.awaitPendingPersistenceForTest()
+
+            assertFalse(repo.state.value.isPaired)
+            assertNull(vault.readToken())
+            assertFalse(sqliteStore.load(includeWindowStates = false).isPaired)
+        } finally {
+            repo.close()
+        }
+    }
+
+    @Test
+    fun wipeAllFailureDoesNotKillPersistenceConsumerAndStillCleansRemainingSteps() = runBlocking {
+        val sqliteStore = newCleanStore("companion_wipe_failure_recovery.db")
+        seedPairedTailscaleConfig(sqliteStore)
+
+        val clearAttempts = AtomicInteger(0)
+        val cancelAttempts = AtomicInteger(0)
+        val vault = object : SecretVault {
+            @Volatile private var token: String? = "tailscale-token-1234567890"
+            override fun saveToken(token: String) { this.token = token }
+            override fun readToken(): String? = token
+            override fun clear() {
+                if (clearAttempts.incrementAndGet() == 1) {
+                    throw RuntimeException("simulated keystore clear failure")
+                }
+                token = null
+            }
+        }
+        val api = CompanionApiClient(object : CompanionTransport {
+            override fun execute(method: String, url: String, bearerToken: String?, jsonBody: String?): HttpResponseData =
+                HttpResponseData(503, "")
+        })
+        val repo = LiveCompanionRepository(
+            appContext = context,
+            sqliteStore = sqliteStore,
+            vault = vault,
+            api = api,
+            fixtureReader = fixtureReader(),
+            ioDispatcher = Dispatchers.IO,
+            mainDispatcher = Dispatchers.Unconfined,
+            scheduleWork = {},
+            cancelWork = {
+                if (cancelAttempts.incrementAndGet() == 1) {
+                    throw RuntimeException("simulated cancelWork failure")
+                }
+            },
+            notifyAlerts = {},
+            updateWidgets = {},
+        )
+
+        try {
+            repo.awaitPendingPersistenceForTest()
+            assertTrue(repo.state.value.isPaired)
+
+            // First WipeAll fails in cancelWork() and vault.clear(), but must still wipe SQLite
+            // and keep the persistence consumer alive.
+            repo.disconnectAndClearLocalData()
+            repo.awaitPendingPersistenceForTest()
+
+            assertEquals(1, cancelAttempts.get())
+            assertEquals(1, clearAttempts.get())
+            assertFalse(sqliteStore.load(includeWindowStates = false).isPaired)
+            assertNotNull(vault.readToken())
+
+            // Subsequent WipeAll must still be consumed and clear the vault.
+            repo.disconnectAndClearLocalData()
+            repo.awaitPendingPersistenceForTest()
+
+            assertEquals(2, cancelAttempts.get())
+            assertEquals(2, clearAttempts.get())
+            assertNull(vault.readToken())
+            assertFalse(sqliteStore.load(includeWindowStates = false).isPaired)
+        } finally {
+            repo.close()
+        }
+    }
+
+    @Test
+    fun updateWidgetsFailureDoesNotKillPersistenceConsumer() = runBlocking {
+        val sqliteStore = newCleanStore("companion_widget_failure_recovery.db")
+        seedPairedTailscaleConfig(sqliteStore)
+        val vault = InMemoryVault(initialToken = "tailscale-token-1234567890")
+        val widgetCalls = AtomicInteger(0)
+        val api = CompanionApiClient(object : CompanionTransport {
+            override fun execute(method: String, url: String, bearerToken: String?, jsonBody: String?): HttpResponseData =
+                HttpResponseData(503, "")
+        })
+        val repo = LiveCompanionRepository(
+            appContext = context,
+            sqliteStore = sqliteStore,
+            vault = vault,
+            api = api,
+            fixtureReader = fixtureReader(),
+            ioDispatcher = Dispatchers.IO,
+            mainDispatcher = Dispatchers.Unconfined,
+            scheduleWork = {},
+            cancelWork = {},
+            notifyAlerts = {},
+            updateWidgets = {
+                if (widgetCalls.incrementAndGet() == 1) {
+                    throw RuntimeException("simulated widget update failure")
+                }
+            },
+        )
+
+        try {
+            repo.awaitPendingPersistenceForTest()
+
+            // Triggers SaveConfig + UpdateWidgets (which throws on first call).
+            repo.addOrReplaceFavorite(FavoriteMetricRef("cl-1", "session"))
+            repo.awaitPendingPersistenceForTest()
+            assertEquals(1, widgetCalls.get())
+
+            // Subsequent WipeAll must still be consumed and clear both vault and SQLite store.
+            repo.disconnectAndClearLocalData()
+            repo.awaitPendingPersistenceForTest()
+
+            assertEquals(2, widgetCalls.get())
+            assertNull(vault.readToken())
+            assertFalse(sqliteStore.load(includeWindowStates = false).isPaired)
+        } finally {
+            repo.close()
+        }
+    }
 }

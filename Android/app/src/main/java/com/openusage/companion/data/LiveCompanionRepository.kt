@@ -1,6 +1,7 @@
 package com.openusage.companion.data
 
 import android.content.Context
+import android.util.Log
 import com.openusage.companion.model.SnapshotParseResult
 import com.openusage.companion.model.SnapshotParser
 import com.openusage.companion.network.AndroidBleGattTransport
@@ -129,39 +130,45 @@ class LiveCompanionRepository(
 
         scope.launch {
             for (op in persistenceChannel) {
-                when (op) {
-                    is PersistenceOp.SaveConfig -> {
-                        synchronized(sessionLock) {
-                            if (!isSessionCurrent(op.epoch) || op.version <= lastWrittenConfigVersion) return@synchronized
-                            writeConfigLocked(op.config, op.version)
-                        }
-                    }
-
-                    is PersistenceOp.WipeAll -> {
-                        try {
+                try {
+                    when (op) {
+                        is PersistenceOp.SaveConfig -> {
                             synchronized(sessionLock) {
-                                if (closed.get() || sessionEpoch != op.epoch) return@synchronized
-                                cancelWork()
-                                vault.clear()
-                                sqliteStore.wipeAll()
+                                if (!isSessionCurrent(op.epoch) || op.version <= lastWrittenConfigVersion) return@synchronized
+                                writeConfigLocked(op.config, op.version)
                             }
+                        }
+
+                        is PersistenceOp.WipeAll -> {
+                            try {
+                                synchronized(sessionLock) {
+                                    if (closed.get() || sessionEpoch != op.epoch) return@synchronized
+                                    runPersistenceStep("cancelWork") { cancelWork() }
+                                    runPersistenceStep("vault.clear") { vault.clear() }
+                                    runPersistenceStep("sqliteStore.wipeAll") { sqliteStore.wipeAll() }
+                                }
+                                if (isSessionCurrent(op.epoch)) {
+                                    runPersistenceStep("updateWidgets") { updateWidgets() }
+                                }
+                            } finally {
+                                op.done.complete(Unit)
+                            }
+                        }
+
+                        is PersistenceOp.UpdateWidgets -> {
                             if (isSessionCurrent(op.epoch)) {
                                 updateWidgets()
                             }
-                        } finally {
+                        }
+
+                        is PersistenceOp.Barrier -> {
                             op.done.complete(Unit)
                         }
                     }
-
-                    is PersistenceOp.UpdateWidgets -> {
-                        if (isSessionCurrent(op.epoch)) {
-                            updateWidgets()
-                        }
-                    }
-
-                    is PersistenceOp.Barrier -> {
-                        op.done.complete(Unit)
-                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Persistence operation failed: ${op::class.simpleName}", e)
                 }
             }
         }
@@ -1010,7 +1017,19 @@ class LiveCompanionRepository(
         lastWrittenConfigVersion = maxOf(lastWrittenConfigVersion, version)
     }
 
+    private inline fun runPersistenceStep(stepName: String, block: () -> Unit) {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Persistence step failed: $stepName", e)
+        }
+    }
+
     companion object {
+        private const val TAG = "LiveCompanionRepository"
+
         fun fromContext(context: Context): LiveCompanionRepository {
             val app = context.applicationContext
             return LiveCompanionRepository(
