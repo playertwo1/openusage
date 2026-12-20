@@ -92,6 +92,7 @@ public static class RefreshConcurrencyChecks
         await MultiEndpoint401RenewalRetryChecks(Path.Combine(directory, "retry-401-multi"));
         await RateLimit429BackoffPersistenceCheck(Path.Combine(directory, "backoff-429"));
         await RefreshIntervalStalenessChecks(Path.Combine(directory, "refresh-interval-staleness"));
+        await MainFormTimerLifecycleChecks(Path.Combine(directory, "mainform-timers"));
         await AccountRemovalCancellationCheck(Path.Combine(directory, "remove-cancel"));
         await WeeklyBatchOffUiThreadAndSingleWriteCheck(Path.Combine(directory, "weekly-batch"));
         await RenderCoalescingCheck(Path.Combine(directory, "render-coalesce"));
@@ -1732,6 +1733,339 @@ public static class RefreshConcurrencyChecks
         });
     }
 
+    private static async Task MainFormTimerLifecycleChecks(string dir)
+    {
+        // 1. Changing RefreshInterval during RefreshSecondaryAsync defers and resumes both timers with the new intervals.
+        {
+            var subDir = Path.Combine(dir, "interval-change-during-secondary");
+            Directory.CreateDirectory(subDir);
+            var store = new AccountStore(subDir);
+            store.Edit(s =>
+            {
+                s.Display.Language = AppLanguage.En;
+                s.Display.Theme = ColorTheme.Light;
+                s.Display.MiniWidget = false;
+                s.Display.RefreshInterval = RefreshInterval.FiveMinutes;
+            });
+            var account = new Account(Guid.NewGuid(), ProviderKind.Claude, "Claude Timer 1", new Credential("claude-timer-1"));
+            store.Add(account);
+
+            var profileStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseProfile = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var api = new Api(new AsyncHandler(async (req, ct) =>
+            {
+                var pq = req.RequestUri!.PathAndQuery;
+                if (pq == "/api/oauth/profile")
+                {
+                    profileStarted.TrySetResult();
+                    await releaseProfile.Task.WaitAsync(ct);
+                    return Ok(ClaudeProfileFixture);
+                }
+                if (pq.Contains("cedar_ember")) return Ok(ClaudeGrantsFixture);
+                return Ok(ClaudeFixture);
+            }));
+
+            await SingleThreadedContext.RunAsync(async _ =>
+            {
+                using var form = new MainForm(store, api, background: true);
+                await form.RefreshAsync(force: true);
+                Check(form.PrimaryTimerEnabled && form.SecondaryTimerEnabled && !form.PendingTimerRestart,
+                    "Primary refresh must start both polling timers without pending restart");
+
+                var secondaryTask = form.TriggerSecondaryTimerTickAsync();
+                await profileStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                Check(form.PrimaryTimerEnabled && !form.SecondaryTimerEnabled && !form.PendingTimerRestart,
+                    "Secondary tick must stop secondaryTimer while leaving primary timer active");
+
+                store.Edit(s => s.Display.RefreshInterval = RefreshInterval.OneMinute);
+                form.SyncRefreshTimers();
+                Check(!form.PrimaryTimerEnabled && !form.SecondaryTimerEnabled && form.PendingTimerRestart,
+                    "Interval change during RefreshSecondaryAsync must stop timers and record PendingTimerRestart");
+                Check(form.PrimaryTimerInterval == 60_000 && form.SecondaryTimerInterval == 30_000,
+                    "Interval change during RefreshSecondaryAsync must update timer intervals immediately");
+
+                releaseProfile.TrySetResult();
+                await secondaryTask;
+                Check(form.PrimaryTimerEnabled && form.SecondaryTimerEnabled && !form.PendingTimerRestart,
+                    "Completing RefreshSecondaryAsync must resume deferred polling timers and clear PendingTimerRestart");
+                Check(form.PrimaryTimerInterval == 60_000 && form.SecondaryTimerInterval == 30_000,
+                    "Resumed polling timers must preserve updated OneMinute intervals");
+            }, sta: true);
+        }
+
+        // 2. Cancelling SignInAgain while RefreshSecondaryAsync is still running defers and resumes both timers on completion.
+        {
+            var subDir = Path.Combine(dir, "signin-cancel-during-secondary");
+            Directory.CreateDirectory(subDir);
+            var store = new AccountStore(subDir);
+            store.Edit(s =>
+            {
+                s.Display.Language = AppLanguage.En;
+                s.Display.Theme = ColorTheme.Light;
+                s.Display.MiniWidget = false;
+                s.Display.RefreshInterval = RefreshInterval.FiveMinutes;
+            });
+            var account = new Account(Guid.NewGuid(), ProviderKind.Claude, "Claude Timer 2", new Credential("claude-timer-2"));
+            store.Add(account);
+
+            var profileStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseProfile = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var api = new Api(new AsyncHandler(async (req, ct) =>
+            {
+                var pq = req.RequestUri!.PathAndQuery;
+                if (pq == "/api/oauth/profile")
+                {
+                    profileStarted.TrySetResult();
+                    await releaseProfile.Task.WaitAsync(ct);
+                    return Ok(ClaudeProfileFixture);
+                }
+                if (pq.Contains("cedar_ember")) return Ok(ClaudeGrantsFixture);
+                return Ok(ClaudeFixture);
+            }));
+
+            await SingleThreadedContext.RunAsync(async _ =>
+            {
+                using var form = new MainForm(store, api, background: true);
+                await form.RefreshAsync(force: true);
+
+                var secondaryTask = form.TriggerSecondaryTimerTickAsync();
+                await profileStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+                await form.SignInAgainAsync(account, () => Task.FromResult<(ProviderKind, Credential)?>(null));
+                Check(!form.IsReauthenticating && !form.PrimaryTimerEnabled && !form.SecondaryTimerEnabled && form.PendingTimerRestart,
+                    "Cancelling SignInAgain during RefreshSecondaryAsync must keep timers stopped and record PendingTimerRestart");
+
+                releaseProfile.TrySetResult();
+                await secondaryTask;
+                Check(form.PrimaryTimerEnabled && form.SecondaryTimerEnabled && !form.PendingTimerRestart,
+                    "Completing RefreshSecondaryAsync after SignInAgain cancel must restart both polling timers");
+            }, sta: true);
+        }
+
+        // 3. RefreshSecondaryAsync completing while ReauthenticateForm stays open must keep timers stopped until SignInAgain exits.
+        {
+            var subDir = Path.Combine(dir, "secondary-completes-during-reauth");
+            Directory.CreateDirectory(subDir);
+            var store = new AccountStore(subDir);
+            store.Edit(s =>
+            {
+                s.Display.Language = AppLanguage.En;
+                s.Display.Theme = ColorTheme.Light;
+                s.Display.MiniWidget = false;
+                s.Display.RefreshInterval = RefreshInterval.FiveMinutes;
+            });
+            var account = new Account(Guid.NewGuid(), ProviderKind.Claude, "Claude Timer 3", new Credential("claude-timer-3"));
+            store.Add(account);
+
+            var profileStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseProfile = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var api = new Api(new AsyncHandler(async (req, ct) =>
+            {
+                var pq = req.RequestUri!.PathAndQuery;
+                if (pq == "/api/oauth/profile")
+                {
+                    profileStarted.TrySetResult();
+                    await releaseProfile.Task.WaitAsync(ct);
+                    return Ok(ClaudeProfileFixture);
+                }
+                if (pq.Contains("cedar_ember")) return Ok(ClaudeGrantsFixture);
+                return Ok(ClaudeFixture);
+            }));
+
+            await SingleThreadedContext.RunAsync(async _ =>
+            {
+                using var form = new MainForm(store, api, background: true);
+                await form.RefreshAsync(force: true);
+
+                var secondaryTask = form.TriggerSecondaryTimerTickAsync();
+                await profileStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+                var dialogOpened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var closeDialog = new TaskCompletionSource<(ProviderKind, Credential)?>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var signInTask = form.SignInAgainAsync(account, () =>
+                {
+                    dialogOpened.TrySetResult();
+                    return closeDialog.Task;
+                });
+                await dialogOpened.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                Check(form.IsReauthenticating && !form.PrimaryTimerEnabled && !form.SecondaryTimerEnabled,
+                    "Open ReauthenticateForm must mark reauthenticating and keep timers stopped");
+
+                releaseProfile.TrySetResult();
+                await secondaryTask;
+                Check(form.IsReauthenticating && !form.PrimaryTimerEnabled && !form.SecondaryTimerEnabled,
+                    "RefreshSecondaryAsync completing while ReauthenticateForm is open must not restart timers");
+
+                closeDialog.TrySetResult(null);
+                await signInTask;
+                Check(!form.IsReauthenticating && form.PrimaryTimerEnabled && form.SecondaryTimerEnabled && !form.PendingTimerRestart,
+                    "Exiting SignInAgain after RefreshSecondaryAsync completed must restart both polling timers");
+            }, sta: true);
+        }
+
+        // 4. Normal uninterrupted RefreshSecondaryAsync must leave PendingTimerRestart false and preserve timer states.
+        {
+            var subDir = Path.Combine(dir, "uninterrupted-secondary");
+            Directory.CreateDirectory(subDir);
+            var store = new AccountStore(subDir);
+            store.Edit(s =>
+            {
+                s.Display.Language = AppLanguage.En;
+                s.Display.Theme = ColorTheme.Light;
+                s.Display.MiniWidget = false;
+                s.Display.RefreshInterval = RefreshInterval.FiveMinutes;
+            });
+            var account = new Account(Guid.NewGuid(), ProviderKind.Claude, "Claude Timer 4", new Credential("claude-timer-4"));
+            store.Add(account);
+
+            var profileStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseProfile = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var api = new Api(new AsyncHandler(async (req, ct) =>
+            {
+                var pq = req.RequestUri!.PathAndQuery;
+                if (pq == "/api/oauth/profile")
+                {
+                    profileStarted.TrySetResult();
+                    await releaseProfile.Task.WaitAsync(ct);
+                    return Ok(ClaudeProfileFixture);
+                }
+                if (pq.Contains("cedar_ember")) return Ok(ClaudeGrantsFixture);
+                return Ok(ClaudeFixture);
+            }));
+
+            await SingleThreadedContext.RunAsync(async _ =>
+            {
+                using var form = new MainForm(store, api, background: true);
+                await form.RefreshAsync(force: true);
+
+                var secondaryTask = form.TriggerSecondaryTimerTickAsync();
+                await profileStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                Check(form.PrimaryTimerEnabled && !form.SecondaryTimerEnabled && !form.PendingTimerRestart,
+                    "Uninterrupted secondary refresh must leave primary timer active and PendingTimerRestart false");
+
+                releaseProfile.TrySetResult();
+                await secondaryTask;
+                Check(form.PrimaryTimerEnabled && !form.SecondaryTimerEnabled && !form.PendingTimerRestart,
+                    "Normal uninterrupted RefreshSecondaryAsync must not restart secondaryTimer or set PendingTimerRestart");
+            }, sta: true);
+        }
+
+        // 5. Switching RefreshInterval to Manual during RefreshSecondaryAsync clears PendingTimerRestart so timers stay stopped.
+        {
+            var subDir = Path.Combine(dir, "manual-during-secondary");
+            Directory.CreateDirectory(subDir);
+            var store = new AccountStore(subDir);
+            store.Edit(s =>
+            {
+                s.Display.Language = AppLanguage.En;
+                s.Display.Theme = ColorTheme.Light;
+                s.Display.MiniWidget = false;
+                s.Display.RefreshInterval = RefreshInterval.FiveMinutes;
+            });
+            var account = new Account(Guid.NewGuid(), ProviderKind.Claude, "Claude Timer 5", new Credential("claude-timer-5"));
+            store.Add(account);
+
+            var profileStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseProfile = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var api = new Api(new AsyncHandler(async (req, ct) =>
+            {
+                var pq = req.RequestUri!.PathAndQuery;
+                if (pq == "/api/oauth/profile")
+                {
+                    profileStarted.TrySetResult();
+                    await releaseProfile.Task.WaitAsync(ct);
+                    return Ok(ClaudeProfileFixture);
+                }
+                if (pq.Contains("cedar_ember")) return Ok(ClaudeGrantsFixture);
+                return Ok(ClaudeFixture);
+            }));
+
+            await SingleThreadedContext.RunAsync(async _ =>
+            {
+                using var form = new MainForm(store, api, background: true);
+                await form.RefreshAsync(force: true);
+
+                var secondaryTask = form.TriggerSecondaryTimerTickAsync();
+                await profileStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+                store.Edit(s => s.Display.RefreshInterval = RefreshInterval.OneMinute);
+                form.SyncRefreshTimers();
+                Check(!form.PrimaryTimerEnabled && !form.SecondaryTimerEnabled && form.PendingTimerRestart,
+                    "Changing to a non-manual interval during RefreshSecondaryAsync must set PendingTimerRestart");
+
+                store.Edit(s => s.Display.RefreshInterval = RefreshInterval.Manual);
+                form.SyncRefreshTimers();
+                Check(!form.PrimaryTimerEnabled && !form.SecondaryTimerEnabled && !form.PendingTimerRestart,
+                    "Switching to Manual during RefreshSecondaryAsync must clear PendingTimerRestart");
+
+                releaseProfile.TrySetResult();
+                await secondaryTask;
+                Check(!form.PrimaryTimerEnabled && !form.SecondaryTimerEnabled && !form.PendingTimerRestart,
+                    "Completing RefreshSecondaryAsync under Manual mode must keep both polling timers stopped");
+            }, sta: true);
+        }
+
+        // 6. Primary RefreshAsync completing while ReauthenticateForm stays open must defer timer restart until SignInAgain exits.
+        {
+            var subDir = Path.Combine(dir, "primary-completes-during-reauth");
+            Directory.CreateDirectory(subDir);
+            var store = new AccountStore(subDir);
+            store.Edit(s =>
+            {
+                s.Display.Language = AppLanguage.En;
+                s.Display.Theme = ColorTheme.Light;
+                s.Display.MiniWidget = false;
+                s.Display.RefreshInterval = RefreshInterval.FiveMinutes;
+            });
+            var account = new Account(Guid.NewGuid(), ProviderKind.Claude, "Claude Timer 6", new Credential("claude-timer-6"));
+            store.Add(account);
+
+            var gatePrimary = false;
+            var primaryStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releasePrimary = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var api = new Api(new AsyncHandler(async (req, ct) =>
+            {
+                var pq = req.RequestUri!.PathAndQuery;
+                if (pq == "/api/oauth/usage" && Volatile.Read(ref gatePrimary))
+                {
+                    primaryStarted.TrySetResult();
+                    await releasePrimary.Task.WaitAsync(ct);
+                }
+                if (pq.Contains("cedar_ember")) return Ok(ClaudeGrantsFixture);
+                return Ok(ClaudeFixture);
+            }));
+
+            await SingleThreadedContext.RunAsync(async _ =>
+            {
+                using var form = new MainForm(store, api, background: true);
+                await form.RefreshAsync(force: true);
+
+                Volatile.Write(ref gatePrimary, true);
+                var primaryTask = form.RefreshAsync(force: true);
+                await primaryStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+                var dialogOpened = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var closeDialog = new TaskCompletionSource<(ProviderKind, Credential)?>(TaskCreationOptions.RunContinuationsAsynchronously);
+                var signInTask = form.SignInAgainAsync(account, () =>
+                {
+                    dialogOpened.TrySetResult();
+                    return closeDialog.Task;
+                });
+                await dialogOpened.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+                releasePrimary.TrySetResult();
+                await primaryTask;
+                Check(form.IsReauthenticating && !form.PrimaryTimerEnabled && !form.SecondaryTimerEnabled && form.PendingTimerRestart,
+                    "Primary RefreshAsync completing while ReauthenticateForm is open must defer timer restart");
+
+                closeDialog.TrySetResult(null);
+                await signInTask;
+                Check(!form.IsReauthenticating && form.PrimaryTimerEnabled && form.SecondaryTimerEnabled && !form.PendingTimerRestart,
+                    "Exiting SignInAgain after primary RefreshAsync completed must restart both polling timers");
+            }, sta: true);
+        }
+    }
+
     private static HttpResponseMessage Ok(string json) =>
         new(HttpStatusCode.OK) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
 
@@ -1771,9 +2105,13 @@ public static class RefreshConcurrencyChecks
     {
         private readonly BlockingCollection<(SendOrPostCallback Callback, object? State)> queue = new();
 
-        public override void Post(SendOrPostCallback d, object? state) => queue.Add((d, state));
+        public override void Post(SendOrPostCallback d, object? state)
+        {
+            try { queue.Add((d, state)); }
+            catch (InvalidOperationException) when (queue.IsAddingCompleted) { }
+        }
 
-        public static Task RunAsync(Func<int, Task> body)
+        public static Task RunAsync(Func<int, Task> body, bool sta = false)
         {
             var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var thread = new Thread(() =>
@@ -1791,6 +2129,8 @@ public static class RefreshConcurrencyChecks
                 catch (Exception ex) { tcs.SetException(ex); }
             })
             { IsBackground = true, Name = "TestUiThread" };
+            if (sta && OperatingSystem.IsWindows())
+                thread.SetApartmentState(ApartmentState.STA);
             thread.Start();
             return tcs.Task;
         }

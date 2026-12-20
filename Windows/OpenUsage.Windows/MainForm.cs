@@ -26,12 +26,20 @@ public sealed class MainForm : Form
     private RefreshInterval activeRefreshInterval;
     private string statusText;
     private bool refreshing;
+    private bool reauthenticating;
+    private bool pendingTimerRestart;
     private bool exiting;
     private bool hotkeyRegistered;
     private MiniWidgetForm? mini;
     private readonly bool background;
     private bool pendingRender;
     internal bool HasPendingRender => pendingRender;
+    internal bool PrimaryTimerEnabled => timer.Enabled;
+    internal bool SecondaryTimerEnabled => secondaryTimer.Enabled;
+    internal int PrimaryTimerInterval => timer.Interval;
+    internal int SecondaryTimerInterval => secondaryTimer.Interval;
+    internal bool PendingTimerRestart => pendingTimerRestart;
+    internal bool IsReauthenticating => reauthenticating;
 
     public MainForm(AccountStore store, Api api, bool background = false)
     {
@@ -99,7 +107,7 @@ public sealed class MainForm : Form
             view.LayoutChanged += () => { shell.RefreshPreferences(); Render(); };
         }
         timer.Tick += (_, _) => _ = RefreshAsync();
-        secondaryTimer.Tick += (_, _) => { secondaryTimer.Stop(); _ = RefreshSecondaryAsync(); };
+        secondaryTimer.Tick += (_, _) => _ = TriggerSecondaryTimerTickAsync();
         Shown += (_, _) =>
         {
             if (background) Hide();
@@ -147,15 +155,29 @@ public sealed class MainForm : Form
         Render();
         _ = RefreshAsync();
     }
-    private async void SignInAgain(Account account)
+    private async void SignInAgain(Account account) => await SignInAgainAsync(account);
+
+    internal async Task SignInAgainAsync(
+        Account account,
+        Func<Task<(ProviderKind Kind, Credential Credential)?>>? promptReauth = null)
     {
+        reauthenticating = true;
         timer.Stop();
         secondaryTimer.Stop();
         var credentialUpdated = false;
         try
         {
-            using var dialog = new ReauthenticateForm(store, api, account);
-            if (dialog.ShowDialog(this) != DialogResult.OK || dialog.Result is not { } reauth) return;
+            (ProviderKind Kind, Credential Credential)? result;
+            if (promptReauth is not null)
+            {
+                result = await promptReauth();
+            }
+            else
+            {
+                using var dialog = new ReauthenticateForm(store, api, account);
+                result = dialog.ShowDialog(this) == DialogResult.OK ? dialog.Result : null;
+            }
+            if (result is not { } reauth) return;
             while (refreshing && !lifetime.IsCancellationRequested)
                 await Task.Delay(100, lifetime.Token);
             if (lifetime.IsCancellationRequested) return;
@@ -177,7 +199,8 @@ public sealed class MainForm : Form
         catch (Exception error) { AppLog.Error("SignInAgain", error, account.Id); ShowError(error); }
         finally
         {
-            if (!refreshing && !lifetime.IsCancellationRequested)
+            reauthenticating = false;
+            if (!IsDisposed && !lifetime.IsCancellationRequested)
                 SyncRefreshTimers(restart: true);
         }
         if (credentialUpdated) usage.ForgetAccount(account.Id);
@@ -215,7 +238,7 @@ public sealed class MainForm : Form
         catch (Exception error) { AppLog.Error("Remove", error, account.Id); ShowError(error); }
     }
 
-    private async Task RefreshAsync(bool force = false, Guid? onlyAccountId = null)
+    internal async Task RefreshAsync(bool force = false, Guid? onlyAccountId = null)
     {
         if (refreshing || lifetime.IsCancellationRequested) return;
         timer.Stop();
@@ -239,7 +262,13 @@ public sealed class MainForm : Form
             }
         }
     }
-    private async Task RefreshSecondaryAsync()
+    internal Task TriggerSecondaryTimerTickAsync()
+    {
+        secondaryTimer.Stop();
+        return RefreshSecondaryAsync();
+    }
+
+    internal async Task RefreshSecondaryAsync()
     {
         if (refreshing || lifetime.IsCancellationRequested) return;
         refreshing = true;
@@ -247,7 +276,16 @@ public sealed class MainForm : Form
         {
             await refreshCoordinator.RefreshSecondaryAsync();
         }
-        finally { refreshing = false; if (!IsDisposed && !lifetime.IsCancellationRequested) Render(); }
+        finally
+        {
+            refreshing = false;
+            if (!IsDisposed && !lifetime.IsCancellationRequested)
+            {
+                if (pendingTimerRestart && !reauthenticating)
+                    SyncRefreshTimers(restart: true);
+                Render();
+            }
+        }
     }
     internal static bool IsReauthError(Exception error) => error is ProviderException { RequiresReauth: true };
     internal static string ErrorMessage(ProviderKind kind, Exception error, DisplayPreferences display)
@@ -428,7 +466,7 @@ public sealed class MainForm : Form
             }
         }
     }
-    private void SyncRefreshTimers(bool restart = false, bool startSecondary = true)
+    internal void SyncRefreshTimers(bool restart = false, bool startSecondary = true)
     {
         var interval = store.State.Display.RefreshInterval;
         var changed = interval != activeRefreshInterval;
@@ -439,14 +477,23 @@ public sealed class MainForm : Form
         secondaryTimer.Stop();
         var primary = DisplayPreferences.PrimaryRefreshInterval(interval);
         var secondary = DisplayPreferences.SecondaryRefreshInterval(interval);
-        if (primary is null || secondary is null) return;
+        if (primary is null || secondary is null)
+        {
+            pendingTimerRestart = false;
+            return;
+        }
 
         timer.Interval = (int)primary.Value.TotalMilliseconds;
         secondaryTimer.Interval = (int)secondary.Value.TotalMilliseconds;
-        if (!refreshing && !IsDisposed && !lifetime.IsCancellationRequested)
+        if (!refreshing && !reauthenticating && !IsDisposed && !lifetime.IsCancellationRequested)
         {
+            pendingTimerRestart = false;
             if (startSecondary) secondaryTimer.Start();
             timer.Start();
+        }
+        else if (!IsDisposed && !lifetime.IsCancellationRequested)
+        {
+            pendingTimerRestart = true;
         }
     }
     private string IdleStatusText() => hotkeyRegistered
