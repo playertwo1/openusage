@@ -690,7 +690,7 @@ private fun AccountSummaryRow(
     val summary = account.selectSummaryQuota(
         now = uiState.now,
         zoneId = uiState.zoneId,
-        ttl = uiState.ttl,
+        ttl = uiState.effectiveTtl,
         connectionOnline = uiState.connectionOnline,
     )
 

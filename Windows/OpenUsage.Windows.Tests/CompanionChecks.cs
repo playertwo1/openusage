@@ -138,6 +138,9 @@ public static class CompanionChecks
         Check(accountsArr[4]!["limits"]!.AsArray().All(l => l!["kind"]!.GetValue<string>() == "group") && accountsArr[4]!["limits"]!.AsArray().Any(l => l!["metricId"]!.GetValue<string>() == "argon"), "Antigravity uses group kind and includes Argon");
         var anti3Lim = accountsArr[5]!["limits"]!.AsArray()[0]!;
         Check(anti3Lim["status"]!.GetValue<string>() == "unavailable" && anti3Lim["usedPercent"] is null && anti3Lim["observedAt"] is null, "Null FetchedAt exports as unavailable");
+        Check(!snapJson.AsObject().ContainsKey("staleTtlSeconds"), "Default FiveMinutes interval omits staleTtlSeconds for backward compatibility");
+
+        RunFreshnessTtlProjectionChecks(now);
 
         // Removing an account cleans up SharedAccounts and AccountIds
         store.Remove(anti3.Id);
@@ -386,5 +389,70 @@ public static class CompanionChecks
             startInfo.ArgumentList.Add("sleep 30");
         }
         return startInfo;
+    }
+
+    internal static void RunFreshnessTtlProjectionChecks(DateTimeOffset now)
+    {
+        Check(CompanionSnapshotProjector.CompanionStaleAge(RefreshInterval.OneMinute) == TimeSpan.FromMinutes(20), "OneMinute companion TTL must be 20m");
+        Check(CompanionSnapshotProjector.CompanionStaleAge(RefreshInterval.FiveMinutes) == TimeSpan.FromMinutes(20), "FiveMinutes companion TTL must be 20m");
+        Check(CompanionSnapshotProjector.CompanionStaleAge(RefreshInterval.FifteenMinutes) == TimeSpan.FromMinutes(20), "FifteenMinutes companion TTL must be 20m");
+        Check(CompanionSnapshotProjector.CompanionStaleAge(RefreshInterval.ThirtyMinutes) == TimeSpan.FromMinutes(35), "ThirtyMinutes companion TTL must be 35m");
+        Check(CompanionSnapshotProjector.CompanionStaleAge(RefreshInterval.Manual) is null, "Manual companion TTL must be null");
+
+        var account = new Account(Guid.NewGuid(), ProviderKind.Claude, "freshness@example.com", new Credential("secret-token"));
+        var state = new AppState();
+        state.Accounts.Add(account);
+        state.Companion.SharedAccounts.Add(account.Id);
+        state.Companion.AccountIds[account.Id] = "acc-freshness";
+
+        JsonObject Project(RefreshInterval interval, DateTimeOffset? fetchedAt, string? error = null)
+        {
+            state.Display.RefreshInterval = interval;
+            var map = new Dictionary<Guid, AccountStatus>
+            {
+                [account.Id] = new AccountStatus
+                {
+                    FetchedAt = fetchedAt,
+                    Error = error,
+                    Snapshot = new UsageSnapshot("Max", [new Metric("Session", 82, ResetsAt: now.AddHours(2))])
+                }
+            };
+            return JsonNode.Parse(CompanionSnapshotProjector.BuildJson(state, map, now))!.AsObject();
+        }
+
+        static string FirstLimitStatus(JsonObject root) =>
+            root["accounts"]!.AsArray()[0]!["limits"]!.AsArray()[0]!["status"]!.GetValue<string>();
+
+        // ThirtyMinutes mode: emits staleTtlSeconds=2100, current at 25m, stale at 36m, stale on provider error
+        var thirtyAt25m = Project(RefreshInterval.ThirtyMinutes, now.AddMinutes(-25));
+        Check(thirtyAt25m.ContainsKey("staleTtlSeconds") && thirtyAt25m["staleTtlSeconds"]!.GetValue<int>() == 2100,
+            "ThirtyMinutes must emit staleTtlSeconds=2100");
+        Check(FirstLimitStatus(thirtyAt25m) == "current", "ThirtyMinutes at 25m without error must be current");
+
+        var thirtyAt36m = Project(RefreshInterval.ThirtyMinutes, now.AddMinutes(-36));
+        Check(FirstLimitStatus(thirtyAt36m) == "stale", "ThirtyMinutes at 36m must be stale");
+
+        var thirtyWithError = Project(RefreshInterval.ThirtyMinutes, now.AddMinutes(-5), error: "HTTP 500");
+        Check(FirstLimitStatus(thirtyWithError) == "stale", "ThirtyMinutes with provider error must be stale");
+
+        // Manual mode: emits staleTtlSeconds=null, current at 2h, stale on provider error, unavailable on null FetchedAt
+        var manualAt2h = Project(RefreshInterval.Manual, now.AddHours(-2));
+        Check(manualAt2h.ContainsKey("staleTtlSeconds") && manualAt2h["staleTtlSeconds"] is null,
+            "Manual mode must emit staleTtlSeconds=null");
+        Check(FirstLimitStatus(manualAt2h) == "current", "Manual mode at 2h without error must be current");
+
+        var manualWithError = Project(RefreshInterval.Manual, now.AddMinutes(-5), error: "Network error");
+        Check(FirstLimitStatus(manualWithError) == "stale", "Manual mode with provider error must be stale");
+
+        var manualNoFetch = Project(RefreshInterval.Manual, fetchedAt: null);
+        Check(FirstLimitStatus(manualNoFetch) == "unavailable", "Manual mode with null FetchedAt must be unavailable");
+
+        // FiveMinutes mode: omits staleTtlSeconds, current at 19m, stale at 21m
+        var fiveAt19m = Project(RefreshInterval.FiveMinutes, now.AddMinutes(-19));
+        Check(!fiveAt19m.ContainsKey("staleTtlSeconds"), "FiveMinutes must omit staleTtlSeconds");
+        Check(FirstLimitStatus(fiveAt19m) == "current", "FiveMinutes at 19m must be current");
+
+        var fiveAt21m = Project(RefreshInterval.FiveMinutes, now.AddMinutes(-21));
+        Check(FirstLimitStatus(fiveAt21m) == "stale", "FiveMinutes at 21m must be stale");
     }
 }

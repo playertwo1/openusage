@@ -50,10 +50,27 @@ public sealed record CompanionDevice(
 /// </summary>
 public static partial class CompanionSnapshotProjector
 {
-    private static readonly TimeSpan StaleAge = TimeSpan.FromMinutes(20);
+    public static readonly TimeSpan DefaultStaleAge = TimeSpan.FromMinutes(20);
+    private static readonly TimeSpan TimedStaleGraceBuffer = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// Computes the companion freshness TTL for the configured refresh interval.
+    /// Returns null for Manual mode (age-based expiration disabled), or at least
+    /// <see cref="DefaultStaleAge"/> and the refresh interval plus a 5-minute grace buffer
+    /// for timed intervals.
+    /// </summary>
+    public static TimeSpan? CompanionStaleAge(RefreshInterval interval)
+    {
+        if (interval == RefreshInterval.Manual) return null;
+        if (DisplayPreferences.PrimaryRefreshInterval(interval) is not { } primary) return DefaultStaleAge;
+        var withBuffer = primary + TimedStaleGraceBuffer;
+        return withBuffer > DefaultStaleAge ? withBuffer : DefaultStaleAge;
+    }
 
     public static string BuildJson(AppState state, IReadOnlyDictionary<Guid, AccountStatus> statuses, DateTimeOffset now)
     {
+        var refreshInterval = state.Display.RefreshInterval;
+        var staleAge = CompanionStaleAge(refreshInterval);
         var accounts = new JsonArray();
         var providerCounts = new Dictionary<ProviderKind, int>();
 
@@ -82,9 +99,10 @@ public static partial class CompanionSnapshotProjector
                     var metricId = MetricId(account.Kind, metric.Label);
                     if (!seenMetrics.Add(metricId)) continue;
 
+                    var isAgeStale = fetchedAt is { } observed && staleAge is { } ttl && now - observed > ttl;
                     var effectiveStatus = fetchedAt is null
                         ? "unavailable"
-                        : status?.Error is not null || now - fetchedAt.Value > StaleAge
+                        : status?.Error is not null || isAgeStale
                             ? "stale"
                             : "current";
 
@@ -118,9 +136,13 @@ public static partial class CompanionSnapshotProjector
         var root = new JsonObject
         {
             ["schemaVersion"] = 1,
-            ["generatedAt"] = now.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss'Z'", CultureInfo.InvariantCulture),
-            ["accounts"] = accounts
+            ["generatedAt"] = now.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss'Z'", CultureInfo.InvariantCulture)
         };
+        if (refreshInterval == RefreshInterval.Manual)
+            root["staleTtlSeconds"] = null;
+        else if (staleAge is { } customTtl && customTtl != DefaultStaleAge)
+            root["staleTtlSeconds"] = (int)customTtl.TotalSeconds;
+        root["accounts"] = accounts;
         return root.ToJsonString(new JsonSerializerOptions { WriteIndented = false });
     }
 

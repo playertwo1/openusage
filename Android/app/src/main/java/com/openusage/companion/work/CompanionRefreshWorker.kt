@@ -81,6 +81,7 @@ class CompanionRefreshWorker(
                 incomingSnapshot = parsed.snapshot,
                 now = now,
                 connectionOnline = true,
+                ttl = parsed.snapshot.effectiveTtl(),
                 notificationsPermissionGranted = deps.hasNotificationPermission(),
             )
             deps.store.saveLastReachableChannel(outcome.channel)

@@ -1,6 +1,5 @@
 package com.openusage.companion.data
 
-import com.openusage.companion.model.DEFAULT_SNAPSHOT_TTL
 import com.openusage.companion.model.LimitKind
 import com.openusage.companion.model.LimitSnapshot
 import com.openusage.companion.model.LimitStatus
@@ -129,7 +128,7 @@ class AlertEvaluator {
         prefs: AlertPreferences,
         now: Instant,
         connectionOnline: Boolean,
-        ttl: Duration = DEFAULT_SNAPSHOT_TTL,
+        ttl: Duration? = snapshot.effectiveTtl(),
     ): List<LocalAlertRecord> {
         val result = evaluatePure(
             host = host,
@@ -153,7 +152,7 @@ class AlertEvaluator {
             prefs: AlertPreferences,
             now: Instant,
             connectionOnline: Boolean,
-            ttl: Duration = DEFAULT_SNAPSHOT_TTL,
+            ttl: Duration? = snapshot.effectiveTtl(),
             existingStates: Map<AlertWindowKey, AlertWindowState>,
         ): AlertEvaluationResult {
             if (!prefs.notificationsPermissionGranted ||

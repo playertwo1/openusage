@@ -37,4 +37,15 @@ for name in ("valid", "stale", "invalid"):
             window = limit["windowId"]
             assert window is None or window.startswith(limit["metricId"] + ":"), (name, account["accountId"], window)
 assert "test-anti-2" in [a["accountId"] for a in sample["accounts"]]
-print("4 fixtures OK; múltiplas contas verificadas")
+
+# Optional root staleTtlSeconds: positive integer, null (manual mode), or omitted.
+for valid_ttl in (1200, 2100, None):
+    candidate = dict(sample, staleTtlSeconds=valid_ttl)
+    errors = list(validator.iter_errors(candidate))
+    assert not errors, (valid_ttl, errors)
+for invalid_ttl in (0, -60, 12.5, "2100", True):
+    candidate = dict(sample, staleTtlSeconds=invalid_ttl)
+    errors = list(validator.iter_errors(candidate))
+    assert errors, f"staleTtlSeconds={invalid_ttl!r} should be rejected"
+
+print("4 fixtures OK; múltiplas contas e staleTtlSeconds verificados")

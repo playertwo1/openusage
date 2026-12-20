@@ -41,7 +41,7 @@ data class LimitSnapshot(
 ) {
     fun effectiveStatus(
         now: Instant,
-        ttl: Duration = DEFAULT_SNAPSHOT_TTL,
+        ttl: Duration? = DEFAULT_SNAPSHOT_TTL,
         connectionOnline: Boolean = true,
     ): LimitStatus {
         if (status == LimitStatus.UNAVAILABLE || usedPercent == null || observedAt == null) {
@@ -51,7 +51,7 @@ data class LimitSnapshot(
             return LimitStatus.STALE
         }
         // Inconsistent future timestamp (>60s clock skew) or expired TTL degrades to STALE.
-        if (observedAt.isAfter(now.plusSeconds(60)) || Duration.between(observedAt, now) > ttl) {
+        if (observedAt.isAfter(now.plusSeconds(60)) || (ttl != null && Duration.between(observedAt, now) > ttl)) {
             return LimitStatus.STALE
         }
         return LimitStatus.CURRENT
@@ -77,7 +77,7 @@ data class AccountSnapshot(
     fun selectSummaryQuota(
         now: Instant,
         zoneId: ZoneId,
-        ttl: Duration = DEFAULT_SNAPSHOT_TTL,
+        ttl: Duration? = DEFAULT_SNAPSHOT_TTL,
         connectionOnline: Boolean = true,
     ): AccountSummaryQuota {
         if (limits.isEmpty()) {
@@ -130,11 +130,29 @@ data class ProviderAccountGroup(
     val accounts: List<AccountSnapshot>,
 )
 
+sealed interface SnapshotFreshnessTtl {
+    /** Host omitted staleTtlSeconds; fall back to DEFAULT_SNAPSHOT_TTL. */
+    data object Default : SnapshotFreshnessTtl
+
+    /** Host sent staleTtlSeconds: null (manual mode); age-based expiration is disabled. */
+    data object Unlimited : SnapshotFreshnessTtl
+
+    /** Host sent a positive integer staleTtlSeconds (clamped to MAX_SNAPSHOT_TTL_SECONDS). */
+    data class Fixed(val duration: Duration) : SnapshotFreshnessTtl
+}
+
 data class SnapshotV1(
     val schemaVersion: Int,
     val generatedAt: Instant,
     val accounts: List<AccountSnapshot>,
+    val freshnessTtl: SnapshotFreshnessTtl = SnapshotFreshnessTtl.Default,
 ) {
+    fun effectiveTtl(fallback: Duration = DEFAULT_SNAPSHOT_TTL): Duration? = when (val ttl = freshnessTtl) {
+        SnapshotFreshnessTtl.Default -> fallback
+        SnapshotFreshnessTtl.Unlimited -> null
+        is SnapshotFreshnessTtl.Fixed -> ttl.duration
+    }
+
     /** Groups accounts by provider preserving exact first-seen provider and account order. */
     fun groupedByProvider(): List<ProviderAccountGroup> {
         val map = LinkedHashMap<String, MutableList<AccountSnapshot>>()
@@ -196,6 +214,7 @@ object SnapshotFormatting {
 }
 
 val DEFAULT_SNAPSHOT_TTL: Duration = Duration.ofMinutes(20)
+const val MAX_SNAPSHOT_TTL_SECONDS: Long = 24L * 60L * 60L
 
 object SnapshotParser {
     private const val MAX_PAYLOAD_BYTES = 256 * 1024
@@ -203,7 +222,7 @@ object SnapshotParser {
     private const val MAX_LIMITS_PER_ACCOUNT = 50
     private val ID_REGEX = Regex("^[a-zA-Z0-9_:-]{1,100}$")
     private val LABEL_REGEX = Regex("^[^\\r\\n@]{1,64}$")
-    private val ROOT_KEYS = setOf("schemaVersion", "generatedAt", "accounts")
+    private val ROOT_KEYS = setOf("schemaVersion", "generatedAt", "staleTtlSeconds", "accounts")
     private val ACCOUNT_KEYS = setOf("accountId", "provider", "label", "limits")
     private val LIMIT_KEYS = setOf(
         "metricId", "kind", "label", "usedPercent", "observedAt", "resetsAt", "windowId", "status",
@@ -232,9 +251,15 @@ object SnapshotParser {
                 .put("limits", limitsArray)
             accountsArray.put(accountObj)
         }
-        return JSONObject()
+        val root = JSONObject()
             .put("schemaVersion", snapshot.schemaVersion)
             .put("generatedAt", snapshot.generatedAt.toString())
+        when (val ttl = snapshot.freshnessTtl) {
+            SnapshotFreshnessTtl.Default -> Unit
+            SnapshotFreshnessTtl.Unlimited -> root.put("staleTtlSeconds", JSONObject.NULL)
+            is SnapshotFreshnessTtl.Fixed -> root.put("staleTtlSeconds", ttl.duration.seconds)
+        }
+        return root
             .put("accounts", accountsArray)
             .toString()
     }
@@ -269,6 +294,9 @@ object SnapshotParser {
 
         val generatedAt = parseInstantRequired(root, "generatedAt")
             ?: return SnapshotParseResult.Invalid("generatedAt inválido")
+
+        val freshnessTtl = parseFreshnessTtl(root)
+            ?: return SnapshotParseResult.Invalid("staleTtlSeconds inválido")
 
         val accountsArray = root.optJSONArray("accounts")
             ?: return SnapshotParseResult.Invalid("accounts ausente")
@@ -393,7 +421,26 @@ object SnapshotParser {
             accounts.add(AccountSnapshot(accountId, provider, label, limits))
         }
 
-        return SnapshotParseResult.Success(SnapshotV1(schemaVersion, generatedAt, accounts))
+        return SnapshotParseResult.Success(SnapshotV1(schemaVersion, generatedAt, accounts, freshnessTtl))
+    }
+
+    private fun parseFreshnessTtl(root: JSONObject): SnapshotFreshnessTtl? {
+        if (!root.has("staleTtlSeconds")) return SnapshotFreshnessTtl.Default
+        if (root.isNull("staleTtlSeconds")) return SnapshotFreshnessTtl.Unlimited
+        val raw = root.opt("staleTtlSeconds")
+        val seconds: Long = when (raw) {
+            is Int -> raw.toLong()
+            is Long -> raw
+            is Number -> {
+                val d = raw.toDouble()
+                if (!d.isFinite() || d != kotlin.math.floor(d)) return null
+                if (d <= 0.0) return null
+                if (d >= MAX_SNAPSHOT_TTL_SECONDS.toDouble()) MAX_SNAPSHOT_TTL_SECONDS else d.toLong()
+            }
+            else -> return null
+        }
+        if (seconds <= 0L) return null
+        return SnapshotFreshnessTtl.Fixed(Duration.ofSeconds(seconds.coerceAtMost(MAX_SNAPSHOT_TTL_SECONDS)))
     }
 
     private fun onlyAllowedKeys(obj: JSONObject, allowed: Set<String>): Boolean {
