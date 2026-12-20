@@ -12,6 +12,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
+import java.security.GeneralSecurityException
 import java.security.InvalidKeyException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -87,6 +88,30 @@ class KeystoreSecretStoreTest {
         assertEquals(3, loads.get())
         assertEquals("second", store.read())
         assertEquals(3, loads.get())
+    }
+
+    @Test
+    fun clearsCachedKeyWhenDecryptionFailsSoTheNextCallReloadsIt() {
+        val keyBytes = generateAes256Bytes()
+        val loads = AtomicInteger(0)
+        val file = File(tempFolder.root, "accounts.bin")
+        val store = KeystoreSecretStore(AtomicFile(file)) {
+            loads.incrementAndGet()
+            SecretKeySpec(keyBytes, "AES")
+        }
+
+        store.write("payload")
+        assertEquals(1, loads.get())
+
+        // Flip a bit in the GCM tag so doFinal() fails with AEADBadTagException (a GeneralSecurityException).
+        val sealed = file.readBytes()
+        sealed[sealed.size - 1] = (sealed[sealed.size - 1].toInt() xor 0x01).toByte()
+        file.writeBytes(sealed)
+        assertThrows(GeneralSecurityException::class.java) { store.read() }
+
+        store.write("next")
+        assertEquals(2, loads.get())
+        assertEquals("next", store.read())
     }
 
     @Test

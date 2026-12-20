@@ -7,6 +7,7 @@ import android.util.AtomicFile
 import com.openusage.mobile.core.SecretStore
 import java.io.File
 import java.io.FileNotFoundException
+import java.security.GeneralSecurityException
 import java.security.InvalidKeyException
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -39,14 +40,25 @@ class KeystoreSecretStore internal constructor(
         if (bytes.size <= IV_BYTES) return null
         val spec = GCMParameterSpec(128, bytes, 0, IV_BYTES)
         val cipher = initCipher { c, secretKey -> c.init(Cipher.DECRYPT_MODE, secretKey, spec) }
-        return String(cipher.doFinal(bytes, IV_BYTES, bytes.size - IV_BYTES), Charsets.UTF_8)
+        val plain = try {
+            cipher.doFinal(bytes, IV_BYTES, bytes.size - IV_BYTES)
+        } catch (error: GeneralSecurityException) {
+            clearCachedKey()
+            throw error
+        }
+        return String(plain, Charsets.UTF_8)
     }
 
     override fun write(text: String) {
         val cipher = initCipher { c, secretKey -> c.init(Cipher.ENCRYPT_MODE, secretKey) }
         val iv = cipher.iv
         require(iv.size == IV_BYTES)
-        val sealed = cipher.doFinal(text.toByteArray(Charsets.UTF_8))
+        val sealed = try {
+            cipher.doFinal(text.toByteArray(Charsets.UTF_8))
+        } catch (error: GeneralSecurityException) {
+            clearCachedKey()
+            throw error
+        }
         val stream = file.startWrite()
         try {
             stream.write(iv)
@@ -64,11 +76,24 @@ class KeystoreSecretStore internal constructor(
         return try {
             init(cipher, currentKey)
             cipher
-        } catch (_: InvalidKeyException) {
+        } catch (error: GeneralSecurityException) {
             invalidateKey(currentKey)
+            if (error !is InvalidKeyException) throw error
             val retryCipher = Cipher.getInstance(TRANSFORMATION)
-            init(retryCipher, key())
+            val retryKey = key()
+            try {
+                init(retryCipher, retryKey)
+            } catch (retryError: GeneralSecurityException) {
+                invalidateKey(retryKey)
+                throw retryError
+            }
             retryCipher
+        }
+    }
+
+    private fun clearCachedKey() {
+        synchronized(this) {
+            cachedKey = null
         }
     }
 
