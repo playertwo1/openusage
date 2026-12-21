@@ -8,10 +8,7 @@ data class UsageHistoryPoint(val atMillis: Long, val metrics: List<Metric>)
 data class WeeklyUsageForecast(
     val dailyUsedPercent: Double?,
     val daysUntilExhausted: Double?,
-    val daysUntilReset: Double?,
     val predictedToLast: Boolean?,
-    val sampleCount: Int,
-    val observationHours: Double,
 )
 
 object UsageForecastCalculator {
@@ -36,9 +33,8 @@ object UsageForecastCalculator {
             .toList()
 
         val span = if (points.size >= 2) points.last().first - points.first().first else 0L
-        val hours = span.toDouble() / 3_600_000.0
         if (points.size < 2 || span < MIN_OBSERVATION_MILLIS) {
-            return WeeklyUsageForecast(null, null, metric.resetsAtMillis?.let { (it - now).coerceAtLeast(0L) / DAY_MILLIS }, null, points.size, hours)
+            return WeeklyUsageForecast(null, null, null)
         }
 
         // Least-squares slope is less sensitive to refresh jitter than comparing only the endpoints.
@@ -54,7 +50,7 @@ object UsageForecastCalculator {
         val exhausted = if (daily > 0.0) (100.0 - latestPercent).coerceAtLeast(0.0) / daily else null
         val resetDays = metric.resetsAtMillis?.let { (it - now).coerceAtLeast(0L) / DAY_MILLIS }
         val lasts = if (resetDays != null && exhausted != null) exhausted >= resetDays else null
-        return WeeklyUsageForecast(daily, exhausted, resetDays, lasts, points.size, hours)
+        return WeeklyUsageForecast(daily, exhausted, lasts)
     }
 
     private fun sameWindow(expectedReset: Long?, observedReset: Long?): Boolean = when {
