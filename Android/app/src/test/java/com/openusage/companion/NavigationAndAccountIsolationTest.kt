@@ -412,7 +412,9 @@ class NavigationAndAccountIsolationTest {
         // Cotas -> Alerts -> AccountDetail
         composeRule.onNodeWithTag("btn-open-alerts").performClick()
         composeRule.onNodeWithTag("screen-alerts").assertIsDisplayed()
-        composeRule.onNodeWithTag("alert-history-test-cl-1-5h").performScrollTo().performClick()
+        composeRule.onNodeWithTag("screen-alerts")
+            .performScrollToNode(hasTestTag("alert-history-test-cl-1-5h"))
+        composeRule.onNodeWithTag("alert-history-test-cl-1-5h").performClick()
         composeRule.onNodeWithTag("screen-detail-test-cl-1").assertIsDisplayed()
         composeRule.onNodeWithText("Alertas").assertIsDisplayed()
         composeRule.onNodeWithTag("back-button").assertContentDescriptionEquals("Voltar para Alertas")
@@ -422,7 +424,9 @@ class NavigationAndAccountIsolationTest {
         composeRule.onNodeWithTag("screen-alerts").assertIsDisplayed()
 
         // Re-open AccountDetail from Alerts and verify system back also pops one step to Alerts.
-        composeRule.onNodeWithTag("alert-history-test-cl-1-5h").performScrollTo().performClick()
+        composeRule.onNodeWithTag("screen-alerts")
+            .performScrollToNode(hasTestTag("alert-history-test-cl-1-5h"))
+        composeRule.onNodeWithTag("alert-history-test-cl-1-5h").performClick()
         composeRule.onNodeWithTag("screen-detail-test-cl-1").assertIsDisplayed()
         composeRule.runOnUiThread {
             composeRule.activity.onBackPressedDispatcher.onBackPressed()

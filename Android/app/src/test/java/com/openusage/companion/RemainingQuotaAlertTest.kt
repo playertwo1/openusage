@@ -933,7 +933,6 @@ class RemainingQuotaAlertTest {
         // Record used window w-1 (70% used -> 30% remaining).
         val first = store1.evaluateAndCommitSnapshot(
             host = host,
-            snapshotJson = """{"schemaVersion":1}""",
             incomingSnapshot = snap(70.0, t0, reset1, "w-1"),
             now = t0.plusSeconds(10),
             connectionOnline = true,
@@ -947,7 +946,6 @@ class RemainingQuotaAlertTest {
         assertTrue(store2.load().enableResetNotifications)
         val rollover = store2.evaluateAndCommitSnapshot(
             host = host,
-            snapshotJson = """{"schemaVersion":1}""",
             incomingSnapshot = snap(0.0, t0.plusSeconds(120), reset2, "w-2"),
             now = t0.plusSeconds(125),
             connectionOnline = true,
@@ -963,7 +961,6 @@ class RemainingQuotaAlertTest {
         val store3 = CompanionSqliteStore(context, dbName = dbName)
         val repeat = store3.evaluateAndCommitSnapshot(
             host = host,
-            snapshotJson = """{"schemaVersion":1}""",
             incomingSnapshot = snap(0.0, t0.plusSeconds(240), reset2, "w-2"),
             now = t0.plusSeconds(245),
             connectionOnline = true,
