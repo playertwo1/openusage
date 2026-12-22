@@ -8,8 +8,10 @@ param(
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $appProject = Join-Path $projectRoot 'Windows\OpenUsage.Windows\OpenUsage.Windows.csproj'
+$cliProject = Join-Path $projectRoot 'Windows\OpenUsage.Cli\OpenUsage.Cli.csproj'
 $quotaRouterProject = Join-Path $projectRoot 'Windows\OpenUsage.QuotaRouter\OpenUsage.QuotaRouter.csproj'
 $testProject = Join-Path $projectRoot 'Windows\OpenUsage.Windows.Tests\OpenUsage.Windows.Tests.csproj'
+$cliTestProject = Join-Path $projectRoot 'Windows\OpenUsage.Cli.Tests\OpenUsage.Cli.Tests.csproj'
 $quotaRouterTestProject = Join-Path $projectRoot 'Windows\OpenUsage.QuotaRouter.Tests\OpenUsage.QuotaRouter.Tests.csproj'
 $dotnetCommand = Get-Command dotnet -ErrorAction SilentlyContinue
 $dotnetPath = if ($dotnetCommand) { $dotnetCommand.Source } else { $null }
@@ -34,17 +36,22 @@ function Invoke-Dotnet {
 switch ($Action) {
     'build' {
         Invoke-Dotnet @('build', $appProject, '--configuration', 'Release', '--nologo')
+        Invoke-Dotnet @('build', $cliProject, '--configuration', 'Release', '--nologo')
         Invoke-Dotnet @('build', $quotaRouterProject, '--configuration', 'Release', '--nologo')
     }
     'test' {
         Invoke-Dotnet @('run', '--project', $testProject, '--configuration', 'Release', '--nologo')
+        Invoke-Dotnet @('run', '--project', $cliTestProject, '--configuration', 'Release', '--nologo')
         Invoke-Dotnet @('run', '--project', $quotaRouterTestProject, '--configuration', 'Release', '--nologo')
     }
     'run' { Invoke-Dotnet @('run', '--project', $appProject, '--configuration', 'Release', '--no-launch-profile') }
     'publish' {
         $outputDirectory = Join-Path $projectRoot "dist\windows\$Runtime"
+        $cliOutputDirectory = Join-Path $outputDirectory 'bin'
         Invoke-Dotnet @('publish', $appProject, '--configuration', 'Release', '--runtime', $Runtime, '--self-contained', 'true', '-p:PublishSingleFile=true', '-p:IncludeNativeLibrariesForSelfExtract=true', '-p:DebugType=None', '-p:EnableCompressionInSingleFile=true', '-p:SatelliteResourceLanguages=en', '--output', $outputDirectory, '--nologo')
+        Invoke-Dotnet @('publish', $cliProject, '--configuration', 'Release', '--runtime', $Runtime, '--self-contained', 'true', '-p:PublishSingleFile=true', '-p:IncludeNativeLibrariesForSelfExtract=true', '-p:DebugType=None', '-p:EnableCompressionInSingleFile=true', '--output', $cliOutputDirectory, '--nologo')
         Write-Output "OpenUsage: $outputDirectory\OpenUsage.exe"
+        Write-Output "OpenUsage CLI: $cliOutputDirectory\openusage.exe"
     }
     'installer' {
         if ($Runtime -ne 'win-x64') { throw 'The installer is built for win-x64 only.' }
@@ -58,7 +65,7 @@ switch ($Action) {
         if (-not $iscc) { throw 'Install Inno Setup 6: winget install JRSoftware.InnoSetup' }
         $version = ([xml](Get-Content -LiteralPath $appProject -Raw)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
         $outputDirectory = Join-Path $projectRoot 'dist\windows'
-        & $iscc /Q "/DAppVersion=$version" "/DSourceExe=$(Join-Path $outputDirectory "$Runtime\OpenUsage.exe")" "/DOutputDir=$outputDirectory" (Join-Path $projectRoot 'Windows\installer\OpenUsage.iss')
+        & $iscc /Q "/DAppVersion=$version" "/DSourceExe=$(Join-Path $outputDirectory "$Runtime\OpenUsage.exe")" "/DSourceCliExe=$(Join-Path $outputDirectory "$Runtime\bin\openusage.exe")" "/DOutputDir=$outputDirectory" (Join-Path $projectRoot 'Windows\installer\OpenUsage.iss')
         if ($LASTEXITCODE -eq 0) { Write-Output "OpenUsage Setup: $outputDirectory\OpenUsage-Setup-x64.exe" }
     }
 }

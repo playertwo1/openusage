@@ -15,6 +15,7 @@ internal sealed class AccountRefreshCoordinator
     private readonly Func<DateTimeOffset> clock;
     private readonly TimeSpan primaryTimeout;
     private readonly TimeSpan secondaryTimeout;
+    private readonly Action? onCacheWrite;
 
     public AccountRefreshCoordinator(
         AccountStore store,
@@ -26,7 +27,8 @@ internal sealed class AccountRefreshCoordinator
         Action onRender,
         Func<DateTimeOffset>? clock = null,
         TimeSpan? primaryTimeout = null,
-        TimeSpan? secondaryTimeout = null)
+        TimeSpan? secondaryTimeout = null,
+        Action? onCacheWrite = null)
     {
         this.store = store;
         this.usage = usage;
@@ -38,6 +40,7 @@ internal sealed class AccountRefreshCoordinator
         this.clock = clock ?? (() => DateTimeOffset.UtcNow);
         this.primaryTimeout = primaryTimeout ?? TimeSpan.FromMinutes(2);
         this.secondaryTimeout = secondaryTimeout ?? TimeSpan.FromMinutes(1);
+        this.onCacheWrite = onCacheWrite;
     }
 
     public void CancelAccount(Guid accountId)
@@ -67,9 +70,16 @@ internal sealed class AccountRefreshCoordinator
             else
                 FlushWeeklyBatch(weeklyBatch);
         }
+        if (onCacheWrite is not null && !lifetimeToken.IsCancellationRequested)
+        {
+            if (uiContext is not null && SynchronizationContext.Current == uiContext)
+                await Task.Run(WriteLimitsCache).ConfigureAwait(false);
+            else
+                WriteLimitsCache();
+        }
     }
 
-    public Task RefreshSecondaryAsync()
+    public async Task RefreshSecondaryAsync()
     {
         var candidates = store.State.Accounts
             .Where(a => a.Kind == ProviderKind.Claude)
@@ -77,7 +87,9 @@ internal sealed class AccountRefreshCoordinator
         var tasks = new Task[candidates.Length];
         for (var i = 0; i < candidates.Length; i++)
             tasks[i] = RefreshSecondaryAccountAsync(candidates[i]);
-        return Task.WhenAll(tasks);
+        await Task.WhenAll(tasks).ConfigureAwait(false);
+        if (onCacheWrite is not null && !lifetimeToken.IsCancellationRequested)
+            WriteLimitsCache();
     }
 
     private async Task RefreshAccountAsync(
@@ -214,6 +226,18 @@ internal sealed class AccountRefreshCoordinator
         catch (Exception error)
         {
             AppLog.Error("RecordWeeklyBatch", error);
+        }
+    }
+
+    private void WriteLimitsCache()
+    {
+        try
+        {
+            onCacheWrite?.Invoke();
+        }
+        catch (Exception error)
+        {
+            AppLog.Error("LimitsCache", error);
         }
     }
 

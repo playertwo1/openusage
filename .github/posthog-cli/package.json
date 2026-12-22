@@ -1,0 +1,9 @@
+{
+  "name": "openusage-posthog-cli",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Pinned PostHog CLI for isolated dSYM uploads in .github/workflows/release.yml",
+  "dependencies": {
+    "@posthog/cli": "0.20.3"
+  }
+}
