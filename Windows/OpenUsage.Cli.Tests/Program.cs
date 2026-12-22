@@ -1,0 +1,215 @@
+using System.Text.Json.Nodes;
+using OpenUsage.Cli;
+using CliApp = OpenUsage.Cli.Program;
+
+var tempDir = Path.Combine(Path.GetTempPath(), "OpenUsage-Cli-Tests-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(tempDir);
+
+try
+{
+    void Check(bool condition, string message)
+    {
+        if (!condition) throw new Exception("CLI: " + message);
+    }
+
+    // 1. Argument parsing
+    var emptyArgs = CliArguments.Parse([]);
+    Check(emptyArgs.ProviderId is null && !emptyArgs.ShowHelp && !emptyArgs.ShowVersion, "Empty args");
+
+    var helpArgs = CliArguments.Parse(["--help"]);
+    Check(helpArgs.ShowHelp, "--help flag");
+
+    var shortHelpArgs = CliArguments.Parse(["-h"]);
+    Check(shortHelpArgs.ShowHelp, "-h flag");
+
+    var versionArgs = CliArguments.Parse(["--version"]);
+    Check(versionArgs.ShowVersion, "--version flag");
+
+    var shortVersionArgs = CliArguments.Parse(["-v"]);
+    Check(shortVersionArgs.ShowVersion, "-v flag");
+
+    var providerArgs = CliArguments.Parse(["Codex@1A2B3C4D"]);
+    Check(providerArgs.ProviderId == "codex@1a2b3c4d", "Provider argument must normalize to lowercase");
+
+    // 2. Invalid flags / multiple positional arguments -> exit code 2
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var code = CliApp.Run(["--bogus"], stdout, stderr);
+        Check(code == 2, "Unknown option must return exit code 2");
+        Check(stdout.ToString().Length == 0, "Unknown option must not write to stdout");
+        Check(stderr.ToString().Contains("Unknown option: --bogus"), "Unknown option must explain error on stderr");
+    }
+
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var code = CliApp.Run(["claude", "codex"], stdout, stderr);
+        Check(code == 2, "Multiple providers must return exit code 2");
+        Check(stderr.ToString().Contains("Only one provider"), "Multiple providers must report usage error");
+    }
+
+    // 3. Help and version output -> exit code 0
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var code = CliApp.Run(["--help"], stdout, stderr);
+        Check(code == 0 && stdout.ToString().Contains("Usage: openusage [provider]") && stderr.ToString().Length == 0, "--help output");
+    }
+
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var code = CliApp.Run(["-v"], stdout, stderr);
+        Check(code == 0 && stdout.ToString().Trim().StartsWith("openusage ", StringComparison.Ordinal) && stderr.ToString().Length == 0, "-v output");
+    }
+
+    // 4. Missing cache file -> prints empty envelope + stderr hint + exit code 4
+    var missingCache = Path.Combine(tempDir, "does-not-exist.json");
+    var readNow = DateTimeOffset.Parse("2026-07-13T01:40:00.000Z");
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var code = CliApp.Run([], stdout, stderr, missingCache, readNow);
+        Check(code == 4, "Missing cache must exit with code 4");
+        var doc = JsonNode.Parse(stdout.ToString())!.AsObject();
+        Check(doc["schema"]?.GetValue<string>() == "openusage.limits.v1", "Empty envelope must carry schema");
+        Check(doc["generatedAt"]?.GetValue<string>() == "2026-07-13T01:40:00.000Z", "Empty envelope must carry generatedAt");
+        Check(doc["providers"]!.AsObject().Count == 0, "Empty envelope must have empty providers");
+        Check(doc["errors"]!.AsArray().Count == 0, "Empty envelope must have empty errors");
+        Check(stderr.ToString().Contains("nothing fetched yet"), "Missing cache must print hint to stderr");
+    }
+
+    // 5. Known kind with missing cache -> exit code 4; unknown kind -> exit code 2
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var code = CliApp.Run(["claude"], stdout, stderr, missingCache, readNow);
+        Check(code == 4, "Known provider kind with no cached snapshot must exit with code 4");
+        Check(JsonNode.Parse(stdout.ToString())!["providers"]!.AsObject().Count == 0, "Must print empty envelope");
+    }
+
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var code = CliApp.Run(["notaprovider"], stdout, stderr, missingCache, readNow);
+        Check(code == 2, "Unknown provider must exit with code 2");
+        Check(stdout.ToString().Length == 0, "Unknown provider must not print envelope to stdout");
+        Check(stderr.ToString().Contains("Unknown provider: notaprovider"), "Unknown provider error message");
+    }
+
+    // 6. Populated cache: filtering, order preservation, and live staleness recomputation
+    var cachePath = Path.Combine(tempDir, "limits-cache.json");
+    File.WriteAllText(cachePath, """
+        {
+          "schema": "openusage.limits.v1",
+          "generatedAt": "2026-07-13T01:40:00.000Z",
+          "providers": {
+            "codex@1a2b3c4d": {
+              "displayName": "ChatGPT",
+              "plan": "Pro 200",
+              "fetchedAt": "2026-07-13T01:39:30.000Z",
+              "expiresAt": "2026-07-13T01:44:30.000Z",
+              "stale": false,
+              "resources": {
+                "session": {
+                  "kind": "consumption",
+                  "unit": "percent",
+                  "used": 42,
+                  "limit": 100,
+                  "remaining": 58,
+                  "utilization": 0.42
+                }
+              }
+            },
+            "claude@aaaa1111": {
+              "displayName": "Claude",
+              "plan": "Max 5x",
+              "fetchedAt": "2026-07-13T01:30:00.000Z",
+              "expiresAt": "2026-07-13T01:35:00.000Z",
+              "stale": false,
+              "resources": {
+                "session": {
+                  "kind": "consumption",
+                  "unit": "percent",
+                  "used": 10,
+                  "limit": 100,
+                  "remaining": 90,
+                  "utilization": 0.1
+                }
+              }
+            },
+            "codex@deadbeef": {
+              "displayName": "ChatGPT",
+              "plan": "Plus",
+              "fetchedAt": "2026-07-13T01:39:30.000Z",
+              "expiresAt": "2026-07-13T01:44:30.000Z",
+              "stale": false,
+              "resources": {}
+            }
+          },
+          "errors": []
+        }
+        """);
+
+    // 6a. All providers: order preserved, staleness recomputed at readNow (01:40:00Z)
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var code = CliApp.Run([], stdout, stderr, cachePath, readNow);
+        Check(code == 0 && stderr.ToString().Length == 0, "Populated cache must exit 0 with empty stderr");
+        var doc = JsonNode.Parse(stdout.ToString())!.AsObject();
+        var providers = doc["providers"]!.AsObject();
+        var keys = providers.Select(kv => kv.Key).ToArray();
+        Check(keys.SequenceEqual(["codex@1a2b3c4d", "claude@aaaa1111", "codex@deadbeef"]), "Provider order must be preserved");
+        Check(providers["codex@1a2b3c4d"]!["stale"]?.GetValue<bool>() == false, "Fresh provider must stay stale=false");
+        Check(providers["claude@aaaa1111"]!["stale"]?.GetValue<bool>() == true, "Expired provider must flip to stale=true at read time");
+    }
+
+    // 6b. Filter by kind -> returns all matching accounts in order
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var code = CliApp.Run(["codex"], stdout, stderr, cachePath, readNow);
+        Check(code == 0, "Kind filter must exit 0");
+        var providers = JsonNode.Parse(stdout.ToString())!["providers"]!.AsObject();
+        Check(providers.Select(kv => kv.Key).SequenceEqual(["codex@1a2b3c4d", "codex@deadbeef"]), "Kind filter must return both codex accounts in order");
+    }
+
+    // 6c. Filter by exact account ID -> returns single account
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var code = CliApp.Run(["codex@1a2b3c4d"], stdout, stderr, cachePath, readNow);
+        Check(code == 0, "Exact ID filter must exit 0");
+        var providers = JsonNode.Parse(stdout.ToString())!["providers"]!.AsObject();
+        Check(providers.Select(kv => kv.Key).SequenceEqual(["codex@1a2b3c4d"]), "Exact ID filter must return only requested account");
+    }
+
+    // 6d. Read later when all providers are expired -> all stale=true
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var later = DateTimeOffset.Parse("2026-07-13T02:00:00.000Z");
+        var code = CliApp.Run(["codex@1a2b3c4d"], stdout, stderr, cachePath, later);
+        Check(code == 0, "Stale cache must still exit 0");
+        var doc = JsonNode.Parse(stdout.ToString())!.AsObject();
+        Check(doc["generatedAt"]?.GetValue<string>() == "2026-07-13T02:00:00.000Z", "generatedAt must reflect read time");
+        Check(doc["providers"]!["codex@1a2b3c4d"]!["stale"]?.GetValue<bool>() == true, "Provider must become stale once expiresAt passes");
+    }
+
+    // 6e. Filter by unknown exact ID -> exit 2
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var code = CliApp.Run(["codex@00000000"], stdout, stderr, cachePath, readNow);
+        Check(code == 2, "Unknown account ID must exit 2");
+    }
+
+    Console.WriteLine("PASS: OpenUsage.Cli Argument Parsing, Filtering, Staleness And Exit Code Checks");
+}
+finally
+{
+    if (Directory.Exists(tempDir))
+        Directory.Delete(tempDir, recursive: true);
+}

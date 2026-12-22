@@ -26,6 +26,7 @@ concurrency:
 
 jobs:
   build:
+    name: Build, Sign, and Notarize
     runs-on: macos-26
     permissions:
       contents: read
@@ -34,6 +35,7 @@ jobs:
       version: ${{ steps.meta.outputs.version }}
       channel: ${{ steps.meta.outputs.channel }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
+      dmg_sha256: ${{ steps.digest.outputs.dmg_sha256 }}
     steps:
       - name: Resolve tag, version, and channel
         id: meta
@@ -98,26 +100,31 @@ jobs:
           OPENUSAGE_VERSION: ${{ steps.meta.outputs.version }}
         run: ./script/release.sh
 
-      - name: Generate SHA-256 checksums
+      - name: Compute DMG SHA-256 checksums and stage Sparkle tool
+        id: digest
         env:
-          DMG: OpenUsage-${{ steps.meta.outputs.version }}.dmg
+          VERSION: ${{ steps.meta.outputs.version }}
         run: |
-          [ -f "dist/$DMG" ] || { echo "dist/$DMG missing — release.sh did not produce a DMG." >&2; exit 1; }
-          (cd dist && shasum -a 256 "$DMG") > dist/SHA256SUMS.txt
-          cat dist/SHA256SUMS.txt
+          DMG="dist/OpenUsage-${VERSION}.dmg"
+          [ -f "$DMG" ] || { echo "$DMG missing — release.sh did not produce a DMG." >&2; exit 1; }
+          [ -d dist/dSYMs ] || { echo "dist/dSYMs missing — release.sh did not produce a dSYM." >&2; exit 1; }
 
-      - name: Stage Sparkle generate_appcast
-        run: |
+          SHA="$(shasum -a 256 "$DMG" | awk '{print $1}')"
+          (cd dist && shasum -a 256 "OpenUsage-${VERSION}.dmg") > dist/SHA256SUMS.txt
+          cat dist/SHA256SUMS.txt
+          echo "dmg_sha256=$SHA" >> "$GITHUB_OUTPUT"
+
           # Locate generate_appcast from the Sparkle SwiftPM artifact that release.sh already fetched.
           GA="$(find .build/artifacts -type f -name generate_appcast 2>/dev/null | head -n1)"
           [ -x "$GA" ] || { echo "generate_appcast not found under .build/artifacts" >&2; exit 1; }
           mkdir -p dist/sparkle-tools
           cp "$GA" dist/sparkle-tools/generate_appcast
+          chmod +x dist/sparkle-tools/generate_appcast
 
       - name: Upload DMG and checksums artifact
         uses: actions/upload-artifact@v4
         with:
-          name: release-dmg
+          name: openusage-dmg-${{ steps.meta.outputs.version }}
           path: |
             dist/OpenUsage-${{ steps.meta.outputs.version }}.dmg
             dist/SHA256SUMS.txt
@@ -126,54 +133,79 @@ jobs:
       - name: Upload dSYMs artifact
         uses: actions/upload-artifact@v4
         with:
-          name: release-dsyms
+          name: openusage-dsyms-${{ steps.meta.outputs.version }}
           path: dist/dSYMs
           if-no-files-found: error
 
       - name: Upload Sparkle generate_appcast artifact
         uses: actions/upload-artifact@v4
         with:
-          name: sparkle-generate-appcast
+          name: openusage-generate-appcast-${{ steps.meta.outputs.version }}
           path: dist/sparkle-tools/generate_appcast
           if-no-files-found: error
 
-  # Upload the dSYM produced by release.sh so PostHog can symbolicate crash reports (the in-app
-  # crash autocapture is anonymous and honors the Share-Anonymous-Usage opt-out; see docs/privacy.md).
-  # Runs in an isolated job with zero GitHub permissions and no access to signing keys. Skips with a
-  # warning when POSTHOG_CLI_API_KEY is unset (e.g. forks), so a missing key never blocks a release;
-  # when the key IS set, an upload failure fails the job so we never silently ship unsymbolicated.
+  # Upload the dSYM produced by release.sh in an isolated, unprivileged job so PostHog can symbolicate
+  # crash reports (the in-app crash autocapture is anonymous and honors the Share-Anonymous-Usage
+  # opt-out; see docs/privacy.md) without ever having access to Apple signing certs, Sparkle keys,
+  # the DMG, or repo write permissions. Skips with a warning when POSTHOG_CLI_API_KEY is unset
+  # (e.g. forks); when the key IS set, an upload failure fails the job so we never silently ship
+  # unsymbolicated.
   upload-dsyms:
+    name: Upload dSYMs to PostHog
     needs: build
     runs-on: ubuntu-latest
     permissions: {}
     steps:
+      - name: Check PostHog credentials
+        id: check
+        env:
+          POSTHOG_CLI_API_KEY: ${{ secrets.POSTHOG_CLI_API_KEY }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          if [ -z "${POSTHOG_CLI_API_KEY}" ]; then
+            echo "::warning::POSTHOG_CLI_API_KEY not set — skipping dSYM upload; crashes for $VERSION will NOT symbolicate."
+            echo "should_upload=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_upload=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout pinned PostHog CLI manifest
+        if: steps.check.outputs.should_upload == 'true'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.build.outputs.tag }}
+          sparse-checkout: .github/posthog-cli
+          persist-credentials: false
+
       - name: Download dSYMs artifact
+        if: steps.check.outputs.should_upload == 'true'
         uses: actions/download-artifact@v4
         with:
-          name: release-dsyms
+          name: openusage-dsyms-${{ needs.build.outputs.version }}
           path: dist/dSYMs
 
+      - name: Install pinned @posthog/cli with lockfile integrity check
+        if: steps.check.outputs.should_upload == 'true'
+        working-directory: .github/posthog-cli
+        run: npm ci --ignore-scripts
+
       - name: Upload dSYMs to PostHog
+        if: steps.check.outputs.should_upload == 'true'
         env:
           POSTHOG_CLI_API_KEY: ${{ secrets.POSTHOG_CLI_API_KEY }}
           POSTHOG_CLI_PROJECT_ID: ${{ secrets.POSTHOG_CLI_PROJECT_ID }}
           # US region, matching TelemetryConfig.host in the app.
           POSTHOG_CLI_HOST: https://us.i.posthog.com
-          VERSION: ${{ needs.build.outputs.version }}
         run: |
-          if [ -z "${POSTHOG_CLI_API_KEY}" ]; then
-            echo "::warning::POSTHOG_CLI_API_KEY not set — skipping dSYM upload; crashes for $VERSION will NOT symbolicate."
-            exit 0
-          fi
-          [ -d dist/dSYMs ] || { echo "dist/dSYMs missing — release.sh did not produce a dSYM." >&2; exit 1; }
-          npm install -g @posthog/cli@0.20.3
+          [ -d dist/dSYMs ] || { echo "dist/dSYMs missing from downloaded artifact." >&2; exit 1; }
           # Symbolication matches a crash report to its symbols by the binary's Mach-O UUID (carried in
           # the dSYM), so `--directory` is all that's required — no per-release flags to keep in sync.
           # A stable cut rebuilds its beta's code, so its UUIDs are already uploaded; skip those.
-          posthog-cli dsym upload --directory dist/dSYMs --skip-on-conflict
+          .github/posthog-cli/node_modules/.bin/posthog-cli dsym upload --directory dist/dSYMs --skip-on-conflict
 
   publish:
-    needs: build
+    name: Publish Release and Appcast
+    needs: [build, upload-dsyms]
     runs-on: macos-26
     permissions:
       contents: write
@@ -189,14 +221,29 @@ jobs:
       - name: Download DMG and checksums artifact
         uses: actions/download-artifact@v4
         with:
-          name: release-dmg
+          name: openusage-dmg-${{ needs.build.outputs.version }}
           path: dist
 
       - name: Download Sparkle generate_appcast artifact
         uses: actions/download-artifact@v4
         with:
-          name: sparkle-generate-appcast
+          name: openusage-generate-appcast-${{ needs.build.outputs.version }}
           path: sparkle-tools
+
+      - name: Verify DMG SHA-256 checksum
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          EXPECTED_SHA: ${{ needs.build.outputs.dmg_sha256 }}
+        run: |
+          DMG="dist/OpenUsage-${VERSION}.dmg"
+          [ -f "$DMG" ] || { echo "$DMG missing from downloaded artifact." >&2; exit 1; }
+          ACTUAL_SHA="$(shasum -a 256 "$DMG" | awk '{print $1}')"
+          if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+            echo "DMG SHA-256 mismatch: expected $EXPECTED_SHA, got $ACTUAL_SHA" >&2
+            exit 1
+          fi
+          (cd dist && shasum -a 256 -c SHA256SUMS.txt)
+          chmod +x sparkle-tools/generate_appcast
 
       - name: Attest DMG build provenance
         uses: actions/attest-build-provenance@v4
@@ -272,14 +319,6 @@ jobs:
           chmod +x "$GA"
           [ -x "$GA" ] || { echo "generate_appcast not found at $GA" >&2; exit 1; }
 
-          KEY_FILE="$RUNNER_TEMP/sparkle_ed_private_key"
-          trap 'rm -f "$KEY_FILE"' EXIT
-          (
-            umask 077
-            printf '%s' "$SPARKLE_PRIVATE_KEY" > "$KEY_FILE"
-          )
-          chmod 600 "$KEY_FILE"
-
           # How many feed items existed before (to confirm nothing is dropped). 0 on first release.
           # Sparkle normally keeps only a few versions per branch; this release feed is intentionally
           # append-only so older installs and the other channel's items remain available.
@@ -292,15 +331,13 @@ jobs:
           channel_arg=()
           [ "$CHANNEL" = "beta" ] && channel_arg=(--channel beta)
 
-          # The key file is base64 (it can contain '/'); pass it via stdin so it's never an argv/glob.
-          cat "$KEY_FILE" | "$GA" \
+          # Pipe the EdDSA key directly via stdin without ever writing it to disk.
+          printf '%s' "$SPARKLE_PRIVATE_KEY" | "$GA" \
             --ed-key-file - \
             --download-url-prefix "$DOWNLOAD_PREFIX" \
             --maximum-versions 0 \
             "${channel_arg[@]}" \
             feed
-
-          rm -f "$KEY_FILE"
 
           # Fail loudly if the merge went wrong. The new DMG's enclosure must exist AND carry an EdDSA
           # signature on the same line (generate_appcast silently omits it if SUPublicEDKey doesn't match

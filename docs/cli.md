@@ -18,12 +18,23 @@ that kind. Anything else is an error. There is no aliasing or account-picking lo
 
 ## Install on `PATH`
 
+### macOS
+
 In OpenUsage, open **Settings → Command Line** and click **Install…**. After the standard macOS
 administrator prompt, `openusage` is available in new terminal sessions as `/usr/local/bin/openusage`.
 The installed symlink points to the signed helper inside OpenUsage, so in-place app updates also update
 the command. A symlink left by another copy of OpenUsage, such as the one 0.7.x installed or a build
 in another folder, is replaced on Install. **Uninstall** removes the symlink; a file or link at that
 path that OpenUsage did not install is left alone and the setting reads **Unavailable**.
+
+### Windows
+
+The Windows installer bundles `openusage.exe` under `%LOCALAPPDATA%\Programs\OpenUsage\bin\openusage.exe`
+and offers an enabled-by-default task to add that `bin` folder to your current user `PATH` so
+`openusage` works in PowerShell, Command Prompt, and Git Bash. Uninstalling removes both the binary
+and the `PATH` entry while leaving user data intact. On Windows, `openusage` reads the non-secret
+snapshot cache at `%LOCALAPPDATA%\OpenUsage.Windows\limits-cache.json` and never touches
+`accounts.dat` or launches the tray app.
 
 ## Exit codes
 

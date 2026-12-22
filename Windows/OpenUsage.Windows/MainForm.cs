@@ -14,6 +14,7 @@ public sealed class MainForm : Form
     private readonly CompanionBridgeServer companionBridge;
     private readonly BluetoothCompanionServer bluetoothCompanion;
     private readonly LanCompanionServer lanCompanion;
+    private readonly LimitsCacheWriter limitsCache = new();
     private readonly AccountRefreshCoordinator refreshCoordinator;
     private readonly CoalescedRenderScheduler renderScheduler;
     private readonly ShellView shell;
@@ -55,7 +56,7 @@ public sealed class MainForm : Form
         statusText = AppStrings.RefreshStatusText(store.State.Display);
         usage = new UsageService(api); login = new ProviderLogin(api);
         renderScheduler = new CoalescedRenderScheduler(Render);
-        refreshCoordinator = new AccountRefreshCoordinator(store, usage, login, statuses, lifetime.Token, Notify, renderScheduler.RequestRender);
+        refreshCoordinator = new AccountRefreshCoordinator(store, usage, login, statuses, lifetime.Token, Notify, renderScheduler.RequestRender, onCacheWrite: WriteLimitsCache);
         Func<IReadOnlyDictionary<Guid, AccountStatus>> statusSnapshot = () => statuses.ToDictionary(
             kv => kv.Key,
             kv => new AccountStatus { Snapshot = kv.Value.Snapshot, FetchedAt = kv.Value.FetchedAt, Error = kv.Value.Error, NeedsReauth = kv.Value.NeedsReauth, RetryAfter = kv.Value.RetryAfter });
@@ -77,7 +78,7 @@ public sealed class MainForm : Form
         shell.RefreshRequested += () => _ = RefreshAsync(force: true);
         shell.HideRequested += Hide;
         shell.ExitRequested += () => { exiting = true; Close(); };
-        shell.DisplayChanged += () => { statusText = IdleStatusText(); SyncRefreshTimers(); ApplyAppearance(); Render(); };
+        shell.DisplayChanged += () => { statusText = IdleStatusText(); SyncRefreshTimers(); ApplyAppearance(); WriteLimitsCache(); Render(); };
         shell.CompanionChanged += SyncCompanion;
         shell.CompanionPairRequested = () => companionBridge.StartPairing();
         shell.CompanionRevokeRequested = () =>
@@ -111,7 +112,7 @@ public sealed class MainForm : Form
             view.SignInAgainRequested += SignInAgain;
             view.RenameRequested += Rename;
             view.RemoveRequested += Remove;
-            view.LayoutChanged += () => { shell.RefreshPreferences(); Render(); };
+            view.LayoutChanged += () => { shell.RefreshPreferences(); WriteLimitsCache(); Render(); };
         }
         timer.Tick += (_, _) => _ = RefreshAsync();
         secondaryTimer.Tick += (_, _) => _ = TriggerSecondaryTimerTickAsync();
@@ -250,6 +251,7 @@ public sealed class MainForm : Form
             usage.ForgetAccount(account.Id);
             refreshCoordinator.CancelAccount(account.Id);
             statuses.TryRemove(account.Id, out _);
+            WriteLimitsCache();
             Render();
         }
         catch (Exception error) { AppLog.Error("Remove", error, account.Id); ShowError(error); }
@@ -565,6 +567,11 @@ public sealed class MainForm : Form
         {
             pendingTimerRestart = true;
         }
+    }
+    private void WriteLimitsCache()
+    {
+        try { limitsCache.Write(store.State.Accounts, statuses, store.State.Display); }
+        catch (Exception error) { AppLog.Error("LimitsCache", error); }
     }
     private string IdleStatusText() => hotkeyRegistered
         ? AppStrings.RefreshStatusText(store.State.Display)

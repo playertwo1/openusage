@@ -16,12 +16,15 @@ From PowerShell in the repository:
 ./script/windows.ps1 publish
 ```
 
-`publish` creates `dist/windows/win-x64/OpenUsage.exe`, a portable executable that includes its .NET
+`publish` creates `dist/windows/win-x64/OpenUsage.exe` and the read-only CLI at
+`dist/windows/win-x64/bin/openusage.exe`, both portable executables that include their .NET
 runtime. Use `-Runtime win-arm64` for Windows on Arm. `installer` publishes x64 and builds
 `dist/windows/OpenUsage-Setup-x64.exe` with Inno Setup 6: a per-user install in
-`%LOCALAPPDATA%\Programs\OpenUsage` with a Start menu entry, an uninstaller in Settings → Apps and an
-optional (on by default) launch at sign-in. Uninstalling keeps your account data. Windows CI builds, tests and uploads the x64
-executable separately from macOS releases.
+`%LOCALAPPDATA%\Programs\OpenUsage` with a Start menu entry, an uninstaller in Settings → Apps, an
+optional (on by default) launch at sign-in, and an optional (on by default) user `PATH` entry for
+`{app}\bin` so `openusage` is available in new terminals. Uninstalling removes the binary and `PATH`
+entry while keeping your account data. Windows CI builds, tests and uploads the x64
+executables separately from macOS releases.
 
 ## Accounts And Usage
 
@@ -94,7 +97,12 @@ sign in to Windows. It shows as off when the entry is disabled in Windows Settin
 Metadata, preferences and credentials are encrypted together with Windows DPAPI for the current
 Windows user, under `%LOCALAPPDATA%\OpenUsage.Windows\accounts.dat`. Removing an account deletes its
 credential and customization. The app reads no credentials from other tools. Writes replace the
-encrypted file atomically; an unreadable file is reported instead of overwritten. **Open Data Folder**
+encrypted file atomically; an unreadable file is reported instead of overwritten. After each refresh
+pass and whenever accounts change, the app also writes a non-secret `openusage.limits.v1` snapshot
+cache atomically to `%LOCALAPPDATA%\OpenUsage.Windows\limits-cache.json` (never storing tokens,
+keys, or response bodies). The read-only `openusage` console CLI (`bin\openusage.exe`) reads this
+cache directly without launching the tray app or accessing `accounts.dat`; see [Command line](cli.md)
+for output format, filtering, and exit codes. **Open Data Folder**
 also exposes `errors.log`: error types and HTTP status codes, never credentials, bodies or exception
 messages. No telemetry is sent by this Windows implementation.
 
@@ -104,9 +112,9 @@ Regression checks cover protected storage, ordering, OAuth grants/callbacks and 
 for all ten providers without real accounts. Real sign-in and quotas require manual verification
 with accounts the user adds. OAuth providers may restrict client or operating-system behavior.
 
-This first Windows implementation covers sign-in, consumption, tray favorites and basic settings.
-It does not yet include the macOS CLI/cache export, screenshot sharing, spending a limit reset,
-automatic application updates. Provider-reported reset counts can
+This Windows implementation covers sign-in, consumption, tray favorites, basic settings, and the
+read-only `openusage` CLI/cache export. It does not yet include screenshot sharing, spending a limit
+reset, or automatic application updates. Provider-reported reset counts can
 be shown; the Windows app does not spend them. The macOS release workflow does not publish Windows.
 
 Overview keeps accounts in saved order with a separate heading and two metric lines per account.

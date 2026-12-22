@@ -24,6 +24,13 @@ jobs:
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('Windows/**/*.csproj') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
       - name: Build
         shell: pwsh
         run: ./script/windows.ps1 build
@@ -43,4 +50,5 @@ jobs:
           name: OpenUsage-Windows-x64
           path: |
             dist/windows/win-x64/OpenUsage.exe
+            dist/windows/win-x64/bin/openusage.exe
             dist/windows/OpenUsage-Setup-x64.exe

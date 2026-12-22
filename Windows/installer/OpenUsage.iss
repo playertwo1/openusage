@@ -6,6 +6,9 @@
 #ifndef SourceExe
   #define SourceExe "..\..\dist\windows\win-x64\OpenUsage.exe"
 #endif
+#ifndef SourceCliExe
+  #define SourceCliExe "..\..\dist\windows\win-x64\bin\openusage.exe"
+#endif
 #ifndef OutputDir
   #define OutputDir "..\..\dist\windows"
 #endif
@@ -35,6 +38,7 @@ WizardStyle=modern
 ; The window only hides on WM_CLOSE, so PrepareToInstall stops the running app instead.
 CloseApplications=no
 RestartApplications=no
+ChangesEnvironment=yes
 
 [Languages]
 Name: "ptbr"; MessagesFile: "compiler:Languages\BrazilianPortuguese.isl"
@@ -43,13 +47,17 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 [CustomMessages]
 ptbr.StartupTask=Iniciar o OpenUsage com o Windows
 en.StartupTask=Launch OpenUsage at sign-in
+ptbr.AddToPathTask=Adicionar o comando openusage ao PATH do usuário
+en.AddToPathTask=Add openusage command to user PATH
 
 [Tasks]
 Name: "startup"; Description: "{cm:StartupTask}"
+Name: "addtopath"; Description: "{cm:AddToPathTask}"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
 Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "OpenUsage.exe"; Flags: ignoreversion
+Source: "{#SourceCliExe}"; DestDir: "{app}\bin"; DestName: "openusage.exe"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\OpenUsage"; Filename: "{app}\OpenUsage.exe"
@@ -100,4 +108,95 @@ begin
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/im OpenUsage.exe /f', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Sleep(500);
   Result := '';
+end;
+
+function NormalizePathSegment(const Value: String): String;
+begin
+  Result := Trim(Value);
+  while (Length(Result) > 1) and (Result[Length(Result)] = '\') do
+    Delete(Result, Length(Result), 1);
+  Result := Lowercase(Result);
+end;
+
+procedure AddBinToUserPath();
+var
+  BinDir, NormBin, OldPath, Remaining, Entry: String;
+  SepPos: Integer;
+begin
+  BinDir := ExpandConstant('{app}\bin');
+  NormBin := NormalizePathSegment(BinDir);
+  if not RegQueryStringValue(HKCU, 'Environment', 'Path', OldPath) then
+    OldPath := '';
+
+  Remaining := OldPath;
+  while Remaining <> '' do
+  begin
+    SepPos := Pos(';', Remaining);
+    if SepPos = 0 then
+    begin
+      Entry := Remaining;
+      Remaining := '';
+    end
+    else
+    begin
+      Entry := Copy(Remaining, 1, SepPos - 1);
+      Delete(Remaining, 1, SepPos);
+    end;
+    if NormalizePathSegment(Entry) = NormBin then
+      Exit;
+  end;
+
+  if (OldPath <> '') and (OldPath[Length(OldPath)] <> ';') then
+    OldPath := OldPath + ';';
+  RegWriteExpandStringValue(HKCU, 'Environment', 'Path', OldPath + BinDir);
+end;
+
+procedure RemoveBinFromUserPath();
+var
+  BinDir, NormBin, OldPath, Remaining, Entry, NewPath: String;
+  SepPos: Integer;
+begin
+  if not RegQueryStringValue(HKCU, 'Environment', 'Path', OldPath) then
+    Exit;
+
+  BinDir := ExpandConstant('{app}\bin');
+  NormBin := NormalizePathSegment(BinDir);
+  Remaining := OldPath;
+  NewPath := '';
+
+  while Remaining <> '' do
+  begin
+    SepPos := Pos(';', Remaining);
+    if SepPos = 0 then
+    begin
+      Entry := Remaining;
+      Remaining := '';
+    end
+    else
+    begin
+      Entry := Copy(Remaining, 1, SepPos - 1);
+      Delete(Remaining, 1, SepPos);
+    end;
+    if (Trim(Entry) <> '') and (NormalizePathSegment(Entry) <> NormBin) then
+    begin
+      if NewPath <> '' then
+        NewPath := NewPath + ';';
+      NewPath := NewPath + Entry;
+    end;
+  end;
+
+  if NewPath <> OldPath then
+    RegWriteExpandStringValue(HKCU, 'Environment', 'Path', NewPath);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if (CurStep = ssPostInstall) and WizardIsTaskSelected('addtopath') then
+    AddBinToUserPath();
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  if CurUninstallStep = usPostUninstall then
+    RemoveBinFromUserPath();
 end;
