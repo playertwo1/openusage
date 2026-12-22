@@ -29,6 +29,7 @@ jobs:
 
             if (
               ["OWNER", "MEMBER", "COLLABORATOR"].includes(pullRequest.author_association) ||
+              author === "google-labs-stitch[bot]" ||
               author === "dependabot[bot]" ||
               labels.some(label => label.name.toLowerCase() === "keep-open")
             ) {

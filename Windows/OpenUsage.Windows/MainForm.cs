@@ -184,21 +184,29 @@ public sealed class MainForm : Form
         if (credentialUpdated && !lifetime.IsCancellationRequested && store.State.Accounts.Any(saved => saved.Id == account.Id))
             await RefreshAsync(force: true, onlyAccountId: account.Id);
     }
-    private void Rename(Account account)
+    internal static (Form Dialog, System.Windows.Controls.TextBox Input) CreateRenameDialog(Account account, DisplayPreferences display)
     {
-        var display = store.State.Display;
-        using var dialog = new Form { Text = AppStrings.Get("Main.Rename.Title", display), ClientSize = new Size(390, 185), AutoScaleMode = AutoScaleMode.Dpi, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterParent };
+        var dialog = new Form { Text = AppStrings.Get("Main.Rename.Title", display), ClientSize = new Size(390, 185), AutoScaleMode = AutoScaleMode.Dpi, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterParent };
         var content = new System.Windows.Controls.StackPanel { Margin = new System.Windows.Thickness(24) };
         content.Children.Add(DialogSurface.Text(AppStrings.Get("Main.Rename.Label", display), 13));
         var input = new System.Windows.Controls.TextBox { Text = account.Label, MaxLength = 100, Margin = new System.Windows.Thickness(0, 0, 0, 16) };
         System.Windows.Automation.AutomationProperties.SetName(input, AppStrings.Get("Main.Rename.Label", display)); content.Children.Add(input);
         var buttons = new System.Windows.Controls.WrapPanel();
-        buttons.Children.Add(DialogSurface.Button(AppStrings.Get("Main.Save", display), () => { if (!string.IsNullOrWhiteSpace(input.Text)) dialog.DialogResult = DialogResult.OK; }, true));
+        buttons.Children.Add(DialogSurface.Button(AppStrings.Get("Main.Save", display), () => { if (!string.IsNullOrWhiteSpace(input.Text)) dialog.DialogResult = DialogResult.OK; }, primary: true, isDefault: true));
         buttons.Children.Add(DialogSurface.Button(AppStrings.Get("Main.Cancel", display), dialog.Close)); content.Children.Add(buttons);
         DialogSurface.Host(dialog, content, display);
-        if (dialog.ShowDialog(this) != DialogResult.OK) return;
-        try { store.Rename(account.Id, input.Text.Trim()); Render(); }
-        catch (Exception error) { AppLog.Error("Rename", error, account.Id); ShowError(error); }
+        return (dialog, input);
+    }
+    private void Rename(Account account)
+    {
+        var display = store.State.Display;
+        var (dialog, input) = CreateRenameDialog(account, display);
+        using (dialog)
+        {
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            try { store.Rename(account.Id, input.Text.Trim()); Render(); }
+            catch (Exception error) { AppLog.Error("Rename", error, account.Id); ShowError(error); }
+        }
     }
     private void Remove(Account account)
     {

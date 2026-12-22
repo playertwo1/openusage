@@ -91,6 +91,8 @@ public static class LocalizationChecks
         Check(AppStrings.Format("Reauth.HeadingApiKey", ptDisplay, ProviderKind.OpenRouter.Name()) == "Atualizar chave de API de OpenRouter", "Portuguese API-key reauth heading must format provider name");
         Check(AppStrings.Format("Reauth.DuplicateAccount", enDisplay, ProviderKind.Cursor.Name()).Contains("Cursor"), "English duplicate account error must format provider name");
         Check(AppStrings.Format("Reauth.DuplicateAccount", ptDisplay, ProviderKind.Cursor.Name()).Contains("Cursor"), "Portuguese duplicate account error must format provider name");
+        Check(AppStrings.Format("Dashboard.MetricActionsA11y", enDisplay, "Session") == "Session Metric Actions", "English metric actions a11y label must format metric name");
+        Check(AppStrings.Format("Dashboard.MetricActionsA11y", ptDisplay, "Session") == "Ações da métrica Session", "Portuguese metric actions a11y label must format metric name");
         Check(AppStrings.Get("Common.Copied", enDisplay) == "Copied", "English copy confirmation must be Copied");
         Check(AppStrings.Get("Common.Copied", ptDisplay) == "Copiado", "Portuguese copy confirmation must be Copiado");
         Check(!string.IsNullOrWhiteSpace(AppStrings.Get("Error.Clipboard", enDisplay))
@@ -111,6 +113,26 @@ public static class LocalizationChecks
             "English refresh interval option labels must match spec");
         Check(Enum.GetValues<RefreshInterval>().Select(v => AppStrings.RefreshIntervalOptionLabel(v, ptDisplay)).SequenceEqual(["Manual", "1 min", "2 min", "5 min", "15 min", "30 min"]),
             "Portuguese refresh interval option labels must match spec");
+
+        // 5d. Mini Widget hints and Companion accessibility strings in English and Brazilian Portuguese.
+        foreach (var key in new[]
+        {
+            "Settings.Group.MiniWidget",
+            "Settings.Orientation.Hint",
+            "Settings.AlwaysOnTop.Hint",
+            "Settings.LockPosition.Hint",
+            "Settings.Companion.PairingQrA11y"
+        })
+        {
+            var enValue = AppStrings.Get(key, enDisplay);
+            var ptValue = AppStrings.Get(key, ptDisplay);
+            Check(!string.IsNullOrWhiteSpace(enValue) && !string.IsNullOrWhiteSpace(ptValue) && enValue != ptValue,
+                $"{key} must have distinct non-empty en and pt-BR translations");
+        }
+        Check(AppStrings.Format("Settings.Companion.RevokeDeviceA11y", enDisplay, "Pixel 9") == "Revoke Pixel 9",
+            "English paired-device Revoke accessible name must include device label");
+        Check(AppStrings.Format("Settings.Companion.RevokeDeviceA11y", ptDisplay, "Pixel 9") == "Revogar Pixel 9",
+            "Portuguese paired-device Revoke accessible name must include device label");
 
         // 6. UI Settings check on STA thread: language options, pt-BR copy, and LaunchAtSignIn untouched.
         Exception? failure = null;
@@ -141,6 +163,10 @@ public static class LocalizationChecks
         Check(texts.Contains("Iniciar com o Windows"), "Launch At Sign-In must be Iniciar com o Windows");
         Check(texts.Contains("Ao entrar na sua conta do Windows, o OpenUsage fica na bandeja"), "Launch At Sign-In description must match spec");
         Check(texts.Contains("Idioma"), "Language row must be Idioma");
+        Check(texts.Contains(AppStrings.Get("Settings.Group.MiniWidget", AppLanguage.PtBr)), "Mini Widget group must localize in pt-BR");
+        Check(texts.Contains(AppStrings.Get("Settings.Orientation.Hint", AppLanguage.PtBr)), "Orientation hint must render in pt-BR");
+        Check(texts.Contains(AppStrings.Get("Settings.AlwaysOnTop.Hint", AppLanguage.PtBr)), "Always On Top hint must render in pt-BR");
+        Check(texts.Contains(AppStrings.Get("Settings.LockPosition.Hint", AppLanguage.PtBr)), "Lock Position hint must render in pt-BR");
 
         foreach (var expectedPtTip in new[] { "Ocultar OpenUsage", "Atualizar uso", "Configurações" })
         {
@@ -166,6 +192,10 @@ public static class LocalizationChecks
         Check(launchAtLoginChangedCount == 0, "Changing language must never toggle or alter LaunchAtSignIn");
         var enTexts = Descendants(shell).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
         Check(enTexts.Contains("Settings") && enTexts.Contains("Launch At Sign-In") && enTexts.Contains("Refresh Interval"), "Settings must update live to English");
+        Check(enTexts.Contains(AppStrings.Get("Settings.Group.MiniWidget", AppLanguage.En)), "Mini Widget group must update live to English");
+        Check(enTexts.Contains(AppStrings.Get("Settings.Orientation.Hint", AppLanguage.En)), "Orientation hint must update live to English");
+        Check(enTexts.Contains(AppStrings.Get("Settings.AlwaysOnTop.Hint", AppLanguage.En)), "Always On Top hint must update live to English");
+        Check(enTexts.Contains(AppStrings.Get("Settings.LockPosition.Hint", AppLanguage.En)), "Lock Position hint must update live to English");
         foreach (var expectedEnTip in new[] { "Hide OpenUsage", "Refresh Usage", "Settings" })
         {
             var button = Descendants(shell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == expectedEnTip);
