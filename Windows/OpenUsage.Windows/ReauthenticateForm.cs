@@ -142,9 +142,8 @@ internal sealed class ReauthenticateForm : Form
         };
         var cancelButton = DialogSurface.Button(S("Main.Cancel"), Close);
         cancelButton.Margin = new W.Thickness(0, 0, 8, 0);
-        actionButton = DialogSurface.Button(S(usesApiKey ? "Reauth.ActionApiKey" : "Reauth.ActionOAuth"), () => _ = SubmitAsync(), primary: true);
+        actionButton = DialogSurface.Button(S(usesApiKey ? "Reauth.ActionApiKey" : "Reauth.ActionOAuth"), () => _ = SubmitAsync(), primary: true, isDefault: true);
         actionButton.Margin = new W.Thickness(0);
-        actionButton.IsDefault = true;
         buttons.Children.Add(cancelButton);
         buttons.Children.Add(actionButton);
         content.Children.Add(buttons);
