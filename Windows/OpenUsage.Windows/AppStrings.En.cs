@@ -210,6 +210,8 @@ public static partial class AppStrings
         ["Mini.ExpandA11y"] = "Expand Mini Widget",
         ["Mini.ExpandWithProvidersA11y"] = "Expand Mini Widget. Providers: {0}",
         ["Mini.CollapseA11y"] = "Collapse Mini Widget",
+        ["Mini.Alert.Warning"] = "Warning",
+        ["Mini.Alert.Critical"] = "Critical",
         ["Mini.NoUsageYet"] = "No usage yet",
         ["Mini.WidgetA11y"] = "OpenUsage Mini Widget",
         ["Mini.Flyout.WeekUpdated"] = "Week · Updated {0}",

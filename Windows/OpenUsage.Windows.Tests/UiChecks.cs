@@ -420,6 +420,7 @@ public static class UiChecks
         CheckSettingsConfirmationsAndAccessibility(directory);
         CheckHighContrastResetsFavoritesAndTooltips(directory);
         CheckSettingsDialogsAndMiniWidgetUx(directory);
+        CheckMiniWidgetSeverityCues();
     }
 
     private static void CheckReauthenticationAndInlineRecovery(string directory, string? renderPath)
@@ -1007,6 +1008,184 @@ public static class UiChecks
             Check(ReferenceEquals(alertBorder.Background, highContrastSurface),
                 "AlertForm Pill Background Must Dynamically Resolve Surface Resource");
         }
+    }
+
+    private static void CheckMiniWidgetSeverityCues()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var codex = new Account(Guid.NewGuid(), ProviderKind.Codex, "Personal", new Credential("fixture-only"));
+        var claude = new Account(Guid.NewGuid(), ProviderKind.Claude, "Work", new Credential("fixture-only"));
+        var cursor = new Account(Guid.NewGuid(), ProviderKind.Cursor, "Side", new Credential("fixture-only"));
+        var ahead = WeeklyPace.From(new Metric("Weekly", 55, ResetsAt: now.AddHours(115)), [], now)!;
+        Check(ahead.RunsOut, "Weekly Pace Fixture Must Be Above Pace");
+
+        // Intentionally leave Display = null on MiniRow to verify Render evaluates active display thresholds.
+        var warningRow = new MiniRow(codex, "Cx", new Metric("Session", 75), new Metric("Weekly", 55, ResetsAt: now.AddHours(115)), ahead);
+        var criticalRow = new MiniRow(claude, "C", new Metric("Session", 90), new Metric("Weekly", 40), null);
+        var neutralRow = new MiniRow(cursor, "Cu", new Metric("Session", 20), null, null);
+        var mixedRows = new[] { warningRow, criticalRow, neutralRow };
+
+        var enDisplay = new DisplayPreferences { Language = AppLanguage.En, Usage = UsageDisplay.Remaining, MiniCollapsed = false };
+        var ptDisplay = new DisplayPreferences { Language = AppLanguage.PtBr, Usage = UsageDisplay.Remaining, MiniCollapsed = false };
+
+        // 1. Expanded mode: percentage severity tinting, static bar tones, cell a11y status, and High Contrast dynamic resolution.
+        var expanded = new MiniWidgetView();
+        expanded.Render(mixedRows, enDisplay);
+        Render(expanded, 480, 64, null);
+        Check(!Descendants(expanded).OfType<System.Windows.Shapes.Ellipse>().Any(),
+            "Expanded Mini Widget Must Not Draw Alert Dots");
+
+        C.TextBlock ValueBlock(string text) => Descendants(expanded).OfType<C.TextBlock>().Single(t => t.Text == text);
+        var warnSession = ValueBlock("25%");
+        var warnPaceWeekly = ValueBlock("45%");
+        var critSession = ValueBlock("10%");
+        var okWeekly = ValueBlock("60%");
+        var okSession = ValueBlock("80%");
+        var missingWeekly = ValueBlock("—");
+
+        Check(warnSession.ReadLocalValue(C.TextBlock.ForegroundProperty) is not SolidColorBrush
+            && ReferenceEquals(warnSession.Foreground, expanded.TryFindResource("Warning"))
+            && warnSession.FontWeight == FontWeights.SemiBold,
+            "Expanded Mini Warning Session Percentage Must Use Warning DynamicResource And SemiBold Weight");
+        Check(warnPaceWeekly.ReadLocalValue(C.TextBlock.ForegroundProperty) is not SolidColorBrush
+            && ReferenceEquals(warnPaceWeekly.Foreground, expanded.TryFindResource("Warning"))
+            && warnPaceWeekly.FontWeight == FontWeights.SemiBold,
+            "Expanded Mini Above-Pace Weekly Percentage Must Use Warning DynamicResource And SemiBold Weight");
+        Check(critSession.ReadLocalValue(C.TextBlock.ForegroundProperty) is not SolidColorBrush
+            && ReferenceEquals(critSession.Foreground, expanded.TryFindResource("Danger"))
+            && critSession.FontWeight == FontWeights.SemiBold,
+            "Expanded Mini Critical Percentage Must Use Danger DynamicResource And SemiBold Weight");
+        Check(ReferenceEquals(okWeekly.Foreground, expanded.TryFindResource("Foreground")) && okWeekly.FontWeight == FontWeights.Normal
+            && ReferenceEquals(okSession.Foreground, expanded.TryFindResource("Foreground")) && okSession.FontWeight == FontWeights.Normal
+            && ReferenceEquals(missingWeekly.Foreground, expanded.TryFindResource("Foreground")) && missingWeekly.FontWeight == FontWeights.Normal,
+            "Expanded Mini Normal And Missing Percentages Must Keep Foreground Brush And Normal Weight");
+
+        var barFills = Descendants(expanded).OfType<C.Grid>()
+            .Where(g => g.Height == 4 && g.Children.Count == 2)
+            .Select(g => (C.Border)g.Children[1])
+            .ToArray();
+        Check(barFills.Count(b => ReferenceEquals(b.Background, expanded.TryFindResource("S5h"))) == 3
+            && barFills.Count(b => ReferenceEquals(b.Background, expanded.TryFindResource("Swk"))) == 2,
+            "Expanded Mini Bar Fills Must Stay On Static S5h And Swk Brushes");
+
+        var enCells = Descendants(expanded).OfType<C.Grid>()
+            .Select(AutomationProperties.GetName)
+            .Where(n => !string.IsNullOrEmpty(n))
+            .ToArray();
+        Check(enCells.Single(n => n.StartsWith("ChatGPT:")).EndsWith(". Warning"),
+            "Expanded Mini Warning Cell Must Append Localized Warning Status To AutomationProperties.Name");
+        Check(enCells.Single(n => n.StartsWith("Claude:")).EndsWith(". Critical"),
+            "Expanded Mini Critical Cell Must Append Localized Critical Status To AutomationProperties.Name");
+        var neutralCellName = enCells.Single(n => n.StartsWith("Cursor:"));
+        Check(!neutralCellName.Contains("Warning") && !neutralCellName.Contains("Critical"),
+            "Expanded Mini Neutral Cell Must Omit Alert Status From AutomationProperties.Name");
+
+        var hcDanger = new SolidColorBrush(Colors.Magenta);
+        var hcWarning = new SolidColorBrush(Colors.Yellow);
+        expanded.Resources["Danger"] = hcDanger;
+        expanded.Resources["Warning"] = hcWarning;
+        Check(ReferenceEquals(critSession.Foreground, hcDanger) && ReferenceEquals(warnSession.Foreground, hcWarning),
+            "Expanded Mini Alerted Percentages Must Dynamically Resolve Overridden High Contrast Resources");
+        expanded.Resources.Remove("Danger");
+        expanded.Resources.Remove("Warning");
+
+        // Custom thresholds passed to Render must apply to MiniRow instances with Display = null.
+        var customThresholdDisplay = new DisplayPreferences { Language = AppLanguage.En, Usage = UsageDisplay.Remaining, WarningLeft = 40, CriticalLeft = 25 };
+        expanded.Render([warningRow], customThresholdDisplay);
+        Render(expanded, 220, 64, null);
+        var promotedCritical = Descendants(expanded).OfType<C.TextBlock>().Single(t => t.Text == "25%");
+        Check(ReferenceEquals(promotedCritical.Foreground, expanded.TryFindResource("Danger")),
+            "MiniRow With Null Display Must Evaluate Severity Using Render Display Thresholds");
+        Check(Descendants(expanded).OfType<C.Grid>().Select(AutomationProperties.GetName).Single(n => n.StartsWith("ChatGPT:")).EndsWith(". Critical"),
+            "MiniRow With Null Display Must Reflect Active Render Thresholds In Cell AutomationProperties.Name");
+
+        // Localized expanded cell status in pt-BR.
+        expanded.Render([warningRow, criticalRow], ptDisplay);
+        Render(expanded, 340, 64, null);
+        var ptCells = Descendants(expanded).OfType<C.Grid>()
+            .Select(AutomationProperties.GetName)
+            .Where(n => !string.IsNullOrEmpty(n))
+            .ToArray();
+        Check(ptCells.Single(n => n.StartsWith("ChatGPT:")).EndsWith(". Aviso")
+            && ptCells.Single(n => n.StartsWith("Claude:")).EndsWith(". Crítico"),
+            "Expanded Mini Cells Must Localize Alert Status In pt-BR");
+
+        // 2. Collapsed mode: neutral/empty Border, Warning/Danger BorderBrush, Danger precedence, docked edges, a11y/ToolTip, and High Contrast.
+        var collapsedEn = new DisplayPreferences { Language = AppLanguage.En, Usage = UsageDisplay.Remaining, MiniCollapsed = true };
+        var collapsedPt = new DisplayPreferences { Language = AppLanguage.PtBr, Usage = UsageDisplay.Remaining, MiniCollapsed = true };
+        var collapsed = new MiniWidgetView();
+
+        collapsed.Render([], collapsedEn);
+        collapsed.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+        Render(collapsed, collapsed.DesiredSize.Width, collapsed.DesiredSize.Height, null);
+        var emptyPill = (C.Button)collapsed.Content;
+        Check(ReferenceEquals(emptyPill.BorderBrush, collapsed.TryFindResource("Border"))
+            && AutomationProperties.GetName(emptyPill) == "Expand Mini Widget"
+            && Equals(emptyPill.ToolTip, AutomationProperties.GetName(emptyPill)),
+            "Empty Collapsed Mini Pill Must Keep Neutral Border And Unalerted Name And ToolTip");
+
+        collapsed.Render([neutralRow], collapsedEn);
+        collapsed.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+        Render(collapsed, collapsed.DesiredSize.Width, collapsed.DesiredSize.Height, null);
+        var neutralPill = (C.Button)collapsed.Content;
+        var neutralPillName = AutomationProperties.GetName(neutralPill);
+        Check(ReferenceEquals(neutralPill.BorderBrush, collapsed.TryFindResource("Border"))
+            && neutralPillName.StartsWith("Expand Mini Widget")
+            && !neutralPillName.Contains("Warning") && !neutralPillName.Contains("Critical")
+            && Equals(neutralPill.ToolTip, neutralPillName),
+            "Neutral Collapsed Mini Pill Must Keep Border Brush And Omit Alert Status");
+
+        collapsed.Render([warningRow], collapsedEn, MiniDockEdges.Left);
+        collapsed.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+        Render(collapsed, collapsed.DesiredSize.Width, collapsed.DesiredSize.Height, null);
+        var warningPill = (C.Button)collapsed.Content;
+        var warningPillName = AutomationProperties.GetName(warningPill);
+        Check(warningPill.ReadLocalValue(C.Control.BorderBrushProperty) is not SolidColorBrush
+            && ReferenceEquals(warningPill.BorderBrush, collapsed.TryFindResource("Warning"))
+            && warningPill.BorderThickness.Left == 0
+            && Descendants(warningPill).OfType<C.Viewbox>().Count() == 1
+            && !Descendants(warningPill).OfType<C.TextBlock>().Any()
+            && !Descendants(warningPill).OfType<System.Windows.Shapes.Ellipse>().Any(),
+            "Warning Collapsed Mini Pill Must Bind BorderBrush To Warning While Preserving Docked Edge And Icon-Only Chrome");
+        Check(warningPillName.StartsWith("Expand Mini Widget") && warningPillName.EndsWith(". Warning")
+            && Equals(warningPill.ToolTip, warningPillName),
+            "Warning Collapsed Mini Pill Must Keep Expand Prefix And Matching Warning Name And ToolTip");
+
+        collapsed.Render([warningRow, criticalRow], collapsedEn, MiniDockEdges.Top);
+        collapsed.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+        Render(collapsed, collapsed.DesiredSize.Width, collapsed.DesiredSize.Height, null);
+        var dangerPill = (C.Button)collapsed.Content;
+        var dangerPillName = AutomationProperties.GetName(dangerPill);
+        var dangerChrome = Descendants(dangerPill).OfType<C.Border>().First();
+        Check(dangerPill.ReadLocalValue(C.Control.BorderBrushProperty) is not SolidColorBrush
+            && ReferenceEquals(dangerPill.BorderBrush, collapsed.TryFindResource("Danger"))
+            && ReferenceEquals(dangerChrome.BorderBrush, collapsed.TryFindResource("Danger"))
+            && dangerPill.BorderThickness.Top == 0
+            && Descendants(dangerPill).OfType<C.Viewbox>().Count() == 2
+            && !Descendants(dangerPill).OfType<C.TextBlock>().Any(),
+            "Mixed Warning And Danger Collapsed Mini Pill Must Prioritize Danger On BorderBrush");
+        Check(dangerPillName.StartsWith("Expand Mini Widget") && dangerPillName.EndsWith(". Critical")
+            && Equals(dangerPill.ToolTip, dangerPillName),
+            "Critical Collapsed Mini Pill Must Keep Expand Prefix And Matching Critical Name And ToolTip");
+
+        collapsed.Resources["Danger"] = hcDanger;
+        Check(ReferenceEquals(dangerPill.BorderBrush, hcDanger) && ReferenceEquals(dangerChrome.BorderBrush, hcDanger),
+            "Collapsed Mini Pill BorderBrush Must Dynamically Resolve High Contrast Danger Resource");
+        collapsed.Resources.Remove("Danger");
+
+        collapsed.Render([warningRow], collapsedPt);
+        collapsed.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+        Render(collapsed, collapsed.DesiredSize.Width, collapsed.DesiredSize.Height, null);
+        var ptWarnPill = (C.Button)collapsed.Content;
+        Check(AutomationProperties.GetName(ptWarnPill).EndsWith(". Aviso") && Equals(ptWarnPill.ToolTip, AutomationProperties.GetName(ptWarnPill)),
+            "Warning Collapsed Mini Pill Must Localize Status In pt-BR");
+
+        collapsed.Render([warningRow, criticalRow], collapsedPt);
+        collapsed.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+        Render(collapsed, collapsed.DesiredSize.Width, collapsed.DesiredSize.Height, null);
+        var ptCritPill = (C.Button)collapsed.Content;
+        Check(AutomationProperties.GetName(ptCritPill).EndsWith(". Crítico") && Equals(ptCritPill.ToolTip, AutomationProperties.GetName(ptCritPill)),
+            "Critical Collapsed Mini Pill Must Localize Status In pt-BR");
     }
 
     private static void Render(FrameworkElement element, double width, double height, string? path)
