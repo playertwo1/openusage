@@ -421,6 +421,7 @@ public static class UiChecks
         CheckAccountsMetricActionsSeverityAndDialogDefaults(directory);
         CheckMiniWidgetSettingsAndPairingReliability(directory);
         CheckHighContrastResetsFavoritesAndTooltips(directory);
+        CheckOverviewFavoritesAndWindowPriority(directory);
         CheckSettingsDialogsAndMiniWidgetUx(directory);
         CheckMiniWidgetSeverityCues();
     }
@@ -1199,6 +1200,249 @@ public static class UiChecks
         Check(!string.IsNullOrWhiteSpace(collapsedPill.ToolTip as string)
             && Equals(collapsedPill.ToolTip, AutomationProperties.GetName(collapsedPill)),
             "Collapsed Mini Widget Icon Pill Must Have Matching ToolTip");
+    }
+
+    private static void CheckOverviewFavoritesAndWindowPriority(string directory)
+    {
+        var now = DateTimeOffset.UtcNow;
+
+        // 1. MetricPresentation.Window prefers matching preferred metrics before falling back, while preserving default behavior.
+        Metric[] gravityMetrics =
+        [
+            new("Gemini 5h", 10, ResetsAt: now.AddHours(3)),
+            new("Gemini", 20, ResetsAt: now.AddDays(4)),
+            new("Claude 5h", 30, ResetsAt: now.AddHours(3)),
+            new("Claude Weekly", 40, ResetsAt: now.AddDays(4))
+        ];
+        Check(MetricPresentation.Window(gravityMetrics, false)?.Label == "Gemini 5h"
+            && MetricPresentation.Window(gravityMetrics, true)?.Label == "Gemini",
+            "MetricPresentation.Window Without Prefer Must Preserve Default Label Order");
+        Check(MetricPresentation.Window(gravityMetrics, false, prefer: m => m.Label.StartsWith("Claude", StringComparison.Ordinal))?.Label == "Claude 5h"
+            && MetricPresentation.Window(gravityMetrics, true, prefer: m => m.Label.StartsWith("Claude", StringComparison.Ordinal))?.Label == "Claude Weekly",
+            "MetricPresentation.Window Must Prefer Starred Secondary Windows Over Primary Labels");
+        Check(MetricPresentation.Window(gravityMetrics, false, prefer: _ => false)?.Label == "Gemini 5h"
+            && MetricPresentation.Window(gravityMetrics, true, prefer: _ => false)?.Label == "Gemini",
+            "MetricPresentation.Window Must Fall Back To Usable Match When No Preferred Metric Matches");
+        Check(MetricPresentation.Window(gravityMetrics, false, usable: m => m.Label != "Claude 5h", prefer: m => m.Label.StartsWith("Claude", StringComparison.Ordinal))?.Label == "Gemini 5h",
+            "MetricPresentation.Window Must Not Select Unusable Preferred Metrics");
+
+        // 2. Single-window Favorites: shows only 5h bar, omits Week bar and weekly pace warning, and preserves row width.
+        var singleStore = new AccountStore(Path.Combine(directory, "overview-favorites-single"));
+        var claude = new Account(Guid.NewGuid(), ProviderKind.Claude, "Work", new Credential("fixture-only"));
+        singleStore.Add(claude);
+        singleStore.Edit(s =>
+        {
+            s.Display.Language = AppLanguage.En;
+            s.Display.Theme = ColorTheme.Light;
+            s.Display.Usage = UsageDisplay.Remaining;
+            s.Display.FavoritesOnly = true;
+            s.Pins[AccountStore.MetricKey(claude.Id, "Session")] = true;
+            s.Pins[AccountStore.MetricKey(claude.Id, "Weekly")] = false;
+        });
+        var singleStatuses = new Dictionary<Guid, AccountStatus>
+        {
+            [claude.Id] = new()
+            {
+                Snapshot = new("Max", [
+                    new("Session", 25, ResetsAt: now.AddHours(3)),
+                    new("Weekly", 85, ResetsAt: now.AddHours(120))
+                ]),
+                FetchedAt = now
+            }
+        };
+        var singleShell = new ShellView(singleStore, false);
+        singleShell.Render(singleStatuses, false, "Fixture");
+        Render(singleShell, 440, 600, null);
+        var favTexts = Descendants(singleShell.Dashboard).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
+        var favCellNames = Descendants(singleShell.Dashboard).OfType<C.Grid>().Select(AutomationProperties.GetName).Where(n => !string.IsNullOrEmpty(n)).ToArray();
+        Check(favTexts.Contains("5h") && !favTexts.Contains("Week"),
+            "Favorites Mode With Only Session Starred Must Render 5h Bar And Omit Week Bar");
+        Check(favCellNames.Any(n => n.StartsWith("Session:", StringComparison.Ordinal))
+            && !favCellNames.Any(n => n.StartsWith("Weekly:", StringComparison.Ordinal)),
+            "Favorites Mode With Only Session Starred Must Render Only Session Cell");
+        Check(!favTexts.Contains("Weekly usage above pace"),
+            "Favorites Mode With Unstarred Weekly Must Omit Weekly Pace Warning");
+        var favoritesCardWidth = Descendants(singleShell.Dashboard).OfType<C.Border>().First(b => AutomationProperties.GetName(b) == "Accounts").ActualWidth;
+
+        singleStore.Edit(s => s.Display.FavoritesOnly = false);
+        singleShell.Render(singleStatuses, false, "Fixture");
+        Render(singleShell, 440, 600, null);
+        var allTexts = Descendants(singleShell.Dashboard).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
+        Check(allTexts.Contains("5h") && allTexts.Contains("Week") && allTexts.Contains("Weekly usage above pace"),
+            "All Mode Must Restore Week Bar And Weekly Pace Warning");
+        var allCardWidth = Descendants(singleShell.Dashboard).OfType<C.Border>().First(b => AutomationProperties.GetName(b) == "Accounts").ActualWidth;
+        Check(Math.Abs(favoritesCardWidth - allCardWidth) < 0.5,
+            "Toggling Between Favorites And All Must Not Shift Row Width");
+
+        // 3. Antigravity Claude star priority in Overview (both All and Favorites modes).
+        var gravityStore = new AccountStore(Path.Combine(directory, "overview-favorites-antigravity"));
+        var gravityAccount = new Account(Guid.NewGuid(), ProviderKind.Antigravity, "Studio", new Credential("fixture-only"));
+        gravityStore.Add(gravityAccount);
+        gravityStore.Edit(s =>
+        {
+            s.Display.Language = AppLanguage.En;
+            s.Display.Theme = ColorTheme.Light;
+            s.Display.Usage = UsageDisplay.Remaining;
+            s.Display.FavoritesOnly = false;
+            s.Pins[AccountStore.MetricKey(gravityAccount.Id, "Gemini 5h")] = false;
+            s.Pins[AccountStore.MetricKey(gravityAccount.Id, "Gemini")] = false;
+            s.Pins[AccountStore.MetricKey(gravityAccount.Id, "Claude 5h")] = true;
+            s.Pins[AccountStore.MetricKey(gravityAccount.Id, "Claude Weekly")] = true;
+        });
+        var gravityStatuses = new Dictionary<Guid, AccountStatus>
+        {
+            [gravityAccount.Id] = new()
+            {
+                Snapshot = new("Pro", gravityMetrics),
+                FetchedAt = now
+            }
+        };
+        var gravityShell = new ShellView(gravityStore, false);
+        gravityShell.Render(gravityStatuses, false, "Fixture");
+        Render(gravityShell, 440, 600, null);
+        var gravityAllCells = Descendants(gravityShell.Dashboard).OfType<C.Grid>().Select(AutomationProperties.GetName).Where(n => !string.IsNullOrEmpty(n)).ToArray();
+        Check(gravityAllCells.Any(n => n.StartsWith("Claude 5h:", StringComparison.Ordinal))
+            && gravityAllCells.Any(n => n.StartsWith("Claude Weekly:", StringComparison.Ordinal))
+            && !gravityAllCells.Any(n => n.StartsWith("Gemini", StringComparison.Ordinal)),
+            "Antigravity Overview Must Prioritize Starred Claude Windows Over Unstarred Gemini Windows In All Mode");
+
+        gravityStore.Edit(s => s.Display.FavoritesOnly = true);
+        gravityShell.Render(gravityStatuses, false, "Fixture");
+        Render(gravityShell, 440, 600, null);
+        var gravityFavCells = Descendants(gravityShell.Dashboard).OfType<C.Grid>().Select(AutomationProperties.GetName).Where(n => !string.IsNullOrEmpty(n)).ToArray();
+        Check(gravityFavCells.Any(n => n.StartsWith("Claude 5h:", StringComparison.Ordinal))
+            && gravityFavCells.Any(n => n.StartsWith("Claude Weekly:", StringComparison.Ordinal))
+            && !gravityFavCells.Any(n => n.StartsWith("Gemini", StringComparison.Ordinal)),
+            "Antigravity Overview Must Display Starred Claude Windows In Favorites Mode");
+
+        // 4. Non-window provider Favorites summary respects store.Ordered and hides unstarred/hidden metrics.
+        var cursorStore = new AccountStore(Path.Combine(directory, "overview-favorites-cursor"));
+        var cursor = new Account(Guid.NewGuid(), ProviderKind.Cursor, "Team", new Credential("fixture-only"));
+        cursorStore.Add(cursor);
+        cursorStore.Edit(s =>
+        {
+            s.Display.Language = AppLanguage.En;
+            s.Display.Theme = ColorTheme.Light;
+            s.Display.Usage = UsageDisplay.Remaining;
+            s.Display.FavoritesOnly = true;
+            s.MetricOrder[cursor.Id] = ["On-Demand", "Other Models", "Cursor Models"];
+            s.Pins[AccountStore.MetricKey(cursor.Id, "Cursor Models")] = true;
+            s.Pins[AccountStore.MetricKey(cursor.Id, "Other Models")] = false;
+            s.Pins[AccountStore.MetricKey(cursor.Id, "On-Demand")] = true;
+        });
+        var cursorStatuses = new Dictionary<Guid, AccountStatus>
+        {
+            [cursor.Id] = new()
+            {
+                Snapshot = new("Pro", [
+                    new("Cursor Models", 20),
+                    new("Other Models", 40),
+                    new("On-Demand", 12, Limit: 50, Unit: "usd")
+                ]),
+                FetchedAt = now
+            }
+        };
+        var cursorShell = new ShellView(cursorStore, false);
+        cursorShell.Render(cursorStatuses, false, "Fixture");
+        Render(cursorShell, 440, 600, null);
+        var cursorTexts = Descendants(cursorShell.Dashboard).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
+        Check(cursorTexts.Contains("On-Demand $38.00 left · Cursor Models 80% left"),
+            "Non-Window Provider Favorites Summary Must Join Only Starred Metrics In Store.Ordered Order");
+
+        cursorStore.Edit(s => s.Hidden.Add(AccountStore.MetricKey(cursor.Id, "On-Demand")));
+        cursorShell.Render(cursorStatuses, false, "Fixture");
+        Render(cursorShell, 440, 600, null);
+        var cursorAfterHideTexts = Descendants(cursorShell.Dashboard).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
+        Check(cursorAfterHideTexts.Contains("Cursor Models 80% left")
+            && !cursorAfterHideTexts.Any(t => t.Contains("On-Demand", StringComparison.Ordinal)),
+            "Non-Window Provider Favorites Summary Must Omit Hidden Metrics Even When Starred");
+
+        // 5. Mixed starred window + non-window metric in Favorites mode renders remaining starred metric below the window bar.
+        var mixedStore = new AccountStore(Path.Combine(directory, "overview-favorites-mixed"));
+        var mixedAccount = new Account(Guid.NewGuid(), ProviderKind.Claude, "Plus", new Credential("fixture-only"));
+        mixedStore.Add(mixedAccount);
+        mixedStore.Edit(s =>
+        {
+            s.Display.Language = AppLanguage.En;
+            s.Display.Theme = ColorTheme.Light;
+            s.Display.Usage = UsageDisplay.Remaining;
+            s.Display.FavoritesOnly = true;
+            s.Pins[AccountStore.MetricKey(mixedAccount.Id, "Session")] = true;
+            s.Pins[AccountStore.MetricKey(mixedAccount.Id, "Weekly")] = false;
+            s.Pins[AccountStore.MetricKey(mixedAccount.Id, "Extra Usage")] = true;
+        });
+        var mixedStatuses = new Dictionary<Guid, AccountStatus>
+        {
+            [mixedAccount.Id] = new()
+            {
+                Snapshot = new("Pro", [
+                    new("Session", 25, ResetsAt: now.AddHours(2)),
+                    new("Weekly", 60, ResetsAt: now.AddDays(4)),
+                    new("Extra Usage", 10, Limit: 50, Unit: "usd")
+                ]),
+                FetchedAt = now
+            }
+        };
+        var mixedShell = new ShellView(mixedStore, false);
+        mixedShell.Render(mixedStatuses, false, "Fixture");
+        Render(mixedShell, 440, 600, null);
+        var mixedTexts = Descendants(mixedShell.Dashboard).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
+        Check(mixedTexts.Contains("5h") && !mixedTexts.Contains("Week") && mixedTexts.Contains("Extra Usage $40.00 left"),
+            "Favorites Mode Must Render Remaining Starred Non-Window Metrics Below The Starred Window Bar");
+
+        // 6. Initial row expansion in Favorites mode picks first visible account with a starred weekly window, or none if none exists.
+        var expandStore = new AccountStore(Path.Combine(directory, "overview-favorites-expand"));
+        var sessionOnly = new Account(Guid.NewGuid(), ProviderKind.Claude, "SessionOnly", new Credential("fixture-only"));
+        var weeklyStarred = new Account(Guid.NewGuid(), ProviderKind.Codex, "WeeklyStarred", new Credential("fixture-only"));
+        expandStore.Add(sessionOnly);
+        expandStore.Add(weeklyStarred);
+        expandStore.Edit(s =>
+        {
+            s.Display.Language = AppLanguage.En;
+            s.Display.Theme = ColorTheme.Light;
+            s.Display.FavoritesOnly = true;
+            s.Pins[AccountStore.MetricKey(sessionOnly.Id, "Session")] = true;
+            s.Pins[AccountStore.MetricKey(sessionOnly.Id, "Weekly")] = false;
+            s.Pins[AccountStore.MetricKey(weeklyStarred.Id, "Session")] = false;
+            s.Pins[AccountStore.MetricKey(weeklyStarred.Id, "Weekly")] = true;
+        });
+        var expandStatuses = new Dictionary<Guid, AccountStatus>
+        {
+            [sessionOnly.Id] = new()
+            {
+                Snapshot = new("Pro", [new("Session", 20, ResetsAt: now.AddHours(3)), new("Weekly", 40, ResetsAt: now.AddDays(4))]),
+                FetchedAt = now
+            },
+            [weeklyStarred.Id] = new()
+            {
+                Snapshot = new("Plus", [new("Session", 15, ResetsAt: now.AddHours(3)), new("Weekly", 35, ResetsAt: now.AddDays(4))]),
+                FetchedAt = now
+            }
+        };
+        var expandShell = new ShellView(expandStore, false);
+        expandShell.Render(expandStatuses, false, "Fixture");
+        Render(expandShell, 440, 600, null);
+        var firstHeader = Descendants(expandShell.Dashboard).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Claude SessionOnly");
+        var secondHeader = Descendants(expandShell.Dashboard).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "ChatGPT WeeklyStarred");
+        Check(AutomationProperties.GetItemStatus(firstHeader) == "Collapsed" && AutomationProperties.GetItemStatus(secondHeader) == "Expanded",
+            "Initial Expansion In Favorites Mode Must Select First Visible Account With A Starred Weekly Window");
+
+        var noneExpandStore = new AccountStore(Path.Combine(directory, "overview-favorites-expand-none"));
+        noneExpandStore.Add(sessionOnly);
+        noneExpandStore.Edit(s =>
+        {
+            s.Display.Language = AppLanguage.En;
+            s.Display.Theme = ColorTheme.Light;
+            s.Display.FavoritesOnly = true;
+            s.Pins[AccountStore.MetricKey(sessionOnly.Id, "Session")] = true;
+            s.Pins[AccountStore.MetricKey(sessionOnly.Id, "Weekly")] = false;
+        });
+        var noneExpandShell = new ShellView(noneExpandStore, false);
+        noneExpandShell.Render(new Dictionary<Guid, AccountStatus> { [sessionOnly.Id] = expandStatuses[sessionOnly.Id] }, false, "Fixture");
+        Render(noneExpandShell, 440, 600, null);
+        var onlyHeader = Descendants(noneExpandShell.Dashboard).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Claude SessionOnly");
+        Check(AutomationProperties.GetItemStatus(onlyHeader) == "Collapsed",
+            "Initial Expansion In Favorites Mode Must Leave Rows Collapsed When No Visible Account Has A Starred Weekly Window");
     }
 
     private static void CheckSettingsDialogsAndMiniWidgetUx(string directory)
