@@ -5,10 +5,12 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.Socket
+import java.net.URI
 
 class LoginTest {
     @Test
@@ -61,13 +63,42 @@ class LoginTest {
             .on(ProviderLogin.CLAUDE_PROFILE, body = """{"account":{"email":"a@b.c","uuid":"u1"},"organization":{"uuid":"o1"}}""")
         val login = ProviderLogin(ProviderApi(http)) { 1_000L }
         val signIn = login.startBrowser(Provider.CLAUDE)
+        val authorizeQuery = parseQuery(URI(signIn.authorizeUrl).rawQuery)
+        assertTrue(signIn.state.isNotEmpty())
+        assertTrue(signIn.pkce.verifier.isNotEmpty())
+        assertNotEquals(signIn.pkce.verifier, signIn.state)
+        assertEquals(signIn.state, authorizeQuery["state"])
+        assertEquals(Pkce.challenge(signIn.pkce.verifier), authorizeQuery["code_challenge"])
+        assertFalse(signIn.authorizeUrl.contains(signIn.pkce.verifier))
         val result = login.completeBrowser(signIn, "code1")
         assertEquals("a@b.c", result.label)
         assertEquals("u1/o1", result.credential.extras[Credential.IDENTITY])
         assertEquals(1_000L + 3_600_000, result.credential.expiresAtMillis)
         val tokenRequest = http.sent.first()
-        assertTrue(tokenRequest.body!!.contains("\"code_verifier\""))
+        val payload = LenientJson.parseToJsonElement(tokenRequest.body!!)
+        assertEquals(signIn.state, payload["state"].text())
+        assertEquals(signIn.pkce.verifier, payload["code_verifier"].text())
         assertEquals("application/json", tokenRequest.headers["Content-Type"])
+    }
+
+    @Test
+    fun antigravityBrowserSignInUsesIndependentState() {
+        val http = FakeHttp()
+            .on(ProviderLogin.GOOGLE_TOKEN, body = """{"access_token":"at","refresh_token":"rt","expires_in":3600}""")
+            .on("https://www.googleapis.com/oauth2/v1/userinfo?alt=json", body = """{"email":"g@example.com","id":"g1"}""")
+        val login = ProviderLogin(ProviderApi(http)) { 1_000L }
+        val signIn = login.startBrowser(Provider.ANTIGRAVITY)
+        val authorizeQuery = parseQuery(URI(signIn.authorizeUrl).rawQuery)
+        assertTrue(signIn.state.isNotEmpty())
+        assertTrue(signIn.pkce.verifier.isNotEmpty())
+        assertNotEquals(signIn.pkce.verifier, signIn.state)
+        assertEquals(signIn.state, authorizeQuery["state"])
+        assertEquals(Pkce.challenge(signIn.pkce.verifier), authorizeQuery["code_challenge"])
+        assertFalse(signIn.authorizeUrl.contains(signIn.pkce.verifier))
+        val result = login.completeBrowser(signIn, "code1")
+        assertEquals("g@example.com", result.label)
+        val tokenForm = parseQuery(http.sent.first().body)
+        assertEquals(signIn.pkce.verifier, tokenForm["code_verifier"])
     }
 
     @Test

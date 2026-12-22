@@ -377,7 +377,6 @@ class RemainingQuotaAlertTest {
                     go.await()
                     store.evaluateAndCommitSnapshot(
                         host = host,
-                        snapshotJson = """{"schemaVersion":1}""",
                         incomingSnapshot = snap,
                         now = now,
                         connectionOnline = true,
@@ -427,7 +426,6 @@ class RemainingQuotaAlertTest {
         val now = Instant.parse("2026-12-01T12:41:00Z")
         val commit = store.evaluateAndCommitSnapshot(
             host = "host-v1",
-            snapshotJson = """{"schemaVersion":1}""",
             incomingSnapshot = fiveAccountFixture(cl1Used5h = 82.0, observedAt = Instant.parse("2026-12-01T12:40:00Z")),
             now = now,
             connectionOnline = true,
@@ -713,7 +711,6 @@ class RemainingQuotaAlertTest {
 
         store.evaluateAndCommitSnapshot(
             host = host,
-            snapshotJson = """{"schemaVersion":1}""",
             incomingSnapshot = activeSnapshot,
             now = now,
             connectionOnline = true,
@@ -738,8 +735,6 @@ class RemainingQuotaAlertTest {
         val host = "host-widget"
         val now = Instant.parse("2026-12-01T12:41:00Z")
         val favorites = listOf(FavoriteMetricRef("cl-1", "5h"))
-        val snapshotJson = """{"schemaVersion":1,"generatedAt":"2026-12-01T12:41:00Z","accounts":[]}"""
-
         store.saveConfig(
             isPaired = true,
             demoMode = false,
@@ -749,7 +744,6 @@ class RemainingQuotaAlertTest {
         )
         store.evaluateAndCommitSnapshot(
             host = host,
-            snapshotJson = snapshotJson,
             incomingSnapshot = fiveAccountFixture(cl1Used5h = 82.0, observedAt = Instant.parse("2026-12-01T12:40:00Z")),
             now = now,
             connectionOnline = true,
@@ -1041,6 +1035,42 @@ class RemainingQuotaAlertTest {
     }
 
     @Test
+    fun evaluateAndCommitSnapshotSkipsAlertHistoryReadWhenRequestedWhilePersistingAlerts() {
+        val dbName = "test_commit_without_history.db"
+        context.deleteDatabase(dbName)
+        val store = CompanionSqliteStore(context, dbName = dbName)
+        val host = "host-bg-commit"
+        val now = Instant.parse("2026-12-01T12:41:00Z")
+
+        store.saveConfig(
+            isPaired = true,
+            demoMode = false,
+            hostUrl = "https://pc.tailnet.ts.net",
+            favorites = emptyList(),
+            hostId = host,
+        )
+
+        val commit = store.evaluateAndCommitSnapshot(
+            host = host,
+            incomingSnapshot = fiveAccountFixture(cl1Used5h = 82.0, observedAt = Instant.parse("2026-12-01T12:40:00Z")),
+            now = now,
+            connectionOnline = true,
+            notificationsPermissionGranted = true,
+            includeAlertHistory = false,
+        )
+
+        assertEquals(1, commit.newAlerts.size)
+        assertEquals(AlertBand.REM_20, commit.newAlerts.single().band)
+        assertTrue("includeAlertHistory = false must skip alert_history read", commit.alertHistory.isEmpty())
+
+        // Persisted alert_history still contains the emitted alert for foreground reads.
+        val loadedHistory = store.load().alertHistory
+        assertEquals(1, loadedHistory.size)
+        assertEquals(commit.newAlerts.single().id, loadedHistory.single().id)
+        store.close()
+    }
+
+    @Test
     fun resetNotificationCopyAndDefaultPriority() {
         val now = Instant.parse("2026-12-01T15:00:00Z")
         val nextReset = Instant.parse("2026-12-01T20:00:00Z")
@@ -1070,5 +1100,28 @@ class RemainingQuotaAlertTest {
         @Suppress("DEPRECATION")
         assertEquals(NotificationCompat.PRIORITY_DEFAULT, notification.priority)
         assertEquals(NotificationCompat.VISIBILITY_PRIVATE, notification.visibility)
+    }
+
+    @Test
+    fun sqliteStorePersistsEvictsAndWipesLastLanHostAddress() {
+        val dbName = "test_lan_host_address.db"
+        context.deleteDatabase(dbName)
+        val store = CompanionSqliteStore(context, dbName = dbName)
+
+        assertEquals(null, store.loadLastLanHostAddress("host-a"))
+        store.saveLastLanHostAddress("host-a", "192.168.18.10")
+        assertEquals("192.168.18.10", store.loadLastLanHostAddress("host-a"))
+        assertEquals(null, store.loadLastLanHostAddress("host-b"))
+
+        store.saveLastLanHostAddress("host-a", "192.168.18.25")
+        assertEquals("192.168.18.25", store.loadLastLanHostAddress("host-a"))
+
+        store.saveLastLanHostAddress("host-a", null)
+        assertEquals(null, store.loadLastLanHostAddress("host-a"))
+
+        store.saveLastLanHostAddress("host-a", "192.168.18.30")
+        store.wipeAll()
+        assertEquals(null, store.loadLastLanHostAddress("host-a"))
+        store.close()
     }
 }

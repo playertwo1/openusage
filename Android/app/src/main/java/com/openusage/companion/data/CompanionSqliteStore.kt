@@ -301,12 +301,12 @@ class CompanionSqliteStore(
     @Synchronized
     fun evaluateAndCommitSnapshot(
         host: String,
-        snapshotJson: String,
         incomingSnapshot: SnapshotV1,
         now: Instant,
         connectionOnline: Boolean,
         ttl: Duration = DEFAULT_SNAPSHOT_TTL,
         notificationsPermissionGranted: Boolean,
+        includeAlertHistory: Boolean = true,
     ): AtomicSnapshotCommitResult {
         val db = writableDatabase
         db.beginTransaction()
@@ -377,7 +377,7 @@ class CompanionSqliteStore(
             }
             db.execSQL("DELETE FROM alert_history WHERE id NOT IN (SELECT id FROM alert_history ORDER BY emitted_at_ms DESC LIMIT 50)")
 
-            val history = loadAlertHistory(db)
+            val history = if (includeAlertHistory) loadAlertHistory(db) else emptyList()
             db.setTransactionSuccessful()
             return AtomicSnapshotCommitResult(
                 mergedSnapshot = merged,
@@ -410,6 +410,37 @@ class CompanionSqliteStore(
                 db.delete("kv_state", "k = ?", arrayOf(K_LAST_REACHABLE_CHANNEL))
             } else {
                 putKv(db, K_LAST_REACHABLE_CHANNEL, channel.name)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    @Synchronized
+    fun loadLastLanHostAddress(hostId: String): String? {
+        if (hostId.isBlank()) return null
+        val db = readableDatabase
+        db.rawQuery(
+            "SELECT v FROM kv_state WHERE k = ?",
+            arrayOf(lanHostAddressKey(hostId)),
+        ).use { c ->
+            if (!c.moveToFirst()) return null
+            return c.getString(0)?.trim()?.takeIf { it.isNotEmpty() }
+        }
+    }
+
+    @Synchronized
+    fun saveLastLanHostAddress(hostId: String, address: String?) {
+        if (hostId.isBlank()) return
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val trimmed = address?.trim().orEmpty()
+            if (trimmed.isEmpty()) {
+                db.delete("kv_state", "k = ?", arrayOf(lanHostAddressKey(hostId)))
+            } else {
+                putKv(db, lanHostAddressKey(hostId), trimmed)
             }
             db.setTransactionSuccessful()
         } finally {
@@ -618,7 +649,10 @@ class CompanionSqliteStore(
         private const val K_BLE_LABEL = "ble_label"
         private const val K_TRANSPORT_MODE = "transport_mode"
         private const val K_LAST_REACHABLE_CHANNEL = "last_reachable_channel"
+        private const val K_LAST_LAN_HOST_ADDRESS_PREFIX = "last_lan_host_address:"
         private const val K_SNAPSHOT = "last_snapshot_json"
+
+        private fun lanHostAddressKey(hostId: String): String = "$K_LAST_LAN_HOST_ADDRESS_PREFIX$hostId"
         private const val K_ALERT_80 = "alert_80"
         private const val K_ALERT_95 = "alert_95"
         private const val K_ALERTS_ENABLED = "alerts_enabled"

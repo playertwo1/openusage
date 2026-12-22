@@ -43,6 +43,7 @@ fun AccountDetailScreen(
     uiState: CompanionUiState,
     onBackToCotas: () -> Unit,
     modifier: Modifier = Modifier,
+    parentLabel: String = "Cotas",
 ) {
     val safePadding = WindowInsets.safeDrawing.asPaddingValues()
     val providerVisual = resolveProviderVisual(account.provider)
@@ -73,7 +74,7 @@ fun AccountDetailScreen(
     ) {
         item(key = "back") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TopBackAction(parentLabel = "Cotas", onBack = onBackToCotas)
+                TopBackAction(parentLabel = parentLabel, onBack = onBackToCotas)
                 Text(
                     text = providerVisual.displayName,
                     style = MaterialTheme.typography.displaySmall,

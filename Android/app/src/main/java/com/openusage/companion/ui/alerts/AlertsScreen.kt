@@ -2,8 +2,7 @@ package com.openusage.companion.ui.alerts
 
 import android.Manifest
 import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,9 +17,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -28,6 +31,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.openusage.companion.data.AlertBand
 import com.openusage.companion.data.AlertWindow
 import com.openusage.companion.data.CompanionUiState
@@ -35,7 +40,9 @@ import com.openusage.companion.data.LocalAlertRecord
 import com.openusage.companion.notifications.CompanionNotificationHelper
 import com.openusage.companion.ui.CompanionEvent
 import com.openusage.companion.ui.components.CompanionSwitchRow
+import com.openusage.companion.ui.components.PermissionStatus
 import com.openusage.companion.ui.components.TopBackAction
+import com.openusage.companion.ui.components.rememberRuntimePermissionsState
 import com.openusage.ui.CompanionTokens
 import com.openusage.ui.GroupItemDivider
 import com.openusage.ui.GroupedCard
@@ -51,10 +58,35 @@ fun AlertsScreen(
     parentLabel: String = "Cotas",
 ) {
     val safePadding = WindowInsets.safeDrawing.asPaddingValues()
-    val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        onEvent(CompanionEvent.SetNotificationPermission(granted))
+    val notificationPermissions = remember {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            listOf(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            emptyList()
+        }
+    }
+    val notificationPermission = rememberRuntimePermissionsState(
+        permissions = notificationPermissions,
+        onGranted = {
+            if (!uiState.demoMode) {
+                onEvent(CompanionEvent.SetNotificationPermission(true))
+            }
+        },
+        onResult = { result ->
+            if (!uiState.demoMode) {
+                if (result == PermissionStatus.Granted) {
+                    onEvent(CompanionEvent.SetNotificationPermission(true))
+                } else {
+                    onEvent(CompanionEvent.RefreshOnForeground)
+                }
+            }
+        },
+    )
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (!uiState.demoMode) {
+            onEvent(CompanionEvent.RefreshOnForeground)
+        }
     }
 
     LazyColumn(
@@ -96,22 +128,16 @@ fun AlertsScreen(
 
         item(key = "thresholds-card") {
             GroupedCard {
-                CompanionSwitchRow(
-                    title = "Permissão de notificações",
-                    subtitle = if (uiState.alertPrefs.notificationsPermissionGranted) {
-                        if (uiState.demoMode) "Permitida neste aparelho (simulado)" else "Permitida neste aparelho"
-                    } else {
-                        "Negada · consulta manual continua ativa"
+                NotificationPermissionStatusSection(
+                    granted = uiState.alertPrefs.notificationsPermissionGranted,
+                    demoMode = uiState.demoMode,
+                    isPermanentlyDenied = notificationPermission.isPermanentlyDenied,
+                    canRequestRuntimePermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU,
+                    onRequestPermission = { notificationPermission.request() },
+                    onOpenSettings = { notificationPermission.openNotificationSettings() },
+                    onToggleDemoPermission = { wantEnable ->
+                        onEvent(CompanionEvent.SetNotificationPermission(wantEnable))
                     },
-                    checked = uiState.alertPrefs.notificationsPermissionGranted,
-                    onCheckedChange = { wantEnable ->
-                        if (!uiState.demoMode && wantEnable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        } else {
-                            onEvent(CompanionEvent.SetNotificationPermission(wantEnable))
-                        }
-                    },
-                    modifier = Modifier.testTag("switch-alert-permission"),
                 )
                 GroupItemDivider()
                 CompanionSwitchRow(
@@ -214,6 +240,143 @@ fun AlertsScreen(
                             onClick = { onOpenAccount(record.accountId) },
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotificationPermissionStatusSection(
+    granted: Boolean,
+    demoMode: Boolean,
+    isPermanentlyDenied: Boolean,
+    canRequestRuntimePermission: Boolean,
+    onRequestPermission: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onToggleDemoPermission: (Boolean) -> Unit,
+) {
+    val title = when {
+        granted && demoMode -> "Notificações permitidas (simulado)"
+        granted -> "Notificações permitidas"
+        demoMode -> "Notificações bloqueadas (simulado)"
+        else -> "Notificações bloqueadas"
+    }
+    val subtitle = when {
+        demoMode && granted ->
+            "Modo demonstração: simule o bloqueio sem abrir os ajustes do Android."
+        demoMode ->
+            "Modo demonstração: consulta manual continua ativa."
+        granted ->
+            "O Android deixa o OpenUsage avisar sobre as suas cotas. Gerencie ou desative nos ajustes do sistema."
+        isPermanentlyDenied ->
+            "O Android bloqueou novos pedidos de notificação. Abra os ajustes do sistema para permitir avisos."
+        else ->
+            "Sem essa permissão o OpenUsage não consegue mostrar nenhum alerta. A consulta manual continua ativa."
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(16.dp)
+            .testTag("card-alert-permission"),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            color = if (granted) CompanionTokens.ConnectedAccent else CompanionTokens.WarningAccent,
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = CompanionTokens.TextSecondary,
+        )
+        when {
+            demoMode && granted -> {
+                OutlinedButton(
+                    onClick = { onToggleDemoPermission(false) },
+                    border = BorderStroke(1.dp, CompanionTokens.ActionAccent),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = CompanionTokens.ActionAccent),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                        .testTag("btn-alert-permission-action"),
+                ) {
+                    Text(
+                        text = "Simular bloqueio",
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                }
+            }
+            demoMode -> {
+                Button(
+                    onClick = { onToggleDemoPermission(true) },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CompanionTokens.ActionAccent,
+                        contentColor = CompanionTokens.Background,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                        .testTag("btn-alert-permission-action"),
+                ) {
+                    Text(
+                        text = "Simular permissão",
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                }
+            }
+            granted -> {
+                OutlinedButton(
+                    onClick = onOpenSettings,
+                    border = BorderStroke(1.dp, CompanionTokens.ActionAccent),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = CompanionTokens.ActionAccent),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                        .testTag("btn-alert-permission-action"),
+                ) {
+                    Text(
+                        text = "Abrir ajustes",
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                }
+            }
+            isPermanentlyDenied || !canRequestRuntimePermission -> {
+                Button(
+                    onClick = onOpenSettings,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CompanionTokens.ActionAccent,
+                        contentColor = CompanionTokens.Background,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                        .testTag("btn-alert-permission-action"),
+                ) {
+                    Text(
+                        text = "Abrir ajustes",
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                }
+            }
+            else -> {
+                Button(
+                    onClick = onRequestPermission,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CompanionTokens.ActionAccent,
+                        contentColor = CompanionTokens.Background,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                        .testTag("btn-alert-permission-action"),
+                ) {
+                    Text(
+                        text = "Permitir notificações",
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
                 }
             }
         }
