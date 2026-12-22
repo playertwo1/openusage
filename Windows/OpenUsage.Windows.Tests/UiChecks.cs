@@ -1502,6 +1502,80 @@ public static class UiChecks
         Check(errors.Count == 1 && errors[0].Message == AppStrings.Get("Error.Storage", settingsStore.State.Display),
             "Failed Companion Share Toggle Must Report Friendly Localized Storage Error");
 
+        // 2b. Settings toggle and EditDisplay errors route through ErrorRequested and reset UI state.
+        var notificationsToggle = Descendants(shell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Low Usage Alerts");
+        Check(notificationsToggle.IsChecked == false && !settingsStore.State.Notifications,
+            "Low Usage Alerts Must Start Disabled");
+        errors.Clear();
+        using (new FileStream(Path.Combine(settingsDir, "accounts.dat"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            notificationsToggle.IsChecked = true;
+        }
+        Render(shell, 440, 400, null);
+        var resetNotificationsToggle = Descendants(shell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Low Usage Alerts");
+        Check(resetNotificationsToggle.IsChecked == false && !settingsStore.State.Notifications,
+            "Failed Notifications Toggle Must Reset CheckBox And Keep Persisted State");
+        Check(errors.Count == 1
+            && errors[0].Title == "OpenUsage"
+            && errors[0].Message == AppStrings.Get("Error.Storage", settingsStore.State.Display),
+            "Failed Notifications Toggle Must Route Friendly Storage Error Through ErrorRequested");
+
+        Action<bool> failingLaunchHandler = _ => throw new InvalidOperationException("Launch registration failed");
+        shell.LaunchAtLoginChanged += failingLaunchHandler;
+        try
+        {
+            var launchToggle = Descendants(shell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Launch At Sign-In");
+            Check(launchToggle.IsChecked == false, "Launch At Sign-In Must Start Disabled");
+            errors.Clear();
+            launchToggle.IsChecked = true;
+            Render(shell, 440, 400, null);
+            var resetLaunchToggle = Descendants(shell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Launch At Sign-In");
+            Check(resetLaunchToggle.IsChecked == false,
+                "Failed Launch At Sign-In Toggle Must Reset CheckBox To Persisted State");
+            Check(errors.Count == 1
+                && errors[0].Title == "OpenUsage"
+                && errors[0].Message == AppStrings.Get("Error.Generic", settingsStore.State.Display),
+                "Failed Launch At Sign-In Toggle Must Route Friendly Error Through ErrorRequested");
+        }
+        finally
+        {
+            shell.LaunchAtLoginChanged -= failingLaunchHandler;
+        }
+
+        var favoritesToggle = Descendants(shell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Favorites Only");
+        Check(favoritesToggle.IsChecked == false && !settingsStore.State.Display.FavoritesOnly,
+            "Favorites Only Must Start Disabled");
+        errors.Clear();
+        using (new FileStream(Path.Combine(settingsDir, "accounts.dat"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            favoritesToggle.IsChecked = true;
+        }
+        Render(shell, 440, 400, null);
+        var resetFavoritesToggle = Descendants(shell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Favorites Only");
+        Check(resetFavoritesToggle.IsChecked == false && !settingsStore.State.Display.FavoritesOnly,
+            "Failed EditDisplay On Settings Must Reset CheckBox And Keep Persisted State");
+        Check(errors.Count == 1
+            && errors[0].Title == "OpenUsage"
+            && errors[0].Message == AppStrings.Get("Error.Storage", settingsStore.State.Display),
+            "Failed EditDisplay On Settings Must Route Friendly Storage Error Through ErrorRequested");
+
+        shell.Navigate("Overview");
+        Render(shell, 440, 400, null);
+        var quickFavoritesButton = Descendants(shell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Favorites");
+        errors.Clear();
+        using (new FileStream(Path.Combine(settingsDir, "accounts.dat"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Click(quickFavoritesButton);
+        }
+        Render(shell, 440, 400, null);
+        var afterErrorFavoritesButton = Descendants(shell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Favorites");
+        Check(afterErrorFavoritesButton.Tag is null && !settingsStore.State.Display.FavoritesOnly,
+            "Failed EditDisplay On Overview Must Keep Overview Active And Preserve Unselected Favorites State");
+        Check(errors.Count == 1
+            && errors[0].Title == "OpenUsage"
+            && errors[0].Message == AppStrings.Get("Error.Storage", settingsStore.State.Display),
+            "Failed EditDisplay On Overview Must Route Friendly Storage Error Through ErrorRequested");
+
         // 3. LoginPromptForm Copy Link and Copy Code confirm inline and survive COMException.
         var originalClipboardWriter = WindowsIntegration.ClipboardTextWriter;
         try
