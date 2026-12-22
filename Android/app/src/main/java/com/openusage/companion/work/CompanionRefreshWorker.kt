@@ -77,11 +77,11 @@ class CompanionRefreshWorker(
             val now = deps.clock()
             val commit = deps.store.evaluateAndCommitSnapshot(
                 host = persisted.hostId.ifBlank { persisted.hostUrl },
-                snapshotJson = outcome.rawJson,
                 incomingSnapshot = parsed.snapshot,
                 now = now,
                 connectionOnline = true,
                 notificationsPermissionGranted = deps.hasNotificationPermission(),
+                includeAlertHistory = false,
             )
             deps.store.saveLastReachableChannel(outcome.channel)
             deps.postAlerts(commit.newAlerts, now)
@@ -104,12 +104,16 @@ class CompanionRefreshWorker(
 
         private fun defaultDependencies(context: Context): Dependencies {
             val app = context.applicationContext
+            val store = CompanionSqliteStore(app)
             return Dependencies(
-                store = CompanionSqliteStore(app),
+                store = store,
                 fetcher = CompanionSnapshotFetcher(
                     vault = KeystoreSecretVault(app),
                     api = CompanionApiClient(),
-                    lanClient = LanCompanionClient(),
+                    lanClient = LanCompanionClient(
+                        loadCachedAddress = store::loadLastLanHostAddress,
+                        saveCachedAddress = store::saveLastLanHostAddress,
+                    ),
                     bluetoothClient = null,
                     isWifiConnected = { isWifiTransportActive(app) },
                 ),

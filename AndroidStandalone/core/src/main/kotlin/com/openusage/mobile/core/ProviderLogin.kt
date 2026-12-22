@@ -7,7 +7,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.net.URI
-import java.util.UUID
+import java.security.SecureRandom
 
 /** A browser sign-in in progress: open [authorizeUrl], then wait on the loopback or take a pasted code. */
 class BrowserSignIn internal constructor(
@@ -47,7 +47,7 @@ class ProviderLogin(
     fun startBrowser(provider: Provider, returnLink: String? = null): BrowserSignIn {
         require(supportsBrowser(provider))
         val pkce = Pkce.generate()
-        val state = if (provider == Provider.CODEX) UUID.randomUUID().toString() else pkce.verifier
+        val state = base64Url(ByteArray(32).also(SecureRandom()::nextBytes))
         val (port, path) = when (provider) {
             Provider.CODEX -> 1455 to "/auth/callback"
             Provider.ANTIGRAVITY -> 51121 to "/oauth-callback"

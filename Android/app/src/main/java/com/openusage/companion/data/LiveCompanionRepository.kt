@@ -97,6 +97,7 @@ class LiveCompanionRepository(
                     enable5hWindow = persisted.enable5hWindow,
                     enableWeeklyWindow = persisted.enableWeeklyWindow,
                     enabledRemainingBands = persisted.enabledRemainingBands,
+                    enableResetNotifications = persisted.enableResetNotifications,
                     notificationsPermissionGranted = hasPerm,
                 ),
                 alertHistory = persisted.alertHistory,
@@ -151,7 +152,6 @@ class LiveCompanionRepository(
         if (parsed != null) {
             val commit = sqliteStore.evaluateAndCommitSnapshot(
                 host = CompanionUiState.DEFAULT_SIMULATED_HOST,
-                snapshotJson = raw,
                 incomingSnapshot = parsed,
                 now = now,
                 connectionOnline = online,
@@ -177,91 +177,31 @@ class LiveCompanionRepository(
             return false
         }
 
-        launchSessionJob(
-            canStart = { pairingInFlight.compareAndSet(false, true) },
-            onBeforeStart = {
-                _state.update { it.copy(isPairing = true, pairingError = null) }
-            },
-        ) { epoch ->
-            var committed = false
-            try {
+        launchPairing(
+            channel = ActiveChannel.TAILSCALE,
+            performPair = {
                 when (val result = api.pair(validatedUrl, trimmedCode)) {
-                    is PairResult.Success -> {
-                        committed = synchronized(sessionLock) {
-                            if (!isSessionCurrent(epoch) || !isActive) return@synchronized false
-                            val prev = _state.value
-                            if (prev.isPaired && !prev.demoMode && prev.hostId.isNotBlank() &&
-                                result.hostId.isNotBlank() && prev.hostId != result.hostId
-                            ) {
-                                _state.update {
-                                    it.copy(
-                                        pairingError = "Este endereço pertence a outro notebook. Desconecte o PC atual antes de trocar.",
-                                    )
-                                }
-                                return@synchronized false
-                            }
-                            try {
-                                vault.saveToken(result.token)
-                            } catch (e: Exception) {
-                                if (e is CancellationException) throw e
-                                _state.update {
-                                    it.copy(
-                                        pairingError = "Não foi possível proteger a credencial no Android Keystore. Tente parear novamente.",
-                                    )
-                                }
-                                return@synchronized false
-                            }
-                            val credentials = snapshotFetcher.inspectCredentials()
-                            _state.update {
-                                it.copy(
-                                    isPaired = true,
-                                    demoMode = false,
-                                    hostUrl = validatedUrl,
-                                    hostId = result.hostId.ifBlank { it.hostId },
-                                    activeChannel = ActiveChannel.TAILSCALE,
-                                    connectionOnline = true,
-                                    connectionIssue = null,
-                                    pairingError = null,
-                                    schemaWarning = null,
-                                    hasTailscaleToken = credentials.hasTailscaleToken,
-                                    hasBluetoothToken = credentials.hasBluetoothToken,
-                                    hasLanToken = credentials.hasLanToken,
-                                    transientNotice = "Conectado ao OpenUsage Windows.",
-                                )
-                            }
-                            persistConfig()
-                            sqliteStore.saveLastReachableChannel(ActiveChannel.TAILSCALE)
-                            scheduleWork()
-                            true
-                        }
-                    }
-
-                    is PairResult.Failed -> {
-                        synchronized(sessionLock) {
-                            if (!isSessionCurrent(epoch) || !isActive) return@synchronized
-                            _state.update { it.copy(pairingError = result.message) }
-                        }
-                    }
+                    is PairResult.Success -> PairOutcome.Success(token = result.token, hostId = result.hostId)
+                    is PairResult.Failed -> PairOutcome.Failed(result.message)
                 }
-            } finally {
-                synchronized(sessionLock) {
-                    if (isSessionCurrent(epoch)) {
-                        pairingInFlight.set(false)
-                        _state.update { it.copy(isPairing = false) }
-                    }
-                }
-            }
-            if (!committed) return@launchSessionJob
-            withContext(mainDispatcher) {
-                val shouldNotifySuccess = synchronized(sessionLock) {
-                    isSessionCurrent(epoch) && isActive
-                }
-                if (shouldNotifySuccess) {
-                    onSuccess()
-                }
-            }
-            refreshNowInternal(expectedEpoch = epoch)
-        }
+            },
+            setError = { state, error -> state.copy(pairingError = error) },
+            isHostConflict = { prev, hostId ->
+                prev.isPaired && !prev.demoMode && prev.hostId.isNotBlank() &&
+                    hostId.isNotBlank() && prev.hostId != hostId
+            },
+            hostConflictMessage = "Este endereço pertence a outro notebook. Desconecte o PC atual antes de trocar.",
+            saveToken = vault::saveToken,
+            keystoreErrorMessage = "Não foi possível proteger a credencial no Android Keystore. Tente parear novamente.",
+            applyPairedState = { state, result ->
+                state.copy(
+                    hostUrl = validatedUrl,
+                    hostId = result.hostId.ifBlank { state.hostId },
+                    transientNotice = "Conectado ao OpenUsage Windows.",
+                )
+            },
+            onSuccess = onSuccess,
+        )
         return false
     }
 
@@ -320,68 +260,101 @@ class LiveCompanionRepository(
             _state.update { it.copy(bluetoothError = "Selecione o notebook encontrado por Bluetooth.") }
             return
         }
+        launchPairing(
+            channel = ActiveChannel.BLUETOOTH,
+            performPair = {
+                when (val result = ble.pair(deviceAddress, rawCode)) {
+                    is BluetoothPairResult.Success -> PairOutcome.Success(token = result.token, hostId = result.hostId)
+                    is BluetoothPairResult.Failed -> PairOutcome.Failed(result.message)
+                }
+            },
+            setError = { state, error -> state.copy(bluetoothError = error) },
+            isHostConflict = { prev, hostId ->
+                prev.isPaired && !prev.demoMode && prev.hostId.isNotBlank() && prev.hostId != hostId
+            },
+            hostConflictMessage = "Identidade diferente do PC já pareado. Desconecte antes de trocar de notebook.",
+            saveToken = vault::saveBluetoothToken,
+            keystoreErrorMessage = "Não foi possível proteger a credencial Bluetooth no Android Keystore. Tente parear novamente.",
+            applyPairedState = { state, result ->
+                state.copy(
+                    hostId = result.hostId,
+                    bluetoothDeviceAddress = deviceAddress,
+                    bluetoothHostLabel = hostLabel.ifBlank { "Notebook Windows" },
+                    transientNotice = "Bluetooth pareado (${result.hostId}).",
+                )
+            },
+            onSuccess = onSuccess,
+        )
+    }
+
+    private sealed interface PairOutcome {
+        data class Success(val token: String, val hostId: String) : PairOutcome
+        data class Failed(val message: String) : PairOutcome
+    }
+
+    private fun launchPairing(
+        channel: ActiveChannel,
+        performPair: suspend () -> PairOutcome,
+        setError: (CompanionUiState, String?) -> CompanionUiState,
+        isHostConflict: (prev: CompanionUiState, hostId: String) -> Boolean,
+        hostConflictMessage: String,
+        saveToken: (String) -> Unit,
+        keystoreErrorMessage: String,
+        applyPairedState: (CompanionUiState, PairOutcome.Success) -> CompanionUiState,
+        onSuccess: () -> Unit,
+    ) {
         launchSessionJob(
             canStart = { pairingInFlight.compareAndSet(false, true) },
             onBeforeStart = {
-                _state.update { it.copy(isPairing = true, bluetoothError = null) }
+                _state.update { setError(it.copy(isPairing = true), null) }
             },
         ) { epoch ->
             var committed = false
             try {
-                when (val result = ble.pair(deviceAddress, rawCode)) {
-                    is BluetoothPairResult.Success -> {
+                when (val result = performPair()) {
+                    is PairOutcome.Success -> {
                         committed = synchronized(sessionLock) {
                             if (!isSessionCurrent(epoch) || !isActive) return@synchronized false
                             val prev = _state.value
-                            if (prev.isPaired && !prev.demoMode && prev.hostId.isNotBlank() && prev.hostId != result.hostId) {
-                                _state.update {
-                                    it.copy(
-                                        bluetoothError = "Identidade diferente do PC já pareado. Desconecte antes de trocar de notebook.",
-                                    )
-                                }
+                            if (isHostConflict(prev, result.hostId)) {
+                                _state.update { setError(it, hostConflictMessage) }
                                 return@synchronized false
                             }
                             try {
-                                vault.saveBluetoothToken(result.token)
+                                saveToken(result.token)
                             } catch (e: Exception) {
                                 if (e is CancellationException) throw e
-                                _state.update {
-                                    it.copy(
-                                        bluetoothError = "Não foi possível proteger a credencial Bluetooth no Android Keystore. Tente parear novamente.",
-                                    )
-                                }
+                                _state.update { setError(it, keystoreErrorMessage) }
                                 return@synchronized false
                             }
                             val credentials = snapshotFetcher.inspectCredentials()
-                            _state.update {
-                                it.copy(
-                                    isPaired = true,
-                                    demoMode = false,
-                                    hostId = result.hostId,
-                                    bluetoothDeviceAddress = deviceAddress,
-                                    bluetoothHostLabel = hostLabel.ifBlank { "Notebook Windows" },
-                                    activeChannel = ActiveChannel.BLUETOOTH,
-                                    connectionOnline = true,
-                                    connectionIssue = null,
-                                    bluetoothError = null,
-                                    schemaWarning = null,
-                                    hasTailscaleToken = credentials.hasTailscaleToken,
-                                    hasBluetoothToken = credentials.hasBluetoothToken,
-                                    hasLanToken = credentials.hasLanToken,
-                                    transientNotice = "Bluetooth pareado (${result.hostId}).",
+                            _state.update { current ->
+                                setError(
+                                    applyPairedState(current, result).copy(
+                                        isPaired = true,
+                                        demoMode = false,
+                                        activeChannel = channel,
+                                        connectionOnline = true,
+                                        connectionIssue = null,
+                                        schemaWarning = null,
+                                        hasTailscaleToken = credentials.hasTailscaleToken,
+                                        hasBluetoothToken = credentials.hasBluetoothToken,
+                                        hasLanToken = credentials.hasLanToken,
+                                    ),
+                                    null,
                                 )
                             }
                             persistConfig()
-                            sqliteStore.saveLastReachableChannel(ActiveChannel.BLUETOOTH)
+                            sqliteStore.saveLastReachableChannel(channel)
                             scheduleWork()
                             true
                         }
                     }
 
-                    is BluetoothPairResult.Failed -> {
+                    is PairOutcome.Failed -> {
                         synchronized(sessionLock) {
                             if (!isSessionCurrent(epoch) || !isActive) return@synchronized
-                            _state.update { it.copy(bluetoothError = result.message) }
+                            _state.update { setError(it, result.message) }
                         }
                     }
                 }
@@ -637,7 +610,6 @@ class LiveCompanionRepository(
                 val prev = _state.value
                 val commit = sqliteStore.evaluateAndCommitSnapshot(
                     host = prev.canonicalHostKey,
-                    snapshotJson = rawJson,
                     incomingSnapshot = parsed.snapshot,
                     now = now,
                     connectionOnline = true,
@@ -685,6 +657,11 @@ class LiveCompanionRepository(
         persistConfig()
     }
 
+    override fun updateResetNotifications(enabled: Boolean) {
+        _state.update { it.copy(alertPrefs = it.alertPrefs.copy(enableResetNotifications = enabled)) }
+        persistConfig()
+    }
+
     override fun updateAlertWindow(window: AlertWindow, enabled: Boolean) {
         _state.update { prev ->
             val updated = when (window) {
@@ -709,7 +686,18 @@ class LiveCompanionRepository(
     }
 
     override fun updateNotificationPermission(granted: Boolean) {
-        _state.update { it.copy(alertPrefs = it.alertPrefs.copy(notificationsPermissionGranted = granted)) }
+        _state.update { current ->
+            val effectiveGranted = when {
+                current.demoMode -> granted
+                granted -> true
+                else -> CompanionNotificationHelper.hasPermission(appContext)
+            }
+            current.copy(
+                alertPrefs = current.alertPrefs.copy(
+                    notificationsPermissionGranted = effectiveGranted,
+                ),
+            )
+        }
     }
 
     override fun addOrReplaceFavorite(candidate: FavoriteMetricRef, replaceIndex: Int?) {
@@ -787,6 +775,7 @@ class LiveCompanionRepository(
             enable5hWindow = current.alertPrefs.enable5hWindow,
             enableWeeklyWindow = current.alertPrefs.enableWeeklyWindow,
             enabledRemainingBands = current.alertPrefs.enabledRemainingBands,
+            enableResetNotifications = current.alertPrefs.enableResetNotifications,
             favorites = current.favorites,
         )
     }
@@ -794,13 +783,17 @@ class LiveCompanionRepository(
     companion object {
         fun fromContext(context: Context): LiveCompanionRepository {
             val app = context.applicationContext
+            val sqliteStore = CompanionSqliteStore(app)
             return LiveCompanionRepository(
                 appContext = app,
-                sqliteStore = CompanionSqliteStore(app),
+                sqliteStore = sqliteStore,
                 vault = KeystoreSecretVault(app),
                 api = CompanionApiClient(),
                 bluetoothClient = BluetoothCompanionClient(AndroidBleGattTransport(app)),
-                lanClient = LanCompanionClient(),
+                lanClient = LanCompanionClient(
+                    loadCachedAddress = sqliteStore::loadLastLanHostAddress,
+                    saveCachedAddress = sqliteStore::saveLastLanHostAddress,
+                ),
                 fixtureReader = { path -> app.assets.open(path).bufferedReader(Charsets.UTF_8).use { it.readText() } },
                 isWifiConnected = { isWifiTransportActive(app) },
             )

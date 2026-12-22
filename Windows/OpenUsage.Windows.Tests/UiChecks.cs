@@ -418,8 +418,12 @@ public static class UiChecks
         Check(Descendants(shell.Dashboard).OfType<C.Button>().Any(b => Equals(b.Content, "Add Account")), "Empty View Must Offer Account Setup");
         CheckReauthenticationAndInlineRecovery(directory, renderPath);
         CheckSettingsConfirmationsAndAccessibility(directory);
+        CheckAccountsMetricActionsSeverityAndDialogDefaults(directory);
+        CheckMiniWidgetSettingsAndPairingReliability(directory);
         CheckHighContrastResetsFavoritesAndTooltips(directory);
+        CheckOverviewFavoritesAndWindowPriority(directory);
         CheckSettingsDialogsAndMiniWidgetUx(directory);
+        CheckMiniWidgetSeverityCues();
     }
 
     private static void CheckReauthenticationAndInlineRecovery(string directory, string? renderPath)
@@ -615,8 +619,14 @@ public static class UiChecks
         settingsShell.Navigate("Settings");
         Render(settingsShell, 440, 700, null);
 
-        var revokeButtons = Descendants(settingsShell).OfType<C.Button>().Where(b => AutomationProperties.GetName(b) == "Revoke").ToArray();
+        var qrImage = Descendants(settingsShell).OfType<C.Image>().Single(i => AutomationProperties.GetName(i) == "Android pairing QR code");
+        Check(!string.IsNullOrWhiteSpace(AutomationProperties.GetName(qrImage)), "Pairing QR Image Must Expose A Localized Accessible Name");
+
+        var revokeButtons = Descendants(settingsShell).OfType<C.Button>().Where(b => Equals(b.Content, "Revoke")).ToArray();
         Check(revokeButtons.Length == 2, "Each Paired Device Must Render A Revoke Button");
+        Check(AutomationProperties.GetName(revokeButtons[0]) == "Revoke Pixel 9 (dev-https-1)"
+            && AutomationProperties.GetName(revokeButtons[1]) == "Revoke Galaxy S24 (dev-ble-1)",
+            "Each Paired Device Revoke Button Must Include Its Device Label In AutomationProperties.Name");
         confirmAnswer = false;
         Click(revokeButtons[0]);
         Check(confirmCalls.Count == 1 && confirmCalls[0].Message.Contains("Pixel 9"), "Per-Device Revoke Must Prompt With Device Name");
@@ -681,6 +691,360 @@ public static class UiChecks
         Descendants(settingsShell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Local Tailscale Bridge").IsChecked = false;
         Check(confirmCalls.Count == 0 && !settingsStore.State.Companion.Enabled && settingsStore.State.Companion.PairedDevices.Single().Id == bleDevice.Id,
             "Disabling LocalBridge With Zero HTTPS Devices Must Not Prompt");
+    }
+
+    private static void CheckAccountsMetricActionsSeverityAndDialogDefaults(string directory)
+    {
+        var testStore = new AccountStore(Path.Combine(directory, "metric-actions-severity"));
+        var account = new Account(Guid.NewGuid(), ProviderKind.Codex, "Personal", new Credential("fixture-only"));
+        testStore.Add(account);
+        testStore.Edit(s =>
+        {
+            s.Display.Theme = ColorTheme.Light;
+            s.Display.Usage = UsageDisplay.Used;
+            s.Display.Language = AppLanguage.En;
+            s.Display.SetWarningLeft(40);
+            s.Display.SetCriticalLeft(20);
+        });
+
+        var now = DateTimeOffset.UtcNow;
+        var snapshot = new UsageSnapshot("Pro",
+        [
+            new("Session", 80, ResetsAt: now.AddHours(3)),
+            new("Sonnet", 60, ResetsAt: now.AddHours(4)),
+            new("Opus", 30, ResetsAt: now.AddHours(4)),
+            new("Weekly", 55, ResetsAt: now.AddHours(115)),
+            new("Extra Usage", 100, Unit: "credits")
+        ]);
+        var testStatuses = new Dictionary<Guid, AccountStatus>
+        {
+            [account.Id] = new() { Snapshot = snapshot, FetchedAt = now }
+        };
+
+        var testShell = new ShellView(testStore, false);
+        testShell.Accounts.LayoutChanged += () => testShell.Render(testStatuses, false, "Fixture");
+        testShell.Navigate("Accounts");
+        testShell.Render(testStatuses, false, "Fixture");
+        Render(testShell, 440, 700, null);
+
+        // 1. Every metric row exposes a focusable, tab-reachable action button with FocusRing and preserves row right-click menu.
+        foreach (var metric in snapshot.Metrics)
+        {
+            var actionButton = Descendants(testShell.Accounts).OfType<C.Button>()
+                .Single(b => AutomationProperties.GetName(b) == $"{metric.Label} Metric Actions");
+            Check(actionButton.Focusable && actionButton.IsTabStop && ReferenceEquals(actionButton.FocusVisualStyle, testShell.TryFindResource("FocusRing")),
+                $"Metric Action Button For {metric.Label} Must Be Focusable, Tab-Reachable, And Use FocusRing");
+            Check(actionButton.ContextMenu is not null, $"Metric Action Button For {metric.Label} Must Open MetricMenu");
+            var rowGrid = VisualTreeHelper.GetParent(actionButton) as C.Grid;
+            Check(rowGrid?.ContextMenu is not null, $"Metric Row For {metric.Label} Must Preserve Right-Click ContextMenu");
+        }
+
+        // 2. Reordering metrics via the metric action button menu persists through AccountStore.MoveMetric.
+        var sessionActions = Descendants(testShell.Accounts).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == "Session Metric Actions");
+        var moveMetricDown = sessionActions.ContextMenu.Items.OfType<C.MenuItem>().Single(m => Equals(m.Header, "Move Metric Down"));
+        moveMetricDown.RaiseEvent(new RoutedEventArgs(C.MenuItem.ClickEvent));
+        Check(testStore.Ordered(account, snapshot).Select(m => m.Label).SequenceEqual(["Sonnet", "Session", "Opus", "Weekly", "Extra Usage"]),
+            "Move Metric Down Must Reorder Metrics Via AccountStore.MoveMetric");
+
+        Render(testShell, 440, 700, null);
+        sessionActions = Descendants(testShell.Accounts).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == "Session Metric Actions");
+        var moveMetricUp = sessionActions.ContextMenu.Items.OfType<C.MenuItem>().Single(m => Equals(m.Header, "Move Metric Up"));
+        moveMetricUp.RaiseEvent(new RoutedEventArgs(C.MenuItem.ClickEvent));
+        Check(testStore.Ordered(account, snapshot).Select(m => m.Label).SequenceEqual(["Session", "Sonnet", "Opus", "Weekly", "Extra Usage"]),
+            "Move Metric Up Must Restore Metric Order Via AccountStore.MoveMetric");
+
+        // 3. Accounts view percent values use MetricPresentation.Severity (WarningLeft, CriticalLeft, and weekly pace).
+        Render(testShell, 440, 700, null);
+        System.Windows.Media.Color BrushColor(string key) => ((SolidColorBrush)PresentationTheme.Brush(testShell.Accounts, key)).Color;
+        System.Windows.Media.Color MetricValueColor(string text)
+            => ((SolidColorBrush)Descendants(testShell.Accounts).OfType<C.TextBlock>().Single(t => t.Text == text).Foreground).Color;
+        Check(MetricValueColor("80%") == BrushColor("Danger"), "80% Used With CriticalLeft=20 Must Render As Danger In Accounts");
+        Check(MetricValueColor("60%") == BrushColor("Warning"), "60% Used With WarningLeft=40 Must Render As Warning In Accounts");
+        Check(MetricValueColor("30%") == BrushColor("Foreground"), "30% Used Above Thresholds Must Render As Foreground In Accounts");
+        Check(MetricValueColor("55%") == BrushColor("Warning"), "Weekly Metric Above Pace Must Render As Warning In Accounts");
+
+        testStore.Edit(s => { s.Display.SetWarningLeft(25); s.Display.SetCriticalLeft(10); });
+        testShell.RefreshPreferences();
+        testShell.Render(testStatuses, false, "Fixture");
+        Render(testShell, 440, 700, null);
+        Check(MetricValueColor("80%") == BrushColor("Warning"), "Lowering CriticalLeft To 10 Must Downgrade 80% Used To Warning");
+        Check(MetricValueColor("60%") == BrushColor("Foreground"), "Lowering WarningLeft To 25 Must Clear Warning On 60% Used");
+
+        // 4. Compact row layout at 125% text scale keeps labels, switches, and metric action buttons visible.
+        testStore.Edit(s => s.Display.TextSize = 125);
+        testShell.RefreshPreferences();
+        testShell.Render(testStatuses, false, "Fixture");
+        Render(testShell, 500, 700, null);
+        foreach (var metric in snapshot.Metrics)
+        {
+            var actionButton = Descendants(testShell.Accounts).OfType<C.Button>()
+                .Single(b => AutomationProperties.GetName(b) == $"{metric.Label} Metric Actions");
+            var showSwitch = Descendants(testShell.Accounts).OfType<C.CheckBox>()
+                .Single(c => AutomationProperties.GetName(c) == $"Show {metric.Label} On Dashboard");
+            Check(actionButton.ActualWidth > 0 && actionButton.ActualHeight > 0, $"Metric Action Button For {metric.Label} Must Not Clip At 125% Text Scale");
+            Check(showSwitch.ActualWidth > 0 && showSwitch.ActualHeight > 0, $"Metric Switch For {metric.Label} Must Not Clip At 125% Text Scale");
+        }
+
+        // 5. Metric action button automation names localize in Brazilian Portuguese.
+        testStore.Edit(s => { s.Display.TextSize = 100; s.Display.Language = AppLanguage.PtBr; });
+        testShell.RefreshPreferences();
+        testShell.Render(testStatuses, false, "Fixture");
+        Render(testShell, 440, 700, null);
+        Check(Descendants(testShell.Accounts).OfType<C.Button>().Any(b => AutomationProperties.GetName(b) == "Ações da métrica Session"),
+            "Metric Action Button Automation Name Must Localize In pt-BR");
+
+        // 6. Account dialogs expose exactly one IsDefault submit button.
+        testStore.Edit(s => s.Display.Language = AppLanguage.En);
+        using (var api = new Api())
+        using (var addDialog = new AddAccountForm(testStore, api))
+        {
+            var surface = (FrameworkElement)addDialog.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
+            Render(surface, 430, 470, null);
+            var defaults = Descendants(surface).OfType<C.Button>().Where(b => b.IsDefault).ToArray();
+            Check(defaults.Length == 1 && Equals(defaults[0].Content, "Sign In"), "AddAccountForm Must Have Exactly One IsDefault Submit Button");
+        }
+
+        using (var ct = new CancellationTokenSource())
+        using (var pastedPrompt = new LoginPromptForm(new LoginPrompt("Complete sign-in.", Url: "https://example.com/auth", AcceptsPastedCode: true), ct.Token, testStore.State.Display))
+        {
+            var surface = (FrameworkElement)pastedPrompt.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
+            Render(surface, 440, 375, null);
+            var defaults = Descendants(surface).OfType<C.Button>().Where(b => b.IsDefault).ToArray();
+            Check(defaults.Length == 1 && Equals(defaults[0].Content, "Continue"), "LoginPromptForm With AcceptsPastedCode Must Mark Only Continue As IsDefault");
+            Check(!Descendants(surface).OfType<C.Button>().Single(b => Equals(b.Content, "Open Browser")).IsDefault,
+                "LoginPromptForm Open Browser Button Must Not Be Marked IsDefault");
+        }
+
+        using (var ct = new CancellationTokenSource())
+        using (var browserPrompt = new LoginPromptForm(new LoginPrompt("Complete sign-in.", Url: "https://example.com/auth", AcceptsPastedCode: false), ct.Token, testStore.State.Display))
+        {
+            var surface = (FrameworkElement)browserPrompt.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
+            Render(surface, 440, 320, null);
+            Check(!Descendants(surface).OfType<C.Button>().Any(b => b.IsDefault),
+                "LoginPromptForm Without Pasted Code Must Not Mark Open Browser Or Cancel As IsDefault");
+        }
+
+        var (renameDialog, _) = MainForm.CreateRenameDialog(account, testStore.State.Display);
+        using (renameDialog)
+        {
+            var surface = (FrameworkElement)renameDialog.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
+            Render(surface, 390, 185, null);
+            var defaults = Descendants(surface).OfType<C.Button>().Where(b => b.IsDefault).ToArray();
+            Check(defaults.Length == 1 && Equals(defaults[0].Content, "Save"), "Rename Dialog Must Have Exactly One IsDefault Save Button");
+        }
+
+        using (var api = new Api())
+        using (var reauthOAuth = new ReauthenticateForm(testStore, api, account))
+        {
+            var surface = (FrameworkElement)reauthOAuth.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
+            Render(surface, 420, 320, null);
+            var defaults = Descendants(surface).OfType<C.Button>().Where(b => b.IsDefault).ToArray();
+            Check(defaults.Length == 1 && Equals(defaults[0].Content, "Sign In Again"), "OAuth ReauthenticateForm Must Have Exactly One IsDefault Action Button");
+        }
+
+        var apiKeyAccount = new Account(Guid.NewGuid(), ProviderKind.OpenRouter, "Router", new Credential("sk-fixture"));
+        using (var api = new Api())
+        using (var reauthKey = new ReauthenticateForm(testStore, api, apiKeyAccount))
+        {
+            var surface = (FrameworkElement)reauthKey.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
+            Render(surface, 420, 420, null);
+            var defaults = Descendants(surface).OfType<C.Button>().Where(b => b.IsDefault).ToArray();
+            Check(defaults.Length == 1 && Equals(defaults[0].Content, "Update API Key"), "API-Key ReauthenticateForm Must Have Exactly One IsDefault Action Button");
+        }
+    }
+
+    private static void CheckMiniWidgetSettingsAndPairingReliability(string directory)
+    {
+        static void WaitUntil(System.Windows.Threading.Dispatcher dispatcher, Func<bool> condition, string failureMessage)
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(3);
+            while (DateTime.UtcNow < deadline)
+            {
+                var frame = new System.Windows.Threading.DispatcherFrame();
+                dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() => frame.Continue = false));
+                System.Windows.Threading.Dispatcher.PushFrame(frame);
+                if (condition()) return;
+                Thread.Sleep(10);
+            }
+            Check(condition(), failureMessage);
+        }
+
+        // 1. Mini Widget off disables & mutes dependent controls; toggling updates in place without resetting scroll or pairing state.
+        var miniStore = new AccountStore(Path.Combine(directory, "settings-mini-state"));
+        miniStore.Edit(s =>
+        {
+            s.Display.Language = AppLanguage.En;
+            s.Display.Theme = ColorTheme.Light;
+            s.Display.MiniWidget = false;
+            s.Companion.Enabled = true;
+        });
+        var fixedExpires = new DateTimeOffset(2026, 12, 22, 12, 30, 0, TimeSpan.Zero);
+        var miniShell = new ShellView(miniStore, false)
+        {
+            FindServeHttpsUrlAsync = (_, _) => Task.FromResult<string?>("https://host.tail.ts.net:8444"),
+            CompanionPairRequested = () => ("123456", fixedExpires),
+        };
+        miniShell.Navigate("Settings");
+        Render(miniShell, 440, 400, null);
+        WaitUntil(miniShell.Dispatcher,
+            () => Descendants(miniShell).OfType<C.TextBlock>().Any(t => t.Text == "https://host.tail.ts.net:8444"),
+            "Serve Status Discovery Must Populate Discovered HTTPS URL");
+
+        var miniTexts = Descendants(miniShell).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
+        Check(miniTexts.Contains(AppStrings.Get("Settings.Group.MiniWidget", miniStore.State.Display)),
+            "Settings Must Render A Dedicated Mini Widget Group");
+        Check(miniTexts.Contains(AppStrings.Get("Settings.Orientation.Hint", miniStore.State.Display))
+            && miniTexts.Contains(AppStrings.Get("Settings.AlwaysOnTop.Hint", miniStore.State.Display))
+            && miniTexts.Contains(AppStrings.Get("Settings.LockPosition.Hint", miniStore.State.Display)),
+            "Mini Widget Sub-Settings Must Render Localized Hints");
+
+        var miniToggle = Descendants(miniShell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Mini Widget");
+        var styleControl = Descendants(miniShell).OfType<C.ComboBox>().Single(c => AutomationProperties.GetName(c) == "Mini Widget Style");
+        var orientationControl = Descendants(miniShell).OfType<C.ComboBox>().Single(c => AutomationProperties.GetName(c) == "Orientation");
+        var onTopControl = Descendants(miniShell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Always On Top");
+        var lockControl = Descendants(miniShell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Lock Position");
+        FrameworkElement[] dependents = [styleControl, orientationControl, onTopControl, lockControl];
+
+        Check(miniToggle.IsEnabled && miniToggle.IsChecked == false, "Mini Widget Toggle Must Start Enabled And Off");
+        Check(dependents.All(c => !c.IsEnabled), "Dependent Mini Widget Controls Must Render Disabled When Mini Widget Is Off");
+        Check(dependents.All(c => c.Parent is C.Grid row && !row.IsEnabled && row.Children[0].Opacity < 1.0),
+            "Dependent Mini Widget Rows Must Render Muted And Disabled When Mini Widget Is Off");
+
+        var generateButton = Descendants(miniShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Generate Code");
+        Click(generateButton);
+        var qrImage = Descendants(miniShell).OfType<C.Image>().Single(i => AutomationProperties.GetName(i) == "Android pairing QR code");
+        var qrCard = (C.Border)qrImage.Parent;
+        Check(qrCard.Visibility == Visibility.Visible && qrImage.Source is not null, "Generate Code Must Render Visible QR Card When Serve URL Is Known");
+
+        var scroll = Descendants(miniShell).OfType<C.ScrollViewer>().First();
+        scroll.ScrollToVerticalOffset(120);
+        Render(miniShell, 440, 400, null);
+        Check(scroll.VerticalOffset >= 100, "Settings ScrollViewer Must Scroll Before Mini Widget Toggle");
+
+        miniToggle.IsChecked = true;
+        Render(miniShell, 440, 400, null);
+        Check(miniStore.State.Display.MiniWidget, "Toggling Mini Widget On Must Persist");
+        Check(dependents.All(c => c.IsEnabled) && dependents.All(c => c.Parent is C.Grid row && row.IsEnabled && row.Children[0].Opacity == 1.0),
+            "Turning Mini Widget On Must Immediately Enable And Unmute Dependent Controls");
+        Check(ReferenceEquals(scroll, Descendants(miniShell).OfType<C.ScrollViewer>().First()) && scroll.VerticalOffset >= 100,
+            "Toggling Mini Widget Must Preserve Settings Page Instance And Scroll Position");
+        Check(qrCard.Visibility == Visibility.Visible && Descendants(miniShell).OfType<C.TextBlock>().Any(t => t.Text.Contains("123456")),
+            "Toggling Mini Widget Must Preserve Active Companion Pairing Code And QR State");
+
+        miniToggle.IsChecked = false;
+        Check(dependents.All(c => !c.IsEnabled) && dependents.All(c => c.Parent is C.Grid row && !row.IsEnabled && row.Children[0].Opacity < 1.0),
+            "Turning Mini Widget Off Must Immediately Disable And Mute Dependent Controls");
+
+        // 2. Repeated Generate Code clicks while Serve setup is in flight debounce Serve calls, never overwrite with stale code, and show CodeWithQr.
+        var raceStore = new AccountStore(Path.Combine(directory, "settings-pair-race"));
+        raceStore.Edit(s => { s.Display.Language = AppLanguage.En; s.Display.Theme = ColorTheme.Light; s.Companion.Enabled = true; });
+        var codeSeq = 0;
+        var ensureCalls = 0;
+        var serveTcs = new TaskCompletionSource<(bool Ok, string? Url, string? Error)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var raceShell = new ShellView(raceStore, false)
+        {
+            FindServeHttpsUrlAsync = (_, _) => Task.FromResult<string?>(null),
+            EnsureServeHttpsUrlAsync = (_, _) => { ensureCalls++; return serveTcs.Task; },
+            CompanionPairRequested = () => ($"{++codeSeq:D6}", fixedExpires),
+        };
+        raceShell.Navigate("Settings");
+        Render(raceShell, 440, 700, null);
+        WaitUntil(raceShell.Dispatcher,
+            () => Descendants(raceShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Enable HTTPS").Visibility == Visibility.Visible,
+            "Missing Serve URL Must Show Enable HTTPS Button");
+
+        var raceGenerate = Descendants(raceShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Generate Code");
+        var raceExpose = Descendants(raceShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Enable HTTPS");
+        var raceQrImage = Descendants(raceShell).OfType<C.Image>().Single(i => AutomationProperties.GetName(i) == "Android pairing QR code");
+        var raceQrCard = (C.Border)raceQrImage.Parent;
+
+        Click(raceGenerate); // 000001
+        Click(raceGenerate); // 000002
+        Check(ensureCalls == 1, "Overlapping Generate Code Clicks Must Debounce EnsureServeHttpsUrlAsync");
+        Check(!raceExpose.IsEnabled, "Enable HTTPS Button Must Be Disabled While Serve Setup Is In Flight");
+        Check(Descendants(raceShell).OfType<C.TextBlock>().Any(t => t.Text.Contains("000002") && t.Text.Contains("preparing QR")),
+            "Latest Generate Code Click Must Immediately Replace Older Code In Preparing Text");
+
+        serveTcs.SetResult((true, "https://pair.tail.ts.net:8444", null));
+        WaitUntil(raceShell.Dispatcher, () => raceQrCard.Visibility == Visibility.Visible && raceExpose.IsEnabled,
+            "Completing Serve Setup Must Display QR Card And Re-Enable Serve Button");
+
+        var expectedExpires = fixedExpires.ToLocalTime().ToString("HH:mm", AppStrings.CultureFor(raceStore.State.Display));
+        var expectedWithQr = AppStrings.Format("Settings.Companion.CodeWithQr", raceStore.State.Display, "000002", expectedExpires);
+        Check(Descendants(raceShell).OfType<C.TextBlock>().Any(t => t.Text == expectedWithQr),
+            "Successful PreparePairingQrAsync Must Show CodeWithQr For Latest Active Code");
+        Check(!Descendants(raceShell).OfType<C.TextBlock>().Any(t => t.Text.Contains("000001")),
+            "Stale Pairing Generation Must Never Overwrite Latest Pairing Code");
+        Check(raceQrImage.Source is not null, "Successful PreparePairingQrAsync Must Render QR Image");
+
+        // 3. No Serve URL falls back to CodeOnly without QR card.
+        var noUrlStore = new AccountStore(Path.Combine(directory, "settings-pair-nourl"));
+        noUrlStore.Edit(s => { s.Display.Language = AppLanguage.En; s.Display.Theme = ColorTheme.Light; s.Companion.Enabled = true; });
+        var noUrlShell = new ShellView(noUrlStore, false)
+        {
+            FindServeHttpsUrlAsync = (_, _) => Task.FromResult<string?>(null),
+            EnsureServeHttpsUrlAsync = (_, _) => Task.FromResult<(bool, string?, string?)>((false, null, "Tailscale CLI was not found.")),
+            CompanionPairRequested = () => ("654321", fixedExpires),
+        };
+        noUrlShell.Navigate("Settings");
+        Render(noUrlShell, 440, 700, null);
+        Click(Descendants(noUrlShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Generate Code"));
+        var expectedCodeOnly = AppStrings.Format("Settings.Companion.CodeOnly", noUrlStore.State.Display, "654321", expectedExpires);
+        WaitUntil(noUrlShell.Dispatcher,
+            () => Descendants(noUrlShell).OfType<C.TextBlock>().Any(t => t.Text == expectedCodeOnly),
+            "Missing Serve URL Must Fall Back To CodeOnly Text");
+        var noUrlQrCard = (C.Border)Descendants(noUrlShell).OfType<C.Image>().Single(i => AutomationProperties.GetName(i) == "Android pairing QR code").Parent;
+        Check(noUrlQrCard.Visibility == Visibility.Collapsed, "Missing Serve URL Must Keep QR Card Collapsed");
+
+        // 4. Unexpected exceptions in LoadServeStatusAsync, exposeServeButton.Click, and PreparePairingQrAsync clear loading text and show friendly fallback.
+        var errStore = new AccountStore(Path.Combine(directory, "settings-pair-errors"));
+        errStore.Edit(s => { s.Display.Language = AppLanguage.En; s.Display.Theme = ColorTheme.Light; s.Companion.Enabled = true; });
+        var errLogDir = Path.Combine(directory, "settings-pair-errors-log");
+        Directory.CreateDirectory(errLogDir);
+        var originalLogDir = AppLog.LogDirectoryOverride;
+        AppLog.LogDirectoryOverride = errLogDir;
+        try
+        {
+            var friendlyGeneric = AppStrings.Get("Error.Generic", errStore.State.Display);
+            var errShell = new ShellView(errStore, false)
+            {
+                FindServeHttpsUrlAsync = (_, _) => Task.FromException<string?>(new InvalidOperationException("status boom")),
+                EnsureServeHttpsUrlAsync = (_, _) => Task.FromException<(bool, string?, string?)>(new InvalidOperationException("serve boom")),
+                CompanionPairRequested = () => ("777888", fixedExpires),
+            };
+            errShell.Navigate("Settings");
+            Render(errShell, 440, 700, null);
+
+            WaitUntil(errShell.Dispatcher,
+                () => Descendants(errShell).OfType<C.TextBlock>().Any(t => t.Text == friendlyGeneric),
+                "LoadServeStatusAsync Exception Must Clear Checking Text And Show Friendly Fallback");
+            Check(!Descendants(errShell).OfType<C.TextBlock>().Any(t => t.Text == AppStrings.Get("Settings.Companion.CheckingServe", errStore.State.Display)),
+                "Checking Tailscale Serve Loading Text Must Not Remain Stuck After Exception");
+
+            var errExpose = Descendants(errShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Enable HTTPS");
+            Check(errExpose.Visibility == Visibility.Visible && errExpose.IsEnabled, "Enable HTTPS Must Be Available After Status Exception");
+            Click(errExpose);
+            WaitUntil(errShell.Dispatcher,
+                () => errExpose.IsEnabled && Descendants(errShell).OfType<C.TextBlock>().Any(t => t.Text == friendlyGeneric),
+                "Enable HTTPS Exception Must Clear Configuring Text And Re-Enable Button");
+            Check(!Descendants(errShell).OfType<C.TextBlock>().Any(t => t.Text == AppStrings.Get("Settings.Companion.ConfiguringServe", errStore.State.Display)),
+                "Configuring Tailscale Serve Loading Text Must Not Remain Stuck After Exception");
+
+            var errGenerate = Descendants(errShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Generate Code");
+            Click(errGenerate);
+            var expectedErrCodeOnly = AppStrings.Format("Settings.Companion.CodeOnly", errStore.State.Display, "777888", expectedExpires);
+            var expectedServeRunHint = AppStrings.Format("Settings.Companion.ServeRunHint", errStore.State.Display, friendlyGeneric, errStore.State.Companion.Port);
+            WaitUntil(errShell.Dispatcher,
+                () => Descendants(errShell).OfType<C.TextBlock>().Any(t => t.Text == expectedErrCodeOnly)
+                    && Descendants(errShell).OfType<C.TextBlock>().Any(t => t.Text == expectedServeRunHint),
+                "PreparePairingQrAsync Exception Must Clear Preparing QR Text And Show Actionable Fallback");
+        }
+        finally
+        {
+            AppLog.LogDirectoryOverride = originalLogDir;
+        }
     }
 
     private static void CheckHighContrastResetsFavoritesAndTooltips(string directory)
@@ -838,6 +1202,249 @@ public static class UiChecks
             "Collapsed Mini Widget Icon Pill Must Have Matching ToolTip");
     }
 
+    private static void CheckOverviewFavoritesAndWindowPriority(string directory)
+    {
+        var now = DateTimeOffset.UtcNow;
+
+        // 1. MetricPresentation.Window prefers matching preferred metrics before falling back, while preserving default behavior.
+        Metric[] gravityMetrics =
+        [
+            new("Gemini 5h", 10, ResetsAt: now.AddHours(3)),
+            new("Gemini", 20, ResetsAt: now.AddDays(4)),
+            new("Claude 5h", 30, ResetsAt: now.AddHours(3)),
+            new("Claude Weekly", 40, ResetsAt: now.AddDays(4))
+        ];
+        Check(MetricPresentation.Window(gravityMetrics, false)?.Label == "Gemini 5h"
+            && MetricPresentation.Window(gravityMetrics, true)?.Label == "Gemini",
+            "MetricPresentation.Window Without Prefer Must Preserve Default Label Order");
+        Check(MetricPresentation.Window(gravityMetrics, false, prefer: m => m.Label.StartsWith("Claude", StringComparison.Ordinal))?.Label == "Claude 5h"
+            && MetricPresentation.Window(gravityMetrics, true, prefer: m => m.Label.StartsWith("Claude", StringComparison.Ordinal))?.Label == "Claude Weekly",
+            "MetricPresentation.Window Must Prefer Starred Secondary Windows Over Primary Labels");
+        Check(MetricPresentation.Window(gravityMetrics, false, prefer: _ => false)?.Label == "Gemini 5h"
+            && MetricPresentation.Window(gravityMetrics, true, prefer: _ => false)?.Label == "Gemini",
+            "MetricPresentation.Window Must Fall Back To Usable Match When No Preferred Metric Matches");
+        Check(MetricPresentation.Window(gravityMetrics, false, usable: m => m.Label != "Claude 5h", prefer: m => m.Label.StartsWith("Claude", StringComparison.Ordinal))?.Label == "Gemini 5h",
+            "MetricPresentation.Window Must Not Select Unusable Preferred Metrics");
+
+        // 2. Single-window Favorites: shows only 5h bar, omits Week bar and weekly pace warning, and preserves row width.
+        var singleStore = new AccountStore(Path.Combine(directory, "overview-favorites-single"));
+        var claude = new Account(Guid.NewGuid(), ProviderKind.Claude, "Work", new Credential("fixture-only"));
+        singleStore.Add(claude);
+        singleStore.Edit(s =>
+        {
+            s.Display.Language = AppLanguage.En;
+            s.Display.Theme = ColorTheme.Light;
+            s.Display.Usage = UsageDisplay.Remaining;
+            s.Display.FavoritesOnly = true;
+            s.Pins[AccountStore.MetricKey(claude.Id, "Session")] = true;
+            s.Pins[AccountStore.MetricKey(claude.Id, "Weekly")] = false;
+        });
+        var singleStatuses = new Dictionary<Guid, AccountStatus>
+        {
+            [claude.Id] = new()
+            {
+                Snapshot = new("Max", [
+                    new("Session", 25, ResetsAt: now.AddHours(3)),
+                    new("Weekly", 85, ResetsAt: now.AddHours(120))
+                ]),
+                FetchedAt = now
+            }
+        };
+        var singleShell = new ShellView(singleStore, false);
+        singleShell.Render(singleStatuses, false, "Fixture");
+        Render(singleShell, 440, 600, null);
+        var favTexts = Descendants(singleShell.Dashboard).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
+        var favCellNames = Descendants(singleShell.Dashboard).OfType<C.Grid>().Select(AutomationProperties.GetName).Where(n => !string.IsNullOrEmpty(n)).ToArray();
+        Check(favTexts.Contains("5h") && !favTexts.Contains("Week"),
+            "Favorites Mode With Only Session Starred Must Render 5h Bar And Omit Week Bar");
+        Check(favCellNames.Any(n => n.StartsWith("Session:", StringComparison.Ordinal))
+            && !favCellNames.Any(n => n.StartsWith("Weekly:", StringComparison.Ordinal)),
+            "Favorites Mode With Only Session Starred Must Render Only Session Cell");
+        Check(!favTexts.Contains("Weekly usage above pace"),
+            "Favorites Mode With Unstarred Weekly Must Omit Weekly Pace Warning");
+        var favoritesCardWidth = Descendants(singleShell.Dashboard).OfType<C.Border>().First(b => AutomationProperties.GetName(b) == "Accounts").ActualWidth;
+
+        singleStore.Edit(s => s.Display.FavoritesOnly = false);
+        singleShell.Render(singleStatuses, false, "Fixture");
+        Render(singleShell, 440, 600, null);
+        var allTexts = Descendants(singleShell.Dashboard).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
+        Check(allTexts.Contains("5h") && allTexts.Contains("Week") && allTexts.Contains("Weekly usage above pace"),
+            "All Mode Must Restore Week Bar And Weekly Pace Warning");
+        var allCardWidth = Descendants(singleShell.Dashboard).OfType<C.Border>().First(b => AutomationProperties.GetName(b) == "Accounts").ActualWidth;
+        Check(Math.Abs(favoritesCardWidth - allCardWidth) < 0.5,
+            "Toggling Between Favorites And All Must Not Shift Row Width");
+
+        // 3. Antigravity Claude star priority in Overview (both All and Favorites modes).
+        var gravityStore = new AccountStore(Path.Combine(directory, "overview-favorites-antigravity"));
+        var gravityAccount = new Account(Guid.NewGuid(), ProviderKind.Antigravity, "Studio", new Credential("fixture-only"));
+        gravityStore.Add(gravityAccount);
+        gravityStore.Edit(s =>
+        {
+            s.Display.Language = AppLanguage.En;
+            s.Display.Theme = ColorTheme.Light;
+            s.Display.Usage = UsageDisplay.Remaining;
+            s.Display.FavoritesOnly = false;
+            s.Pins[AccountStore.MetricKey(gravityAccount.Id, "Gemini 5h")] = false;
+            s.Pins[AccountStore.MetricKey(gravityAccount.Id, "Gemini")] = false;
+            s.Pins[AccountStore.MetricKey(gravityAccount.Id, "Claude 5h")] = true;
+            s.Pins[AccountStore.MetricKey(gravityAccount.Id, "Claude Weekly")] = true;
+        });
+        var gravityStatuses = new Dictionary<Guid, AccountStatus>
+        {
+            [gravityAccount.Id] = new()
+            {
+                Snapshot = new("Pro", gravityMetrics),
+                FetchedAt = now
+            }
+        };
+        var gravityShell = new ShellView(gravityStore, false);
+        gravityShell.Render(gravityStatuses, false, "Fixture");
+        Render(gravityShell, 440, 600, null);
+        var gravityAllCells = Descendants(gravityShell.Dashboard).OfType<C.Grid>().Select(AutomationProperties.GetName).Where(n => !string.IsNullOrEmpty(n)).ToArray();
+        Check(gravityAllCells.Any(n => n.StartsWith("Claude 5h:", StringComparison.Ordinal))
+            && gravityAllCells.Any(n => n.StartsWith("Claude Weekly:", StringComparison.Ordinal))
+            && !gravityAllCells.Any(n => n.StartsWith("Gemini", StringComparison.Ordinal)),
+            "Antigravity Overview Must Prioritize Starred Claude Windows Over Unstarred Gemini Windows In All Mode");
+
+        gravityStore.Edit(s => s.Display.FavoritesOnly = true);
+        gravityShell.Render(gravityStatuses, false, "Fixture");
+        Render(gravityShell, 440, 600, null);
+        var gravityFavCells = Descendants(gravityShell.Dashboard).OfType<C.Grid>().Select(AutomationProperties.GetName).Where(n => !string.IsNullOrEmpty(n)).ToArray();
+        Check(gravityFavCells.Any(n => n.StartsWith("Claude 5h:", StringComparison.Ordinal))
+            && gravityFavCells.Any(n => n.StartsWith("Claude Weekly:", StringComparison.Ordinal))
+            && !gravityFavCells.Any(n => n.StartsWith("Gemini", StringComparison.Ordinal)),
+            "Antigravity Overview Must Display Starred Claude Windows In Favorites Mode");
+
+        // 4. Non-window provider Favorites summary respects store.Ordered and hides unstarred/hidden metrics.
+        var cursorStore = new AccountStore(Path.Combine(directory, "overview-favorites-cursor"));
+        var cursor = new Account(Guid.NewGuid(), ProviderKind.Cursor, "Team", new Credential("fixture-only"));
+        cursorStore.Add(cursor);
+        cursorStore.Edit(s =>
+        {
+            s.Display.Language = AppLanguage.En;
+            s.Display.Theme = ColorTheme.Light;
+            s.Display.Usage = UsageDisplay.Remaining;
+            s.Display.FavoritesOnly = true;
+            s.MetricOrder[cursor.Id] = ["On-Demand", "Other Models", "Cursor Models"];
+            s.Pins[AccountStore.MetricKey(cursor.Id, "Cursor Models")] = true;
+            s.Pins[AccountStore.MetricKey(cursor.Id, "Other Models")] = false;
+            s.Pins[AccountStore.MetricKey(cursor.Id, "On-Demand")] = true;
+        });
+        var cursorStatuses = new Dictionary<Guid, AccountStatus>
+        {
+            [cursor.Id] = new()
+            {
+                Snapshot = new("Pro", [
+                    new("Cursor Models", 20),
+                    new("Other Models", 40),
+                    new("On-Demand", 12, Limit: 50, Unit: "usd")
+                ]),
+                FetchedAt = now
+            }
+        };
+        var cursorShell = new ShellView(cursorStore, false);
+        cursorShell.Render(cursorStatuses, false, "Fixture");
+        Render(cursorShell, 440, 600, null);
+        var cursorTexts = Descendants(cursorShell.Dashboard).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
+        Check(cursorTexts.Contains("On-Demand $38.00 left · Cursor Models 80% left"),
+            "Non-Window Provider Favorites Summary Must Join Only Starred Metrics In Store.Ordered Order");
+
+        cursorStore.Edit(s => s.Hidden.Add(AccountStore.MetricKey(cursor.Id, "On-Demand")));
+        cursorShell.Render(cursorStatuses, false, "Fixture");
+        Render(cursorShell, 440, 600, null);
+        var cursorAfterHideTexts = Descendants(cursorShell.Dashboard).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
+        Check(cursorAfterHideTexts.Contains("Cursor Models 80% left")
+            && !cursorAfterHideTexts.Any(t => t.Contains("On-Demand", StringComparison.Ordinal)),
+            "Non-Window Provider Favorites Summary Must Omit Hidden Metrics Even When Starred");
+
+        // 5. Mixed starred window + non-window metric in Favorites mode renders remaining starred metric below the window bar.
+        var mixedStore = new AccountStore(Path.Combine(directory, "overview-favorites-mixed"));
+        var mixedAccount = new Account(Guid.NewGuid(), ProviderKind.Claude, "Plus", new Credential("fixture-only"));
+        mixedStore.Add(mixedAccount);
+        mixedStore.Edit(s =>
+        {
+            s.Display.Language = AppLanguage.En;
+            s.Display.Theme = ColorTheme.Light;
+            s.Display.Usage = UsageDisplay.Remaining;
+            s.Display.FavoritesOnly = true;
+            s.Pins[AccountStore.MetricKey(mixedAccount.Id, "Session")] = true;
+            s.Pins[AccountStore.MetricKey(mixedAccount.Id, "Weekly")] = false;
+            s.Pins[AccountStore.MetricKey(mixedAccount.Id, "Extra Usage")] = true;
+        });
+        var mixedStatuses = new Dictionary<Guid, AccountStatus>
+        {
+            [mixedAccount.Id] = new()
+            {
+                Snapshot = new("Pro", [
+                    new("Session", 25, ResetsAt: now.AddHours(2)),
+                    new("Weekly", 60, ResetsAt: now.AddDays(4)),
+                    new("Extra Usage", 10, Limit: 50, Unit: "usd")
+                ]),
+                FetchedAt = now
+            }
+        };
+        var mixedShell = new ShellView(mixedStore, false);
+        mixedShell.Render(mixedStatuses, false, "Fixture");
+        Render(mixedShell, 440, 600, null);
+        var mixedTexts = Descendants(mixedShell.Dashboard).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
+        Check(mixedTexts.Contains("5h") && !mixedTexts.Contains("Week") && mixedTexts.Contains("Extra Usage $40.00 left"),
+            "Favorites Mode Must Render Remaining Starred Non-Window Metrics Below The Starred Window Bar");
+
+        // 6. Initial row expansion in Favorites mode picks first visible account with a starred weekly window, or none if none exists.
+        var expandStore = new AccountStore(Path.Combine(directory, "overview-favorites-expand"));
+        var sessionOnly = new Account(Guid.NewGuid(), ProviderKind.Claude, "SessionOnly", new Credential("fixture-only"));
+        var weeklyStarred = new Account(Guid.NewGuid(), ProviderKind.Codex, "WeeklyStarred", new Credential("fixture-only"));
+        expandStore.Add(sessionOnly);
+        expandStore.Add(weeklyStarred);
+        expandStore.Edit(s =>
+        {
+            s.Display.Language = AppLanguage.En;
+            s.Display.Theme = ColorTheme.Light;
+            s.Display.FavoritesOnly = true;
+            s.Pins[AccountStore.MetricKey(sessionOnly.Id, "Session")] = true;
+            s.Pins[AccountStore.MetricKey(sessionOnly.Id, "Weekly")] = false;
+            s.Pins[AccountStore.MetricKey(weeklyStarred.Id, "Session")] = false;
+            s.Pins[AccountStore.MetricKey(weeklyStarred.Id, "Weekly")] = true;
+        });
+        var expandStatuses = new Dictionary<Guid, AccountStatus>
+        {
+            [sessionOnly.Id] = new()
+            {
+                Snapshot = new("Pro", [new("Session", 20, ResetsAt: now.AddHours(3)), new("Weekly", 40, ResetsAt: now.AddDays(4))]),
+                FetchedAt = now
+            },
+            [weeklyStarred.Id] = new()
+            {
+                Snapshot = new("Plus", [new("Session", 15, ResetsAt: now.AddHours(3)), new("Weekly", 35, ResetsAt: now.AddDays(4))]),
+                FetchedAt = now
+            }
+        };
+        var expandShell = new ShellView(expandStore, false);
+        expandShell.Render(expandStatuses, false, "Fixture");
+        Render(expandShell, 440, 600, null);
+        var firstHeader = Descendants(expandShell.Dashboard).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Claude SessionOnly");
+        var secondHeader = Descendants(expandShell.Dashboard).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "ChatGPT WeeklyStarred");
+        Check(AutomationProperties.GetItemStatus(firstHeader) == "Collapsed" && AutomationProperties.GetItemStatus(secondHeader) == "Expanded",
+            "Initial Expansion In Favorites Mode Must Select First Visible Account With A Starred Weekly Window");
+
+        var noneExpandStore = new AccountStore(Path.Combine(directory, "overview-favorites-expand-none"));
+        noneExpandStore.Add(sessionOnly);
+        noneExpandStore.Edit(s =>
+        {
+            s.Display.Language = AppLanguage.En;
+            s.Display.Theme = ColorTheme.Light;
+            s.Display.FavoritesOnly = true;
+            s.Pins[AccountStore.MetricKey(sessionOnly.Id, "Session")] = true;
+            s.Pins[AccountStore.MetricKey(sessionOnly.Id, "Weekly")] = false;
+        });
+        var noneExpandShell = new ShellView(noneExpandStore, false);
+        noneExpandShell.Render(new Dictionary<Guid, AccountStatus> { [sessionOnly.Id] = expandStatuses[sessionOnly.Id] }, false, "Fixture");
+        Render(noneExpandShell, 440, 600, null);
+        var onlyHeader = Descendants(noneExpandShell.Dashboard).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Claude SessionOnly");
+        Check(AutomationProperties.GetItemStatus(onlyHeader) == "Collapsed",
+            "Initial Expansion In Favorites Mode Must Leave Rows Collapsed When No Visible Account Has A Starred Weekly Window");
+    }
+
     private static void CheckSettingsDialogsAndMiniWidgetUx(string directory)
     {
         // 1. Settings preserves ScrollViewer.VerticalOffset on Companion toggles and RefreshPreferences,
@@ -894,6 +1501,80 @@ public static class UiChecks
             "Failed Companion Share Toggle Must Revert CheckBox To Persisted State");
         Check(errors.Count == 1 && errors[0].Message == AppStrings.Get("Error.Storage", settingsStore.State.Display),
             "Failed Companion Share Toggle Must Report Friendly Localized Storage Error");
+
+        // 2b. Settings toggle and EditDisplay errors route through ErrorRequested and reset UI state.
+        var notificationsToggle = Descendants(shell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Low Usage Alerts");
+        Check(notificationsToggle.IsChecked == false && !settingsStore.State.Notifications,
+            "Low Usage Alerts Must Start Disabled");
+        errors.Clear();
+        using (new FileStream(Path.Combine(settingsDir, "accounts.dat"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            notificationsToggle.IsChecked = true;
+        }
+        Render(shell, 440, 400, null);
+        var resetNotificationsToggle = Descendants(shell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Low Usage Alerts");
+        Check(resetNotificationsToggle.IsChecked == false && !settingsStore.State.Notifications,
+            "Failed Notifications Toggle Must Reset CheckBox And Keep Persisted State");
+        Check(errors.Count == 1
+            && errors[0].Title == "OpenUsage"
+            && errors[0].Message == AppStrings.Get("Error.Storage", settingsStore.State.Display),
+            "Failed Notifications Toggle Must Route Friendly Storage Error Through ErrorRequested");
+
+        Action<bool> failingLaunchHandler = _ => throw new InvalidOperationException("Launch registration failed");
+        shell.LaunchAtLoginChanged += failingLaunchHandler;
+        try
+        {
+            var launchToggle = Descendants(shell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Launch At Sign-In");
+            Check(launchToggle.IsChecked == false, "Launch At Sign-In Must Start Disabled");
+            errors.Clear();
+            launchToggle.IsChecked = true;
+            Render(shell, 440, 400, null);
+            var resetLaunchToggle = Descendants(shell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Launch At Sign-In");
+            Check(resetLaunchToggle.IsChecked == false,
+                "Failed Launch At Sign-In Toggle Must Reset CheckBox To Persisted State");
+            Check(errors.Count == 1
+                && errors[0].Title == "OpenUsage"
+                && errors[0].Message == AppStrings.Get("Error.Generic", settingsStore.State.Display),
+                "Failed Launch At Sign-In Toggle Must Route Friendly Error Through ErrorRequested");
+        }
+        finally
+        {
+            shell.LaunchAtLoginChanged -= failingLaunchHandler;
+        }
+
+        var favoritesToggle = Descendants(shell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Favorites Only");
+        Check(favoritesToggle.IsChecked == false && !settingsStore.State.Display.FavoritesOnly,
+            "Favorites Only Must Start Disabled");
+        errors.Clear();
+        using (new FileStream(Path.Combine(settingsDir, "accounts.dat"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            favoritesToggle.IsChecked = true;
+        }
+        Render(shell, 440, 400, null);
+        var resetFavoritesToggle = Descendants(shell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Favorites Only");
+        Check(resetFavoritesToggle.IsChecked == false && !settingsStore.State.Display.FavoritesOnly,
+            "Failed EditDisplay On Settings Must Reset CheckBox And Keep Persisted State");
+        Check(errors.Count == 1
+            && errors[0].Title == "OpenUsage"
+            && errors[0].Message == AppStrings.Get("Error.Storage", settingsStore.State.Display),
+            "Failed EditDisplay On Settings Must Route Friendly Storage Error Through ErrorRequested");
+
+        shell.Navigate("Overview");
+        Render(shell, 440, 400, null);
+        var quickFavoritesButton = Descendants(shell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Favorites");
+        errors.Clear();
+        using (new FileStream(Path.Combine(settingsDir, "accounts.dat"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Click(quickFavoritesButton);
+        }
+        Render(shell, 440, 400, null);
+        var afterErrorFavoritesButton = Descendants(shell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Favorites");
+        Check(afterErrorFavoritesButton.Tag is null && !settingsStore.State.Display.FavoritesOnly,
+            "Failed EditDisplay On Overview Must Keep Overview Active And Preserve Unselected Favorites State");
+        Check(errors.Count == 1
+            && errors[0].Title == "OpenUsage"
+            && errors[0].Message == AppStrings.Get("Error.Storage", settingsStore.State.Display),
+            "Failed EditDisplay On Overview Must Route Friendly Storage Error Through ErrorRequested");
 
         // 3. LoginPromptForm Copy Link and Copy Code confirm inline and survive COMException.
         var originalClipboardWriter = WindowsIntegration.ClipboardTextWriter;
@@ -1007,6 +1688,184 @@ public static class UiChecks
             Check(ReferenceEquals(alertBorder.Background, highContrastSurface),
                 "AlertForm Pill Background Must Dynamically Resolve Surface Resource");
         }
+    }
+
+    private static void CheckMiniWidgetSeverityCues()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var codex = new Account(Guid.NewGuid(), ProviderKind.Codex, "Personal", new Credential("fixture-only"));
+        var claude = new Account(Guid.NewGuid(), ProviderKind.Claude, "Work", new Credential("fixture-only"));
+        var cursor = new Account(Guid.NewGuid(), ProviderKind.Cursor, "Side", new Credential("fixture-only"));
+        var ahead = WeeklyPace.From(new Metric("Weekly", 55, ResetsAt: now.AddHours(115)), [], now)!;
+        Check(ahead.RunsOut, "Weekly Pace Fixture Must Be Above Pace");
+
+        // Intentionally leave Display = null on MiniRow to verify Render evaluates active display thresholds.
+        var warningRow = new MiniRow(codex, "Cx", new Metric("Session", 75), new Metric("Weekly", 55, ResetsAt: now.AddHours(115)), ahead);
+        var criticalRow = new MiniRow(claude, "C", new Metric("Session", 90), new Metric("Weekly", 40), null);
+        var neutralRow = new MiniRow(cursor, "Cu", new Metric("Session", 20), null, null);
+        var mixedRows = new[] { warningRow, criticalRow, neutralRow };
+
+        var enDisplay = new DisplayPreferences { Language = AppLanguage.En, Usage = UsageDisplay.Remaining, MiniCollapsed = false };
+        var ptDisplay = new DisplayPreferences { Language = AppLanguage.PtBr, Usage = UsageDisplay.Remaining, MiniCollapsed = false };
+
+        // 1. Expanded mode: percentage severity tinting, static bar tones, cell a11y status, and High Contrast dynamic resolution.
+        var expanded = new MiniWidgetView();
+        expanded.Render(mixedRows, enDisplay);
+        Render(expanded, 480, 64, null);
+        Check(!Descendants(expanded).OfType<System.Windows.Shapes.Ellipse>().Any(),
+            "Expanded Mini Widget Must Not Draw Alert Dots");
+
+        C.TextBlock ValueBlock(string text) => Descendants(expanded).OfType<C.TextBlock>().Single(t => t.Text == text);
+        var warnSession = ValueBlock("25%");
+        var warnPaceWeekly = ValueBlock("45%");
+        var critSession = ValueBlock("10%");
+        var okWeekly = ValueBlock("60%");
+        var okSession = ValueBlock("80%");
+        var missingWeekly = ValueBlock("—");
+
+        Check(warnSession.ReadLocalValue(C.TextBlock.ForegroundProperty) is not SolidColorBrush
+            && ReferenceEquals(warnSession.Foreground, expanded.TryFindResource("Warning"))
+            && warnSession.FontWeight == FontWeights.SemiBold,
+            "Expanded Mini Warning Session Percentage Must Use Warning DynamicResource And SemiBold Weight");
+        Check(warnPaceWeekly.ReadLocalValue(C.TextBlock.ForegroundProperty) is not SolidColorBrush
+            && ReferenceEquals(warnPaceWeekly.Foreground, expanded.TryFindResource("Warning"))
+            && warnPaceWeekly.FontWeight == FontWeights.SemiBold,
+            "Expanded Mini Above-Pace Weekly Percentage Must Use Warning DynamicResource And SemiBold Weight");
+        Check(critSession.ReadLocalValue(C.TextBlock.ForegroundProperty) is not SolidColorBrush
+            && ReferenceEquals(critSession.Foreground, expanded.TryFindResource("Danger"))
+            && critSession.FontWeight == FontWeights.SemiBold,
+            "Expanded Mini Critical Percentage Must Use Danger DynamicResource And SemiBold Weight");
+        Check(ReferenceEquals(okWeekly.Foreground, expanded.TryFindResource("Foreground")) && okWeekly.FontWeight == FontWeights.Normal
+            && ReferenceEquals(okSession.Foreground, expanded.TryFindResource("Foreground")) && okSession.FontWeight == FontWeights.Normal
+            && ReferenceEquals(missingWeekly.Foreground, expanded.TryFindResource("Foreground")) && missingWeekly.FontWeight == FontWeights.Normal,
+            "Expanded Mini Normal And Missing Percentages Must Keep Foreground Brush And Normal Weight");
+
+        var barFills = Descendants(expanded).OfType<C.Grid>()
+            .Where(g => g.Height == 4 && g.Children.Count == 2)
+            .Select(g => (C.Border)g.Children[1])
+            .ToArray();
+        Check(barFills.Count(b => ReferenceEquals(b.Background, expanded.TryFindResource("S5h"))) == 3
+            && barFills.Count(b => ReferenceEquals(b.Background, expanded.TryFindResource("Swk"))) == 2,
+            "Expanded Mini Bar Fills Must Stay On Static S5h And Swk Brushes");
+
+        var enCells = Descendants(expanded).OfType<C.Grid>()
+            .Select(AutomationProperties.GetName)
+            .Where(n => !string.IsNullOrEmpty(n))
+            .ToArray();
+        Check(enCells.Single(n => n.StartsWith("ChatGPT:")).EndsWith(". Warning"),
+            "Expanded Mini Warning Cell Must Append Localized Warning Status To AutomationProperties.Name");
+        Check(enCells.Single(n => n.StartsWith("Claude:")).EndsWith(". Critical"),
+            "Expanded Mini Critical Cell Must Append Localized Critical Status To AutomationProperties.Name");
+        var neutralCellName = enCells.Single(n => n.StartsWith("Cursor:"));
+        Check(!neutralCellName.Contains("Warning") && !neutralCellName.Contains("Critical"),
+            "Expanded Mini Neutral Cell Must Omit Alert Status From AutomationProperties.Name");
+
+        var hcDanger = new SolidColorBrush(Colors.Magenta);
+        var hcWarning = new SolidColorBrush(Colors.Yellow);
+        expanded.Resources["Danger"] = hcDanger;
+        expanded.Resources["Warning"] = hcWarning;
+        Check(ReferenceEquals(critSession.Foreground, hcDanger) && ReferenceEquals(warnSession.Foreground, hcWarning),
+            "Expanded Mini Alerted Percentages Must Dynamically Resolve Overridden High Contrast Resources");
+        expanded.Resources.Remove("Danger");
+        expanded.Resources.Remove("Warning");
+
+        // Custom thresholds passed to Render must apply to MiniRow instances with Display = null.
+        var customThresholdDisplay = new DisplayPreferences { Language = AppLanguage.En, Usage = UsageDisplay.Remaining, WarningLeft = 40, CriticalLeft = 25 };
+        expanded.Render([warningRow], customThresholdDisplay);
+        Render(expanded, 220, 64, null);
+        var promotedCritical = Descendants(expanded).OfType<C.TextBlock>().Single(t => t.Text == "25%");
+        Check(ReferenceEquals(promotedCritical.Foreground, expanded.TryFindResource("Danger")),
+            "MiniRow With Null Display Must Evaluate Severity Using Render Display Thresholds");
+        Check(Descendants(expanded).OfType<C.Grid>().Select(AutomationProperties.GetName).Single(n => n.StartsWith("ChatGPT:")).EndsWith(". Critical"),
+            "MiniRow With Null Display Must Reflect Active Render Thresholds In Cell AutomationProperties.Name");
+
+        // Localized expanded cell status in pt-BR.
+        expanded.Render([warningRow, criticalRow], ptDisplay);
+        Render(expanded, 340, 64, null);
+        var ptCells = Descendants(expanded).OfType<C.Grid>()
+            .Select(AutomationProperties.GetName)
+            .Where(n => !string.IsNullOrEmpty(n))
+            .ToArray();
+        Check(ptCells.Single(n => n.StartsWith("ChatGPT:")).EndsWith(". Aviso")
+            && ptCells.Single(n => n.StartsWith("Claude:")).EndsWith(". Crítico"),
+            "Expanded Mini Cells Must Localize Alert Status In pt-BR");
+
+        // 2. Collapsed mode: neutral/empty Border, Warning/Danger BorderBrush, Danger precedence, docked edges, a11y/ToolTip, and High Contrast.
+        var collapsedEn = new DisplayPreferences { Language = AppLanguage.En, Usage = UsageDisplay.Remaining, MiniCollapsed = true };
+        var collapsedPt = new DisplayPreferences { Language = AppLanguage.PtBr, Usage = UsageDisplay.Remaining, MiniCollapsed = true };
+        var collapsed = new MiniWidgetView();
+
+        collapsed.Render([], collapsedEn);
+        collapsed.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+        Render(collapsed, collapsed.DesiredSize.Width, collapsed.DesiredSize.Height, null);
+        var emptyPill = (C.Button)collapsed.Content;
+        Check(ReferenceEquals(emptyPill.BorderBrush, collapsed.TryFindResource("Border"))
+            && AutomationProperties.GetName(emptyPill) == "Expand Mini Widget"
+            && Equals(emptyPill.ToolTip, AutomationProperties.GetName(emptyPill)),
+            "Empty Collapsed Mini Pill Must Keep Neutral Border And Unalerted Name And ToolTip");
+
+        collapsed.Render([neutralRow], collapsedEn);
+        collapsed.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+        Render(collapsed, collapsed.DesiredSize.Width, collapsed.DesiredSize.Height, null);
+        var neutralPill = (C.Button)collapsed.Content;
+        var neutralPillName = AutomationProperties.GetName(neutralPill);
+        Check(ReferenceEquals(neutralPill.BorderBrush, collapsed.TryFindResource("Border"))
+            && neutralPillName.StartsWith("Expand Mini Widget")
+            && !neutralPillName.Contains("Warning") && !neutralPillName.Contains("Critical")
+            && Equals(neutralPill.ToolTip, neutralPillName),
+            "Neutral Collapsed Mini Pill Must Keep Border Brush And Omit Alert Status");
+
+        collapsed.Render([warningRow], collapsedEn, MiniDockEdges.Left);
+        collapsed.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+        Render(collapsed, collapsed.DesiredSize.Width, collapsed.DesiredSize.Height, null);
+        var warningPill = (C.Button)collapsed.Content;
+        var warningPillName = AutomationProperties.GetName(warningPill);
+        Check(warningPill.ReadLocalValue(C.Control.BorderBrushProperty) is not SolidColorBrush
+            && ReferenceEquals(warningPill.BorderBrush, collapsed.TryFindResource("Warning"))
+            && warningPill.BorderThickness.Left == 0
+            && Descendants(warningPill).OfType<C.Viewbox>().Count() == 1
+            && !Descendants(warningPill).OfType<C.TextBlock>().Any()
+            && !Descendants(warningPill).OfType<System.Windows.Shapes.Ellipse>().Any(),
+            "Warning Collapsed Mini Pill Must Bind BorderBrush To Warning While Preserving Docked Edge And Icon-Only Chrome");
+        Check(warningPillName.StartsWith("Expand Mini Widget") && warningPillName.EndsWith(". Warning")
+            && Equals(warningPill.ToolTip, warningPillName),
+            "Warning Collapsed Mini Pill Must Keep Expand Prefix And Matching Warning Name And ToolTip");
+
+        collapsed.Render([warningRow, criticalRow], collapsedEn, MiniDockEdges.Top);
+        collapsed.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+        Render(collapsed, collapsed.DesiredSize.Width, collapsed.DesiredSize.Height, null);
+        var dangerPill = (C.Button)collapsed.Content;
+        var dangerPillName = AutomationProperties.GetName(dangerPill);
+        var dangerChrome = Descendants(dangerPill).OfType<C.Border>().First();
+        Check(dangerPill.ReadLocalValue(C.Control.BorderBrushProperty) is not SolidColorBrush
+            && ReferenceEquals(dangerPill.BorderBrush, collapsed.TryFindResource("Danger"))
+            && ReferenceEquals(dangerChrome.BorderBrush, collapsed.TryFindResource("Danger"))
+            && dangerPill.BorderThickness.Top == 0
+            && Descendants(dangerPill).OfType<C.Viewbox>().Count() == 2
+            && !Descendants(dangerPill).OfType<C.TextBlock>().Any(),
+            "Mixed Warning And Danger Collapsed Mini Pill Must Prioritize Danger On BorderBrush");
+        Check(dangerPillName.StartsWith("Expand Mini Widget") && dangerPillName.EndsWith(". Critical")
+            && Equals(dangerPill.ToolTip, dangerPillName),
+            "Critical Collapsed Mini Pill Must Keep Expand Prefix And Matching Critical Name And ToolTip");
+
+        collapsed.Resources["Danger"] = hcDanger;
+        Check(ReferenceEquals(dangerPill.BorderBrush, hcDanger) && ReferenceEquals(dangerChrome.BorderBrush, hcDanger),
+            "Collapsed Mini Pill BorderBrush Must Dynamically Resolve High Contrast Danger Resource");
+        collapsed.Resources.Remove("Danger");
+
+        collapsed.Render([warningRow], collapsedPt);
+        collapsed.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+        Render(collapsed, collapsed.DesiredSize.Width, collapsed.DesiredSize.Height, null);
+        var ptWarnPill = (C.Button)collapsed.Content;
+        Check(AutomationProperties.GetName(ptWarnPill).EndsWith(". Aviso") && Equals(ptWarnPill.ToolTip, AutomationProperties.GetName(ptWarnPill)),
+            "Warning Collapsed Mini Pill Must Localize Status In pt-BR");
+
+        collapsed.Render([warningRow, criticalRow], collapsedPt);
+        collapsed.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+        Render(collapsed, collapsed.DesiredSize.Width, collapsed.DesiredSize.Height, null);
+        var ptCritPill = (C.Button)collapsed.Content;
+        Check(AutomationProperties.GetName(ptCritPill).EndsWith(". Crítico") && Equals(ptCritPill.ToolTip, AutomationProperties.GetName(ptCritPill)),
+            "Critical Collapsed Mini Pill Must Localize Status In pt-BR");
     }
 
     private static void Render(FrameworkElement element, double width, double height, string? path)

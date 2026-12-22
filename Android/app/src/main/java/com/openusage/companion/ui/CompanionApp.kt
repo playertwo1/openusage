@@ -5,7 +5,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.openusage.companion.data.CompanionUiState
@@ -28,6 +30,59 @@ sealed interface CompanionRoute {
     data object Favorites : CompanionRoute
 }
 
+internal fun CompanionRoute.navigationLabel(): String = when (this) {
+    CompanionRoute.Cotas -> "Cotas"
+    is CompanionRoute.AccountDetail -> "Detalhes"
+    CompanionRoute.Alerts -> "Alertas"
+    CompanionRoute.Settings -> "Ajustes"
+    CompanionRoute.Pairing -> "Conectar ao PC"
+    CompanionRoute.BluetoothPairing -> "Bluetooth"
+    CompanionRoute.Favorites -> "Favoritos"
+}
+
+private const val ROUTE_COTAS = "cotas"
+private const val ROUTE_ACCOUNT_DETAIL_PREFIX = "account_detail:"
+private const val ROUTE_ALERTS = "alerts"
+private const val ROUTE_SETTINGS = "settings"
+private const val ROUTE_PAIRING = "pairing"
+private const val ROUTE_BLUETOOTH_PAIRING = "bluetooth_pairing"
+private const val ROUTE_FAVORITES = "favorites"
+
+private fun CompanionRoute.encodeRoute(): String = when (this) {
+    CompanionRoute.Cotas -> ROUTE_COTAS
+    is CompanionRoute.AccountDetail -> "$ROUTE_ACCOUNT_DETAIL_PREFIX$accountId"
+    CompanionRoute.Alerts -> ROUTE_ALERTS
+    CompanionRoute.Settings -> ROUTE_SETTINGS
+    CompanionRoute.Pairing -> ROUTE_PAIRING
+    CompanionRoute.BluetoothPairing -> ROUTE_BLUETOOTH_PAIRING
+    CompanionRoute.Favorites -> ROUTE_FAVORITES
+}
+
+private fun decodeRoute(encoded: String): CompanionRoute = when {
+    encoded == ROUTE_COTAS -> CompanionRoute.Cotas
+    encoded.startsWith(ROUTE_ACCOUNT_DETAIL_PREFIX) ->
+        CompanionRoute.AccountDetail(encoded.removePrefix(ROUTE_ACCOUNT_DETAIL_PREFIX))
+    encoded == ROUTE_ALERTS -> CompanionRoute.Alerts
+    encoded == ROUTE_SETTINGS -> CompanionRoute.Settings
+    encoded == ROUTE_PAIRING -> CompanionRoute.Pairing
+    encoded == ROUTE_BLUETOOTH_PAIRING -> CompanionRoute.BluetoothPairing
+    encoded == ROUTE_FAVORITES -> CompanionRoute.Favorites
+    else -> CompanionRoute.Cotas
+}
+
+private val CompanionBackStackSaver = listSaver<SnapshotStateList<CompanionRoute>, String>(
+    save = { stack -> stack.map { it.encodeRoute() } },
+    restore = { encodedRoutes ->
+        mutableStateListOf<CompanionRoute>().apply {
+            if (encodedRoutes.isEmpty()) {
+                add(CompanionRoute.Cotas)
+            } else {
+                addAll(encodedRoutes.map(::decodeRoute))
+            }
+        }
+    },
+)
+
 @Composable
 fun CompanionRouteRoot(
     viewModel: CompanionViewModel,
@@ -35,6 +90,7 @@ fun CompanionRouteRoot(
     initialRoute: CompanionRoute = CompanionRoute.Cotas,
     externalAccountId: String? = null,
     externalPairing: PairingQrPayload? = null,
+    externalNavigationToken: Long = 0L,
     onExternalNavigationHandled: () -> Unit = {},
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -45,6 +101,7 @@ fun CompanionRouteRoot(
         initialRoute = initialRoute,
         externalAccountId = externalAccountId,
         externalPairing = externalPairing,
+        externalNavigationToken = externalNavigationToken,
         onExternalNavigationHandled = onExternalNavigationHandled,
     )
 }
@@ -57,27 +114,26 @@ fun CompanionApp(
     initialRoute: CompanionRoute = CompanionRoute.Cotas,
     externalAccountId: String? = null,
     externalPairing: PairingQrPayload? = null,
+    externalNavigationToken: Long = 0L,
     onExternalNavigationHandled: () -> Unit = {},
 ) {
-    val backStack = remember(initialRoute) { mutableStateListOf(initialRoute) }
+    val backStack = rememberSaveable(initialRoute, saver = CompanionBackStackSaver) {
+        mutableStateListOf(initialRoute)
+    }
     val currentRoute = backStack.lastOrNull() ?: CompanionRoute.Cotas
-    val previousRoute = if (backStack.size >= 2) backStack[backStack.lastIndex - 1] else null
+    val previousRoute = backStack.getOrNull(backStack.lastIndex - 1)
 
-    LaunchedEffect(externalAccountId, externalPairing) {
+    LaunchedEffect(externalNavigationToken, externalAccountId, externalPairing) {
         if (externalPairing != null) {
-            if (backStack.lastOrNull() != CompanionRoute.Pairing) {
-                backStack.clear()
-                backStack.add(CompanionRoute.Cotas)
-                backStack.add(CompanionRoute.Settings)
-                backStack.add(CompanionRoute.Pairing)
-            }
+            backStack.clear()
+            backStack.add(CompanionRoute.Cotas)
+            backStack.add(CompanionRoute.Settings)
+            backStack.add(CompanionRoute.Pairing)
         } else if (!externalAccountId.isNullOrBlank()) {
             val target = CompanionRoute.AccountDetail(externalAccountId)
-            if (backStack.lastOrNull() != target) {
-                backStack.clear()
-                backStack.add(CompanionRoute.Cotas)
-                backStack.add(target)
-            }
+            backStack.clear()
+            backStack.add(CompanionRoute.Cotas)
+            backStack.add(target)
             onExternalNavigationHandled()
         }
     }
@@ -124,10 +180,8 @@ fun CompanionApp(
                 AccountDetailScreen(
                     account = targetAccount,
                     uiState = uiState,
-                    onBackToCotas = {
-                        backStack.clear()
-                        backStack.add(CompanionRoute.Cotas)
-                    },
+                    onBackToCotas = ::popToParent,
+                    parentLabel = previousRoute?.navigationLabel() ?: "Cotas",
                     modifier = modifier,
                 )
             }
@@ -139,7 +193,7 @@ fun CompanionApp(
                 onBackToCotas = ::popToParent,
                 onOpenAccount = { accountId -> navigateTo(CompanionRoute.AccountDetail(accountId)) },
                 onEvent = onEvent,
-                parentLabel = previousRoute?.backLabel() ?: "Cotas",
+                parentLabel = previousRoute?.navigationLabel() ?: "Cotas",
                 modifier = modifier,
             )
         }
@@ -166,7 +220,7 @@ fun CompanionApp(
                     backStack.add(CompanionRoute.Cotas)
                 },
                 onEvent = onEvent,
-                parentLabel = previousRoute?.backLabel() ?: "Ajustes",
+                parentLabel = previousRoute?.navigationLabel() ?: "Ajustes",
                 modifier = modifier,
             )
         }
@@ -180,7 +234,7 @@ fun CompanionApp(
                     backStack.add(CompanionRoute.Cotas)
                 },
                 onEvent = onEvent,
-                parentLabel = previousRoute?.backLabel() ?: "Ajustes",
+                parentLabel = previousRoute?.navigationLabel() ?: "Ajustes",
                 prefilledHost = externalPairing?.hostUrl,
                 prefilledCode = externalPairing?.code,
                 onPrefillConsumed = onExternalNavigationHandled,
@@ -197,14 +251,4 @@ fun CompanionApp(
             )
         }
     }
-}
-
-private fun CompanionRoute.backLabel(): String = when (this) {
-    CompanionRoute.Cotas -> "Cotas"
-    CompanionRoute.Settings -> "Ajustes"
-    CompanionRoute.Alerts -> "Alertas"
-    CompanionRoute.Pairing -> "Conectar ao PC"
-    CompanionRoute.BluetoothPairing -> "Bluetooth"
-    CompanionRoute.Favorites -> "Favoritos"
-    is CompanionRoute.AccountDetail -> "Conta"
 }

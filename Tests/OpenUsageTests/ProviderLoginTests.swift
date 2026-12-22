@@ -28,13 +28,22 @@ final class ProviderLoginTests: XCTestCase {
         let authorizeURL = try XCTUnwrap(prompt.value?.browserURL)
         let query = try XCTUnwrap(URLComponents(url: authorizeURL, resolvingAgainstBaseURL: false)?.queryItems)
         XCTAssertEqual(query.first { $0.name == "scope" }?.value, "user:profile")
+        let authorizeState = try XCTUnwrap(query.first { $0.name == "state" }?.value)
+        let codeChallenge = try XCTUnwrap(query.first { $0.name == "code_challenge" }?.value)
         let tokenRequest = try XCTUnwrap(http.requests.first { $0.url.path == "/v1/oauth/token" })
         let body = try XCTUnwrap(Self.jsonBody(tokenRequest))
         XCTAssertEqual(body["grant_type"] as? String, "authorization_code")
         XCTAssertEqual(body["code"] as? String, "fake-authorization-code")
         XCTAssertEqual(body["client_id"] as? String, ClaudeLogin.clientID)
         XCTAssertEqual((body["redirect_uri"] as? String).flatMap(URL.init(string:))?.host, "localhost")
-        XCTAssertEqual(body["code_verifier"] as? String, body["state"] as? String)
+        let codeVerifier = try XCTUnwrap(body["code_verifier"] as? String)
+        let tokenState = try XCTUnwrap(body["state"] as? String)
+        XCTAssertFalse(authorizeState.isEmpty)
+        XCTAssertEqual(tokenState, authorizeState)
+        XCTAssertFalse(codeVerifier.isEmpty)
+        XCTAssertNotEqual(authorizeState, codeVerifier)
+        XCTAssertFalse(authorizeURL.absoluteString.contains(codeVerifier))
+        XCTAssertEqual(codeChallenge, PKCE.challenge(for: codeVerifier))
     }
 
     func testCodexLoginUsesPiOriginatorAndMapsAccountClaims() async throws {
@@ -185,12 +194,19 @@ final class ProviderLoginTests: XCTestCase {
             query.first { $0.name == "scope" }?.value,
             "https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/userinfo.email"
         )
+        let authorizeState = try XCTUnwrap(query.first { $0.name == "state" }?.value)
+        let codeChallenge = try XCTUnwrap(query.first { $0.name == "code_challenge" }?.value)
         let body = Self.formBody(try XCTUnwrap(http.requests.first { $0.url.path == "/token" }))
         XCTAssertEqual(body["grant_type"], "authorization_code")
         XCTAssertEqual(body["client_id"], AntigravityLogin.clientID)
         XCTAssertEqual(body["code"], "fake-authorization-code")
         XCTAssertEqual(body["redirect_uri"], "http://localhost:51121/oauth-callback")
-        XCTAssertFalse(body["code_verifier", default: ""].isEmpty)
+        let codeVerifier = try XCTUnwrap(body["code_verifier"])
+        XCTAssertFalse(authorizeState.isEmpty)
+        XCTAssertFalse(codeVerifier.isEmpty)
+        XCTAssertNotEqual(authorizeState, codeVerifier)
+        XCTAssertFalse(authorizeURL.absoluteString.contains(codeVerifier))
+        XCTAssertEqual(codeChallenge, PKCE.challenge(for: codeVerifier))
     }
 
     private func emptyInput() -> AsyncStream<String> {

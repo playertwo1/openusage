@@ -87,7 +87,7 @@ public sealed partial class ProviderLogin(Api api)
         Func<LoginPrompt, CancellationToken, Task<string?>> prompt, CancellationToken ct)
     {
         var verifier = Base64Url(RandomNumberGenerator.GetBytes(32));
-        var state = kind == ProviderKind.Codex ? Guid.NewGuid().ToString() : verifier;
+        var state = Base64Url(RandomNumberGenerator.GetBytes(32));
         LoopbackLogin callback;
         try
         {

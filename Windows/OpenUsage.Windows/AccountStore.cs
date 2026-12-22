@@ -12,6 +12,7 @@ public sealed class AppState
     public Dictionary<Guid, List<string>> MetricOrder { get; set; } = [];
     public Dictionary<Guid, DateTimeOffset> RetryAfter { get; set; } = [];
     public bool Notifications { get; set; }
+    public bool ResetNotifications { get; set; }
     public DisplayPreferences Display { get; set; } = new();
     public Dictionary<Guid, List<WeekSample>> History { get; set; } = [];
     public CompanionSettings Companion { get; set; } = new();

@@ -1,4 +1,6 @@
 using System.Drawing.Drawing2D;
+using System.Globalization;
+using System.Text;
 using System.Windows.Forms.Integration;
 
 namespace OpenUsage.Windows;
@@ -16,7 +18,12 @@ public sealed class MiniWidgetForm : Form
     private DateTimeOffset? updated;
     private string status;
     private DateTime suppressHoverUntil;
-    private (AppLanguage Language, bool MiniOnTop, bool MiniCollapsed, bool MiniLocked, bool MiniVertical, bool HighContrast, int TextSize) menuSignature;
+    private (AppLanguage Language, bool MiniOnTop, bool MiniCollapsed, bool MiniLocked, bool MiniVertical, bool HighContrast, int TextSize, int ThemeVersion)? menuSignature;
+    private string? contentSignature;
+    private (string? Monitor, double X, double Y, bool Collapsed, bool Enabled, int Dpi, string? ScreenName, Rectangle WorkArea)? placementSignature;
+    private (int Width, int Height, int Radius, bool MiniCollapsed, MiniDockEdges DockedEdges)? regionSignature;
+    internal int FitCount { get; private set; }
+    internal int RegionReplaceCount { get; private set; }
     internal System.Windows.Controls.UserControl? AlertView => alert.CurrentView;
     public event Action? OpenRequested;
     public event Action? RefreshRequested;
@@ -56,10 +63,25 @@ public sealed class MiniWidgetForm : Form
     protected override bool ShowWithoutActivation => true;
     protected override CreateParams CreateParams { get { var p = base.CreateParams; p.ExStyle |= 0x08000000 | 0x00000080; return p; } }
 
+    internal void InvalidateSignatures()
+    {
+        menuSignature = null;
+        contentSignature = null;
+        placementSignature = null;
+        regionSignature = null;
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        InvalidateSignatures();
+    }
+
     public void Render(IReadOnlyDictionary<Guid, AccountStatus> statuses, string statusText)
     {
         var display = store.State.Display;
-        Opacity = display.SoftTransparency && !System.Windows.SystemParameters.HighContrast ? .90 : 1;
+        var opacity = display.SoftTransparency && !System.Windows.SystemParameters.HighContrast ? .90 : 1;
+        if (Opacity != opacity) Opacity = opacity;
         rows = MiniRow.Build(store, statuses);
         updated = statuses.Values.Select(s => s.FetchedAt).Where(t => t.HasValue).DefaultIfEmpty(null).Max();
         status = statusText;
@@ -67,32 +89,52 @@ public sealed class MiniWidgetForm : Form
         var dockedEdges = display.MiniCollapsed && screen is not null
             ? SavedDockEdges(display, screen.WorkingArea, Size, DeviceDpi / 96d)
             : MiniDockEdges.None;
-        view.Render(rows, display, dockedEdges);
         var signature = MenuSignature(display);
         if (signature != menuSignature)
         {
             menuSignature = signature;
             view.ContextMenu = BuildMenu();
         }
-        TopMost = display.MiniOnTop;
+        if (TopMost != display.MiniOnTop) TopMost = display.MiniOnTop;
+        var nextContentSignature = BuildContentSignature(rows, display, dockedEdges, DeviceDpi);
+        var nextPlacementSignature = PlacementSignature(display, screen, DeviceDpi);
+        if (nextContentSignature != contentSignature)
+        {
+            contentSignature = nextContentSignature;
+            view.Render(rows, display, dockedEdges);
+            Fit(dockedEdges);
+            placementSignature = nextPlacementSignature;
+        }
+        else if (nextPlacementSignature != placementSignature || (!Visible && display.MiniWidget))
+        {
+            placementSignature = nextPlacementSignature;
+            Place(Visible || display.MiniWidget);
+        }
         if (flyout.Visible) flyout.Render(rows, updated, status);
-        Fit(dockedEdges);
     }
 
     // Sizes the window to its content and puts it back inside the work area.
     private void Fit(MiniDockEdges dockedEdges)
     {
+        FitCount++;
         view.UpdateLayout();
         view.InvalidateMeasure();
         view.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
         var scale = DeviceDpi / 96d; var textScale = store.State.Display.TextSize / 100d; var size = view.DesiredSize;
         var wasVisible = Visible;
-        ClientSize = new Size((int)Math.Ceiling(size.Width * scale), (int)Math.Ceiling(size.Height * scale));
+        var targetSize = new Size((int)Math.Ceiling(size.Width * scale), (int)Math.Ceiling(size.Height * scale));
+        if (ClientSize != targetSize) ClientSize = targetSize;
         var radius = (int)Math.Round(14 * scale * textScale);
-        using var path = store.State.Display.MiniCollapsed
-            ? DockedPath(new Rectangle(0, 0, Width, Height), radius, dockedEdges)
-            : RoundedPath(new Rectangle(0, 0, Width, Height), radius);
-        ReplaceRegion(this, path);
+        var nextRegion = (Width, Height, radius, store.State.Display.MiniCollapsed, dockedEdges);
+        if (regionSignature != nextRegion)
+        {
+            using var path = store.State.Display.MiniCollapsed
+                ? DockedPath(new Rectangle(0, 0, Width, Height), radius, dockedEdges)
+                : RoundedPath(new Rectangle(0, 0, Width, Height), radius);
+            ReplaceRegion(this, path);
+            regionSignature = nextRegion;
+            RegionReplaceCount++;
+        }
         Place(wasVisible || store.State.Display.MiniWidget);
     }
 
@@ -103,8 +145,57 @@ public sealed class MiniWidgetForm : Form
         previous?.Dispose();
     }
 
-    private static (AppLanguage Language, bool MiniOnTop, bool MiniCollapsed, bool MiniLocked, bool MiniVertical, bool HighContrast, int TextSize) MenuSignature(DisplayPreferences display) =>
-        (display.Language, display.MiniOnTop, display.MiniCollapsed, display.MiniLocked, display.MiniVertical, System.Windows.SystemParameters.HighContrast, display.TextSize);
+    private static (AppLanguage Language, bool MiniOnTop, bool MiniCollapsed, bool MiniLocked, bool MiniVertical, bool HighContrast, int TextSize, int ThemeVersion) MenuSignature(DisplayPreferences display) =>
+        (display.Language, display.MiniOnTop, display.MiniCollapsed, display.MiniLocked, display.MiniVertical, System.Windows.SystemParameters.HighContrast, display.TextSize, PresentationTheme.SystemThemeVersion);
+
+    private static (string? Monitor, double X, double Y, bool Collapsed, bool Enabled, int Dpi, string? ScreenName, Rectangle WorkArea) PlacementSignature(
+        DisplayPreferences display, Screen? screen, int dpi) =>
+        (display.MiniMonitor, display.MiniX, display.MiniY, display.MiniCollapsed, display.MiniWidget, dpi, screen?.DeviceName, screen?.WorkingArea ?? Rectangle.Empty);
+
+    private static string BuildContentSignature(IReadOnlyList<MiniRow> rows, DisplayPreferences display, MiniDockEdges dockedEdges, int dpi)
+    {
+        const char field = '\u001f';
+        const char record = '\u001e';
+        var sb = new StringBuilder(256);
+        sb.Append(AppStrings.ResolveLanguage(display.Language)).Append(field)
+          .Append((int)display.Usage).Append(field)
+          .Append(display.TextSize).Append(field)
+          .Append(display.MiniCollapsed ? '1' : '0').Append(field)
+          .Append(display.MiniVertical ? '1' : '0').Append(field)
+          .Append(display.WarningLeft).Append(field)
+          .Append(display.CriticalLeft).Append(field)
+          .Append((int)dockedEdges).Append(field)
+          .Append(System.Windows.SystemParameters.HighContrast ? '1' : '0').Append(field)
+          .Append(PresentationTheme.SystemThemeVersion).Append(field)
+          .Append(dpi);
+
+        static void AppendMetric(StringBuilder builder, Metric? metric, DisplayPreferences prefs)
+        {
+            if (metric is null) { builder.Append('-'); return; }
+            var fill = MetricPresentation.Fill(metric, prefs);
+            builder.Append(metric.Label).Append('|')
+                   .Append(metric.Value.ToString("R", CultureInfo.InvariantCulture)).Append('|')
+                   .Append(metric.Limit?.ToString("R", CultureInfo.InvariantCulture) ?? "").Append('|')
+                   .Append(metric.Unit).Append('|')
+                   .Append(metric.Text ?? "").Append('|')
+                   .Append(fill is double percent ? percent.ToString("0.#", CultureInfo.InvariantCulture) : "").Append('|')
+                   .Append(MetricPresentation.Value(metric, prefs));
+        }
+
+        foreach (var row in rows)
+        {
+            sb.Append(record)
+              .Append(row.Account.Id.ToString("N")).Append(field)
+              .Append((int)row.Account.Kind).Append(field)
+              .Append(row.Short).Append(field)
+              .Append(row.Alert).Append(field)
+              .Append(row.Pace?.RunsOut == true ? '1' : '0').Append(field);
+            AppendMetric(sb, row.Session, display);
+            sb.Append(field);
+            AppendMetric(sb, row.Weekly, display);
+        }
+        return sb.ToString();
+    }
 
     private static GraphicsPath RoundedPath(Rectangle area, int radius)
     {
