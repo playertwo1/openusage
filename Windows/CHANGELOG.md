@@ -1,5 +1,12 @@
 # OpenUsage for Windows
 
+## 0.2.11
+
+- **Configurable refresh interval:** choose how often Windows refreshes usage in Settings; the polling timers follow it.
+- **Settings, dialog and Mini Widget UX:** fixes to the Windows Settings page, dialogs and the Mini Widget.
+- **High Contrast and tooltips:** High Contrast Mini backgrounds, exact reset times, empty Favorites recovery and icon tooltips are fixed.
+- **Internal cleanup:** cached SVG geometries and brushes, shared companion server helpers, and removed unused helpers, icons, strings and the orphaned `Pace.OnPace` key.
+
 ## 0.2.9
 
 - **Re-login keeps the companion bridge:** removing the only account of a provider and adding it again keeps it shared with the same opaque ID, so it no longer vanishes from the bridge and the quota router. Other new accounts still stay private until shared.

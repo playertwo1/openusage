@@ -47,24 +47,30 @@ class MobileApp : Application() {
             log = { message, error -> Log.w(TAG, message, error) },
             onAlerts = notifier::post,
             onWeeklyRenewals = notifier::postWeeklyRenewals,
+            onAccountCountChanged = { count -> syncBackgroundWorkers(count > 0) },
         )
-        scheduleRefresh()
-        scheduleWeeklyRenewals()
+        syncBackgroundWorkers(repository.accounts.value.isNotEmpty())
     }
 
-    private fun scheduleRefresh() {
-        val request = PeriodicWorkRequestBuilder<RefreshWorker>(30, TimeUnit.MINUTES)
-            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-            .build()
-        WorkManager.getInstance(this).enqueueUniquePeriodicWork("refresh", ExistingPeriodicWorkPolicy.KEEP, request)
-    }
+    private fun syncBackgroundWorkers(hasAccounts: Boolean) {
+        val workManager = WorkManager.getInstance(this)
+        if (hasAccounts) {
+            val refreshRequest = PeriodicWorkRequestBuilder<RefreshWorker>(30, TimeUnit.MINUTES)
+                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .build()
+            workManager.enqueueUniquePeriodicWork(REFRESH_WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, refreshRequest)
 
-    private fun scheduleWeeklyRenewals() {
-        val request = PeriodicWorkRequestBuilder<WeeklyRenewalWorker>(1, TimeUnit.HOURS).build()
-        WorkManager.getInstance(this).enqueueUniquePeriodicWork("weekly-renewals", ExistingPeriodicWorkPolicy.KEEP, request)
+            val renewalRequest = PeriodicWorkRequestBuilder<WeeklyRenewalWorker>(1, TimeUnit.HOURS).build()
+            workManager.enqueueUniquePeriodicWork(WEEKLY_RENEWALS_WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, renewalRequest)
+        } else {
+            workManager.cancelUniqueWork(REFRESH_WORK_NAME)
+            workManager.cancelUniqueWork(WEEKLY_RENEWALS_WORK_NAME)
+        }
     }
 
     companion object {
         const val TAG = "OpenUsageMobile"
+        private const val REFRESH_WORK_NAME = "refresh"
+        private const val WEEKLY_RENEWALS_WORK_NAME = "weekly-renewals"
     }
 }

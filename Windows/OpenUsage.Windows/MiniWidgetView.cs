@@ -84,6 +84,7 @@ public sealed class MiniWidgetView : C.UserControl
                     : new W.Thickness(0, 0, i + 1 < providers.Length ? 10 : 0, 0);
                 icons.Children.Add(icon);
             }
+            var pillAlert = HighestAlert(rows, display);
             var iconPill = new C.Button
             {
                 Tag = DockRadius(dockedEdges), BorderThickness = DockBorder(dockedEdges),
@@ -91,11 +92,13 @@ public sealed class MiniWidgetView : C.UserControl
                 Content = icons
             };
             iconPill.SetResourceReference(StyleProperty, "PillButton");
+            if (pillAlert is "Danger" or "Warning") iconPill.SetResourceReference(C.Control.BorderBrushProperty, pillAlert);
             iconPill.PreviewMouseLeftButtonDown += (_, e) => { if (PressStarted is not null) { PressStarted.Invoke(); e.Handled = true; } };
             iconPill.Click += (_, _) => CollapseRequested?.Invoke();
             iconPill.MouseEnter += (_, _) => HoverStarted?.Invoke();
             var iconPillName = providers.Length == 0 ? AppStrings.Get("Mini.ExpandA11y", display)
                 : AppStrings.Format("Mini.ExpandWithProvidersA11y", display, string.Join(", ", providers.Select(kind => kind.Name())));
+            if (AlertLabel(pillAlert, display) is string pillAlertLabel) iconPillName = $"{iconPillName}. {pillAlertLabel}";
             A.AutomationProperties.SetName(iconPill, iconPillName);
             iconPill.ToolTip = iconPillName;
             Content = iconPill; return;
@@ -143,6 +146,28 @@ public sealed class MiniWidgetView : C.UserControl
         (edges & MiniDockEdges.Right) == 0 ? 1 : 0,
         (edges & MiniDockEdges.Bottom) == 0 ? 1 : 0);
 
+    internal static string RowAlert(MiniRow row, DisplayPreferences display)
+        => (ReferenceEquals(row.Display, display) ? row : row with { Display = display }).Alert;
+
+    internal static string HighestAlert(IReadOnlyList<MiniRow> rows, DisplayPreferences display)
+    {
+        var highest = "";
+        foreach (var row in rows)
+        {
+            var alert = RowAlert(row, display);
+            if (alert == "Danger") return "Danger";
+            if (alert == "Warning") highest = "Warning";
+        }
+        return highest;
+    }
+
+    private static string? AlertLabel(string alert, DisplayPreferences display) => alert switch
+    {
+        "Danger" => AppStrings.Get("Mini.Alert.Critical", display),
+        "Warning" => AppStrings.Get("Mini.Alert.Warning", display),
+        _ => null
+    };
+
     private static W.UIElement Cell(MiniRow row, DisplayPreferences display, bool vertical)
     {
         var cell = new C.Grid { Width = 140, Margin = vertical ? new W.Thickness(0, 0, 0, 5) : new W.Thickness(0, 0, 7, 0) };
@@ -152,14 +177,16 @@ public sealed class MiniWidgetView : C.UserControl
         var icon = PresentationTheme.ProviderIcon(row.Account.Kind, 14); icon.Margin = new W.Thickness(0, 0, 5, 0); heading.Children.Add(icon);
         heading.Children.Add(MiniParts.Text(row.Account.Kind.Name() + (ordinal.Length == 0 ? "" : " " + ordinal), 10, "Foreground", true));
         stack.Children.Add(heading);
-        stack.Children.Add(Window(row.Session, display, AppStrings.Get("Metric.Window.5hShort", display), "S5h"));
-        stack.Children.Add(Window(row.Weekly, display, AppStrings.Get("Metric.Window.WeekShort", display), "Swk"));
+        stack.Children.Add(Window(row.Session, display, AppStrings.Get("Metric.Window.5hShort", display), "S5h", MetricPresentation.Severity(row.Session?.Percent, display)));
+        stack.Children.Add(Window(row.Weekly, display, AppStrings.Get("Metric.Window.WeekShort", display), "Swk", MetricPresentation.Severity(row.Weekly?.Percent, display, row.Pace)));
         cell.Children.Add(stack);
-        A.AutomationProperties.SetName(cell, $"{row.Account.Kind.Name()}: " + string.Join(", ", new[] { row.Session, row.Weekly }.OfType<Metric>().Select(m => $"{m.Label} {MetricPresentation.Value(m, display)}")));
+        var cellName = $"{row.Account.Kind.Name()}: " + string.Join(", ", new[] { row.Session, row.Weekly }.OfType<Metric>().Select(m => $"{m.Label} {MetricPresentation.Value(m, display)}"));
+        if (AlertLabel(RowAlert(row, display), display) is string cellAlert) cellName = $"{cellName}. {cellAlert}";
+        A.AutomationProperties.SetName(cell, cellName);
         return cell;
     }
 
-    private static W.UIElement Window(Metric? metric, DisplayPreferences display, string caption, string tone)
+    private static W.UIElement Window(Metric? metric, DisplayPreferences display, string caption, string tone, string severity)
     {
         var row = new C.Grid { Margin = new W.Thickness(0, 3, 0, 0) };
         row.ColumnDefinitions.Add(new() { Width = new W.GridLength(37) });
@@ -168,7 +195,8 @@ public sealed class MiniWidgetView : C.UserControl
         var fill = metric is null ? null : MetricPresentation.Fill(metric, display);
         row.Children.Add(MiniParts.Text(caption, 9, "Muted"));
         var bar = Bar(fill, tone); C.Grid.SetColumn(bar, 1); row.Children.Add(bar);
-        var value = MiniParts.Text(fill is double percent ? $"{percent:0.#}%" : "—", 10, "Foreground");
+        var alerted = fill is not null && severity is "Danger" or "Warning";
+        var value = MiniParts.Text(fill is double percent ? $"{percent:0.#}%" : "—", 10, alerted ? severity : "Foreground", alerted);
         value.HorizontalAlignment = W.HorizontalAlignment.Right; C.Grid.SetColumn(value, 2); row.Children.Add(value); return row;
     }
 

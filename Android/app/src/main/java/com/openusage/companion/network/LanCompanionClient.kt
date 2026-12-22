@@ -123,6 +123,8 @@ class LanCompanionClient(
     private val clock: () -> Instant = { Instant.now() },
     private val random: SecureRandom = SecureRandom(),
     private val timeoutMs: Int = 1_500,
+    private val loadCachedAddress: (String) -> String? = { null },
+    private val saveCachedAddress: (String, String?) -> Unit = { _, _ -> },
 ) {
     private data class CachedHostAddress(
         val hostId: String,
@@ -140,16 +142,21 @@ class LanCompanionClient(
     /** Tries the last known address for this host, then discovery, with each paired token until one is accepted. */
     fun fetchSnapshot(hostId: String, tokens: List<String>): LanSnapshotResult {
         if (hostId.isBlank() || tokens.isEmpty()) return LanSnapshotResult.NotFound
-        val cached = cachedHost?.takeIf { it.hostId == hostId }
-        if (cached != null) {
-            val attempt = runCatching { fetchFrom(cached.address, hostId, tokens) }.getOrNull()
+        val inMemory = cachedHost?.takeIf { it.hostId == hostId }
+        val cachedAddress = inMemory?.address ?: runCatching { loadCachedAddress(hostId) }
+            .getOrNull()
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+        if (cachedAddress != null) {
+            val attempt = runCatching { fetchFrom(cachedAddress, hostId, tokens, persistOnSuccess = false) }.getOrNull()
             if (attempt is FetchAttempt.Resolved) return attempt.result
-            if (cachedHost == cached) {
+            if (cachedHost?.hostId == hostId && cachedHost?.address == cachedAddress) {
                 cachedHost = null
             }
+            runCatching { saveCachedAddress(hostId, null) }
         }
         val found = runCatching { transport.discover(hostId, timeoutMs) }.getOrNull() ?: return LanSnapshotResult.NotFound
-        return runCatching { fetchFrom(found, hostId, tokens) }.fold(
+        return runCatching { fetchFrom(found, hostId, tokens, persistOnSuccess = true) }.fold(
             onSuccess = { attempt ->
                 when (attempt) {
                     is FetchAttempt.Resolved -> attempt.result
@@ -160,7 +167,12 @@ class LanCompanionClient(
         )
     }
 
-    private fun fetchFrom(address: String, hostId: String, tokens: List<String>): FetchAttempt {
+    private fun fetchFrom(
+        address: String,
+        hostId: String,
+        tokens: List<String>,
+        persistOnSuccess: Boolean,
+    ): FetchAttempt {
         var last: LanSnapshotResult = LanSnapshotResult.Unauthorized
         for (token in tokens.distinct()) {
             val key = LanCompanionProtocol.key(token)
@@ -176,6 +188,9 @@ class LanCompanionClient(
                 // A forged reply cannot pass GCM authentication without K.
                 val json = LanCompanionProtocol.open(key, nonce, reply.getString("iv"), reply.getString("data"))
                 cachedHost = CachedHostAddress(hostId, address)
+                if (persistOnSuccess) {
+                    runCatching { saveCachedAddress(hostId, address) }
+                }
                 return FetchAttempt.Resolved(LanSnapshotResult.Success(json, address))
             }
             last = when (reply.optString("error")) {
