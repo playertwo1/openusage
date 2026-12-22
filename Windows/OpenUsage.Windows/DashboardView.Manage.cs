@@ -52,6 +52,13 @@ public sealed partial class DashboardView
         var more = IconButton("More", AppStrings.Get("Dashboard.AccountActionsA11y", display), () => { }); more.ContextMenu = AccountMenu(account); more.Margin = new W.Thickness(6, 0, 0, 0);
         more.Click += (_, _) => { more.ContextMenu.PlacementTarget = more; more.ContextMenu.IsOpen = true; }; Put(head, more, 2);
         list.Children.Add(head);
+        if (!store.IsEnabled(account.Id))
+        {
+            list.Children.Add(Line());
+            var paused = Text(AppStrings.Get("Dashboard.AccountPaused", display), 11, "Muted"); paused.TextWrapping = W.TextWrapping.Wrap; paused.Margin = new W.Thickness(12, 8, 12, 8); list.Children.Add(paused);
+            var pausedCard = new C.Border { CornerRadius = new W.CornerRadius(10), Child = list, ClipToBounds = true, Margin = new W.Thickness(0, 0, 0, 8), Opacity = 0.7 };
+            pausedCard.SetResourceReference(C.Border.BackgroundProperty, "Surface"); A.AutomationProperties.SetName(pausedCard, AppStrings.Format("Dashboard.AccountMetricsA11y", display, account.Label)); return pausedCard;
+        }
         if (status?.Error is string error) list.Children.Add(ErrorNotice(account, error, status.NeedsReauth, new W.Thickness(12, 0, 12, 8)));
         if (status?.Snapshot is UsageSnapshot snapshot)
             foreach (var metric in store.Ordered(account, snapshot)) { list.Children.Add(Line()); list.Children.Add(MetricLine(account, snapshot, metric, now, paces.GetValueOrDefault((account.Id, metric.Label)))); }

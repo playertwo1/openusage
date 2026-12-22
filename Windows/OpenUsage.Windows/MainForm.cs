@@ -14,6 +14,7 @@ public sealed class MainForm : Form
     private readonly CompanionBridgeServer companionBridge;
     private readonly BluetoothCompanionServer bluetoothCompanion;
     private readonly LanCompanionServer lanCompanion;
+    private readonly CliRefreshPipeServer cliRefreshPipe;
     private readonly LimitsCacheWriter limitsCache = new();
     private readonly AccountRefreshCoordinator refreshCoordinator;
     private readonly CoalescedRenderScheduler renderScheduler;
@@ -63,6 +64,8 @@ public sealed class MainForm : Form
         companionBridge = new CompanionBridgeServer(store, statusSnapshot);
         bluetoothCompanion = new BluetoothCompanionServer(store, statusSnapshot);
         lanCompanion = new LanCompanionServer(store, statusSnapshot);
+        cliRefreshPipe = new CliRefreshPipeServer(HandleCliRefreshAsync);
+        cliRefreshPipe.Start();
         Text = "OpenUsage";
         AutoScaleMode = AutoScaleMode.Dpi;
         FormBorderStyle = FormBorderStyle.None;
@@ -568,9 +571,39 @@ public sealed class MainForm : Form
             pendingTimerRestart = true;
         }
     }
+    private Task<bool> HandleCliRefreshAsync(string? provider, CancellationToken ct)
+    {
+        if (IsDisposed || lifetime.IsCancellationRequested || ct.IsCancellationRequested)
+            return Task.FromResult(false);
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            if (InvokeRequired)
+            {
+                BeginInvoke(async () =>
+                {
+                    try { await RefreshAsync(force: true); tcs.TrySetResult(true); }
+                    catch (Exception error) { AppLog.Error("CliRefresh", error); tcs.TrySetResult(false); }
+                });
+            }
+            else
+            {
+                _ = RefreshAsync(force: true).ContinueWith(
+                    t => tcs.TrySetResult(!t.IsFaulted && !t.IsCanceled),
+                    TaskScheduler.Default);
+            }
+        }
+        catch (Exception error)
+        {
+            AppLog.Error("CliRefresh", error);
+            tcs.TrySetResult(false);
+        }
+        return tcs.Task;
+    }
+
     private void WriteLimitsCache()
     {
-        try { limitsCache.Write(store.State.Accounts, statuses, store.State.Display); }
+        try { limitsCache.Write(store.State.Accounts, statuses, store.State.Display, disabled: store.State.Disabled); }
         catch (Exception error) { AppLog.Error("LimitsCache", error); }
     }
     private string IdleStatusText() => hotkeyRegistered
@@ -586,6 +619,7 @@ public sealed class MainForm : Form
             companionBridge.Dispose();
             bluetoothCompanion.Dispose();
             lanCompanion.Dispose();
+            cliRefreshPipe.Dispose();
             lifetime.Cancel(); timer.Stop(); timer.Dispose(); secondaryTimer.Stop(); secondaryTimer.Dispose();
             if (hotkeyRegistered) WindowsIntegration.UnregisterHotKey(Handle, 1);
             mini?.Dispose();

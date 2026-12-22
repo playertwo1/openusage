@@ -101,7 +101,7 @@ encrypted file atomically; an unreadable file is reported instead of overwritten
 pass and whenever accounts change, the app also writes a non-secret `openusage.limits.v1` snapshot
 cache atomically to `%LOCALAPPDATA%\OpenUsage.Windows\limits-cache.json` (never storing tokens,
 keys, or response bodies). The read-only `openusage` console CLI (`bin\openusage.exe`) reads this
-cache directly without launching the tray app or accessing `accounts.dat`; see [Command line](cli.md)
+cache directly (`openusage --refresh` first asks the running app to refresh over a user-only local named pipe, exit code 3 if the app is not running) without launching the tray app or accessing `accounts.dat`; see [Command line](cli.md)
 for output format, filtering, and exit codes. **Open Data Folder**
 also exposes `errors.log`: error types and HTTP status codes, never credentials, bodies or exception
 messages. No telemetry is sent by this Windows implementation.

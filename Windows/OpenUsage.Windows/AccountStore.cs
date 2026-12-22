@@ -9,6 +9,8 @@ public sealed class AppState
     public List<Account> Accounts { get; set; } = [];
     public Dictionary<string, bool> Pins { get; set; } = [];
     public HashSet<string> Hidden { get; set; } = [];
+    // Paused accounts keep credentials, order and preferences but are not refreshed, alerted or exported.
+    public HashSet<Guid> Disabled { get; set; } = [];
     public Dictionary<Guid, List<string>> MetricOrder { get; set; } = [];
     public Dictionary<Guid, DateTimeOffset> RetryAfter { get; set; } = [];
     public bool Notifications { get; set; }
@@ -48,7 +50,7 @@ public sealed class AccountStore
 
     private static void Validate(AppState state)
     {
-        if (state.Schema != 1 || state.Accounts is null || state.Pins is null || state.Hidden is null || state.MetricOrder is null || state.RetryAfter is null
+        if (state.Schema != 1 || state.Accounts is null || state.Pins is null || state.Hidden is null || state.Disabled is null || state.MetricOrder is null || state.RetryAfter is null
             || state.History is null || state.Display is null || !state.Display.IsValid
             || state.Companion is null || !state.Companion.IsValid
             || state.Accounts.Select(a => a.Id).Distinct().Count() != state.Accounts.Count
@@ -60,6 +62,12 @@ public sealed class AccountStore
     public static bool ValidSecret(string? value) => !string.IsNullOrWhiteSpace(value) && value.Length <= 32768 && !value.Any(char.IsControl);
     public static string MetricKey(Guid id, string label) => $"{id:N}/{label}";
     public bool IsPinned(Account account, Metric metric) => State.Pins.GetValueOrDefault(MetricKey(account.Id, metric.Label), account.Kind.Pinned(metric.Label));
+    public bool IsEnabled(Guid accountId) => !State.Disabled.Contains(accountId);
+    public void SetEnabled(Guid accountId, bool enabled) => Edit(state =>
+    {
+        if (!state.Accounts.Any(a => a.Id == accountId)) throw new InvalidOperationException("This Account Has Been Removed.");
+        if (enabled) state.Disabled.Remove(accountId); else state.Disabled.Add(accountId);
+    });
     public bool IsHidden(Account account, Metric metric) => State.Hidden.Contains(MetricKey(account.Id, metric.Label));
 
     public void Edit(Action<AppState> edit)
@@ -147,6 +155,7 @@ public sealed class AccountStore
         state.Hidden.RemoveWhere(k => k.StartsWith($"{id:N}/", StringComparison.Ordinal));
         state.MetricOrder.Remove(id);
         state.RetryAfter.Remove(id);
+        state.Disabled.Remove(id);
         state.History.Remove(id);
         if (state.Companion.SharedAccounts.Remove(id) && state.Companion.AccountIds.Remove(id, out var opaque) && kind is ProviderKind k)
             state.Companion.RetiredAccountIds[k] = opaque;

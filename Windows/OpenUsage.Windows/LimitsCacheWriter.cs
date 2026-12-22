@@ -36,13 +36,15 @@ public sealed class LimitsCacheWriter
         IReadOnlyList<Account> accounts,
         IReadOnlyDictionary<Guid, AccountStatus> statuses,
         DisplayPreferences display,
-        DateTimeOffset generatedAt)
+        DateTimeOffset generatedAt,
+        IReadOnlySet<Guid>? disabled = null)
     {
         var ttl = display.PrimaryRefreshInterval() ?? DefaultRefreshInterval;
         var providers = new Dictionary<string, WireProvider>(StringComparer.Ordinal);
 
         foreach (var account in accounts)
         {
+            if (disabled?.Contains(account.Id) == true) continue;
             if (!statuses.TryGetValue(account.Id, out var status)
                 || status.Snapshot is not { } snapshot
                 || status.FetchedAt is not { } fetchedAt)
@@ -74,9 +76,10 @@ public sealed class LimitsCacheWriter
         IReadOnlyList<Account> accounts,
         IReadOnlyDictionary<Guid, AccountStatus> statuses,
         DisplayPreferences display,
-        DateTimeOffset? now = null)
+        DateTimeOffset? now = null,
+        IReadOnlySet<Guid>? disabled = null)
     {
-        var payload = Serialize(accounts, statuses, display, now ?? DateTimeOffset.UtcNow);
+        var payload = Serialize(accounts, statuses, display, now ?? DateTimeOffset.UtcNow, disabled);
         lock (gate)
         {
             var directory = Path.GetDirectoryName(path)!;

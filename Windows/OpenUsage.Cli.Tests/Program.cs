@@ -54,7 +54,7 @@ try
         var stdout = new StringWriter();
         var stderr = new StringWriter();
         var code = CliApp.Run(["--help"], stdout, stderr);
-        Check(code == 0 && stdout.ToString().Contains("Usage: openusage [provider]") && stderr.ToString().Length == 0, "--help output");
+        Check(code == 0 && stdout.ToString().Contains("Usage: openusage [--refresh] [provider]") && stderr.ToString().Length == 0, "--help output");
     }
 
     {
@@ -205,6 +205,64 @@ try
         var code = CliApp.Run(["codex@00000000"], stdout, stderr, cachePath, readNow);
         Check(code == 2, "Unknown account ID must exit 2");
     }
+
+    // 7. --refresh
+    Check(CliArguments.Parse(["--refresh"]) is { Refresh: true, ProviderId: null }, "--refresh parsing");
+    {
+        var a = CliArguments.Parse(["--refresh", "Codex"]);
+        Check(a.Refresh && a.ProviderId == "codex", "--refresh codex parsing");
+    }
+    Check(!CliArguments.Parse(["codex"]).Refresh, "Refresh defaults to false");
+
+    // 7b. Pipe absent -> exit 3
+    var pipeEnv = CliApp.RefreshPipeEnvVar;
+    Environment.SetEnvironmentVariable(pipeEnv, "OpenUsage.Tests.Missing." + Guid.NewGuid().ToString("N"));
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var code = CliApp.Run(["--refresh"], stdout, stderr, missingCache, readNow);
+        Check(code == 3, "Missing pipe must exit 3");
+        Check(stderr.ToString().Contains("not running"), "Missing pipe must explain on stderr");
+    }
+
+    // 7c. Real roundtrip with a fake server
+    async Task<(int Code, string Received, string Out)> Roundtrip(string reply, string[] args, string cache)
+    {
+        var name = "OpenUsage.Tests." + Guid.NewGuid().ToString("N");
+        Environment.SetEnvironmentVariable(pipeEnv, name);
+        using var server = new System.IO.Pipes.NamedPipeServerStream(name, System.IO.Pipes.PipeDirection.InOut, 1);
+        var received = Task.Run(async () =>
+        {
+            await server.WaitForConnectionAsync();
+            var sb = new System.Text.StringBuilder();
+            var b = new byte[1];
+            while (await server.ReadAsync(b) > 0 && b[0] != (byte)'\n') sb.Append((char)b[0]);
+            var r = System.Text.Encoding.UTF8.GetBytes(reply + "\n");
+            await server.WriteAsync(r);
+            await server.FlushAsync();
+            return sb.ToString();
+        });
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var code = await Task.Run(() => CliApp.Run(args, stdout, stderr, cache, readNow));
+        return (code, await received, stdout.ToString() + stderr.ToString());
+    }
+
+    {
+        var r = await Roundtrip("OK", ["--refresh"], missingCache);
+        Check(r.Received == "refresh", "Roundtrip must send 'refresh'");
+        Check(r.Code == 4, "OK then missing cache must exit 4");
+    }
+    {
+        var r = await Roundtrip("OK", ["--refresh", "codex"], cachePath);
+        Check(r.Received == "refresh codex", "Roundtrip must send provider");
+        Check(r.Code == 0 && r.Out.Contains("openusage.limits.v1"), "OK then cache must exit 0 and print");
+    }
+    {
+        var r = await Roundtrip("ERR boom", ["--refresh"], cachePath);
+        Check(r.Code == 3 && r.Out.Contains("boom"), "ERR reply must exit 3");
+    }
+    Environment.SetEnvironmentVariable(pipeEnv, null);
 
     Console.WriteLine("PASS: OpenUsage.Cli Argument Parsing, Filtering, Staleness And Exit Code Checks");
 }

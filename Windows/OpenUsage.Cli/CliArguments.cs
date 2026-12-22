@@ -1,12 +1,13 @@
 namespace OpenUsage.Cli;
 
-public sealed record CliArguments(string? ProviderId, bool ShowHelp, bool ShowVersion)
+public sealed record CliArguments(string? ProviderId, bool ShowHelp, bool ShowVersion, bool Refresh = false)
 {
     public static CliArguments Parse(IReadOnlyList<string> args)
     {
         string? providerId = null;
         var showHelp = false;
         var showVersion = false;
+        var refresh = false;
 
         foreach (var arg in args)
         {
@@ -18,6 +19,9 @@ public sealed record CliArguments(string? ProviderId, bool ShowHelp, bool ShowVe
                 case "-v" or "--version":
                     showVersion = true;
                     break;
+                case "--refresh":
+                    refresh = true;
+                    break;
                 default:
                     if (arg.StartsWith('-'))
                         throw new CliUsageException($"Unknown option: {arg}");
@@ -28,7 +32,7 @@ public sealed record CliArguments(string? ProviderId, bool ShowHelp, bool ShowVe
             }
         }
 
-        return new CliArguments(providerId, showHelp, showVersion);
+        return new CliArguments(providerId, showHelp, showVersion, refresh);
     }
 }
 

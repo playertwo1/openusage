@@ -1,17 +1,17 @@
 # U2 — Pausar Contas (`Enabled`) e `openusage --refresh`
 
-**Estado:** Não iniciada. **Checkpoint:** CP2. **Índice:** [UPSTREAM-SYNC](../UPSTREAM-SYNC.md).
+**Estado:** Concluída 22/12. **Checkpoint:** CP2. **Índice:** [UPSTREAM-SYNC](../UPSTREAM-SYNC.md).
 
 **Resultado:** O usuário pode pausar uma conta sem perder login/ordem/configurações, e a CLI `openusage --refresh` solicita atualização ao app Windows em execução.
 
 **Pré-requisito:** CP1 aprovado.
 
 ## Subfases
-- [ ] **U2.1** Adicionar `Enabled` (padrão `true` para contas legadas) no `AccountStore` e switch na tela de detalhes/contas, preservando ordem e credenciais.
-- [ ] **U2.2** Cancelar leituras pendentes e pular polling, alertas, dashboard, `limits-cache.json` e snapshot Companion para contas desabilitadas; reabilitar dispara refresh respeitando rate limit (base `235cdf51`).
-- [ ] **U2.3** Implementar canal IPC local (named pipe do usuário atual) entre `OpenUsage.Cli` e `OpenUsage.Windows` para a flag `--refresh`, reutilizando retry offline e respeitando timeouts (base `ecfa390c`).
-- [ ] **U2.4** Excluir contas pausadas durante um `--refresh` em andamento antes de publicar status ou imprimir na CLI.
-- [ ] **U2.5** Atualizar `docs/windows.md` e `docs/cli.md` e adicionar testes em `OpenUsage.Windows.Tests` e `OpenUsage.Cli.Tests`.
+- [x] **U2.1** Adicionado `AppState.Disabled` (padrão vazio para contas legadas), `IsEnabled`/`SetEnabled` (com limpeza no `Remove`) em `AccountStore.cs`, menu "Pause Account"/"Resume Account" ("Pausar conta"/"Reativar conta") e estado esmaecido em `DashboardView.Manage.cs`.
+- [x] **U2.2** `AccountRefreshCoordinator.cs` pula contas pausadas e não publica/notifica se pausada no meio do refresh; `UsageAlertTracker.cs` retorna vazio; `DashboardView.Rings.cs`, `LimitsCacheWriter.cs` (com `MainForm.WriteLimitsCache` passando `disabled: store.State.Disabled`) e `CompanionBridge.cs` omitem contas pausadas (base `235cdf51`).
+- [x] **U2.3** Criado `CliRefreshPipeServer.cs` (named pipe por SID restrito ao usuário atual, timeout 25s, protocolo `refresh [provider]` → `OK`/`ERR`), ligado no `MainForm.cs`, e flag `--refresh` em `OpenUsage.Cli` com exit code `3` quando o app está fechado ou falha (base `ecfa390c`).
+- [x] **U2.4** Contas pausadas durante refresh em andamento são descartadas antes de publicar/notificar/gravar cache.
+- [x] **U2.5** `docs/cli.md` e `docs/windows.md` atualizados; adicionados `DisabledAccountChecks.cs` e testes de named pipe em `OpenUsage.Cli.Tests/Program.cs`. Evidência: `./script/windows.ps1 test` → PASS (Windows + CLI + 25/25 QuotaRouter).
 
 ## Aceite (CP2)
 - `./script/windows.ps1 test` passa 100%.

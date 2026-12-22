@@ -73,7 +73,7 @@ internal sealed class AccountRefreshCoordinator
     {
         var uiContext = SynchronizationContext.Current;
         var candidates = store.State.Accounts
-            .Where(account => onlyAccountId is null || account.Id == onlyAccountId)
+            .Where(account => store.IsEnabled(account.Id) && (onlyAccountId is null || account.Id == onlyAccountId))
             .ToArray();
         var weeklyBatch = new ConcurrentQueue<(Account Account, UsageSnapshot Snapshot, DateTimeOffset At)>();
         var tasks = new Task[candidates.Length];
@@ -99,7 +99,7 @@ internal sealed class AccountRefreshCoordinator
     public async Task RefreshSecondaryAsync()
     {
         var candidates = store.State.Accounts
-            .Where(a => a.Kind == ProviderKind.Claude)
+            .Where(a => a.Kind == ProviderKind.Claude && store.IsEnabled(a.Id))
             .ToArray();
         var tasks = new Task[candidates.Length];
         for (var i = 0; i < candidates.Length; i++)
@@ -117,7 +117,7 @@ internal sealed class AccountRefreshCoordinator
     {
         if (lifetimeToken.IsCancellationRequested) return;
         var account = store.State.Accounts.FirstOrDefault(a => a.Id == original.Id);
-        if (account is null) return;
+        if (account is null || !store.IsEnabled(account.Id)) return;
         var now = clock();
         if (!statuses.TryGetValue(account.Id, out var state))
         {
@@ -171,7 +171,7 @@ internal sealed class AccountRefreshCoordinator
                     await Task.Delay(offlineRetryDelay, timeout.Token).ConfigureAwait(false);
                 }
             }
-            if (!store.State.Accounts.Any(a => a.Id == account.Id)) return;
+            if (!store.State.Accounts.Any(a => a.Id == account.Id) || !store.IsEnabled(account.Id)) return;
             var completedAt = clock();
             state.Snapshot = snapshot;
             state.FetchedAt = completedAt;
@@ -206,7 +206,7 @@ internal sealed class AccountRefreshCoordinator
     {
         if (lifetimeToken.IsCancellationRequested) return;
         var account = store.State.Accounts.FirstOrDefault(a => a.Id == original.Id);
-        if (account is null || !statuses.TryGetValue(account.Id, out var state) || state.RetryAfter > clock()) return;
+        if (account is null || !store.IsEnabled(account.Id) || !statuses.TryGetValue(account.Id, out var state) || state.RetryAfter > clock()) return;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetimeToken);
         activeRequests[account.Id] = timeout;
         timeout.CancelAfter(secondaryTimeout);
@@ -228,7 +228,7 @@ internal sealed class AccountRefreshCoordinator
                 if (!store.State.Accounts.Any(a => a.Id == account.Id)) return;
                 snapshot = await usage.RefreshSecondaryAsync(account.Kind, credential, timeout.Token, account.Id).ConfigureAwait(false);
             }
-            if (snapshot is not null && store.State.Accounts.Any(a => a.Id == account.Id)) state.Snapshot = snapshot;
+            if (snapshot is not null && store.State.Accounts.Any(a => a.Id == account.Id) && store.IsEnabled(account.Id)) state.Snapshot = snapshot;
         }
         catch (Exception error)
         {

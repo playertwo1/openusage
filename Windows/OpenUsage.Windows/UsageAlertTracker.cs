@@ -28,6 +28,7 @@ public sealed class UsageAlertTracker
     public List<UsageAlert> Evaluate(AccountStore store, Account account, UsageSnapshot snapshot, DateTimeOffset now)
     {
         var alerts = new List<UsageAlert>();
+        if (!store.IsEnabled(account.Id)) return alerts;
         var display = store.State.Display;
         foreach (var (metric, weekly) in new[]
         {

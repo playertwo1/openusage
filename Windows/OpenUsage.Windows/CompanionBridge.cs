@@ -76,6 +76,7 @@ public static partial class CompanionSnapshotProjector
 
         foreach (var account in state.Accounts)
         {
+            if (state.Disabled.Contains(account.Id)) continue;
             if (!state.Companion.SharedAccounts.Contains(account.Id)) continue;
             if (!state.Companion.AccountIds.TryGetValue(account.Id, out var opaqueId) || string.IsNullOrWhiteSpace(opaqueId))
                 continue;

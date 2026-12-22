@@ -358,6 +358,7 @@ try
 
     UsageChecks.Run();
     LimitsCacheChecks.Run(directory);
+    DisabledAccountChecks.Run(directory);
     StorageConcurrencyChecks.Run(directory);
     RefreshConcurrencyChecks.Run(directory);
     CompanionChecks.Run(directory);

@@ -9,7 +9,14 @@ successful fetch, and the command reads that saved copy. Running it does not lau
 openusage                  # every account
 openusage codex            # every ChatGPT account (the provider id stays codex)
 openusage codex@1a2b3c4d   # one account, by its id
+openusage --refresh        # Windows: ask the running app to refresh first, then print
+openusage --refresh codex  # same, for one provider kind or account
 ```
+
+`--refresh` (Windows) connects to the running tray app over a per-user local named pipe
+(`OpenUsage.Windows.Refresh.<hash of your SID>`, accessible only to you), asks it to refresh, waits up
+to 30 seconds, then prints the updated cache. If the app is not running, the command writes a hint to
+stderr and exits 3. Tests may override the pipe name with the `OPENUSAGE_REFRESH_PIPE` environment variable.
 
 The provider argument names accounts by plain string matching. An account id (the `providers` key in
 the output, `codex@1a2b3c4d`) names that account. A provider kind (`claude`, `codex`, `cursor`,
@@ -42,6 +49,7 @@ snapshot cache at `%LOCALAPPDATA%\OpenUsage.Windows\limits-cache.json` and never
 |---|---|
 | 0 | Printed. |
 | 2 | Invalid arguments, or a provider argument that names no account. |
+| 3 | `--refresh` could not reach the running app (not running, timed out, or the refresh failed). |
 | 4 | Nothing fetched yet for the named accounts: open OpenUsage and add or refresh an account. The empty envelope is still printed. |
 
 ## Output

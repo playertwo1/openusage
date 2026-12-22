@@ -39,6 +39,7 @@ public sealed partial class DashboardView
         var rows = new List<W.UIElement>();
         foreach (var account in store.State.Accounts)
         {
+            if (!store.IsEnabled(account.Id)) continue;
             var status = statuses.GetValueOrDefault(account.Id);
             if (!IsAccountVisible(account, status)) continue;
             rows.Add(ListItem(account, status, now, paces.GetValueOrDefault(account.Id)));

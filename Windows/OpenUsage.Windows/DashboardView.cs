@@ -97,7 +97,8 @@ public sealed partial class DashboardView : C.UserControl
             sb.Append(record)
               .Append(account.Id.ToString("N")).Append(field)
               .Append((int)account.Kind).Append(field)
-              .Append(account.Label).Append(field);
+              .Append(account.Label).Append(field)
+              .Append(store.IsEnabled(account.Id) ? '1' : '0').Append(field);
 
             var status = statuses.GetValueOrDefault(account.Id);
             sb.Append(status?.Error ?? "").Append(field)
@@ -188,6 +189,8 @@ public sealed partial class DashboardView : C.UserControl
         Item(menu, AppStrings.Get("Dashboard.Menu.RenameAccount", display), () => RenameRequested?.Invoke(account));
         Item(menu, AppStrings.Get("Dashboard.Menu.MoveAccountUp", display), () => Save(() => store.MoveAccount(account.Id, -1)));
         Item(menu, AppStrings.Get("Dashboard.Menu.MoveAccountDown", display), () => Save(() => store.MoveAccount(account.Id, 1)));
+        var enabled = store.IsEnabled(account.Id);
+        Item(menu, AppStrings.Get(enabled ? "Dashboard.Menu.PauseAccount" : "Dashboard.Menu.ResumeAccount", display), () => Save(() => store.SetEnabled(account.Id, !enabled)));
         Item(menu, ReauthActionLabel(account.Kind, display), () => SignInAgainRequested?.Invoke(account));
         menu.Items.Add(new C.Separator());
         Item(menu, AppStrings.Get("Dashboard.Menu.RemoveAccount", display), () => RemoveRequested?.Invoke(account));
