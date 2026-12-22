@@ -150,7 +150,8 @@ public sealed partial class DashboardView : C.UserControl
                               .Append('|').Append((int)Math.Round(pace.ElapsedHours * 60))
                               .Append('|').Append(pace.RunOutHours is double runOut ? Math.Round(runOut, 2).ToString("R", CultureInfo.InvariantCulture) : "")
                               .Append('|').Append(pace.Points.Count);
-                            foreach (var point in pace.Points)
+                            // The last point is "now": ElapsedHours and Used above already cover it at visible precision.
+                            foreach (var point in pace.Points.SkipLast(1))
                             {
                                 sb.Append(';').Append(Math.Round(point.Day, 4).ToString("R", CultureInfo.InvariantCulture))
                                   .Append(',').Append(Math.Round(point.Percent, 2).ToString("R", CultureInfo.InvariantCulture));

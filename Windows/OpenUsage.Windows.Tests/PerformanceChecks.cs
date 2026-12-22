@@ -242,7 +242,7 @@ public static class PerformanceChecks
         {
             [account.Id] = new()
             {
-                Snapshot = new("Pro", [new("Session", 30, ResetsAt: now.AddHours(2).AddMinutes(15)), new("Weekly", 50, ResetsAt: now.AddDays(3))]),
+                Snapshot = new("Pro", [new("Session", 30, ResetsAt: now.AddHours(2).AddMinutes(15).AddSeconds(30)), new("Weekly", 50, ResetsAt: now.AddDays(3).AddMinutes(30))]),
                 FetchedAt = now
             }
         };
@@ -254,11 +254,11 @@ public static class PerformanceChecks
         Check(dashboard.RebuildCount == rebuildsAfterFirst, "Skipped DashboardView.Render Must Not Increment RebuildCount");
 
         // Metric value change invalidates signature.
-        statuses[account.Id].Snapshot = new("Pro", [new("Session", 35, ResetsAt: now.AddHours(2).AddMinutes(15)), new("Weekly", 50, ResetsAt: now.AddDays(3))]);
+        statuses[account.Id].Snapshot = new("Pro", [new("Session", 35, ResetsAt: now.AddHours(2).AddMinutes(15).AddSeconds(30)), new("Weekly", 50, ResetsAt: now.AddDays(3).AddMinutes(30))]);
         Check(dashboard.Render(store, statuses, now), "Metric Value Change Must Invalidate DashboardView Signature");
 
         // Plan change invalidates signature.
-        statuses[account.Id].Snapshot = new("Plus", [new("Session", 35, ResetsAt: now.AddHours(2).AddMinutes(15)), new("Weekly", 50, ResetsAt: now.AddDays(3))]);
+        statuses[account.Id].Snapshot = new("Plus", [new("Session", 35, ResetsAt: now.AddHours(2).AddMinutes(15).AddSeconds(30)), new("Weekly", 50, ResetsAt: now.AddDays(3).AddMinutes(30))]);
         Check(dashboard.Render(store, statuses, now), "Plan Change Must Invalidate DashboardView Signature");
 
         // Error and reauth flag changes invalidate signature.
