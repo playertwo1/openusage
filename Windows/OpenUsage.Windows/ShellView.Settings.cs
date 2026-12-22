@@ -88,12 +88,7 @@ public sealed partial class ShellView
         Row(general, S("Settings.LaunchAtSignIn"), S("Settings.LaunchAtSignIn.Hint"), Toggle(S("Settings.LaunchAtSignIn"), launchAtLogin, value =>
         {
             try { LaunchAtLoginChanged?.Invoke(value); launchAtLogin = value; }
-            catch (Exception error)
-            {
-                AppLog.Error("LaunchAtLogin", error);
-                System.Windows.MessageBox.Show(AppLog.Friendly(error, store.State.Display), "OpenUsage", MessageBoxButton.OK, MessageBoxImage.Error);
-                Navigate("Settings");
-            }
+            catch (Exception error) { HandleSettingsError("LaunchAtLogin", error, "Settings"); }
         }));
         Row(general, S("Settings.Language"), S("Settings.Language.Hint"), Choice(S("Settings.Language"), Enum.GetValues<AppLanguage>(), display.Language,
             value =>
@@ -108,12 +103,7 @@ public sealed partial class ShellView
         Row(general, S("Settings.LowUsageAlerts"), S("Settings.LowUsageAlerts.Hint"), Toggle(S("Settings.LowUsageAlerts"), store.State.Notifications, value =>
         {
             try { store.Edit(state => state.Notifications = value); }
-            catch (Exception error)
-            {
-                AppLog.Error("Notifications", error);
-                System.Windows.MessageBox.Show(AppLog.Friendly(error, store.State.Display), "OpenUsage", MessageBoxButton.OK, MessageBoxImage.Error);
-                Navigate("Settings");
-            }
+            catch (Exception error) { HandleSettingsError("Notifications", error, "Settings"); }
         }));
         var shortcut = new StackPanel { Orientation = WpfOrientation.Horizontal };
         foreach (var key in new[] { "Ctrl", "Alt", "U" })
@@ -195,12 +185,7 @@ public sealed partial class ShellView
                 CompanionChanged?.Invoke();
                 Navigate("Settings");
             }
-            catch (Exception error)
-            {
-                AppLog.Error("CompanionToggle", error);
-                System.Windows.MessageBox.Show(AppLog.Friendly(error, store.State.Display), "OpenUsage", MessageBoxButton.OK, MessageBoxImage.Error);
-                Navigate("Settings");
-            }
+            catch (Exception error) { HandleSettingsError("CompanionToggle", error, "Settings"); }
         });
         Row(companionGroup, S("Settings.Companion.LocalBridge"), F("Settings.Companion.LocalBridge.Hint", store.State.Companion.Port), localBridgeToggle);
 
@@ -219,12 +204,7 @@ public sealed partial class ShellView
                 BluetoothCompanionChanged?.Invoke();
                 Navigate("Settings");
             }
-            catch (Exception error)
-            {
-                AppLog.Error("BluetoothCompanionToggle", error);
-                System.Windows.MessageBox.Show(AppLog.Friendly(error, store.State.Display), "OpenUsage", MessageBoxButton.OK, MessageBoxImage.Error);
-                Navigate("Settings");
-            }
+            catch (Exception error) { HandleSettingsError("BluetoothCompanionToggle", error, "Settings"); }
         });
         Row(companionGroup, S("Settings.Companion.Bluetooth"), S("Settings.Companion.Bluetooth.Hint"), bluetoothToggle);
         bluetoothHint.Visibility = Visibility.Collapsed;
@@ -238,12 +218,7 @@ public sealed partial class ShellView
                 CompanionChanged?.Invoke();
                 Navigate("Settings");
             }
-            catch (Exception error)
-            {
-                AppLog.Error("LanCompanionToggle", error);
-                System.Windows.MessageBox.Show(AppLog.Friendly(error, store.State.Display), "OpenUsage", MessageBoxButton.OK, MessageBoxImage.Error);
-                Navigate("Settings");
-            }
+            catch (Exception error) { HandleSettingsError("LanCompanionToggle", error, "Settings"); }
         }));
         if (BluetoothAvailabilityRequested is not null)
         {

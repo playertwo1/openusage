@@ -100,7 +100,7 @@ jobs:
           OPENUSAGE_VERSION: ${{ steps.meta.outputs.version }}
         run: ./script/release.sh
 
-      - name: Compute DMG SHA-256 and stage Sparkle tool
+      - name: Compute DMG SHA-256 checksums and stage Sparkle tool
         id: digest
         env:
           VERSION: ${{ steps.meta.outputs.version }}
@@ -110,22 +110,24 @@ jobs:
           [ -d dist/dSYMs ] || { echo "dist/dSYMs missing — release.sh did not produce a dSYM." >&2; exit 1; }
 
           SHA="$(shasum -a 256 "$DMG" | awk '{print $1}')"
-          (cd dist && shasum -a 256 "OpenUsage-${VERSION}.dmg" > "OpenUsage-${VERSION}.dmg.sha256")
+          (cd dist && shasum -a 256 "OpenUsage-${VERSION}.dmg") > dist/SHA256SUMS.txt
+          cat dist/SHA256SUMS.txt
           echo "dmg_sha256=$SHA" >> "$GITHUB_OUTPUT"
 
+          # Locate generate_appcast from the Sparkle SwiftPM artifact that release.sh already fetched.
           GA="$(find .build/artifacts -type f -name generate_appcast 2>/dev/null | head -n1)"
           [ -x "$GA" ] || { echo "generate_appcast not found under .build/artifacts" >&2; exit 1; }
           mkdir -p dist/sparkle-tools
           cp "$GA" dist/sparkle-tools/generate_appcast
           chmod +x dist/sparkle-tools/generate_appcast
 
-      - name: Upload DMG artifact
+      - name: Upload DMG and checksums artifact
         uses: actions/upload-artifact@v4
         with:
           name: openusage-dmg-${{ steps.meta.outputs.version }}
           path: |
             dist/OpenUsage-${{ steps.meta.outputs.version }}.dmg
-            dist/OpenUsage-${{ steps.meta.outputs.version }}.dmg.sha256
+            dist/SHA256SUMS.txt
           if-no-files-found: error
 
       - name: Upload dSYMs artifact
@@ -135,7 +137,7 @@ jobs:
           path: dist/dSYMs
           if-no-files-found: error
 
-      - name: Upload generate_appcast artifact
+      - name: Upload Sparkle generate_appcast artifact
         uses: actions/upload-artifact@v4
         with:
           name: openusage-generate-appcast-${{ steps.meta.outputs.version }}
@@ -143,9 +145,11 @@ jobs:
           if-no-files-found: error
 
   # Upload the dSYM produced by release.sh in an isolated, unprivileged job so PostHog can symbolicate
-  # crash reports without ever having access to Apple signing certs, Sparkle keys, the DMG, or repo write
-  # permissions. Skips with a loud warning when POSTHOG_CLI_API_KEY is unset (e.g. forks); when set, an
-  # upload failure fails the job so we never silently ship unsymbolicated.
+  # crash reports (the in-app crash autocapture is anonymous and honors the Share-Anonymous-Usage
+  # opt-out; see docs/privacy.md) without ever having access to Apple signing certs, Sparkle keys,
+  # the DMG, or repo write permissions. Skips with a warning when POSTHOG_CLI_API_KEY is unset
+  # (e.g. forks); when the key IS set, an upload failure fails the job so we never silently ship
+  # unsymbolicated.
   upload-dsyms:
     name: Upload dSYMs to PostHog
     needs: build
@@ -205,24 +209,26 @@ jobs:
     runs-on: macos-26
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.build.outputs.tag }}
           fetch-depth: 1
-          persist-credentials: true
+          persist-credentials: false
 
-      - name: Download DMG artifact
+      - name: Download DMG and checksums artifact
         uses: actions/download-artifact@v4
         with:
           name: openusage-dmg-${{ needs.build.outputs.version }}
           path: dist
 
-      - name: Download generate_appcast artifact
+      - name: Download Sparkle generate_appcast artifact
         uses: actions/download-artifact@v4
         with:
           name: openusage-generate-appcast-${{ needs.build.outputs.version }}
-          path: tools
+          path: sparkle-tools
 
       - name: Verify DMG SHA-256 checksum
         env:
@@ -236,16 +242,24 @@ jobs:
             echo "DMG SHA-256 mismatch: expected $EXPECTED_SHA, got $ACTUAL_SHA" >&2
             exit 1
           fi
-          (cd dist && shasum -a 256 -c "OpenUsage-${VERSION}.dmg.sha256")
-          chmod +x tools/generate_appcast
+          (cd dist && shasum -a 256 -c SHA256SUMS.txt)
+          chmod +x sparkle-tools/generate_appcast
 
-      - name: Publish DMG to GitHub Releases
+      - name: Attest DMG build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/OpenUsage-${{ needs.build.outputs.version }}.dmg
+
+      - name: Publish DMG and checksums to GitHub Releases
         uses: softprops/action-gh-release@v3
         with:
+          token: ${{ secrets.GITHUB_TOKEN }}
           tag_name: ${{ needs.build.outputs.tag }}
           name: OpenUsage ${{ needs.build.outputs.version }}
           prerelease: ${{ needs.build.outputs.prerelease }}
-          files: dist/OpenUsage-${{ needs.build.outputs.version }}.dmg
+          files: |
+            dist/OpenUsage-${{ needs.build.outputs.version }}.dmg
+            dist/SHA256SUMS.txt
 
       - name: Preserve Tauri updater manifest on stable releases
         if: needs.build.outputs.channel == 'stable'
@@ -260,21 +274,26 @@ jobs:
           gh release upload "$TAG" "$tmpdir/latest.json" --clobber
 
       - name: Carry forward the existing appcast
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           # generate_appcast works on a folder: it reads the existing appcast.xml there and the new DMG,
           # then writes a merged appcast. "feed/" is that folder. Seed it with the live appcast so prior
           # versions and the OTHER channel's items are preserved (verified: items whose archive isn't in
           # the folder keep their original enclosure URLs untouched).
           mkdir -p feed
+          # Pass the token ephemerally via git -c so no credentials are persisted in .git/config.
+          AUTH_HEADER="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
           # Distinguish "no gh-pages yet" (first release -> fresh feed) from "couldn't read it"
           # (transient failure). Only start fresh when the branch genuinely doesn't exist; otherwise
           # abort so a network blip can't replace the live feed's full history with a single item.
           set +e
-          git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1
+          git -c "http.${GITHUB_SERVER_URL}/.extraheader=$AUTH_HEADER" \
+            ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1
           rc=$?
           set -e
           if [ "$rc" -eq 0 ]; then
-            git fetch origin gh-pages
+            git -c "http.${GITHUB_SERVER_URL}/.extraheader=$AUTH_HEADER" fetch origin gh-pages
             git show origin/gh-pages:appcast.xml > feed/appcast.xml \
               || { echo "gh-pages exists but appcast.xml is unreadable — aborting to protect the feed." >&2; exit 1; }
             echo "Loaded existing appcast from gh-pages."
@@ -287,14 +306,18 @@ jobs:
 
       - name: Generate appcast with Sparkle
         env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
           DMG: OpenUsage-${{ needs.build.outputs.version }}.dmg
           CHANNEL: ${{ needs.build.outputs.channel }}
-          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
           # Per-tag GitHub release asset base. generate_appcast applies this prefix only to the new DMG
           # in feed/; preserved items keep their own (older-tag) URLs.
           DOWNLOAD_PREFIX: https://github.com/${{ github.repository }}/releases/download/${{ needs.build.outputs.tag }}/
         run: |
-          [ -x tools/generate_appcast ] || { echo "tools/generate_appcast is missing or not executable" >&2; exit 1; }
+          [ -n "${SPARKLE_PRIVATE_KEY:-}" ] || { echo "SPARKLE_PRIVATE_KEY is not set." >&2; exit 1; }
+
+          GA="sparkle-tools/generate_appcast"
+          chmod +x "$GA"
+          [ -x "$GA" ] || { echo "generate_appcast not found at $GA" >&2; exit 1; }
 
           # How many feed items existed before (to confirm nothing is dropped). 0 on first release.
           # Sparkle normally keeps only a few versions per branch; this release feed is intentionally
@@ -309,7 +332,7 @@ jobs:
           [ "$CHANNEL" = "beta" ] && channel_arg=(--channel beta)
 
           # Pipe the EdDSA key directly via stdin without ever writing it to disk.
-          printf '%s' "$SPARKLE_PRIVATE_KEY" | ./tools/generate_appcast \
+          printf '%s' "$SPARKLE_PRIVATE_KEY" | "$GA" \
             --ed-key-file - \
             --download-url-prefix "$DOWNLOAD_PREFIX" \
             --maximum-versions 0 \

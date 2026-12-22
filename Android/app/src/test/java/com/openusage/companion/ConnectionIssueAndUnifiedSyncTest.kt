@@ -121,7 +121,6 @@ class ConnectionIssueAndUnifiedSyncTest {
         )
         store.evaluateAndCommitSnapshot(
             host = "host-missing",
-            snapshotJson = validJson,
             incomingSnapshot = snap,
             now = Instant.parse("2026-12-01T12:41:00Z"),
             connectionOnline = true,

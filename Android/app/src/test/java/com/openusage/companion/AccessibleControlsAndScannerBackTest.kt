@@ -98,8 +98,14 @@ class AccessibleControlsAndScannerBackTest {
             }
         }
 
+        composeRule.onNodeWithTag("card-alert-permission")
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("btn-alert-permission-action")
+            .assertIsDisplayed()
+            .assert(hasRole(Role.Button))
+            .assertHeightIsAtLeast(48.dp)
+
         val allSwitchTags = listOf(
-            "switch-alert-permission",
             "switch-alerts-enabled",
             "switch-window-5h",
             "switch-window-weekly",

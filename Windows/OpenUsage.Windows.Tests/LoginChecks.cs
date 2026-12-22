@@ -20,8 +20,83 @@ public static class LoginChecks
         Check(ProviderLogin.Jwt("invalid") is null && ProviderLogin.Jwt("x.@@@@.x") is null, "invalid JWT");
         Check(ProviderLogin.Jwt("x." + ProviderLogin.Base64Url(Encoding.UTF8.GetBytes("[]")) + ".x") is null, "non-object JWT claims");
         RefreshChecksAsync().GetAwaiter().GetResult();
+        BrowserSignInChecksAsync().GetAwaiter().GetResult();
         DevicePollingChecksAsync().GetAwaiter().GetResult();
         CallbackChecksAsync().GetAwaiter().GetResult();
+    }
+
+    private static async Task BrowserSignInChecksAsync()
+    {
+        string? claudeAuthorizeUrl = null;
+        string? claudeTokenBody = null;
+        using (var api = new Api(new ReplyHandler(async request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path == "/v1/oauth/token")
+            {
+                claudeTokenBody = request.Content is null ? null : await request.Content.ReadAsStringAsync();
+                return new(HttpStatusCode.OK) { Content = new StringContent("{\"access_token\":\"claude-access\",\"refresh_token\":\"claude-refresh\",\"expires_in\":3600}") };
+            }
+            if (path == "/api/oauth/profile")
+                return new(HttpStatusCode.OK) { Content = new StringContent("{\"account\":{\"email\":\"claude@example.com\",\"uuid\":\"u1\"}}") };
+            throw new Exception("Unexpected Claude Login Request: " + path);
+        })))
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var login = await new ProviderLogin(api).SignInAsync(ProviderKind.Claude, (value, _) =>
+            {
+                claudeAuthorizeUrl = value.Url;
+                var query = ProviderLogin.Query(new Uri(value.Url!).Query);
+                return Task.FromResult<string?>("fake-code#" + query["state"]);
+            }, timeout.Token);
+            Check(login.Label == "claude@example.com", "Claude browser login label");
+        }
+        Check(!string.IsNullOrEmpty(claudeAuthorizeUrl) && !string.IsNullOrEmpty(claudeTokenBody), "Claude browser login captured authorize URL and token body");
+        var claudeQuery = ProviderLogin.Query(new Uri(claudeAuthorizeUrl!).Query);
+        var claudeAuthorizeState = claudeQuery["state"];
+        var claudeChallenge = claudeQuery["code_challenge"];
+        var claudePayload = JsonNode.Parse(claudeTokenBody!)!;
+        var claudeTokenState = claudePayload["state"].Text();
+        var claudeVerifier = claudePayload["code_verifier"].Text();
+        Check(!string.IsNullOrEmpty(claudeAuthorizeState) && claudeTokenState == claudeAuthorizeState, "Claude state is non-empty and echoed in token request");
+        Check(!string.IsNullOrEmpty(claudeVerifier) && claudeAuthorizeState != claudeVerifier, "Claude state differs from PKCE code_verifier");
+        Check(!claudeAuthorizeUrl!.Contains(claudeVerifier!, StringComparison.Ordinal), "Claude authorize URL excludes PKCE code_verifier");
+        Check(claudeChallenge == ProviderLogin.Challenge(claudeVerifier!), "Claude code_challenge matches S256(code_verifier)");
+
+        string? googleAuthorizeUrl = null;
+        string? googleTokenBody = null;
+        using (var api = new Api(new ReplyHandler(async request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path == "/token")
+            {
+                googleTokenBody = request.Content is null ? null : await request.Content.ReadAsStringAsync();
+                return new(HttpStatusCode.OK) { Content = new StringContent("{\"access_token\":\"google-access\",\"refresh_token\":\"google-refresh\",\"expires_in\":3600}") };
+            }
+            if (path == "/oauth2/v1/userinfo")
+                return new(HttpStatusCode.OK) { Content = new StringContent("{\"email\":\"google@example.com\",\"id\":\"g1\"}") };
+            throw new Exception("Unexpected Antigravity Login Request: " + path);
+        })))
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var login = await new ProviderLogin(api).SignInAsync(ProviderKind.Antigravity, (value, _) =>
+            {
+                googleAuthorizeUrl = value.Url;
+                var query = ProviderLogin.Query(new Uri(value.Url!).Query);
+                return Task.FromResult<string?>("http://localhost:51121/oauth-callback?code=fake-code&state=" + Uri.EscapeDataString(query["state"]));
+            }, timeout.Token);
+            Check(login.Label == "google@example.com", "Antigravity browser login label");
+        }
+        Check(!string.IsNullOrEmpty(googleAuthorizeUrl) && !string.IsNullOrEmpty(googleTokenBody), "Antigravity browser login captured authorize URL and token body");
+        var googleQuery = ProviderLogin.Query(new Uri(googleAuthorizeUrl!).Query);
+        var googleAuthorizeState = googleQuery["state"];
+        var googleChallenge = googleQuery["code_challenge"];
+        var googleForm = ProviderLogin.Query(googleTokenBody!);
+        var googleVerifier = googleForm.GetValueOrDefault("code_verifier");
+        Check(!string.IsNullOrEmpty(googleAuthorizeState), "Antigravity state is non-empty");
+        Check(!string.IsNullOrEmpty(googleVerifier) && googleAuthorizeState != googleVerifier, "Antigravity state differs from PKCE code_verifier");
+        Check(!googleAuthorizeUrl!.Contains(googleVerifier!, StringComparison.Ordinal), "Antigravity authorize URL excludes PKCE code_verifier");
+        Check(googleChallenge == ProviderLogin.Challenge(googleVerifier!), "Antigravity code_challenge matches S256(code_verifier)");
     }
 
     private static async Task DevicePollingChecksAsync()
