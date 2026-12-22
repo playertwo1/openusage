@@ -3,6 +3,8 @@
 This roadmap tracks planned work for the separate Windows development edition in `Windows/`. The
 Swift/macOS application and its release line remain independent.
 
+- **Upstream sync (`robinebers/openusage` → `v0.8.3-beta.1`):** [docs/roadmap/UPSTREAM-SYNC.md](roadmap/UPSTREAM-SYNC.md) (fases `U0`–`U5`).
+
 ## Next Phase: Personal Usage Signals And Reset Controls
 
 **Status:** Planned
