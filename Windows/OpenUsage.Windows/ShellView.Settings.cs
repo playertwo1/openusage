@@ -24,10 +24,13 @@ public sealed partial class ShellView
         var pageCts = new CancellationTokenSource();
         var pageToken = pageCts.Token;
         var pageUnloaded = false;
+        Action? pageSyncDisplayState = null;
         page.Unloaded += (_, _) =>
         {
             if (pageUnloaded) return;
             pageUnloaded = true;
+            if (pageSyncDisplayState is not null && ReferenceEquals(syncSettingsDisplayState, pageSyncDisplayState))
+                syncSettingsDisplayState = null;
             pageCts.Cancel();
             pageCts.Dispose();
         };
@@ -99,6 +102,9 @@ public sealed partial class ShellView
                 EditDisplay(d => d.Language = value);
                 Navigate("Settings");
             }, AppStrings.LanguageOptionLabel));
+        Row(general, S("Settings.RefreshInterval"), S("Settings.RefreshInterval.Hint"), Choice(S("Settings.RefreshInterval"), Enum.GetValues<RefreshInterval>(), display.RefreshInterval,
+            value => EditDisplay(d => d.RefreshInterval = value),
+            value => AppStrings.RefreshIntervalOptionLabel(value, display)));
         Row(general, S("Settings.LowUsageAlerts"), S("Settings.LowUsageAlerts.Hint"), Toggle(S("Settings.LowUsageAlerts"), store.State.Notifications, value =>
         {
             try { store.Edit(state => state.Notifications = value); }
@@ -118,16 +124,41 @@ public sealed partial class ShellView
         AutomationProperties.SetName(shortcut, S("Settings.GlobalShortcut.A11y"));
         Row(general, S("Settings.GlobalShortcut"), S("Settings.GlobalShortcut.Hint"), shortcut);
 
-        Row(general, S("Settings.MiniWidget"), S("Settings.MiniWidget.Hint"), Toggle(S("Settings.MiniWidget"), display.MiniWidget,
+        var miniWidgetGroup = Group(page, S("Settings.Group.MiniWidget"));
+        var miniWidgetStyle = Choice(S("Settings.MiniWidgetStyle"), new[] { false, true }, display.MiniCollapsed,
+            value => EditDisplay(d => d.MiniCollapsed = value), value => value ? S("Settings.MiniWidgetStyle.Icons") : S("Settings.MiniWidgetStyle.Expanded"));
+        var miniWidgetOrientation = Choice(S("Settings.Orientation"), new[] { false, true }, display.MiniVertical,
+            value => EditDisplay(d => d.MiniVertical = value), value => value ? S("Settings.Orientation.Vertical") : S("Settings.Orientation.Horizontal"));
+        var miniWidgetOnTop = Toggle(S("Settings.AlwaysOnTop"), display.MiniOnTop,
+            value => EditDisplay(d => d.MiniOnTop = value));
+        var miniWidgetLock = Toggle(S("Settings.LockPosition"), display.MiniLocked,
+            value => EditDisplay(d => d.MiniLocked = value));
+
+        Row(miniWidgetGroup, S("Settings.MiniWidget"), S("Settings.MiniWidget.Hint"), Toggle(S("Settings.MiniWidget"), display.MiniWidget,
             value => EditDisplay(d => d.MiniWidget = value)));
-        Row(general, S("Settings.MiniWidgetStyle"), S("Settings.MiniWidgetStyle.Hint"), Choice(S("Settings.MiniWidgetStyle"), new[] { false, true }, display.MiniCollapsed,
-            value => EditDisplay(d => d.MiniCollapsed = value), value => value ? S("Settings.MiniWidgetStyle.Icons") : S("Settings.MiniWidgetStyle.Expanded")));
-        Row(general, S("Settings.Orientation"), null, Choice(S("Settings.Orientation"), new[] { false, true }, display.MiniVertical,
-            value => EditDisplay(d => d.MiniVertical = value), value => value ? S("Settings.Orientation.Vertical") : S("Settings.Orientation.Horizontal")));
-        Row(general, S("Settings.AlwaysOnTop"), null, Toggle(S("Settings.AlwaysOnTop"), display.MiniOnTop,
-            value => EditDisplay(d => d.MiniOnTop = value)));
-        Row(general, S("Settings.LockPosition"), null, Toggle(S("Settings.LockPosition"), display.MiniLocked,
-            value => EditDisplay(d => d.MiniLocked = value)));
+        Grid[] miniWidgetDependentRows =
+        [
+            Row(miniWidgetGroup, S("Settings.MiniWidgetStyle"), S("Settings.MiniWidgetStyle.Hint"), miniWidgetStyle),
+            Row(miniWidgetGroup, S("Settings.Orientation"), S("Settings.Orientation.Hint"), miniWidgetOrientation),
+            Row(miniWidgetGroup, S("Settings.AlwaysOnTop"), S("Settings.AlwaysOnTop.Hint"), miniWidgetOnTop),
+            Row(miniWidgetGroup, S("Settings.LockPosition"), S("Settings.LockPosition.Hint"), miniWidgetLock),
+        ];
+        FrameworkElement[] miniWidgetDependentControls = [miniWidgetStyle, miniWidgetOrientation, miniWidgetOnTop, miniWidgetLock];
+
+        void SyncMiniWidgetControls(bool enabled)
+        {
+            foreach (var row in miniWidgetDependentRows)
+            {
+                row.IsEnabled = enabled;
+                if (row.Children.Count > 0 && row.Children[0] is UIElement labels)
+                    labels.Opacity = enabled ? 1.0 : 0.55;
+            }
+            foreach (var control in miniWidgetDependentControls)
+                control.IsEnabled = enabled;
+        }
+        SyncMiniWidgetControls(display.MiniWidget);
+        pageSyncDisplayState = () => SyncMiniWidgetControls(store.State.Display.MiniWidget);
+        syncSettingsDisplayState = pageSyncDisplayState;
 
         var companionGroup = Group(page, S("Settings.Group.AndroidCompanion"));
         TextBlock? pairCodeText = null;
@@ -341,6 +372,7 @@ public sealed partial class ShellView
                 Stretch = Stretch.Uniform,
                 SnapsToDevicePixels = true,
             };
+            AutomationProperties.SetName(qrImage, S("Settings.Companion.PairingQrA11y"));
             RenderOptions.SetBitmapScalingMode(qrImage, BitmapScalingMode.NearestNeighbor);
             var qrCard = new Border
             {
@@ -401,25 +433,54 @@ public sealed partial class ShellView
             }
 
             var port = store.State.Companion.Port;
+            var pairGeneration = 0;
+            Task<(bool Ok, string? Url, string? Error)>? inFlightServeTask = null;
+
+            Task<(bool Ok, string? Url, string? Error)> RunEnsureServeAsync()
+            {
+                if (inFlightServeTask is not null && !inFlightServeTask.IsCompleted)
+                    return inFlightServeTask;
+
+                Task<(bool Ok, string? Url, string? Error)> current = null!;
+                async Task<(bool Ok, string? Url, string? Error)> ExecuteAsync()
+                {
+                    exposeServeButton.IsEnabled = false;
+                    try
+                    {
+                        return await EnsureServeHttpsUrlAsync(port, pageToken);
+                    }
+                    finally
+                    {
+                        void Restore()
+                        {
+                            if (ReferenceEquals(inFlightServeTask, current)) inFlightServeTask = null;
+                            exposeServeButton.IsEnabled = true;
+                        }
+                        if (Dispatcher.CheckAccess()) Restore();
+                        else _ = Dispatcher.BeginInvoke(Restore);
+                    }
+                }
+
+                current = ExecuteAsync();
+                inFlightServeTask = current;
+                return current;
+            }
+
             exposeServeButton.Click += async (_, _) =>
             {
                 if (pageToken.IsCancellationRequested) return;
-                exposeServeButton.IsEnabled = false;
                 serveHint.Text = S("Settings.Companion.ConfiguringServe");
                 try
                 {
-                    var result = await TailscaleBridgeHelper.EnsureServeHttpsUrlAsync(port, pageToken);
+                    var result = await RunEnsureServeAsync();
                     OnUiThread(() => UpdateServeUi(result.Url, result.Error));
                 }
-                catch (OperationCanceledException) { }
+                catch (OperationCanceledException) when (pageToken.IsCancellationRequested) { }
                 catch (Exception error)
                 {
                     AppLog.Error("TailscaleServeEnable", error);
-                }
-                finally
-                {
-                    if (Dispatcher.CheckAccess()) exposeServeButton.IsEnabled = true;
-                    else _ = Dispatcher.BeginInvoke(() => exposeServeButton.IsEnabled = true);
+                    var friendly = AppLog.Friendly(error, store.State.Display);
+                    OnUiThread(() => UpdateServeUi(null, friendly));
                 }
             };
 
@@ -427,33 +488,54 @@ public sealed partial class ShellView
             {
                 try
                 {
-                    var url = await TailscaleBridgeHelper.FindServeHttpsUrlAsync(port, pageToken);
-                    OnUiThread(() => UpdateServeUi(url));
+                    var url = await FindServeHttpsUrlAsync(port, pageToken);
+                    OnUiThread(() =>
+                    {
+                        if (string.IsNullOrWhiteSpace(discoveredServeUrl) || !string.IsNullOrWhiteSpace(url))
+                            UpdateServeUi(url);
+                    });
                 }
-                catch (OperationCanceledException) { }
+                catch (OperationCanceledException) when (pageToken.IsCancellationRequested) { }
                 catch (Exception error)
                 {
                     AppLog.Error("TailscaleServeStatus", error);
+                    var friendly = AppLog.Friendly(error, store.State.Display);
+                    OnUiThread(() =>
+                    {
+                        if (string.IsNullOrWhiteSpace(discoveredServeUrl))
+                            UpdateServeUi(null, friendly);
+                    });
                 }
             }
             _ = LoadServeStatusAsync();
 
-            async Task PreparePairingQrAsync(string code, string expiresTime)
+            async Task PreparePairingQrAsync(int generation, string code, string expiresTime)
             {
                 try
                 {
-                    var result = await TailscaleBridgeHelper.EnsureServeHttpsUrlAsync(port, pageToken);
+                    var result = await RunEnsureServeAsync();
                     OnUiThread(() =>
                     {
+                        if (pairGeneration != generation) return;
                         UpdateServeUi(result.Url, result.Error);
-                        pairCodeText!.Text = F("Settings.Companion.CodeOnly", code, expiresTime);
+                        pairCodeText!.Text = !string.IsNullOrWhiteSpace(result.Url)
+                            ? F("Settings.Companion.CodeWithQr", code, expiresTime)
+                            : F("Settings.Companion.CodeOnly", code, expiresTime);
                         ShowPairingQr(result.Url, code, result.Error);
                     });
                 }
-                catch (OperationCanceledException) { }
+                catch (OperationCanceledException) when (pageToken.IsCancellationRequested) { }
                 catch (Exception error)
                 {
                     AppLog.Error("TailscaleServePair", error);
+                    var friendly = AppLog.Friendly(error, store.State.Display);
+                    OnUiThread(() =>
+                    {
+                        if (pairGeneration != generation) return;
+                        UpdateServeUi(null, friendly);
+                        pairCodeText!.Text = F("Settings.Companion.CodeOnly", code, expiresTime);
+                        ShowPairingQr(null, code, friendly);
+                    });
                 }
             }
 
@@ -461,17 +543,20 @@ public sealed partial class ShellView
             var generate = Button(S("Settings.Companion.GenerateCode"), "QuietButton", () =>
             {
                 if (CompanionPairRequested is null || pairCodeText is null || pageToken.IsCancellationRequested) return;
+                var generation = ++pairGeneration;
                 var (code, expires) = CompanionPairRequested();
                 var expiresTime = expires.ToLocalTime().ToString("HH:mm", culture);
-                pairCodeText.Text = F("Settings.Companion.CodeWithQr", code, expiresTime);
                 if (!string.IsNullOrWhiteSpace(discoveredServeUrl))
                 {
+                    pairCodeText.Text = F("Settings.Companion.CodeWithQr", code, expiresTime);
                     ShowPairingQr(discoveredServeUrl, code);
                     return;
                 }
 
+                qrCard.Visibility = Visibility.Collapsed;
+                qrImage.Source = null;
                 pairCodeText.Text = F("Settings.Companion.CodePreparingQr", code, expiresTime);
-                _ = PreparePairingQrAsync(code, expiresTime);
+                _ = PreparePairingQrAsync(generation, code, expiresTime);
             });
             pairActions.Children.Add(generate);
             var revoke = Button(F("Settings.Companion.RevokeCount", store.State.Companion.PairedDevices.Count), "QuietButton", () =>
@@ -508,12 +593,14 @@ public sealed partial class ShellView
                     ? S("Settings.Companion.Channel.Bluetooth")
                     : S("Settings.Companion.Channel.TailscaleHttps");
                 var deviceId = device.Id;
-                Row(companionGroup, label, F("Settings.Companion.PairedAt", channelLabel, device.PairedAt.ToLocalTime().ToString("dd/MM HH:mm", culture)), Button(S("Settings.Companion.Revoke"), "QuietButton", () =>
+                var revokeDeviceButton = Button(S("Settings.Companion.Revoke"), "QuietButton", () =>
                 {
                     if (!ConfirmRequested(F("Settings.Companion.RevokeDevice.Confirm", label), S("Settings.Companion.RevokeDevice.Title"))) return;
                     CompanionRevokeDeviceRequested?.Invoke(deviceId);
                     Navigate("Settings");
-                }));
+                });
+                AutomationProperties.SetName(revokeDeviceButton, F("Settings.Companion.RevokeDeviceA11y", label));
+                Row(companionGroup, label, F("Settings.Companion.PairedAt", channelLabel, device.PairedAt.ToLocalTime().ToString("dd/MM HH:mm", culture)), revokeDeviceButton);
             }
         }
 
@@ -570,7 +657,7 @@ public sealed partial class ShellView
         page.Children.Add(surface);
         return rows;
     }
-    private static void Row(StackPanel group, string label, string? hint, FrameworkElement control)
+    private static Grid Row(StackPanel group, string label, string? hint, FrameworkElement control)
     {
         if (group.Children.Count > 0)
         {
@@ -595,6 +682,7 @@ public sealed partial class ShellView
         control.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(control, 1); grid.Children.Add(control);
         group.Children.Add(grid);
+        return grid;
     }
     private static FrameworkElement Choice<T>(string name, IEnumerable<T> values, T selected, Action<T> changed, Func<T, string>? label = null)
     {

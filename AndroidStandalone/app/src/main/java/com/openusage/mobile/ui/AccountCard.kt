@@ -275,11 +275,13 @@ private fun OptionsMenu(
     onReauthenticate: () -> Unit,
     onRemove: () -> Unit,
 ) {
-    IconButton(onClick = { onMenuChange(true) }) { Icon(Icons.Filled.MoreVert, "Opções da conta") }
-    DropdownMenu(expanded = menu, onDismissRequest = { onMenuChange(false) }) {
-        DropdownMenuItem(text = { Text("Atualizar") }, onClick = { onMenuChange(false); onRefresh() })
-        DropdownMenuItem(text = { Text("Entrar de novo") }, onClick = { onMenuChange(false); onReauthenticate() })
-        DropdownMenuItem(text = { Text("Remover conta") }, onClick = { onMenuChange(false); onRemove() })
+    Box {
+        IconButton(onClick = { onMenuChange(true) }) { Icon(Icons.Filled.MoreVert, "Opções da conta") }
+        DropdownMenu(expanded = menu, onDismissRequest = { onMenuChange(false) }) {
+            DropdownMenuItem(text = { Text("Atualizar") }, onClick = { onMenuChange(false); onRefresh() })
+            DropdownMenuItem(text = { Text("Entrar de novo") }, onClick = { onMenuChange(false); onReauthenticate() })
+            DropdownMenuItem(text = { Text("Remover conta") }, onClick = { onMenuChange(false); onRemove() })
+        }
     }
 }
 

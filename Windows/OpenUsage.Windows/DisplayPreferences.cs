@@ -8,6 +8,15 @@ public enum DashboardLayout { Cards, List }
 public enum UsageDisplay { Used, Remaining }
 public enum ResetDisplay { Countdown, Exact }
 public enum AppLanguage { Auto, PtBr, En }
+public enum RefreshInterval
+{
+    Manual = 0,
+    OneMinute = 1,
+    TwoMinutes = 2,
+    FiveMinutes = 5,
+    FifteenMinutes = 15,
+    ThirtyMinutes = 30
+}
 [Flags]
 public enum MiniDockEdges { None = 0, Left = 1, Top = 2, Right = 4, Bottom = 8 }
 
@@ -20,6 +29,7 @@ public sealed class DisplayPreferences
     public UsageDisplay Usage { get; set; } = UsageDisplay.Remaining;
     public ResetDisplay Reset { get; set; } = ResetDisplay.Countdown;
     public AppLanguage Language { get; set; } = AppLanguage.Auto;
+    public RefreshInterval RefreshInterval { get; set; } = RefreshInterval.FiveMinutes;
     public bool FavoritesOnly { get; set; }
     public bool HideAccountNames { get; set; }
     public int TextSize { get; set; } = 100;
@@ -40,10 +50,32 @@ public sealed class DisplayPreferences
     public double MiniY { get; set; } = -1;
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsValid => Enum.IsDefined(Theme) && Enum.IsDefined(Density) && Enum.IsDefined(Layout)
-        && Enum.IsDefined(Usage) && Enum.IsDefined(Reset) && Enum.IsDefined(Language) && TextSize is 100 or 110 or 125
+        && Enum.IsDefined(Usage) && Enum.IsDefined(Reset) && Enum.IsDefined(Language)
+        && Enum.IsDefined(RefreshInterval) && TextSize is 100 or 110 or 125
         && WarningLeft is >= 20 and <= 70 && WarningLeft % 5 == 0
         && CriticalLeft is >= 5 and <= 25 && CriticalLeft % 5 == 0
         && CriticalLeft < WarningLeft;
+
+    public TimeSpan? PrimaryRefreshInterval() => PrimaryRefreshInterval(RefreshInterval);
+
+    public TimeSpan? SecondaryRefreshInterval() => SecondaryRefreshInterval(RefreshInterval);
+
+    public bool IsStale(DateTimeOffset fetchedAt, DateTimeOffset now)
+        => PrimaryRefreshInterval() is { } interval && fetchedAt < now - interval;
+
+    public static TimeSpan? PrimaryRefreshInterval(RefreshInterval interval) => interval switch
+    {
+        RefreshInterval.Manual => null,
+        RefreshInterval.OneMinute => TimeSpan.FromMinutes(1),
+        RefreshInterval.TwoMinutes => TimeSpan.FromMinutes(2),
+        RefreshInterval.FiveMinutes => TimeSpan.FromMinutes(5),
+        RefreshInterval.FifteenMinutes => TimeSpan.FromMinutes(15),
+        RefreshInterval.ThirtyMinutes => TimeSpan.FromMinutes(30),
+        _ => null
+    };
+
+    public static TimeSpan? SecondaryRefreshInterval(RefreshInterval interval)
+        => PrimaryRefreshInterval(interval) is { } primary ? TimeSpan.FromTicks(primary.Ticks / 2) : null;
 
     public void SetWarningLeft(int value)
     {

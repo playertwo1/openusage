@@ -100,7 +100,11 @@ internal sealed class AccountRefreshCoordinator
             }
         }
         if (state.RetryAfter > now) return;
-        if (!force && state.FetchedAt > now.AddMinutes(-5)) return;
+        if (!force && state.FetchedAt is DateTimeOffset fetchedAt)
+        {
+            var interval = store.State.Display.PrimaryRefreshInterval();
+            if (interval is null || fetchedAt > now - interval.Value) return;
+        }
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetimeToken);
         activeRequests[account.Id] = timeout;
         timeout.CancelAfter(primaryTimeout);
@@ -244,7 +248,8 @@ internal sealed class AccountRefreshCoordinator
 
     private void SaveBackoff(Account account, AccountStatus state, ProviderException error)
     {
-        state.RetryAfter = error.RetryAfter ?? clock().AddMinutes(account.Kind == ProviderKind.Claude ? 60 : 5);
+        state.RetryAfter = error.RetryAfter
+            ?? (error.RetryAfterDelay is { } delay ? clock() + delay : clock().AddMinutes(account.Kind == ProviderKind.Claude ? 60 : 5));
         try
         {
             if (store.State.Accounts.Any(a => a.Id == account.Id))

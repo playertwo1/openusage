@@ -1,5 +1,6 @@
 package com.openusage.companion.ui.settings
 
+import android.content.Context
 import android.util.Size
 import androidx.activity.compose.BackHandler
 import androidx.camera.core.CameraSelector
@@ -16,6 +17,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -29,8 +31,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -40,7 +44,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.google.common.util.concurrent.ListenableFuture
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.DecodeHintType
@@ -50,8 +56,12 @@ import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
 import com.openusage.ui.CompanionTokens
 import java.nio.ByteBuffer
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+
+internal const val CAMERA_INIT_ERROR_MESSAGE =
+    "Não foi possível iniciar a câmera neste aparelho. Feche o leitor e digite o código manualmente."
 
 @Composable
 fun QrScannerOverlay(
@@ -60,10 +70,36 @@ fun QrScannerOverlay(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    QrScannerOverlayContent(
+        errorMessage = errorMessage,
+        onQrDecoded = onQrDecoded,
+        onClose = onClose,
+        modifier = modifier,
+    )
+}
+
+@Composable
+internal fun QrScannerOverlayContent(
+    errorMessage: String?,
+    onQrDecoded: (String) -> Boolean,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+    cameraProviderFutureFactory: (Context) -> ListenableFuture<ProcessCameraProvider> = {
+        ProcessCameraProvider.getInstance(it)
+    },
+    bindCamera: (
+        providerFuture: ListenableFuture<ProcessCameraProvider>,
+        lifecycleOwner: LifecycleOwner,
+        previewView: PreviewView,
+        analyzerExecutor: Executor,
+        analyzer: ImageAnalysis.Analyzer,
+    ) -> BoundCameraSession = ::bindDefaultBackCamera,
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentOnQrDecoded by rememberUpdatedState(onQrDecoded)
     val handled = remember { AtomicBoolean(false) }
+    var cameraError by remember { mutableStateOf<String?>(null) }
     val previewView = remember {
         PreviewView(context).apply {
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
@@ -73,7 +109,7 @@ fun QrScannerOverlay(
     BackHandler(onBack = onClose)
 
     DisposableEffect(lifecycleOwner) {
-        val providerFuture = ProcessCameraProvider.getInstance(context)
+        cameraError = null
         val executor = Executors.newSingleThreadExecutor()
         val guard = QrScannerLifecycleGuard(
             handled = handled,
@@ -86,50 +122,40 @@ fun QrScannerOverlay(
             DecodeHintType.TRY_HARDER to true,
         )
 
-        providerFuture.addListener(
+        val providerFuture = runCatching {
+            cameraProviderFutureFactory(context)
+        }.onFailure {
+            if (!guard.isDisposed) {
+                cameraError = CAMERA_INIT_ERROR_MESSAGE
+            }
+        }.getOrNull()
+
+        providerFuture?.addListener(
             {
                 runCatching {
                     guard.onProviderReady {
-                        val provider = providerFuture.get()
-                        val preview = Preview.Builder().build().also {
-                            it.surfaceProvider = previewView.surfaceProvider
-                        }
-                        val resolution = ResolutionSelector.Builder()
-                            .setResolutionStrategy(
-                                ResolutionStrategy(
-                                    Size(1280, 720),
-                                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
-                                ),
-                            )
-                            .build()
-                        val analysis = ImageAnalysis.Builder()
-                            .setResolutionSelector(resolution)
-                            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                            .build()
-                        analysis.setAnalyzer(executor) { image ->
-                            try {
-                                if (!guard.shouldAnalyzeFrame()) return@setAnalyzer
-                                val text = decodeQrFromImage(image, reader, hints, scratchBuffer)
-                                    ?: return@setAnalyzer
-                                ContextCompat.getMainExecutor(context).execute {
-                                    guard.dispatchDecodedQr(text, currentOnQrDecoded)
-                                }
-                            } finally {
-                                image.close()
-                            }
-                        }
-
-                        provider.unbindAll()
-                        provider.bindToLifecycle(
+                        bindCamera(
+                            providerFuture,
                             lifecycleOwner,
-                            CameraSelector.DEFAULT_BACK_CAMERA,
-                            preview,
-                            analysis,
+                            previewView,
+                            executor,
+                            ImageAnalysis.Analyzer { image ->
+                                try {
+                                    if (!guard.shouldAnalyzeFrame()) return@Analyzer
+                                    val text = decodeQrFromImage(image, reader, hints, scratchBuffer)
+                                        ?: return@Analyzer
+                                    ContextCompat.getMainExecutor(context).execute {
+                                        guard.dispatchDecodedQr(text, currentOnQrDecoded)
+                                    }
+                                } finally {
+                                    image.close()
+                                }
+                            },
                         )
-                        BoundCameraSession(
-                            clearAnalyzer = { analysis.clearAnalyzer() },
-                            unbindAll = { provider.unbindAll() },
-                        )
+                    }
+                }.onFailure {
+                    if (!guard.isDisposed) {
+                        cameraError = CAMERA_INIT_ERROR_MESSAGE
                     }
                 }
             },
@@ -178,12 +204,14 @@ fun QrScannerOverlay(
                 color = CompanionTokens.TextPrimary,
                 textAlign = TextAlign.Center,
             )
-            if (errorMessage != null) {
+            val displayedError = errorMessage ?: cameraError
+            if (displayedError != null) {
                 Text(
-                    text = errorMessage,
+                    text = displayedError,
                     style = MaterialTheme.typography.bodySmall,
                     color = CompanionTokens.WarningAccent,
                     textAlign = TextAlign.Center,
+                    modifier = Modifier.testTag("qr-scanner-error"),
                 )
             }
             Button(
@@ -194,12 +222,55 @@ fun QrScannerOverlay(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
                     .testTag("btn-close-qr-scanner"),
             ) {
                 Text("Cancelar")
             }
         }
     }
+}
+
+private fun bindDefaultBackCamera(
+    providerFuture: ListenableFuture<ProcessCameraProvider>,
+    lifecycleOwner: LifecycleOwner,
+    previewView: PreviewView,
+    analyzerExecutor: Executor,
+    analyzer: ImageAnalysis.Analyzer,
+): BoundCameraSession {
+    val provider = providerFuture.get()
+    val preview = Preview.Builder().build().also {
+        it.surfaceProvider = previewView.surfaceProvider
+    }
+    val resolution = ResolutionSelector.Builder()
+        .setResolutionStrategy(
+            ResolutionStrategy(
+                Size(1280, 720),
+                ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
+            ),
+        )
+        .build()
+    val analysis = ImageAnalysis.Builder()
+        .setResolutionSelector(resolution)
+        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+        .build()
+    analysis.setAnalyzer(analyzerExecutor, analyzer)
+    try {
+        provider.unbindAll()
+        provider.bindToLifecycle(
+            lifecycleOwner,
+            CameraSelector.DEFAULT_BACK_CAMERA,
+            preview,
+            analysis,
+        )
+    } catch (e: Throwable) {
+        runCatching { analysis.clearAnalyzer() }
+        throw e
+    }
+    return BoundCameraSession(
+        clearAnalyzer = { analysis.clearAnalyzer() },
+        unbindAll = { provider.unbindAll() },
+    )
 }
 
 internal data class BoundCameraSession(

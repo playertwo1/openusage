@@ -59,6 +59,24 @@ public static partial class AppStrings
         _ => language.ToString()
     };
 
+    public static string RefreshIntervalOptionLabel(RefreshInterval interval, DisplayPreferences? display = null) => interval switch
+    {
+        RefreshInterval.Manual => Get("Settings.RefreshInterval.Manual", display),
+        RefreshInterval.OneMinute => Get("Settings.RefreshInterval.OneMinute", display),
+        RefreshInterval.TwoMinutes => Get("Settings.RefreshInterval.TwoMinutes", display),
+        RefreshInterval.FiveMinutes => Get("Settings.RefreshInterval.FiveMinutes", display),
+        RefreshInterval.FifteenMinutes => Get("Settings.RefreshInterval.FifteenMinutes", display),
+        RefreshInterval.ThirtyMinutes => Get("Settings.RefreshInterval.ThirtyMinutes", display),
+        _ => interval.ToString()
+    };
+
+    public static string RefreshStatusText(DisplayPreferences? display = null) => (display?.RefreshInterval ?? RefreshInterval.FiveMinutes) switch
+    {
+        RefreshInterval.Manual => Get("Status.RefreshManual", display),
+        RefreshInterval.OneMinute => Get("Status.RefreshesEveryOneMinute", display),
+        var interval => Format("Status.RefreshesEveryMinutes", display, (int)interval)
+    };
+
     public static string MetricWindowLabel(string label, DisplayPreferences? display = null) => label switch
     {
         "Session" => Get("Alert.Window.Session", display),
