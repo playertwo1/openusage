@@ -25,6 +25,10 @@ public sealed partial class ShellView : WpfUserControl
         System.Windows.MessageBox.Show(message, title, MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
     internal Action<string, string> ErrorRequested { get; set; } = (message, title) =>
         System.Windows.MessageBox.Show(message, title, MessageBoxButton.OK, MessageBoxImage.Error);
+    internal Func<int, CancellationToken, Task<string?>> FindServeHttpsUrlAsync { get; set; } =
+        TailscaleBridgeHelper.FindServeHttpsUrlAsync;
+    internal Func<int, CancellationToken, Task<(bool Ok, string? Url, string? Error)>> EnsureServeHttpsUrlAsync { get; set; } =
+        TailscaleBridgeHelper.EnsureServeHttpsUrlAsync;
     public event Action? BluetoothCompanionChanged;
     public Func<(string Code, DateTimeOffset ExpiresAt)>? BluetoothPairRequested;
     public Func<Task<BluetoothAvailability>>? BluetoothAvailabilityRequested;
@@ -52,6 +56,7 @@ public sealed partial class ShellView : WpfUserControl
     private string? appearance;
     private string? localizedChromeSignature;
     private bool pendingLayoutFit;
+    private Action? syncSettingsDisplayState;
 
     public double MeasureContentHeight(double width)
     {
@@ -157,11 +162,13 @@ public sealed partial class ShellView : WpfUserControl
         if (page == "Settings") SetSettingsPage(preserveScroll: preserveSettingsScroll);
         else if (page == "Accounts")
         {
+            syncSettingsDisplayState = null;
             pageHost.Content = Accounts;
             Accounts.Render(store, statuses);
         }
         else
         {
+            syncSettingsDisplayState = null;
             if (overviewPage is null)
             {
                 overviewPage = new Grid();
@@ -293,6 +300,7 @@ public sealed partial class ShellView : WpfUserControl
                     ContentChanged?.Invoke();
                 }
             }
+            if (currentPage == "Settings") syncSettingsDisplayState?.Invoke();
             UpdateQuickSelection();
         }
         catch (Exception error)

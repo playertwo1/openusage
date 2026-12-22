@@ -418,8 +418,10 @@ public static class UiChecks
         Check(Descendants(shell.Dashboard).OfType<C.Button>().Any(b => Equals(b.Content, "Add Account")), "Empty View Must Offer Account Setup");
         CheckReauthenticationAndInlineRecovery(directory, renderPath);
         CheckSettingsConfirmationsAndAccessibility(directory);
+        CheckMiniWidgetSettingsAndPairingReliability(directory);
         CheckHighContrastResetsFavoritesAndTooltips(directory);
         CheckSettingsDialogsAndMiniWidgetUx(directory);
+        CheckMiniWidgetSeverityCues();
     }
 
     private static void CheckReauthenticationAndInlineRecovery(string directory, string? renderPath)
@@ -615,8 +617,14 @@ public static class UiChecks
         settingsShell.Navigate("Settings");
         Render(settingsShell, 440, 700, null);
 
-        var revokeButtons = Descendants(settingsShell).OfType<C.Button>().Where(b => AutomationProperties.GetName(b) == "Revoke").ToArray();
+        var qrImage = Descendants(settingsShell).OfType<C.Image>().Single(i => AutomationProperties.GetName(i) == "Android pairing QR code");
+        Check(!string.IsNullOrWhiteSpace(AutomationProperties.GetName(qrImage)), "Pairing QR Image Must Expose A Localized Accessible Name");
+
+        var revokeButtons = Descendants(settingsShell).OfType<C.Button>().Where(b => Equals(b.Content, "Revoke")).ToArray();
         Check(revokeButtons.Length == 2, "Each Paired Device Must Render A Revoke Button");
+        Check(AutomationProperties.GetName(revokeButtons[0]) == "Revoke Pixel 9 (dev-https-1)"
+            && AutomationProperties.GetName(revokeButtons[1]) == "Revoke Galaxy S24 (dev-ble-1)",
+            "Each Paired Device Revoke Button Must Include Its Device Label In AutomationProperties.Name");
         confirmAnswer = false;
         Click(revokeButtons[0]);
         Check(confirmCalls.Count == 1 && confirmCalls[0].Message.Contains("Pixel 9"), "Per-Device Revoke Must Prompt With Device Name");
@@ -681,6 +689,198 @@ public static class UiChecks
         Descendants(settingsShell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Local Tailscale Bridge").IsChecked = false;
         Check(confirmCalls.Count == 0 && !settingsStore.State.Companion.Enabled && settingsStore.State.Companion.PairedDevices.Single().Id == bleDevice.Id,
             "Disabling LocalBridge With Zero HTTPS Devices Must Not Prompt");
+    }
+
+    private static void CheckMiniWidgetSettingsAndPairingReliability(string directory)
+    {
+        static void WaitUntil(System.Windows.Threading.Dispatcher dispatcher, Func<bool> condition, string failureMessage)
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(3);
+            while (DateTime.UtcNow < deadline)
+            {
+                var frame = new System.Windows.Threading.DispatcherFrame();
+                dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() => frame.Continue = false));
+                System.Windows.Threading.Dispatcher.PushFrame(frame);
+                if (condition()) return;
+                Thread.Sleep(10);
+            }
+            Check(condition(), failureMessage);
+        }
+
+        // 1. Mini Widget off disables & mutes dependent controls; toggling updates in place without resetting scroll or pairing state.
+        var miniStore = new AccountStore(Path.Combine(directory, "settings-mini-state"));
+        miniStore.Edit(s =>
+        {
+            s.Display.Language = AppLanguage.En;
+            s.Display.Theme = ColorTheme.Light;
+            s.Display.MiniWidget = false;
+            s.Companion.Enabled = true;
+        });
+        var fixedExpires = new DateTimeOffset(2026, 12, 22, 12, 30, 0, TimeSpan.Zero);
+        var miniShell = new ShellView(miniStore, false)
+        {
+            FindServeHttpsUrlAsync = (_, _) => Task.FromResult<string?>("https://host.tail.ts.net:8444"),
+            CompanionPairRequested = () => ("123456", fixedExpires),
+        };
+        miniShell.Navigate("Settings");
+        Render(miniShell, 440, 400, null);
+        WaitUntil(miniShell.Dispatcher,
+            () => Descendants(miniShell).OfType<C.TextBlock>().Any(t => t.Text == "https://host.tail.ts.net:8444"),
+            "Serve Status Discovery Must Populate Discovered HTTPS URL");
+
+        var miniTexts = Descendants(miniShell).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
+        Check(miniTexts.Contains(AppStrings.Get("Settings.Group.MiniWidget", miniStore.State.Display)),
+            "Settings Must Render A Dedicated Mini Widget Group");
+        Check(miniTexts.Contains(AppStrings.Get("Settings.Orientation.Hint", miniStore.State.Display))
+            && miniTexts.Contains(AppStrings.Get("Settings.AlwaysOnTop.Hint", miniStore.State.Display))
+            && miniTexts.Contains(AppStrings.Get("Settings.LockPosition.Hint", miniStore.State.Display)),
+            "Mini Widget Sub-Settings Must Render Localized Hints");
+
+        var miniToggle = Descendants(miniShell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Mini Widget");
+        var styleControl = Descendants(miniShell).OfType<C.ComboBox>().Single(c => AutomationProperties.GetName(c) == "Mini Widget Style");
+        var orientationControl = Descendants(miniShell).OfType<C.ComboBox>().Single(c => AutomationProperties.GetName(c) == "Orientation");
+        var onTopControl = Descendants(miniShell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Always On Top");
+        var lockControl = Descendants(miniShell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Lock Position");
+        FrameworkElement[] dependents = [styleControl, orientationControl, onTopControl, lockControl];
+
+        Check(miniToggle.IsEnabled && miniToggle.IsChecked == false, "Mini Widget Toggle Must Start Enabled And Off");
+        Check(dependents.All(c => !c.IsEnabled), "Dependent Mini Widget Controls Must Render Disabled When Mini Widget Is Off");
+        Check(dependents.All(c => c.Parent is C.Grid row && !row.IsEnabled && row.Children[0].Opacity < 1.0),
+            "Dependent Mini Widget Rows Must Render Muted And Disabled When Mini Widget Is Off");
+
+        var generateButton = Descendants(miniShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Generate Code");
+        Click(generateButton);
+        var qrImage = Descendants(miniShell).OfType<C.Image>().Single(i => AutomationProperties.GetName(i) == "Android pairing QR code");
+        var qrCard = (C.Border)qrImage.Parent;
+        Check(qrCard.Visibility == Visibility.Visible && qrImage.Source is not null, "Generate Code Must Render Visible QR Card When Serve URL Is Known");
+
+        var scroll = Descendants(miniShell).OfType<C.ScrollViewer>().First();
+        scroll.ScrollToVerticalOffset(120);
+        Render(miniShell, 440, 400, null);
+        Check(scroll.VerticalOffset >= 100, "Settings ScrollViewer Must Scroll Before Mini Widget Toggle");
+
+        miniToggle.IsChecked = true;
+        Render(miniShell, 440, 400, null);
+        Check(miniStore.State.Display.MiniWidget, "Toggling Mini Widget On Must Persist");
+        Check(dependents.All(c => c.IsEnabled) && dependents.All(c => c.Parent is C.Grid row && row.IsEnabled && row.Children[0].Opacity == 1.0),
+            "Turning Mini Widget On Must Immediately Enable And Unmute Dependent Controls");
+        Check(ReferenceEquals(scroll, Descendants(miniShell).OfType<C.ScrollViewer>().First()) && scroll.VerticalOffset >= 100,
+            "Toggling Mini Widget Must Preserve Settings Page Instance And Scroll Position");
+        Check(qrCard.Visibility == Visibility.Visible && Descendants(miniShell).OfType<C.TextBlock>().Any(t => t.Text.Contains("123456")),
+            "Toggling Mini Widget Must Preserve Active Companion Pairing Code And QR State");
+
+        miniToggle.IsChecked = false;
+        Check(dependents.All(c => !c.IsEnabled) && dependents.All(c => c.Parent is C.Grid row && !row.IsEnabled && row.Children[0].Opacity < 1.0),
+            "Turning Mini Widget Off Must Immediately Disable And Mute Dependent Controls");
+
+        // 2. Repeated Generate Code clicks while Serve setup is in flight debounce Serve calls, never overwrite with stale code, and show CodeWithQr.
+        var raceStore = new AccountStore(Path.Combine(directory, "settings-pair-race"));
+        raceStore.Edit(s => { s.Display.Language = AppLanguage.En; s.Display.Theme = ColorTheme.Light; s.Companion.Enabled = true; });
+        var codeSeq = 0;
+        var ensureCalls = 0;
+        var serveTcs = new TaskCompletionSource<(bool Ok, string? Url, string? Error)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var raceShell = new ShellView(raceStore, false)
+        {
+            FindServeHttpsUrlAsync = (_, _) => Task.FromResult<string?>(null),
+            EnsureServeHttpsUrlAsync = (_, _) => { ensureCalls++; return serveTcs.Task; },
+            CompanionPairRequested = () => ($"{++codeSeq:D6}", fixedExpires),
+        };
+        raceShell.Navigate("Settings");
+        Render(raceShell, 440, 700, null);
+        WaitUntil(raceShell.Dispatcher,
+            () => Descendants(raceShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Enable HTTPS").Visibility == Visibility.Visible,
+            "Missing Serve URL Must Show Enable HTTPS Button");
+
+        var raceGenerate = Descendants(raceShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Generate Code");
+        var raceExpose = Descendants(raceShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Enable HTTPS");
+        var raceQrImage = Descendants(raceShell).OfType<C.Image>().Single(i => AutomationProperties.GetName(i) == "Android pairing QR code");
+        var raceQrCard = (C.Border)raceQrImage.Parent;
+
+        Click(raceGenerate); // 000001
+        Click(raceGenerate); // 000002
+        Check(ensureCalls == 1, "Overlapping Generate Code Clicks Must Debounce EnsureServeHttpsUrlAsync");
+        Check(!raceExpose.IsEnabled, "Enable HTTPS Button Must Be Disabled While Serve Setup Is In Flight");
+        Check(Descendants(raceShell).OfType<C.TextBlock>().Any(t => t.Text.Contains("000002") && t.Text.Contains("preparing QR")),
+            "Latest Generate Code Click Must Immediately Replace Older Code In Preparing Text");
+
+        serveTcs.SetResult((true, "https://pair.tail.ts.net:8444", null));
+        WaitUntil(raceShell.Dispatcher, () => raceQrCard.Visibility == Visibility.Visible && raceExpose.IsEnabled,
+            "Completing Serve Setup Must Display QR Card And Re-Enable Serve Button");
+
+        var expectedExpires = fixedExpires.ToLocalTime().ToString("HH:mm", AppStrings.CultureFor(raceStore.State.Display));
+        var expectedWithQr = AppStrings.Format("Settings.Companion.CodeWithQr", raceStore.State.Display, "000002", expectedExpires);
+        Check(Descendants(raceShell).OfType<C.TextBlock>().Any(t => t.Text == expectedWithQr),
+            "Successful PreparePairingQrAsync Must Show CodeWithQr For Latest Active Code");
+        Check(!Descendants(raceShell).OfType<C.TextBlock>().Any(t => t.Text.Contains("000001")),
+            "Stale Pairing Generation Must Never Overwrite Latest Pairing Code");
+        Check(raceQrImage.Source is not null, "Successful PreparePairingQrAsync Must Render QR Image");
+
+        // 3. No Serve URL falls back to CodeOnly without QR card.
+        var noUrlStore = new AccountStore(Path.Combine(directory, "settings-pair-nourl"));
+        noUrlStore.Edit(s => { s.Display.Language = AppLanguage.En; s.Display.Theme = ColorTheme.Light; s.Companion.Enabled = true; });
+        var noUrlShell = new ShellView(noUrlStore, false)
+        {
+            FindServeHttpsUrlAsync = (_, _) => Task.FromResult<string?>(null),
+            EnsureServeHttpsUrlAsync = (_, _) => Task.FromResult<(bool, string?, string?)>((false, null, "Tailscale CLI was not found.")),
+            CompanionPairRequested = () => ("654321", fixedExpires),
+        };
+        noUrlShell.Navigate("Settings");
+        Render(noUrlShell, 440, 700, null);
+        Click(Descendants(noUrlShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Generate Code"));
+        var expectedCodeOnly = AppStrings.Format("Settings.Companion.CodeOnly", noUrlStore.State.Display, "654321", expectedExpires);
+        WaitUntil(noUrlShell.Dispatcher,
+            () => Descendants(noUrlShell).OfType<C.TextBlock>().Any(t => t.Text == expectedCodeOnly),
+            "Missing Serve URL Must Fall Back To CodeOnly Text");
+        var noUrlQrCard = (C.Border)Descendants(noUrlShell).OfType<C.Image>().Single(i => AutomationProperties.GetName(i) == "Android pairing QR code").Parent;
+        Check(noUrlQrCard.Visibility == Visibility.Collapsed, "Missing Serve URL Must Keep QR Card Collapsed");
+
+        // 4. Unexpected exceptions in LoadServeStatusAsync, exposeServeButton.Click, and PreparePairingQrAsync clear loading text and show friendly fallback.
+        var errStore = new AccountStore(Path.Combine(directory, "settings-pair-errors"));
+        errStore.Edit(s => { s.Display.Language = AppLanguage.En; s.Display.Theme = ColorTheme.Light; s.Companion.Enabled = true; });
+        var errLogDir = Path.Combine(directory, "settings-pair-errors-log");
+        Directory.CreateDirectory(errLogDir);
+        var originalLogDir = AppLog.LogDirectoryOverride;
+        AppLog.LogDirectoryOverride = errLogDir;
+        try
+        {
+            var friendlyGeneric = AppStrings.Get("Error.Generic", errStore.State.Display);
+            var errShell = new ShellView(errStore, false)
+            {
+                FindServeHttpsUrlAsync = (_, _) => Task.FromException<string?>(new InvalidOperationException("status boom")),
+                EnsureServeHttpsUrlAsync = (_, _) => Task.FromException<(bool, string?, string?)>(new InvalidOperationException("serve boom")),
+                CompanionPairRequested = () => ("777888", fixedExpires),
+            };
+            errShell.Navigate("Settings");
+            Render(errShell, 440, 700, null);
+
+            WaitUntil(errShell.Dispatcher,
+                () => Descendants(errShell).OfType<C.TextBlock>().Any(t => t.Text == friendlyGeneric),
+                "LoadServeStatusAsync Exception Must Clear Checking Text And Show Friendly Fallback");
+            Check(!Descendants(errShell).OfType<C.TextBlock>().Any(t => t.Text == AppStrings.Get("Settings.Companion.CheckingServe", errStore.State.Display)),
+                "Checking Tailscale Serve Loading Text Must Not Remain Stuck After Exception");
+
+            var errExpose = Descendants(errShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Enable HTTPS");
+            Check(errExpose.Visibility == Visibility.Visible && errExpose.IsEnabled, "Enable HTTPS Must Be Available After Status Exception");
+            Click(errExpose);
+            WaitUntil(errShell.Dispatcher,
+                () => errExpose.IsEnabled && Descendants(errShell).OfType<C.TextBlock>().Any(t => t.Text == friendlyGeneric),
+                "Enable HTTPS Exception Must Clear Configuring Text And Re-Enable Button");
+            Check(!Descendants(errShell).OfType<C.TextBlock>().Any(t => t.Text == AppStrings.Get("Settings.Companion.ConfiguringServe", errStore.State.Display)),
+                "Configuring Tailscale Serve Loading Text Must Not Remain Stuck After Exception");
+
+            var errGenerate = Descendants(errShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Generate Code");
+            Click(errGenerate);
+            var expectedErrCodeOnly = AppStrings.Format("Settings.Companion.CodeOnly", errStore.State.Display, "777888", expectedExpires);
+            var expectedServeRunHint = AppStrings.Format("Settings.Companion.ServeRunHint", errStore.State.Display, friendlyGeneric, errStore.State.Companion.Port);
+            WaitUntil(errShell.Dispatcher,
+                () => Descendants(errShell).OfType<C.TextBlock>().Any(t => t.Text == expectedErrCodeOnly)
+                    && Descendants(errShell).OfType<C.TextBlock>().Any(t => t.Text == expectedServeRunHint),
+                "PreparePairingQrAsync Exception Must Clear Preparing QR Text And Show Actionable Fallback");
+        }
+        finally
+        {
+            AppLog.LogDirectoryOverride = originalLogDir;
+        }
     }
 
     private static void CheckHighContrastResetsFavoritesAndTooltips(string directory)
@@ -1007,6 +1207,184 @@ public static class UiChecks
             Check(ReferenceEquals(alertBorder.Background, highContrastSurface),
                 "AlertForm Pill Background Must Dynamically Resolve Surface Resource");
         }
+    }
+
+    private static void CheckMiniWidgetSeverityCues()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var codex = new Account(Guid.NewGuid(), ProviderKind.Codex, "Personal", new Credential("fixture-only"));
+        var claude = new Account(Guid.NewGuid(), ProviderKind.Claude, "Work", new Credential("fixture-only"));
+        var cursor = new Account(Guid.NewGuid(), ProviderKind.Cursor, "Side", new Credential("fixture-only"));
+        var ahead = WeeklyPace.From(new Metric("Weekly", 55, ResetsAt: now.AddHours(115)), [], now)!;
+        Check(ahead.RunsOut, "Weekly Pace Fixture Must Be Above Pace");
+
+        // Intentionally leave Display = null on MiniRow to verify Render evaluates active display thresholds.
+        var warningRow = new MiniRow(codex, "Cx", new Metric("Session", 75), new Metric("Weekly", 55, ResetsAt: now.AddHours(115)), ahead);
+        var criticalRow = new MiniRow(claude, "C", new Metric("Session", 90), new Metric("Weekly", 40), null);
+        var neutralRow = new MiniRow(cursor, "Cu", new Metric("Session", 20), null, null);
+        var mixedRows = new[] { warningRow, criticalRow, neutralRow };
+
+        var enDisplay = new DisplayPreferences { Language = AppLanguage.En, Usage = UsageDisplay.Remaining, MiniCollapsed = false };
+        var ptDisplay = new DisplayPreferences { Language = AppLanguage.PtBr, Usage = UsageDisplay.Remaining, MiniCollapsed = false };
+
+        // 1. Expanded mode: percentage severity tinting, static bar tones, cell a11y status, and High Contrast dynamic resolution.
+        var expanded = new MiniWidgetView();
+        expanded.Render(mixedRows, enDisplay);
+        Render(expanded, 480, 64, null);
+        Check(!Descendants(expanded).OfType<System.Windows.Shapes.Ellipse>().Any(),
+            "Expanded Mini Widget Must Not Draw Alert Dots");
+
+        C.TextBlock ValueBlock(string text) => Descendants(expanded).OfType<C.TextBlock>().Single(t => t.Text == text);
+        var warnSession = ValueBlock("25%");
+        var warnPaceWeekly = ValueBlock("45%");
+        var critSession = ValueBlock("10%");
+        var okWeekly = ValueBlock("60%");
+        var okSession = ValueBlock("80%");
+        var missingWeekly = ValueBlock("—");
+
+        Check(warnSession.ReadLocalValue(C.TextBlock.ForegroundProperty) is not SolidColorBrush
+            && ReferenceEquals(warnSession.Foreground, expanded.TryFindResource("Warning"))
+            && warnSession.FontWeight == FontWeights.SemiBold,
+            "Expanded Mini Warning Session Percentage Must Use Warning DynamicResource And SemiBold Weight");
+        Check(warnPaceWeekly.ReadLocalValue(C.TextBlock.ForegroundProperty) is not SolidColorBrush
+            && ReferenceEquals(warnPaceWeekly.Foreground, expanded.TryFindResource("Warning"))
+            && warnPaceWeekly.FontWeight == FontWeights.SemiBold,
+            "Expanded Mini Above-Pace Weekly Percentage Must Use Warning DynamicResource And SemiBold Weight");
+        Check(critSession.ReadLocalValue(C.TextBlock.ForegroundProperty) is not SolidColorBrush
+            && ReferenceEquals(critSession.Foreground, expanded.TryFindResource("Danger"))
+            && critSession.FontWeight == FontWeights.SemiBold,
+            "Expanded Mini Critical Percentage Must Use Danger DynamicResource And SemiBold Weight");
+        Check(ReferenceEquals(okWeekly.Foreground, expanded.TryFindResource("Foreground")) && okWeekly.FontWeight == FontWeights.Normal
+            && ReferenceEquals(okSession.Foreground, expanded.TryFindResource("Foreground")) && okSession.FontWeight == FontWeights.Normal
+            && ReferenceEquals(missingWeekly.Foreground, expanded.TryFindResource("Foreground")) && missingWeekly.FontWeight == FontWeights.Normal,
+            "Expanded Mini Normal And Missing Percentages Must Keep Foreground Brush And Normal Weight");
+
+        var barFills = Descendants(expanded).OfType<C.Grid>()
+            .Where(g => g.Height == 4 && g.Children.Count == 2)
+            .Select(g => (C.Border)g.Children[1])
+            .ToArray();
+        Check(barFills.Count(b => ReferenceEquals(b.Background, expanded.TryFindResource("S5h"))) == 3
+            && barFills.Count(b => ReferenceEquals(b.Background, expanded.TryFindResource("Swk"))) == 2,
+            "Expanded Mini Bar Fills Must Stay On Static S5h And Swk Brushes");
+
+        var enCells = Descendants(expanded).OfType<C.Grid>()
+            .Select(AutomationProperties.GetName)
+            .Where(n => !string.IsNullOrEmpty(n))
+            .ToArray();
+        Check(enCells.Single(n => n.StartsWith("ChatGPT:")).EndsWith(". Warning"),
+            "Expanded Mini Warning Cell Must Append Localized Warning Status To AutomationProperties.Name");
+        Check(enCells.Single(n => n.StartsWith("Claude:")).EndsWith(". Critical"),
+            "Expanded Mini Critical Cell Must Append Localized Critical Status To AutomationProperties.Name");
+        var neutralCellName = enCells.Single(n => n.StartsWith("Cursor:"));
+        Check(!neutralCellName.Contains("Warning") && !neutralCellName.Contains("Critical"),
+            "Expanded Mini Neutral Cell Must Omit Alert Status From AutomationProperties.Name");
+
+        var hcDanger = new SolidColorBrush(Colors.Magenta);
+        var hcWarning = new SolidColorBrush(Colors.Yellow);
+        expanded.Resources["Danger"] = hcDanger;
+        expanded.Resources["Warning"] = hcWarning;
+        Check(ReferenceEquals(critSession.Foreground, hcDanger) && ReferenceEquals(warnSession.Foreground, hcWarning),
+            "Expanded Mini Alerted Percentages Must Dynamically Resolve Overridden High Contrast Resources");
+        expanded.Resources.Remove("Danger");
+        expanded.Resources.Remove("Warning");
+
+        // Custom thresholds passed to Render must apply to MiniRow instances with Display = null.
+        var customThresholdDisplay = new DisplayPreferences { Language = AppLanguage.En, Usage = UsageDisplay.Remaining, WarningLeft = 40, CriticalLeft = 25 };
+        expanded.Render([warningRow], customThresholdDisplay);
+        Render(expanded, 220, 64, null);
+        var promotedCritical = Descendants(expanded).OfType<C.TextBlock>().Single(t => t.Text == "25%");
+        Check(ReferenceEquals(promotedCritical.Foreground, expanded.TryFindResource("Danger")),
+            "MiniRow With Null Display Must Evaluate Severity Using Render Display Thresholds");
+        Check(Descendants(expanded).OfType<C.Grid>().Select(AutomationProperties.GetName).Single(n => n.StartsWith("ChatGPT:")).EndsWith(". Critical"),
+            "MiniRow With Null Display Must Reflect Active Render Thresholds In Cell AutomationProperties.Name");
+
+        // Localized expanded cell status in pt-BR.
+        expanded.Render([warningRow, criticalRow], ptDisplay);
+        Render(expanded, 340, 64, null);
+        var ptCells = Descendants(expanded).OfType<C.Grid>()
+            .Select(AutomationProperties.GetName)
+            .Where(n => !string.IsNullOrEmpty(n))
+            .ToArray();
+        Check(ptCells.Single(n => n.StartsWith("ChatGPT:")).EndsWith(". Aviso")
+            && ptCells.Single(n => n.StartsWith("Claude:")).EndsWith(". Crítico"),
+            "Expanded Mini Cells Must Localize Alert Status In pt-BR");
+
+        // 2. Collapsed mode: neutral/empty Border, Warning/Danger BorderBrush, Danger precedence, docked edges, a11y/ToolTip, and High Contrast.
+        var collapsedEn = new DisplayPreferences { Language = AppLanguage.En, Usage = UsageDisplay.Remaining, MiniCollapsed = true };
+        var collapsedPt = new DisplayPreferences { Language = AppLanguage.PtBr, Usage = UsageDisplay.Remaining, MiniCollapsed = true };
+        var collapsed = new MiniWidgetView();
+
+        collapsed.Render([], collapsedEn);
+        collapsed.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+        Render(collapsed, collapsed.DesiredSize.Width, collapsed.DesiredSize.Height, null);
+        var emptyPill = (C.Button)collapsed.Content;
+        Check(ReferenceEquals(emptyPill.BorderBrush, collapsed.TryFindResource("Border"))
+            && AutomationProperties.GetName(emptyPill) == "Expand Mini Widget"
+            && Equals(emptyPill.ToolTip, AutomationProperties.GetName(emptyPill)),
+            "Empty Collapsed Mini Pill Must Keep Neutral Border And Unalerted Name And ToolTip");
+
+        collapsed.Render([neutralRow], collapsedEn);
+        collapsed.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+        Render(collapsed, collapsed.DesiredSize.Width, collapsed.DesiredSize.Height, null);
+        var neutralPill = (C.Button)collapsed.Content;
+        var neutralPillName = AutomationProperties.GetName(neutralPill);
+        Check(ReferenceEquals(neutralPill.BorderBrush, collapsed.TryFindResource("Border"))
+            && neutralPillName.StartsWith("Expand Mini Widget")
+            && !neutralPillName.Contains("Warning") && !neutralPillName.Contains("Critical")
+            && Equals(neutralPill.ToolTip, neutralPillName),
+            "Neutral Collapsed Mini Pill Must Keep Border Brush And Omit Alert Status");
+
+        collapsed.Render([warningRow], collapsedEn, MiniDockEdges.Left);
+        collapsed.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+        Render(collapsed, collapsed.DesiredSize.Width, collapsed.DesiredSize.Height, null);
+        var warningPill = (C.Button)collapsed.Content;
+        var warningPillName = AutomationProperties.GetName(warningPill);
+        Check(warningPill.ReadLocalValue(C.Control.BorderBrushProperty) is not SolidColorBrush
+            && ReferenceEquals(warningPill.BorderBrush, collapsed.TryFindResource("Warning"))
+            && warningPill.BorderThickness.Left == 0
+            && Descendants(warningPill).OfType<C.Viewbox>().Count() == 1
+            && !Descendants(warningPill).OfType<C.TextBlock>().Any()
+            && !Descendants(warningPill).OfType<System.Windows.Shapes.Ellipse>().Any(),
+            "Warning Collapsed Mini Pill Must Bind BorderBrush To Warning While Preserving Docked Edge And Icon-Only Chrome");
+        Check(warningPillName.StartsWith("Expand Mini Widget") && warningPillName.EndsWith(". Warning")
+            && Equals(warningPill.ToolTip, warningPillName),
+            "Warning Collapsed Mini Pill Must Keep Expand Prefix And Matching Warning Name And ToolTip");
+
+        collapsed.Render([warningRow, criticalRow], collapsedEn, MiniDockEdges.Top);
+        collapsed.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+        Render(collapsed, collapsed.DesiredSize.Width, collapsed.DesiredSize.Height, null);
+        var dangerPill = (C.Button)collapsed.Content;
+        var dangerPillName = AutomationProperties.GetName(dangerPill);
+        var dangerChrome = Descendants(dangerPill).OfType<C.Border>().First();
+        Check(dangerPill.ReadLocalValue(C.Control.BorderBrushProperty) is not SolidColorBrush
+            && ReferenceEquals(dangerPill.BorderBrush, collapsed.TryFindResource("Danger"))
+            && ReferenceEquals(dangerChrome.BorderBrush, collapsed.TryFindResource("Danger"))
+            && dangerPill.BorderThickness.Top == 0
+            && Descendants(dangerPill).OfType<C.Viewbox>().Count() == 2
+            && !Descendants(dangerPill).OfType<C.TextBlock>().Any(),
+            "Mixed Warning And Danger Collapsed Mini Pill Must Prioritize Danger On BorderBrush");
+        Check(dangerPillName.StartsWith("Expand Mini Widget") && dangerPillName.EndsWith(". Critical")
+            && Equals(dangerPill.ToolTip, dangerPillName),
+            "Critical Collapsed Mini Pill Must Keep Expand Prefix And Matching Critical Name And ToolTip");
+
+        collapsed.Resources["Danger"] = hcDanger;
+        Check(ReferenceEquals(dangerPill.BorderBrush, hcDanger) && ReferenceEquals(dangerChrome.BorderBrush, hcDanger),
+            "Collapsed Mini Pill BorderBrush Must Dynamically Resolve High Contrast Danger Resource");
+        collapsed.Resources.Remove("Danger");
+
+        collapsed.Render([warningRow], collapsedPt);
+        collapsed.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+        Render(collapsed, collapsed.DesiredSize.Width, collapsed.DesiredSize.Height, null);
+        var ptWarnPill = (C.Button)collapsed.Content;
+        Check(AutomationProperties.GetName(ptWarnPill).EndsWith(". Aviso") && Equals(ptWarnPill.ToolTip, AutomationProperties.GetName(ptWarnPill)),
+            "Warning Collapsed Mini Pill Must Localize Status In pt-BR");
+
+        collapsed.Render([warningRow, criticalRow], collapsedPt);
+        collapsed.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+        Render(collapsed, collapsed.DesiredSize.Width, collapsed.DesiredSize.Height, null);
+        var ptCritPill = (C.Button)collapsed.Content;
+        Check(AutomationProperties.GetName(ptCritPill).EndsWith(". Crítico") && Equals(ptCritPill.ToolTip, AutomationProperties.GetName(ptCritPill)),
+            "Critical Collapsed Mini Pill Must Localize Status In pt-BR");
     }
 
     private static void Render(FrameworkElement element, double width, double height, string? path)
