@@ -18,6 +18,9 @@ public sealed class Api : IDisposable
     public async Task<JsonNode> SendAsync(HttpMethod method, string url, string? token = null,
         object? body = null, Dictionary<string, string>? headers = null, CancellationToken ct = default, bool allowOAuthError = false)
     {
+        var sendsCredential = token is not null
+            || headers?.Keys.Any(k => k.Equals("Authorization", StringComparison.OrdinalIgnoreCase) || k.Equals("Cookie", StringComparison.OrdinalIgnoreCase)) == true;
+        if (sendsCredential) ValidateCredentialUrl(url);
         using var request = new HttpRequestMessage(method, url);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         if (token is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -47,6 +50,15 @@ public sealed class Api : IDisposable
         }
         catch (System.Text.Json.JsonException) { throw new ProviderException("The Provider Returned An Invalid Response.", (int)response.StatusCode); }
     }
+    public static void ValidateCredentialUrl(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+            throw new ProviderException("Refusing to send credentials to an invalid URL.");
+        if (uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) return;
+        if (uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) && uri.IsLoopback) return;
+        throw new ProviderException("Refusing to send credentials over an insecure URL.");
+    }
+
     private static TimeSpan? RetryAfterDelay(HttpResponseMessage response)
     {
         var retry = response.Headers.RetryAfter;

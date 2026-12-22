@@ -15,6 +15,7 @@ internal sealed class AccountRefreshCoordinator
     private readonly Func<DateTimeOffset> clock;
     private readonly TimeSpan primaryTimeout;
     private readonly TimeSpan secondaryTimeout;
+    private readonly TimeSpan offlineRetryDelay;
     private readonly Action? onCacheWrite;
 
     public AccountRefreshCoordinator(
@@ -28,7 +29,8 @@ internal sealed class AccountRefreshCoordinator
         Func<DateTimeOffset>? clock = null,
         TimeSpan? primaryTimeout = null,
         TimeSpan? secondaryTimeout = null,
-        Action? onCacheWrite = null)
+        Action? onCacheWrite = null,
+        TimeSpan? offlineRetryDelay = null)
     {
         this.store = store;
         this.usage = usage;
@@ -40,7 +42,22 @@ internal sealed class AccountRefreshCoordinator
         this.clock = clock ?? (() => DateTimeOffset.UtcNow);
         this.primaryTimeout = primaryTimeout ?? TimeSpan.FromMinutes(2);
         this.secondaryTimeout = secondaryTimeout ?? TimeSpan.FromMinutes(1);
+        this.offlineRetryDelay = offlineRetryDelay ?? TimeSpan.FromSeconds(1);
         this.onCacheWrite = onCacheWrite;
+    }
+
+    internal static bool IsOfflineError(Exception error)
+    {
+        if (error is not HttpRequestException http) return false;
+        if (http.HttpRequestError is HttpRequestError.NameResolutionError or HttpRequestError.ConnectionError)
+            return true;
+        return http.InnerException is System.Net.Sockets.SocketException sock && sock.SocketErrorCode is
+            System.Net.Sockets.SocketError.NetworkUnreachable or
+            System.Net.Sockets.SocketError.HostUnreachable or
+            System.Net.Sockets.SocketError.NetworkDown or
+            System.Net.Sockets.SocketError.ConnectionReset or
+            System.Net.Sockets.SocketError.ConnectionAborted or
+            System.Net.Sockets.SocketError.HostNotFound;
     }
 
     public void CancelAccount(Guid accountId)
@@ -135,13 +152,24 @@ internal sealed class AccountRefreshCoordinator
                 }
             }
             UsageSnapshot snapshot;
-            try { snapshot = await usage.FetchAsync(account.Kind, credential, timeout.Token, force, account.Id).ConfigureAwait(false); }
-            catch (ProviderException error) when (error.StatusCode == 401 && credential.RefreshToken is not null)
+            var offlineAttempts = 0;
+            while (true)
             {
-                var latest = store.State.Accounts.FirstOrDefault(a => a.Id == account.Id);
-                if (latest is null) return;
-                credential = await RenewAsync(latest, timeout.Token).ConfigureAwait(false);
-                snapshot = await usage.FetchAsync(account.Kind, credential, timeout.Token, force, account.Id).ConfigureAwait(false);
+                try { snapshot = await usage.FetchAsync(account.Kind, credential, timeout.Token, force, account.Id).ConfigureAwait(false); break; }
+                catch (ProviderException error) when (error.StatusCode == 401 && credential.RefreshToken is not null)
+                {
+                    var latest = store.State.Accounts.FirstOrDefault(a => a.Id == account.Id);
+                    if (latest is null) return;
+                    credential = await RenewAsync(latest, timeout.Token).ConfigureAwait(false);
+                    snapshot = await usage.FetchAsync(account.Kind, credential, timeout.Token, force, account.Id).ConfigureAwait(false);
+                    break;
+                }
+                catch (Exception error) when (offlineAttempts < 2 && IsOfflineError(error) && !timeout.IsCancellationRequested && !lifetimeToken.IsCancellationRequested)
+                {
+                    offlineAttempts++;
+                    AppLog.Error($"Refresh offline retry {offlineAttempts}", error, account.Id);
+                    await Task.Delay(offlineRetryDelay, timeout.Token).ConfigureAwait(false);
+                }
             }
             if (!store.State.Accounts.Any(a => a.Id == account.Id)) return;
             var completedAt = clock();

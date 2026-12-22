@@ -312,6 +312,50 @@ try
     if (args.Length == 2 && args[0] == "--window") { UiChecks.WindowSmoke(directory, args[1]); return; }
     LoginChecks.Run();
     Check(WindowsIntegration.IsStartupApproved(null) && WindowsIntegration.IsStartupApproved([2, 0, 0]) && !WindowsIntegration.IsStartupApproved([3, 0, 0]) && !WindowsIntegration.IsStartupApproved([7]), "Launch At Sign-In Must Report Off When Disabled In Windows Startup Apps");
+    // U1.1: Refuse sending credentials over insecure/invalid URLs before making any HTTP call.
+    var rejectedInsecure = false;
+    var insecureHandlerCalled = false;
+    using (var guardApi = new Api(new LambdaHandler(_ => { insecureHandlerCalled = true; return new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent("{}") }; })))
+    {
+        try { guardApi.GetAsync("http://api.example.com/usage", token: "secret-token").GetAwaiter().GetResult(); }
+        catch (ProviderException) { rejectedInsecure = true; }
+        Check(rejectedInsecure && !insecureHandlerCalled, "Api Must Reject Non-Loopback HTTP Credential URL Without Sending Request");
+        Api.ValidateCredentialUrl("https://api.example.com/usage");
+        Api.ValidateCredentialUrl("http://127.0.0.1:12345/callback");
+        var badUrlRejected = false;
+        try { Api.ValidateCredentialUrl("not-a-url"); } catch (ProviderException) { badUrlRejected = true; }
+        Check(badUrlRejected, "Api.ValidateCredentialUrl Must Reject Invalid URLs");
+    }
+
+    // U1.2: Offline errors retry inside the same refresh without flashing an account error on transient drop.
+    Check(AccountRefreshCoordinator.IsOfflineError(new HttpRequestException(HttpRequestError.NameResolutionError, "dns")), "DNS Error Must Be Classified As Offline");
+    Check(AccountRefreshCoordinator.IsOfflineError(new HttpRequestException(HttpRequestError.ConnectionError, "conn")), "Connection Error Must Be Classified As Offline");
+    Check(!AccountRefreshCoordinator.IsOfflineError(new ProviderException("denied", 403)), "HTTP 403 Must Not Be Classified As Offline");
+    {
+        var offlineDir = Path.Combine(directory, "offline-retry");
+        var offlineStore = new AccountStore(offlineDir);
+        var offlineAcct = new Account(Guid.NewGuid(), ProviderKind.Ollama, "Offline Test", new Credential("key-offline"));
+        offlineStore.Add(offlineAcct);
+        var attempts = 0;
+        using var offlineApi = new Api(new LambdaHandler(req =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/api/balance")
+            {
+                attempts++;
+                if (attempts == 1) throw new HttpRequestException(HttpRequestError.NameResolutionError, "offline");
+                return new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent("""{"included":{"session":{"remaining_percent":80}}}""") };
+            }
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent("""{"plan":"pro"}""") };
+        }));
+        var statusesMap = new System.Collections.Concurrent.ConcurrentDictionary<Guid, AccountStatus>();
+        using var lifetimeCts = new CancellationTokenSource();
+        var coord = new AccountRefreshCoordinator(offlineStore, new UsageService(offlineApi), new ProviderLogin(offlineApi),
+            statusesMap, lifetimeCts.Token, (_, _) => { }, () => { }, offlineRetryDelay: TimeSpan.FromMilliseconds(5));
+        coord.RefreshAsync(force: true).GetAwaiter().GetResult();
+        Check(attempts == 2 && statusesMap[offlineAcct.Id].Snapshot is not null && statusesMap[offlineAcct.Id].Error is null,
+            "Transient Offline Error Must Retry And Succeed Without Setting Account Error");
+    }
+
     UsageChecks.Run();
     LimitsCacheChecks.Run(directory);
     StorageConcurrencyChecks.Run(directory);
@@ -330,4 +374,10 @@ finally
 {
     // This directory is unique to this test invocation and contains no user data.
     Directory.Delete(directory, recursive: true);
+}
+
+sealed class LambdaHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        => Task.FromResult(respond(request));
 }
