@@ -1,7 +1,7 @@
 name: Pull Request Policy
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, edited, synchronize, labeled]
 
 permissions:
@@ -97,7 +97,36 @@ jobs:
               );
             };
 
+            const isFork =
+              (pullRequest.head?.repo?.full_name ?? "").toLowerCase() !==
+              `${owner}/${repo}`.toLowerCase();
+
+            const runWrite = async (actionDescription, fn) => {
+              try {
+                await fn();
+                return true;
+              } catch (error) {
+                if (error?.status === 403) {
+                  core.notice(
+                    `Skipping ${actionDescription} on pull request #${pullRequest.number}: ` +
+                      "GITHUB_TOKEN does not have write permission (HTTP 403)."
+                  );
+                  return false;
+                }
+
+                throw error;
+              }
+            };
+
             if (!approvedIssue) {
+              if (isFork) {
+                core.notice(
+                  `Skipping comment and auto-close on pull request #${pullRequest.number}: ` +
+                    "no eligible approved issue, but fork pull requests run with a read-only GITHUB_TOKEN."
+                );
+                return;
+              }
+
               const marker = "<!-- openusage:approved-issue-required -->";
               const body = [
                 marker,
@@ -118,30 +147,38 @@ jobs:
 
               if (existingComment) {
                 if (existingComment.body !== body) {
-                  await github.rest.issues.updateComment({
-                    owner,
-                    repo,
-                    comment_id: existingComment.id,
-                    body
-                  });
+                  await runWrite("updating policy comment", () =>
+                    github.rest.issues.updateComment({
+                      owner,
+                      repo,
+                      comment_id: existingComment.id,
+                      body
+                    })
+                  );
                 }
               } else {
-                await github.rest.issues.createComment({
-                  owner,
-                  repo,
-                  issue_number: pullRequest.number,
-                  body
-                });
+                await runWrite("posting policy comment", () =>
+                  github.rest.issues.createComment({
+                    owner,
+                    repo,
+                    issue_number: pullRequest.number,
+                    body
+                  })
+                );
               }
 
-              await github.rest.pulls.update({
-                owner,
-                repo,
-                pull_number: pullRequest.number,
-                state: "closed"
-              });
+              const closed = await runWrite("closing pull request", () =>
+                github.rest.pulls.update({
+                  owner,
+                  repo,
+                  pull_number: pullRequest.number,
+                  state: "closed"
+                })
+              );
 
-              core.info(`Closed pull request #${pullRequest.number}: no eligible approved issue.`);
+              if (closed) {
+                core.info(`Closed pull request #${pullRequest.number}: no eligible approved issue.`);
+              }
               return;
             }
 
@@ -157,22 +194,33 @@ jobs:
               return;
             }
 
+            if (isFork) {
+              core.notice(
+                `Skipping large-PR warning comment on pull request #${pullRequest.number} ` +
+                  `(${currentPullRequest.additions.toLocaleString()} added lines): ` +
+                  "fork pull requests run with a read-only GITHUB_TOKEN."
+              );
+              return;
+            }
+
             const marker = "<!-- openusage:large-pr-warning -->";
 
             if (await findBotComment(marker)) {
               return;
             }
 
-            await github.rest.issues.createComment({
-              owner,
-              repo,
-              issue_number: pullRequest.number,
-              body: [
-                marker,
-                `This pull request adds **${currentPullRequest.additions.toLocaleString()} lines**.`,
-                "",
-                "Pull requests with more than 1,000 added lines are rarely merged because " +
-                  "they are difficult to review and often extend beyond the approved issue. " +
-                  "Please consider breaking this into a smaller, more surgical contribution."
-              ].join("\n")
-            });
+            await runWrite("posting large-PR warning comment", () =>
+              github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: pullRequest.number,
+                body: [
+                  marker,
+                  `This pull request adds **${currentPullRequest.additions.toLocaleString()} lines**.`,
+                  "",
+                  "Pull requests with more than 1,000 added lines are rarely merged because " +
+                    "they are difficult to review and often extend beyond the approved issue. " +
+                    "Please consider breaking this into a smaller, more surgical contribution."
+                ].join("\n")
+              })
+            );
