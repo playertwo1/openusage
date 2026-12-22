@@ -71,6 +71,8 @@ public static partial class AppStrings
         ["Settings.RefreshInterval.ThirtyMinutes"] = "30 min",
         ["Settings.LowUsageAlerts"] = "Alertas de cota baixa",
         ["Settings.LowUsageAlerts.Hint"] = "Notificar com 50%, 40%, 30%, 20% e 10% restantes nas janelas de 5 horas e semanal",
+        ["Settings.ResetNotifications"] = "Alertas de reinício de cota",
+        ["Settings.ResetNotifications.Hint"] = "Notificar quando uma janela de 5 horas ou semanal usada ou esgotada reiniciar",
         ["Settings.GlobalShortcut"] = "Atalho global",
         ["Settings.GlobalShortcut.Hint"] = "Abrir ou ocultar o painel de qualquer lugar",
         ["Settings.GlobalShortcut.A11y"] = "Atalho global Ctrl Alt U",
@@ -205,6 +207,7 @@ public static partial class AppStrings
         ["Pace.LastsWeek"] = "Dura a semana",
 
         ["Alert.BodyBase"] = "{0}: restam {1}%",
+        ["Alert.ResetBody"] = "{0} reiniciou · restam {1}%",
         ["Alert.RunsOutSuffix"] = " · Nesse ritmo acaba {0}, antes do fim da semana",
         ["Alert.OnPaceSuffix"] = " · No ritmo para durar a semana",
         ["Alert.Window.Session"] = "5 horas",

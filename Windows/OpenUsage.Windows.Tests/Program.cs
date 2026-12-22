@@ -125,6 +125,41 @@ try
     Check(newWindowDrop.Count == 1, "New Reset Window Must Allow Alert To Fire Again");
     var recovered = tracker.Evaluate(alertStore, profileOne, new UsageSnapshot("Pro", [new("Session", 10, ResetsAt: resetB)]), DateTimeOffset.UtcNow);
     Check(recovered.Count == 0 && tracker.Evaluate(alertStore, profileOne, new UsageSnapshot("Pro", [new("Session", 76, ResetsAt: resetB)]), DateTimeOffset.UtcNow).Single().Critical, "Recovering Usage Must Reset Deduplication And Fire Critical");
+
+    // Quota reset notifications: opt-in toggle default, depleted-to-restored, reset shift, jitter suppression, deduplication, hidden metrics, and privacy masking.
+    var resetStoreDir = Path.Combine(directory, "reset-alerts");
+    var resetStore = new AccountStore(resetStoreDir);
+    Check(!resetStore.State.ResetNotifications, "ResetNotifications Must Default To False");
+    var resetProfile = new Account(Guid.NewGuid(), ProviderKind.Codex, "Work Codex", new Credential("token-reset"));
+    resetStore.Add(resetProfile);
+    resetStore.Edit(s => { s.Notifications = false; s.ResetNotifications = true; s.Display.Language = AppLanguage.En; });
+    Check(new AccountStore(resetStoreDir).State.ResetNotifications, "ResetNotifications Must Persist Across Restarts");
+    var resetTracker = new UsageAlertTracker();
+    var resetWin1 = DateTimeOffset.UtcNow.AddHours(4);
+    var resetWin2 = resetWin1.AddHours(5);
+    // First-ever reading (even at 0% used) must never emit a reset alert.
+    Check(resetTracker.Evaluate(resetStore, resetProfile, new UsageSnapshot("Pro", [new("Session", 0, ResetsAt: resetWin1)]), DateTimeOffset.UtcNow).Count == 0, "First-Ever Reading Must Never Emit Reset Alert");
+    // Usage drops to 100% used (0% left), then restores to 100% left -> emits non-critical reset alert even with Notifications=false.
+    Check(resetTracker.Evaluate(resetStore, resetProfile, new UsageSnapshot("Pro", [new("Session", 100, ResetsAt: resetWin1)]), DateTimeOffset.UtcNow).Count == 0, "Depletion Must Not Emit Reset Alert");
+    var restoredAlerts = resetTracker.Evaluate(resetStore, resetProfile, new UsageSnapshot("Pro", [new("Session", 0, ResetsAt: resetWin1)]), DateTimeOffset.UtcNow);
+    Check(restoredAlerts.Count == 1 && !restoredAlerts[0].Critical && restoredAlerts[0].Title == "ChatGPT · Work Codex" && restoredAlerts[0].Body == "Session reset · 100% left", "Depleted-To-Restored Transition Must Emit Non-Critical Reset Alert");
+    // Repeated poll in same window must deduplicate.
+    Check(resetTracker.Evaluate(resetStore, resetProfile, new UsageSnapshot("Pro", [new("Session", 0, ResetsAt: resetWin1)]), DateTimeOffset.UtcNow).Count == 0, "Repeated Poll After Restore Must Deduplicate");
+    // Jitter under 5 minutes with higher remaining quota (not depleted) must remain suppressed.
+    Check(resetTracker.Evaluate(resetStore, resetProfile, new UsageSnapshot("Pro", [new("Session", 60, ResetsAt: resetWin1)]), DateTimeOffset.UtcNow).Count == 0, "Usage Drop Must Not Emit Reset Alert");
+    Check(resetTracker.Evaluate(resetStore, resetProfile, new UsageSnapshot("Pro", [new("Session", 20, ResetsAt: resetWin1.AddMinutes(3))]), DateTimeOffset.UtcNow).Count == 0, "Reset Jitter Under 5 Minutes Must Not Emit Reset Alert");
+    // Confirmed reset shift (>5 minutes) with higher remaining quota emits once and respects HideAccountNames.
+    resetStore.Edit(s => s.Display.HideAccountNames = true);
+    var shiftAlerts = resetTracker.Evaluate(resetStore, resetProfile, new UsageSnapshot("Pro", [new("Session", 0, ResetsAt: resetWin2)]), DateTimeOffset.UtcNow);
+    Check(shiftAlerts.Count == 1 && !shiftAlerts[0].Critical && shiftAlerts[0].Title == "ChatGPT · Account 1" && shiftAlerts[0].Body == "Session reset · 100% left", "Confirmed Reset Shift Must Emit Privacy-Masked Reset Alert");
+    Check(resetTracker.Evaluate(resetStore, resetProfile, new UsageSnapshot("Pro", [new("Session", 0, ResetsAt: resetWin2)]), DateTimeOffset.UtcNow).Count == 0, "Repeated Poll In New Reset Window Must Deduplicate");
+    // Hidden metric and opt-in toggle disabled must suppress reset alerts.
+    resetStore.Edit(s => s.Hidden.Add(AccountStore.MetricKey(resetProfile.Id, "Session")));
+    Check(resetTracker.Evaluate(resetStore, resetProfile, new UsageSnapshot("Pro", [new("Session", 100, ResetsAt: resetWin2)]), DateTimeOffset.UtcNow).Count == 0, "Hidden Metric Depletion Must Not Emit");
+    Check(resetTracker.Evaluate(resetStore, resetProfile, new UsageSnapshot("Pro", [new("Session", 0, ResetsAt: resetWin2.AddHours(5))]), DateTimeOffset.UtcNow).Count == 0, "Hidden Metric Reset Must Be Suppressed");
+    resetStore.Edit(s => { s.Hidden.Clear(); s.ResetNotifications = false; });
+    Check(resetTracker.Evaluate(resetStore, resetProfile, new UsageSnapshot("Pro", [new("Session", 100, ResetsAt: resetWin2.AddHours(5))]), DateTimeOffset.UtcNow).Count == 0, "Opt-Out Depletion Must Not Emit");
+    Check(resetTracker.Evaluate(resetStore, resetProfile, new UsageSnapshot("Pro", [new("Session", 0, ResetsAt: resetWin2.AddHours(10))]), DateTimeOffset.UtcNow).Count == 0, "Disabled ResetNotifications Must Suppress Reset Alert");
     store.Edit(s => s.Hidden.Add(AccountStore.MetricKey(a.Id, "Weekly")));
     store.Remove(a.Id);
     Check(!store.State.Hidden.Any(), "Removing An Account Must Clear Its Layout Settings");
@@ -157,7 +192,7 @@ try
     });
     File.WriteAllBytes(Path.Combine(directory, "accounts.dat"), ProtectedData.Protect(legacy, null, DataProtectionScope.CurrentUser));
     var upgraded = new AccountStore(directory);
-    Check(upgraded.State.Display.IsValid && upgraded.State.Display.RefreshInterval == RefreshInterval.FiveMinutes && upgraded.State.Accounts.Count == store.State.Accounts.Count, "Existing Account Files Must Acquire Display Defaults Without Losing Accounts");
+    Check(upgraded.State.Display.IsValid && upgraded.State.Display.RefreshInterval == RefreshInterval.FiveMinutes && !upgraded.State.ResetNotifications && upgraded.State.Accounts.Count == store.State.Accounts.Count, "Existing Account Files Must Acquire Display And ResetNotifications Defaults Without Losing Accounts");
     Check(upgraded.State.Accounts.First(x => x.Id == c.Id).Credential.RefreshToken == "rotated-refresh", "Display Upgrade Must Preserve Saved Tokens");
     var legacyWithDisplay = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
     {

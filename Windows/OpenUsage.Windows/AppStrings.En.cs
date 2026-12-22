@@ -71,6 +71,8 @@ public static partial class AppStrings
         ["Settings.RefreshInterval.ThirtyMinutes"] = "30 min",
         ["Settings.LowUsageAlerts"] = "Low Usage Alerts",
         ["Settings.LowUsageAlerts.Hint"] = "Notify at 50%, 40%, 30%, 20% and 10% left in the 5h and weekly windows",
+        ["Settings.ResetNotifications"] = "Quota Reset Alerts",
+        ["Settings.ResetNotifications.Hint"] = "Notify when a used or exhausted 5h or weekly window resets",
         ["Settings.GlobalShortcut"] = "Global Shortcut",
         ["Settings.GlobalShortcut.Hint"] = "Open or hide the panel from anywhere",
         ["Settings.GlobalShortcut.A11y"] = "Global Shortcut Ctrl Alt U",
@@ -205,6 +207,7 @@ public static partial class AppStrings
         ["Pace.LastsWeek"] = "Lasts week",
 
         ["Alert.BodyBase"] = "{0}: {1}% left",
+        ["Alert.ResetBody"] = "{0} reset · {1}% left",
         ["Alert.RunsOutSuffix"] = " · At this pace it runs out {0}, before the week ends",
         ["Alert.OnPaceSuffix"] = " · On pace to last the week",
         ["Alert.Window.Session"] = "Session",

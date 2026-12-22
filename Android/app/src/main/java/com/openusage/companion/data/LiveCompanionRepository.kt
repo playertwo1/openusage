@@ -97,6 +97,7 @@ class LiveCompanionRepository(
                     enable5hWindow = persisted.enable5hWindow,
                     enableWeeklyWindow = persisted.enableWeeklyWindow,
                     enabledRemainingBands = persisted.enabledRemainingBands,
+                    enableResetNotifications = persisted.enableResetNotifications,
                     notificationsPermissionGranted = hasPerm,
                 ),
                 alertHistory = persisted.alertHistory,
@@ -656,6 +657,11 @@ class LiveCompanionRepository(
         persistConfig()
     }
 
+    override fun updateResetNotifications(enabled: Boolean) {
+        _state.update { it.copy(alertPrefs = it.alertPrefs.copy(enableResetNotifications = enabled)) }
+        persistConfig()
+    }
+
     override fun updateAlertWindow(window: AlertWindow, enabled: Boolean) {
         _state.update { prev ->
             val updated = when (window) {
@@ -769,6 +775,7 @@ class LiveCompanionRepository(
             enable5hWindow = current.alertPrefs.enable5hWindow,
             enableWeeklyWindow = current.alertPrefs.enableWeeklyWindow,
             enabledRemainingBands = current.alertPrefs.enabledRemainingBands,
+            enableResetNotifications = current.alertPrefs.enableResetNotifications,
             favorites = current.favorites,
         )
     }

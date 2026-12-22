@@ -105,6 +105,16 @@ public sealed partial class ShellView
             try { store.Edit(state => state.Notifications = value); }
             catch (Exception error) { HandleSettingsError("Notifications", error, "Settings"); }
         }));
+        Row(general, S("Settings.ResetNotifications"), S("Settings.ResetNotifications.Hint"), Toggle(S("Settings.ResetNotifications"), store.State.ResetNotifications, value =>
+        {
+            try { store.Edit(state => state.ResetNotifications = value); }
+            catch (Exception error)
+            {
+                AppLog.Error("ResetNotifications", error);
+                System.Windows.MessageBox.Show(AppLog.Friendly(error, store.State.Display), "OpenUsage", MessageBoxButton.OK, MessageBoxImage.Error);
+                Navigate("Settings");
+            }
+        }));
         var shortcut = new StackPanel { Orientation = WpfOrientation.Horizontal };
         foreach (var key in new[] { "Ctrl", "Alt", "U" })
         {
