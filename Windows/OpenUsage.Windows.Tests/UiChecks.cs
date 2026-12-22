@@ -418,6 +418,7 @@ public static class UiChecks
         Check(Descendants(shell.Dashboard).OfType<C.Button>().Any(b => Equals(b.Content, "Add Account")), "Empty View Must Offer Account Setup");
         CheckReauthenticationAndInlineRecovery(directory, renderPath);
         CheckSettingsConfirmationsAndAccessibility(directory);
+        CheckMiniWidgetSettingsAndPairingReliability(directory);
         CheckHighContrastResetsFavoritesAndTooltips(directory);
         CheckSettingsDialogsAndMiniWidgetUx(directory);
         CheckMiniWidgetSeverityCues();
@@ -616,8 +617,14 @@ public static class UiChecks
         settingsShell.Navigate("Settings");
         Render(settingsShell, 440, 700, null);
 
-        var revokeButtons = Descendants(settingsShell).OfType<C.Button>().Where(b => AutomationProperties.GetName(b) == "Revoke").ToArray();
+        var qrImage = Descendants(settingsShell).OfType<C.Image>().Single(i => AutomationProperties.GetName(i) == "Android pairing QR code");
+        Check(!string.IsNullOrWhiteSpace(AutomationProperties.GetName(qrImage)), "Pairing QR Image Must Expose A Localized Accessible Name");
+
+        var revokeButtons = Descendants(settingsShell).OfType<C.Button>().Where(b => Equals(b.Content, "Revoke")).ToArray();
         Check(revokeButtons.Length == 2, "Each Paired Device Must Render A Revoke Button");
+        Check(AutomationProperties.GetName(revokeButtons[0]) == "Revoke Pixel 9 (dev-https-1)"
+            && AutomationProperties.GetName(revokeButtons[1]) == "Revoke Galaxy S24 (dev-ble-1)",
+            "Each Paired Device Revoke Button Must Include Its Device Label In AutomationProperties.Name");
         confirmAnswer = false;
         Click(revokeButtons[0]);
         Check(confirmCalls.Count == 1 && confirmCalls[0].Message.Contains("Pixel 9"), "Per-Device Revoke Must Prompt With Device Name");
@@ -682,6 +689,198 @@ public static class UiChecks
         Descendants(settingsShell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Local Tailscale Bridge").IsChecked = false;
         Check(confirmCalls.Count == 0 && !settingsStore.State.Companion.Enabled && settingsStore.State.Companion.PairedDevices.Single().Id == bleDevice.Id,
             "Disabling LocalBridge With Zero HTTPS Devices Must Not Prompt");
+    }
+
+    private static void CheckMiniWidgetSettingsAndPairingReliability(string directory)
+    {
+        static void WaitUntil(System.Windows.Threading.Dispatcher dispatcher, Func<bool> condition, string failureMessage)
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(3);
+            while (DateTime.UtcNow < deadline)
+            {
+                var frame = new System.Windows.Threading.DispatcherFrame();
+                dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() => frame.Continue = false));
+                System.Windows.Threading.Dispatcher.PushFrame(frame);
+                if (condition()) return;
+                Thread.Sleep(10);
+            }
+            Check(condition(), failureMessage);
+        }
+
+        // 1. Mini Widget off disables & mutes dependent controls; toggling updates in place without resetting scroll or pairing state.
+        var miniStore = new AccountStore(Path.Combine(directory, "settings-mini-state"));
+        miniStore.Edit(s =>
+        {
+            s.Display.Language = AppLanguage.En;
+            s.Display.Theme = ColorTheme.Light;
+            s.Display.MiniWidget = false;
+            s.Companion.Enabled = true;
+        });
+        var fixedExpires = new DateTimeOffset(2026, 12, 22, 12, 30, 0, TimeSpan.Zero);
+        var miniShell = new ShellView(miniStore, false)
+        {
+            FindServeHttpsUrlAsync = (_, _) => Task.FromResult<string?>("https://host.tail.ts.net:8444"),
+            CompanionPairRequested = () => ("123456", fixedExpires),
+        };
+        miniShell.Navigate("Settings");
+        Render(miniShell, 440, 400, null);
+        WaitUntil(miniShell.Dispatcher,
+            () => Descendants(miniShell).OfType<C.TextBlock>().Any(t => t.Text == "https://host.tail.ts.net:8444"),
+            "Serve Status Discovery Must Populate Discovered HTTPS URL");
+
+        var miniTexts = Descendants(miniShell).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
+        Check(miniTexts.Contains(AppStrings.Get("Settings.Group.MiniWidget", miniStore.State.Display)),
+            "Settings Must Render A Dedicated Mini Widget Group");
+        Check(miniTexts.Contains(AppStrings.Get("Settings.Orientation.Hint", miniStore.State.Display))
+            && miniTexts.Contains(AppStrings.Get("Settings.AlwaysOnTop.Hint", miniStore.State.Display))
+            && miniTexts.Contains(AppStrings.Get("Settings.LockPosition.Hint", miniStore.State.Display)),
+            "Mini Widget Sub-Settings Must Render Localized Hints");
+
+        var miniToggle = Descendants(miniShell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Mini Widget");
+        var styleControl = Descendants(miniShell).OfType<C.ComboBox>().Single(c => AutomationProperties.GetName(c) == "Mini Widget Style");
+        var orientationControl = Descendants(miniShell).OfType<C.ComboBox>().Single(c => AutomationProperties.GetName(c) == "Orientation");
+        var onTopControl = Descendants(miniShell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Always On Top");
+        var lockControl = Descendants(miniShell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Lock Position");
+        FrameworkElement[] dependents = [styleControl, orientationControl, onTopControl, lockControl];
+
+        Check(miniToggle.IsEnabled && miniToggle.IsChecked == false, "Mini Widget Toggle Must Start Enabled And Off");
+        Check(dependents.All(c => !c.IsEnabled), "Dependent Mini Widget Controls Must Render Disabled When Mini Widget Is Off");
+        Check(dependents.All(c => c.Parent is C.Grid row && !row.IsEnabled && row.Children[0].Opacity < 1.0),
+            "Dependent Mini Widget Rows Must Render Muted And Disabled When Mini Widget Is Off");
+
+        var generateButton = Descendants(miniShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Generate Code");
+        Click(generateButton);
+        var qrImage = Descendants(miniShell).OfType<C.Image>().Single(i => AutomationProperties.GetName(i) == "Android pairing QR code");
+        var qrCard = (C.Border)qrImage.Parent;
+        Check(qrCard.Visibility == Visibility.Visible && qrImage.Source is not null, "Generate Code Must Render Visible QR Card When Serve URL Is Known");
+
+        var scroll = Descendants(miniShell).OfType<C.ScrollViewer>().First();
+        scroll.ScrollToVerticalOffset(120);
+        Render(miniShell, 440, 400, null);
+        Check(scroll.VerticalOffset >= 100, "Settings ScrollViewer Must Scroll Before Mini Widget Toggle");
+
+        miniToggle.IsChecked = true;
+        Render(miniShell, 440, 400, null);
+        Check(miniStore.State.Display.MiniWidget, "Toggling Mini Widget On Must Persist");
+        Check(dependents.All(c => c.IsEnabled) && dependents.All(c => c.Parent is C.Grid row && row.IsEnabled && row.Children[0].Opacity == 1.0),
+            "Turning Mini Widget On Must Immediately Enable And Unmute Dependent Controls");
+        Check(ReferenceEquals(scroll, Descendants(miniShell).OfType<C.ScrollViewer>().First()) && scroll.VerticalOffset >= 100,
+            "Toggling Mini Widget Must Preserve Settings Page Instance And Scroll Position");
+        Check(qrCard.Visibility == Visibility.Visible && Descendants(miniShell).OfType<C.TextBlock>().Any(t => t.Text.Contains("123456")),
+            "Toggling Mini Widget Must Preserve Active Companion Pairing Code And QR State");
+
+        miniToggle.IsChecked = false;
+        Check(dependents.All(c => !c.IsEnabled) && dependents.All(c => c.Parent is C.Grid row && !row.IsEnabled && row.Children[0].Opacity < 1.0),
+            "Turning Mini Widget Off Must Immediately Disable And Mute Dependent Controls");
+
+        // 2. Repeated Generate Code clicks while Serve setup is in flight debounce Serve calls, never overwrite with stale code, and show CodeWithQr.
+        var raceStore = new AccountStore(Path.Combine(directory, "settings-pair-race"));
+        raceStore.Edit(s => { s.Display.Language = AppLanguage.En; s.Display.Theme = ColorTheme.Light; s.Companion.Enabled = true; });
+        var codeSeq = 0;
+        var ensureCalls = 0;
+        var serveTcs = new TaskCompletionSource<(bool Ok, string? Url, string? Error)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var raceShell = new ShellView(raceStore, false)
+        {
+            FindServeHttpsUrlAsync = (_, _) => Task.FromResult<string?>(null),
+            EnsureServeHttpsUrlAsync = (_, _) => { ensureCalls++; return serveTcs.Task; },
+            CompanionPairRequested = () => ($"{++codeSeq:D6}", fixedExpires),
+        };
+        raceShell.Navigate("Settings");
+        Render(raceShell, 440, 700, null);
+        WaitUntil(raceShell.Dispatcher,
+            () => Descendants(raceShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Enable HTTPS").Visibility == Visibility.Visible,
+            "Missing Serve URL Must Show Enable HTTPS Button");
+
+        var raceGenerate = Descendants(raceShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Generate Code");
+        var raceExpose = Descendants(raceShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Enable HTTPS");
+        var raceQrImage = Descendants(raceShell).OfType<C.Image>().Single(i => AutomationProperties.GetName(i) == "Android pairing QR code");
+        var raceQrCard = (C.Border)raceQrImage.Parent;
+
+        Click(raceGenerate); // 000001
+        Click(raceGenerate); // 000002
+        Check(ensureCalls == 1, "Overlapping Generate Code Clicks Must Debounce EnsureServeHttpsUrlAsync");
+        Check(!raceExpose.IsEnabled, "Enable HTTPS Button Must Be Disabled While Serve Setup Is In Flight");
+        Check(Descendants(raceShell).OfType<C.TextBlock>().Any(t => t.Text.Contains("000002") && t.Text.Contains("preparing QR")),
+            "Latest Generate Code Click Must Immediately Replace Older Code In Preparing Text");
+
+        serveTcs.SetResult((true, "https://pair.tail.ts.net:8444", null));
+        WaitUntil(raceShell.Dispatcher, () => raceQrCard.Visibility == Visibility.Visible && raceExpose.IsEnabled,
+            "Completing Serve Setup Must Display QR Card And Re-Enable Serve Button");
+
+        var expectedExpires = fixedExpires.ToLocalTime().ToString("HH:mm", AppStrings.CultureFor(raceStore.State.Display));
+        var expectedWithQr = AppStrings.Format("Settings.Companion.CodeWithQr", raceStore.State.Display, "000002", expectedExpires);
+        Check(Descendants(raceShell).OfType<C.TextBlock>().Any(t => t.Text == expectedWithQr),
+            "Successful PreparePairingQrAsync Must Show CodeWithQr For Latest Active Code");
+        Check(!Descendants(raceShell).OfType<C.TextBlock>().Any(t => t.Text.Contains("000001")),
+            "Stale Pairing Generation Must Never Overwrite Latest Pairing Code");
+        Check(raceQrImage.Source is not null, "Successful PreparePairingQrAsync Must Render QR Image");
+
+        // 3. No Serve URL falls back to CodeOnly without QR card.
+        var noUrlStore = new AccountStore(Path.Combine(directory, "settings-pair-nourl"));
+        noUrlStore.Edit(s => { s.Display.Language = AppLanguage.En; s.Display.Theme = ColorTheme.Light; s.Companion.Enabled = true; });
+        var noUrlShell = new ShellView(noUrlStore, false)
+        {
+            FindServeHttpsUrlAsync = (_, _) => Task.FromResult<string?>(null),
+            EnsureServeHttpsUrlAsync = (_, _) => Task.FromResult<(bool, string?, string?)>((false, null, "Tailscale CLI was not found.")),
+            CompanionPairRequested = () => ("654321", fixedExpires),
+        };
+        noUrlShell.Navigate("Settings");
+        Render(noUrlShell, 440, 700, null);
+        Click(Descendants(noUrlShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Generate Code"));
+        var expectedCodeOnly = AppStrings.Format("Settings.Companion.CodeOnly", noUrlStore.State.Display, "654321", expectedExpires);
+        WaitUntil(noUrlShell.Dispatcher,
+            () => Descendants(noUrlShell).OfType<C.TextBlock>().Any(t => t.Text == expectedCodeOnly),
+            "Missing Serve URL Must Fall Back To CodeOnly Text");
+        var noUrlQrCard = (C.Border)Descendants(noUrlShell).OfType<C.Image>().Single(i => AutomationProperties.GetName(i) == "Android pairing QR code").Parent;
+        Check(noUrlQrCard.Visibility == Visibility.Collapsed, "Missing Serve URL Must Keep QR Card Collapsed");
+
+        // 4. Unexpected exceptions in LoadServeStatusAsync, exposeServeButton.Click, and PreparePairingQrAsync clear loading text and show friendly fallback.
+        var errStore = new AccountStore(Path.Combine(directory, "settings-pair-errors"));
+        errStore.Edit(s => { s.Display.Language = AppLanguage.En; s.Display.Theme = ColorTheme.Light; s.Companion.Enabled = true; });
+        var errLogDir = Path.Combine(directory, "settings-pair-errors-log");
+        Directory.CreateDirectory(errLogDir);
+        var originalLogDir = AppLog.LogDirectoryOverride;
+        AppLog.LogDirectoryOverride = errLogDir;
+        try
+        {
+            var friendlyGeneric = AppStrings.Get("Error.Generic", errStore.State.Display);
+            var errShell = new ShellView(errStore, false)
+            {
+                FindServeHttpsUrlAsync = (_, _) => Task.FromException<string?>(new InvalidOperationException("status boom")),
+                EnsureServeHttpsUrlAsync = (_, _) => Task.FromException<(bool, string?, string?)>(new InvalidOperationException("serve boom")),
+                CompanionPairRequested = () => ("777888", fixedExpires),
+            };
+            errShell.Navigate("Settings");
+            Render(errShell, 440, 700, null);
+
+            WaitUntil(errShell.Dispatcher,
+                () => Descendants(errShell).OfType<C.TextBlock>().Any(t => t.Text == friendlyGeneric),
+                "LoadServeStatusAsync Exception Must Clear Checking Text And Show Friendly Fallback");
+            Check(!Descendants(errShell).OfType<C.TextBlock>().Any(t => t.Text == AppStrings.Get("Settings.Companion.CheckingServe", errStore.State.Display)),
+                "Checking Tailscale Serve Loading Text Must Not Remain Stuck After Exception");
+
+            var errExpose = Descendants(errShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Enable HTTPS");
+            Check(errExpose.Visibility == Visibility.Visible && errExpose.IsEnabled, "Enable HTTPS Must Be Available After Status Exception");
+            Click(errExpose);
+            WaitUntil(errShell.Dispatcher,
+                () => errExpose.IsEnabled && Descendants(errShell).OfType<C.TextBlock>().Any(t => t.Text == friendlyGeneric),
+                "Enable HTTPS Exception Must Clear Configuring Text And Re-Enable Button");
+            Check(!Descendants(errShell).OfType<C.TextBlock>().Any(t => t.Text == AppStrings.Get("Settings.Companion.ConfiguringServe", errStore.State.Display)),
+                "Configuring Tailscale Serve Loading Text Must Not Remain Stuck After Exception");
+
+            var errGenerate = Descendants(errShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Generate Code");
+            Click(errGenerate);
+            var expectedErrCodeOnly = AppStrings.Format("Settings.Companion.CodeOnly", errStore.State.Display, "777888", expectedExpires);
+            var expectedServeRunHint = AppStrings.Format("Settings.Companion.ServeRunHint", errStore.State.Display, friendlyGeneric, errStore.State.Companion.Port);
+            WaitUntil(errShell.Dispatcher,
+                () => Descendants(errShell).OfType<C.TextBlock>().Any(t => t.Text == expectedErrCodeOnly)
+                    && Descendants(errShell).OfType<C.TextBlock>().Any(t => t.Text == expectedServeRunHint),
+                "PreparePairingQrAsync Exception Must Clear Preparing QR Text And Show Actionable Fallback");
+        }
+        finally
+        {
+            AppLog.LogDirectoryOverride = originalLogDir;
+        }
     }
 
     private static void CheckHighContrastResetsFavoritesAndTooltips(string directory)
