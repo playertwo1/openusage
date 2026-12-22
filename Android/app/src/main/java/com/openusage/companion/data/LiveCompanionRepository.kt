@@ -709,7 +709,18 @@ class LiveCompanionRepository(
     }
 
     override fun updateNotificationPermission(granted: Boolean) {
-        _state.update { it.copy(alertPrefs = it.alertPrefs.copy(notificationsPermissionGranted = granted)) }
+        _state.update { current ->
+            val effectiveGranted = when {
+                current.demoMode -> granted
+                granted -> true
+                else -> CompanionNotificationHelper.hasPermission(appContext)
+            }
+            current.copy(
+                alertPrefs = current.alertPrefs.copy(
+                    notificationsPermissionGranted = effectiveGranted,
+                ),
+            )
+        }
     }
 
     override fun addOrReplaceFavorite(candidate: FavoriteMetricRef, replaceIndex: Int?) {
