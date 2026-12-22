@@ -121,11 +121,16 @@ public static class UsageChecks
         var personal = UsageMappers.Copilot(J("""{"token_based_billing":true,"quota_snapshots":{"premium_interactions":{"credits_used":12}}}"""));
         Check(Row(personal, "Credits").Value == 12 && Row(personal, "Credits").Unit == "credits", "Copilot personal token billing");
         var grok = UsageMappers.Grok(J(GrokFixture));
-        Check(Row(grok, "Weekly").Value == 45 && Row(grok, "Extra Usage").Text == "100 Cap", "Grok percent and cap badge");
+        Check(Row(grok, "Weekly").Value == 45 && Row(grok, "Extra Usage").Value == 1 && Row(grok, "Extra Usage").Unit == "usd" && Row(grok, "Extra Usage").Text == "$1.00 Cap", "Grok percent and cap badge in dollars");
         var grokZero = J(GrokFixture); ((JsonObject)grokZero["config"]!).Remove("creditUsagePercent");
         Check(Row(UsageMappers.Grok(grokZero), "Weekly").Value == 0, "Grok proto-JSON omitted zero");
+        var grokCapDollars = J(GrokFixture.Replace("\"100\"", "\"2550\""));
+        Check(Row(UsageMappers.Grok(grokCapDollars), "Extra Usage").Text == "$25.50 Cap", "Grok pay-as-you-go cap converts cents to dollars");
         var ollama = UsageMappers.Ollama(J(OllamaFixture));
         Check(Row(ollama, "Session").Value == 20 && Row(ollama, "Monthly").Value == 5 && Row(ollama, "Monthly").Limit == 20 && Row(ollama, "Monthly").Unit == "usd", "Ollama balances");
+        var ollamaFree = UsageMappers.Ollama(J("""{"included":{},"purchased":{"balance_usd":12.5}}"""), J("""{"plan":"free"}"""));
+        Check(ollamaFree.Plan == "Free" && ollamaFree.Metrics.Count == 1 && Row(ollamaFree, "Extra Usage").Value == 12.5 && Row(ollamaFree, "Extra Usage").Unit == "usd", "Ollama free plan accepts purchased balance with no included allowance");
+        Reject(() => UsageMappers.Ollama(J("""{"included":{}}""")), "Ollama empty included and no purchased balance must still reject");
         var opencode = UsageMappers.OpenCode(J(OpenCodeFixture));
         Check(Row(opencode, "Monthly").Value == 30 && opencode.Plan == "Go", "OpenCode windows");
         var placeholder = J(OpenCodeFixture); placeholder["usage"]!["rolling"]!["percent"] = 0d; placeholder["usage"]!["rolling"]!["resetsAt"] = "2026-10-29T05:00:00Z";

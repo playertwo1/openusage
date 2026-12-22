@@ -157,9 +157,7 @@ public sealed partial class DashboardView
 
     internal static string Compact(DateTimeOffset reset, DisplayPreferences? display, DateTimeOffset now)
     {
-        var time = reset - now;
-        if (time <= TimeSpan.Zero) return AppStrings.Get("Metric.CompactDue", display);
-        return time.TotalDays >= 1 ? $"{(int)time.TotalDays}d {time.Hours}h" : time.TotalHours >= 1 ? $"{(int)time.TotalHours}h {time.Minutes}m" : $"{Math.Max(1, time.Minutes)}m";
+        return MetricPresentation.FormatDuration(now, reset) ?? AppStrings.Get("Metric.CompactDue", display);
     }
 
     private C.ContextMenu RowMenu(Account account)

@@ -1,6 +1,6 @@
 # Etapa: Sincronização com Upstream (`robinebers/openusage`)
 
-**Estado:** Não iniciada (`U0` pronta para iniciar). Atualizado em 22/12/2026.
+**Estado:** Em andamento (`U0` concluída em 22/12; próxima: `U1`). Atualizado em 22/12/2026.
 
 **Objetivo:** Trazer para o fork (`playertwo1/openusage` — Windows, CLI e Android) as correções, melhorias de segurança e funcionalidades úteis publicadas em `robinebers/openusage` desde o fork (`7129ab29`) até `v0.8.3-beta.1` (`c36bce4a`, 275 commits), sem portar código macOS-only.
 
@@ -10,7 +10,7 @@ Este arquivo é só um índice. Para trabalhar numa fase, leia apenas o document
 
 | Fase | Resultado | Checkpoint | Estado | Documento |
 |---|---|---|---|---|
-| U0 | Correções rápidas de precisão (Grok, Cursor, Ollama, formatadores) e alertas | CP0 | Não iniciada | [U0 — Correções de Precisão](upstream-sync/U0-CORRECOES-PRECISAO.md) |
+| U0 | Correções rápidas de precisão (Grok, Cursor, Ollama, formatadores) e alertas | CP0 | Concluída 22/12 | [U0 — Correções de Precisão](upstream-sync/U0-CORRECOES-PRECISAO.md) |
 | U1 | Blindagem de domínios/URLs, tratamento offline no refresh e retry de grants Claude | CP1 | Não iniciada | [U1 — Segurança e Resiliência](upstream-sync/U1-SEGURANCA-RESILIENCIA.md) |
 | U2 | Switch `Enabled` para pausar contas e `openusage --refresh` na CLI | CP2 | Não iniciada | [U2 — Pausar Contas e CLI Refresh](upstream-sync/U2-PAUSAR-E-CLI-REFRESH.md) |
 | U3 | Leitura de contas unificadas no Cursor e API key Go + Console no OpenCode | CP3 | Não iniciada | [U3 — Cursor e OpenCode](upstream-sync/U3-CURSOR-OPENCODE.md) |

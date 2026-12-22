@@ -154,8 +154,8 @@ public static partial class UsageMappers
                 rows.Add(Percent(label, 100 - remaining, F(F(included, key), "resets_at").Date()));
         if (F(included, "allowance_usd").Number() is double allowance && allowance > 0 && F(included, "balance_usd").Number() is double balance)
             rows.Add(new("Monthly", Math.Min(allowance, Math.Max(0, allowance - balance)), allowance, "usd", F(F(included, "period"), "until").Date()));
-        if (rows.Count == 0) throw Json.Invalid();
         if (F(F(body, "purchased"), "balance_usd").Number() is double purchased) rows.Add(new("Extra Usage", Math.Max(0, purchased), Unit: "usd"));
+        if (rows.Count == 0) throw Json.Invalid();
         return Result(Title(F(account, "Plan").Text() ?? F(account, "plan").Text()), rows);
     }
 
@@ -233,7 +233,8 @@ public static partial class UsageMappers
         var cap = (capNode as JsonObject)?.ContainsKey("val") != true ? 0 : capValue.Number() ?? throw Json.Invalid();
         var rows = new List<Metric>();
         if (type == "USAGE_PERIOD_TYPE_WEEKLY") rows.Add(Percent("Weekly", used, end));
-        rows.Add(new("Extra Usage", cap, Unit: "count", Text: cap > 0 ? $"{cap:0.##} Cap" : "Disabled"));
+        var dollars = cap / 100d;
+        rows.Add(new("Extra Usage", dollars, Unit: "usd", Text: cap > 0 ? $"${dollars.ToString("0.00", CultureInfo.InvariantCulture)} Cap" : "Disabled"));
         return new(F(settings, "subscription_tier_display").Text()?.Trim(), rows);
     }
 }

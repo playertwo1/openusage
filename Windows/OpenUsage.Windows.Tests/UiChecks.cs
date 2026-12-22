@@ -1820,13 +1820,12 @@ public static class UiChecks
         Render(collapsed, collapsed.DesiredSize.Width, collapsed.DesiredSize.Height, null);
         var warningPill = (C.Button)collapsed.Content;
         var warningPillName = AutomationProperties.GetName(warningPill);
-        Check(warningPill.ReadLocalValue(C.Control.BorderBrushProperty) is not SolidColorBrush
-            && ReferenceEquals(warningPill.BorderBrush, collapsed.TryFindResource("Warning"))
+        Check(ReferenceEquals(warningPill.BorderBrush, collapsed.TryFindResource("Border"))
             && warningPill.BorderThickness.Left == 0
             && Descendants(warningPill).OfType<C.Viewbox>().Count() == 1
             && !Descendants(warningPill).OfType<C.TextBlock>().Any()
             && !Descendants(warningPill).OfType<System.Windows.Shapes.Ellipse>().Any(),
-            "Warning Collapsed Mini Pill Must Bind BorderBrush To Warning While Preserving Docked Edge And Icon-Only Chrome");
+            "Warning Collapsed Mini Pill Must Keep Neutral Border While Preserving Docked Edge And Icon-Only Chrome");
         Check(warningPillName.StartsWith("Expand Mini Widget") && warningPillName.EndsWith(". Warning")
             && Equals(warningPill.ToolTip, warningPillName),
             "Warning Collapsed Mini Pill Must Keep Expand Prefix And Matching Warning Name And ToolTip");
@@ -1837,20 +1836,20 @@ public static class UiChecks
         var dangerPill = (C.Button)collapsed.Content;
         var dangerPillName = AutomationProperties.GetName(dangerPill);
         var dangerChrome = Descendants(dangerPill).OfType<C.Border>().First();
-        Check(dangerPill.ReadLocalValue(C.Control.BorderBrushProperty) is not SolidColorBrush
-            && ReferenceEquals(dangerPill.BorderBrush, collapsed.TryFindResource("Danger"))
-            && ReferenceEquals(dangerChrome.BorderBrush, collapsed.TryFindResource("Danger"))
+        Check(ReferenceEquals(dangerPill.BorderBrush, collapsed.TryFindResource("Border"))
+            && ReferenceEquals(dangerChrome.BorderBrush, collapsed.TryFindResource("Border"))
             && dangerPill.BorderThickness.Top == 0
             && Descendants(dangerPill).OfType<C.Viewbox>().Count() == 2
             && !Descendants(dangerPill).OfType<C.TextBlock>().Any(),
-            "Mixed Warning And Danger Collapsed Mini Pill Must Prioritize Danger On BorderBrush");
+            "Mixed Warning And Danger Collapsed Mini Pill Must Keep Neutral Border");
         Check(dangerPillName.StartsWith("Expand Mini Widget") && dangerPillName.EndsWith(". Critical")
             && Equals(dangerPill.ToolTip, dangerPillName),
             "Critical Collapsed Mini Pill Must Keep Expand Prefix And Matching Critical Name And ToolTip");
 
         collapsed.Resources["Danger"] = hcDanger;
-        Check(ReferenceEquals(dangerPill.BorderBrush, hcDanger) && ReferenceEquals(dangerChrome.BorderBrush, hcDanger),
-            "Collapsed Mini Pill BorderBrush Must Dynamically Resolve High Contrast Danger Resource");
+        Check(ReferenceEquals(dangerPill.BorderBrush, collapsed.TryFindResource("Border"))
+            && ReferenceEquals(dangerChrome.BorderBrush, collapsed.TryFindResource("Border")),
+            "Collapsed Mini Pill BorderBrush Must Stay Neutral Even Under High Contrast Danger Resource");
         collapsed.Resources.Remove("Danger");
 
         collapsed.Render([warningRow], collapsedPt);

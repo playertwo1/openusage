@@ -121,10 +121,22 @@ try
     Check(duplicateDrop.Count == 0, "Same Window And Level Must Deduplicate");
     var secondProfileDrop = tracker.Evaluate(alertStore, profileTwo, new UsageSnapshot("Max", [new("Session", 75, ResetsAt: resetA)]), DateTimeOffset.UtcNow);
     Check(secondProfileDrop.Count == 1 && secondProfileDrop[0].Critical, "Second Profile Must Evaluate Alerts Independently");
-    var newWindowDrop = tracker.Evaluate(alertStore, profileOne, new UsageSnapshot("Pro", [new("Session", 55, ResetsAt: resetB)]), DateTimeOffset.UtcNow);
-    Check(newWindowDrop.Count == 1, "New Reset Window Must Allow Alert To Fire Again");
-    var recovered = tracker.Evaluate(alertStore, profileOne, new UsageSnapshot("Pro", [new("Session", 10, ResetsAt: resetB)]), DateTimeOffset.UtcNow);
-    Check(recovered.Count == 0 && tracker.Evaluate(alertStore, profileOne, new UsageSnapshot("Pro", [new("Session", 76, ResetsAt: resetB)]), DateTimeOffset.UtcNow).Single().Critical, "Recovering Usage Must Reset Deduplication And Fire Critical");
+    var slidingDrop = tracker.Evaluate(alertStore, profileOne, new UsageSnapshot("Pro", [new("Session", 55, ResetsAt: resetB)]), DateTimeOffset.UtcNow);
+    Check(slidingDrop.Count == 0, "Sliding Reset Before Prior Reset Passes Must Not Start New Alert Window");
+    var newWindowDrop = tracker.Evaluate(alertStore, profileOne, new UsageSnapshot("Pro", [new("Session", 55, ResetsAt: resetB.AddHours(5))]), resetB.AddMinutes(1));
+    Check(newWindowDrop.Count == 1, "New Reset Window After Prior Reset Passes Must Allow Alert To Fire Again");
+    var recovered = tracker.Evaluate(alertStore, profileOne, new UsageSnapshot("Pro", [new("Session", 10, ResetsAt: resetB.AddHours(5))]), resetB.AddMinutes(2));
+    Check(recovered.Count == 0 && tracker.Evaluate(alertStore, profileOne, new UsageSnapshot("Pro", [new("Session", 76, ResetsAt: resetB.AddHours(5))]), resetB.AddMinutes(3)).Single().Critical, "Recovering Usage Must Reset Deduplication And Fire Critical");
+
+    // Duration formatter: months as "mo", roll into years, drop zero trailing units.
+    var fmtStart = DateTimeOffset.Parse("2026-01-01T00:00:00Z");
+    Check(MetricPresentation.FormatDuration(fmtStart, fmtStart.AddHours(4)) == "4h", "Duration Drops Zero Trailing Minutes");
+    Check(MetricPresentation.FormatDuration(fmtStart, fmtStart.AddHours(4).AddMinutes(12)) == "4h 12m", "Duration Shows Hours And Minutes");
+    Check(MetricPresentation.FormatDuration(fmtStart, fmtStart.AddDays(3)) == "3d", "Duration Drops Zero Trailing Hours");
+    Check(MetricPresentation.FormatDuration(fmtStart, fmtStart.AddMonths(3).AddDays(17)) == "3mo 17d", "Duration Shows Calendar Months As mo");
+    Check(MetricPresentation.FormatDuration(fmtStart, fmtStart.AddYears(1).AddMonths(2)) == "1y 2mo", "Duration Rolls Into Years");
+    Check(MetricPresentation.FormatDuration(fmtStart, fmtStart.AddYears(1)) == "1y", "Duration Drops Zero Trailing Months");
+    Check(MetricPresentation.FormatDuration(fmtStart, fmtStart) is null, "Duration Returns Null For Non-Positive Span");
 
     // Quota reset notifications: opt-in toggle default, depleted-to-restored, reset shift, jitter suppression, deduplication, hidden metrics, and privacy masking.
     var resetStoreDir = Path.Combine(directory, "reset-alerts");

@@ -151,6 +151,7 @@ public static partial class AppStrings
         ["Metric.ResetsInDaysHours"] = "Resets in {0}d {1}h",
         ["Metric.ResetsInHoursMinutes"] = "Resets in {0}h {1}m",
         ["Metric.ResetsInMinutes"] = "Resets in {0}m",
+        ["Metric.ResetsInDuration"] = "Resets in {0}",
         ["Metric.CompactDue"] = "due",
         ["Metric.CompactIn"] = "in {0}",
         ["Metric.Window.5h"] = "5h",

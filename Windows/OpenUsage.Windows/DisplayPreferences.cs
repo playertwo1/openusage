@@ -162,14 +162,41 @@ public static class MetricPresentation
         return metric.Display;
     }
 
+    /// <summary>
+    /// Formats the duration from <paramref name="start"/> to <paramref name="end"/>, rounded up to the minute,
+    /// using the largest non-zero unit and the next one down (e.g., "4h 12m", "3mo 17d", "1y 2mo").
+    /// Zero trailing units are omitted.
+    /// </summary>
+    public static string? FormatDuration(DateTimeOffset start, DateTimeOffset end)
+    {
+        var seconds = (end - start).TotalSeconds;
+        if (!double.IsFinite(seconds) || seconds <= 0) return null;
+        var rounded = start.AddMinutes(Math.Ceiling(seconds / 60d));
+        var cursor = start;
+        var years = 0;
+        while (cursor.AddYears(1) <= rounded) { cursor = cursor.AddYears(1); years++; }
+        var months = 0;
+        while (cursor.AddMonths(1) <= rounded) { cursor = cursor.AddMonths(1); months++; }
+        var minutes = (long)Math.Round((rounded - cursor).TotalMinutes);
+        var parts = new (long Value, string Unit)[]
+        {
+            (years, "y"),
+            (months, "mo"),
+            (minutes / (24 * 60), "d"),
+            (minutes % (24 * 60) / 60, "h"),
+            (minutes % 60, "m")
+        };
+        var first = Array.FindIndex(parts, p => p.Value > 0);
+        if (first < 0) return null;
+        return string.Join(" ", parts.Skip(first).Take(2).Where(p => p.Value > 0).Select(p => $"{p.Value}{p.Unit}"));
+    }
+
     public static string Reset(DateTimeOffset? reset, DisplayPreferences display, DateTimeOffset now)
     {
         if (reset is null) return "";
         if (display.Reset == ResetDisplay.Exact) return reset.Value.ToLocalTime().ToString("ddd, dd MMM · HH:mm", AppStrings.CultureFor(display));
-        var time = reset.Value - now;
-        if (time <= TimeSpan.Zero) return AppStrings.Get("Metric.ResetDue", display);
-        return time.TotalDays >= 1 ? AppStrings.Format("Metric.ResetsInDaysHours", display, (int)time.TotalDays, time.Hours)
-            : time.TotalHours >= 1 ? AppStrings.Format("Metric.ResetsInHoursMinutes", display, (int)time.TotalHours, time.Minutes)
-            : AppStrings.Format("Metric.ResetsInMinutes", display, Math.Max(1, time.Minutes));
+        return FormatDuration(now, reset.Value) is { } duration
+            ? AppStrings.Format("Metric.ResetsInDuration", display, duration)
+            : AppStrings.Get("Metric.ResetDue", display);
     }
 }

@@ -101,7 +101,6 @@ public sealed class MiniWidgetView : C.UserControl
                 Content = icons
             };
             iconPill.SetResourceReference(StyleProperty, "PillButton");
-            if (pillAlert is "Danger" or "Warning") iconPill.SetResourceReference(C.Control.BorderBrushProperty, pillAlert);
             iconPill.PreviewMouseLeftButtonDown += (_, e) => { if (PressStarted is not null) { PressStarted.Invoke(); e.Handled = true; } };
             iconPill.Click += (_, _) => CollapseRequested?.Invoke();
             iconPill.MouseEnter += (_, _) => HoverStarted?.Invoke();

@@ -42,7 +42,12 @@ public sealed class UsageAlertTracker
             var hasPrevious = notified.TryGetValue(key, out var prior);
             var resetChanged = hasPrevious && metric.ResetsAt is not null && prior.ResetAt is not null
                 && Math.Abs((metric.ResetsAt.Value - prior.ResetAt.Value).TotalMinutes) > 5;
-            var previous = hasPrevious && !resetChanged ? prior.Level : 100;
+            // Start a new low-usage alert window only once the previous reset has passed,
+            // so sliding windows (e.g., OpenCode rolling Session) do not re-fire early.
+            var windowRolled = hasPrevious && metric.ResetsAt is not null && prior.ResetAt is not null
+                && prior.ResetAt.Value <= now
+                && (metric.ResetsAt.Value - prior.ResetAt.Value).TotalMinutes > 5;
+            var previous = hasPrevious && !windowRolled ? prior.Level : 100;
             notified[key] = (level, metric.ResetsAt ?? (resetChanged ? null : prior.ResetAt), remaining);
             if (store.IsHidden(account, metric)) continue;
 
