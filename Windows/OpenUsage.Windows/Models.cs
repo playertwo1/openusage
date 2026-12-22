@@ -9,6 +9,13 @@ public static class Providers
         ProviderKind.Codex => "ChatGPT", ProviderKind.Zai => "Z.ai", _ => kind.ToString()
     };
     public static bool UsesApiKey(this ProviderKind kind) => kind is ProviderKind.Ollama or ProviderKind.OpenCode or ProviderKind.OpenRouter or ProviderKind.Zai;
+    /// <summary>OpenCode accounts saved before the Console sign-in hold a bare Go API key; a Console sign-in always carries its workspace.</summary>
+    public const string OpenCodeOrgKey = "org_id";
+    public static bool IsOpenCodeConsole(this Credential credential) => !string.IsNullOrWhiteSpace(credential.Extras?.GetValueOrDefault(OpenCodeOrgKey));
+    /// <summary>Whether this saved credential is a pasted API key (old OpenCode accounts and Go keys stay keys).</summary>
+    public static bool UsesApiKey(this ProviderKind kind, Credential credential) => kind.UsesApiKey() && !(kind == ProviderKind.OpenCode && credential.IsOpenCodeConsole());
+    /// <summary>Providers that offer both a browser sign-in and an API key when adding an account.</summary>
+    public static bool OffersConsoleSignIn(this ProviderKind kind) => kind == ProviderKind.OpenCode;
     public static string? KeyPage(this ProviderKind kind) => kind switch
     {
         ProviderKind.Ollama => "https://ollama.com/settings/keys",
@@ -43,6 +50,8 @@ public sealed record LoginPrompt(string Message, string? Url = null, string? Cod
 
 public sealed class ProviderException(string message, int? statusCode = null, DateTimeOffset? retryAfter = null, bool requiresReauth = false, TimeSpan? retryAfterDelay = null) : Exception(message)
 {
+    /// <summary>Raw HTTP error body when the provider sent one; used to tell an OpenCode EntitlementError from a rejected key.</summary>
+    public string? ResponseBody { get; init; }
     public int? StatusCode { get; } = statusCode;
     public DateTimeOffset? RetryAfter { get; } = retryAfter;
     /// <summary>Atraso relativo do cabeçalho Retry-After; o coordenador o aplica sobre o relógio atual.</summary>

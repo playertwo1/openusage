@@ -187,7 +187,7 @@ internal sealed class AccountRefreshCoordinator
             if (lifetimeToken.IsCancellationRequested) return;
             if (error is OperationCanceledException && !store.State.Accounts.Any(a => a.Id == account.Id)) return;
             AppLog.Error("Refresh", error, account.Id);
-            state.Error = MainForm.ErrorMessage(account.Kind, error, store.State.Display);
+            state.Error = MainForm.ErrorMessage(account, error, store.State.Display);
             state.NeedsReauth = MainForm.IsReauthError(error);
             if (error is ProviderException { StatusCode: 429 } limited) SaveBackoff(account, state, limited);
         }
@@ -235,7 +235,7 @@ internal sealed class AccountRefreshCoordinator
             if (lifetimeToken.IsCancellationRequested) return;
             if (error is OperationCanceledException && !store.State.Accounts.Any(a => a.Id == account.Id)) return;
             AppLog.Error("SecondaryRefresh", error, account.Id);
-            state.Error = MainForm.ErrorMessage(account.Kind, error, store.State.Display);
+            state.Error = MainForm.ErrorMessage(account, error, store.State.Display);
             state.NeedsReauth = MainForm.IsReauthError(error);
             if (error is ProviderException { StatusCode: 429 } limited) SaveBackoff(account, state, limited);
         }

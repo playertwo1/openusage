@@ -21,6 +21,8 @@ public sealed partial class ProviderLogin(Api api)
     private const string GoogleSecret = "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";
     private const string GrokClient = "b1a00492-073a-47ea-816f-4c329264a828";
     private const string CursorClient = "KbZUR41cY7W6zRSdpSUJ7I7mLYBKOCmB";
+    private const string OpenCodeClient = "opencode-cli";
+    private const string OpenCodeTokenUrl = "https://opencode.ai/console/auth/device/token";
     private const string ClaudeTokenUrl = "https://platform.claude.com/v1/oauth/token";
     private const string CodexTokenUrl = "https://auth.openai.com/oauth/token";
     private const string GoogleTokenUrl = "https://oauth2.googleapis.com/token";
@@ -38,6 +40,7 @@ public sealed partial class ProviderLogin(Api api)
                 ProviderKind.Claude or ProviderKind.Codex or ProviderKind.Antigravity => await BrowserSignInAsync(kind, prompt, timeout.Token),
                 ProviderKind.Cursor => await CursorSignInAsync(prompt, timeout.Token),
                 ProviderKind.Copilot or ProviderKind.Grok => await DeviceSignInAsync(kind, prompt, timeout.Token),
+                ProviderKind.OpenCode => await OpenCodeSignInAsync(prompt, timeout.Token),
                 _ => throw new ProviderException("This Provider Requires An API Key.")
             };
         }
@@ -68,6 +71,8 @@ public sealed partial class ProviderLogin(Api api)
                 url = GoogleTokenUrl; fields["client_id"] = GoogleClient; fields["client_secret"] = GoogleSecret; body = fields; break;
             case ProviderKind.Grok:
                 url = GrokTokenUrl; fields["client_id"] = GrokClient; body = fields; break;
+            case ProviderKind.OpenCode:
+                url = OpenCodeTokenUrl; fields["client_id"] = OpenCodeClient; body = fields; break;
             case ProviderKind.Cursor:
                 url = "https://api2.cursor.sh/oauth/token";
                 body = new { grant_type = "refresh_token", client_id = CursorClient, refresh_token = credential.RefreshToken }; break;

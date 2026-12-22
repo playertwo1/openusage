@@ -55,6 +55,55 @@ public sealed partial class ProviderLogin
         return new(claims?["email"].Text() ?? "Grok Account", credential with { Extras = Identity(claims?["sub"].Text() ?? claims?["email"].Text()) });
     }
 
+    /// <summary>OpenCode Console's device sign-in under the OpenCode CLI's public client; the token is scoped to the workspace picked on the confirm page.</summary>
+    private async Task<LoginResult> OpenCodeSignInAsync(Func<LoginPrompt, CancellationToken, Task<string?>> prompt, CancellationToken ct)
+    {
+        const string startUrl = "https://opencode.ai/console/auth/device/code";
+        var start = await api.SendAsync(HttpMethod.Post, startUrl,
+            body: new Dictionary<string, string> { ["client_id"] = OpenCodeClient, ["supports_org_scope"] = "true" }, ct: ct);
+        var code = Required(start, "device_code");
+        var userCode = Required(start, "user_code");
+        // The verification address may be relative to the start URL; only https is ever opened.
+        Uri? verification = null;
+        foreach (var candidate in new[] { start["verification_uri_complete"].Text(), start["verification_uri"].Text() })
+            if (!string.IsNullOrWhiteSpace(candidate) && Uri.TryCreate(new Uri(startUrl), candidate, out var resolved) && resolved.Scheme == "https" && !string.IsNullOrEmpty(resolved.Host))
+            { verification = resolved; break; }
+        if (verification is null) throw Json.Invalid();
+        var expiry = start["expires_in"].Number();
+        if (expiry is not > 0 or > 86400) throw Json.Invalid();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(expiry.Value));
+        var interval = PollInterval(start["interval"].Number(), 5);
+        var data = await PromptDuringAsync(new LoginPrompt("Enter This Code In Your Browser To Sign In.", verification.AbsoluteUri, userCode), prompt, async token =>
+        {
+            while (true)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(interval), token);
+                var response = await api.SendAsync(HttpMethod.Post, OpenCodeTokenUrl, body: new Dictionary<string, string>
+                {
+                    ["client_id"] = OpenCodeClient, ["device_code"] = code, ["grant_type"] = "urn:ietf:params:oauth:grant-type:device_code"
+                }, ct: token, allowOAuthError: true);
+                if (!string.IsNullOrEmpty(response["access_token"].Text())) return response;
+                switch (response["error"].Text())
+                {
+                    case "authorization_pending": break;
+                    case "slow_down": interval += 5; break;
+                    case "expired_token": throw new ProviderException("Device Sign-In Expired. Please Try Again.");
+                    case "access_denied": throw new ProviderException("OpenCode Device Sign-In Was Denied.");
+                    default: throw new ProviderException("Device Sign-In Failed. Please Try Again.");
+                }
+            }
+        }, timeout.Token);
+        var org = Required(data, "org_id");
+        var credential = Token(data);
+        var user = await api.GetAsync("https://opencode.ai/console/api/user", credential.AccessToken, new() { ["x-org-id"] = org }, ct);
+        var id = Required(user, "id");
+        var email = Required(user, "email");
+        var extras = Identity($"opencode:{id}:{org}");
+        extras[Providers.OpenCodeOrgKey] = org;
+        return new(email, credential with { Extras = extras });
+    }
+
     private async Task<LoginResult> CursorSignInAsync(Func<LoginPrompt, CancellationToken, Task<string?>> prompt, CancellationToken ct)
     {
         var verifier = Base64Url(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));

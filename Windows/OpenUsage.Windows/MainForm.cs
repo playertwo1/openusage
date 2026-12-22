@@ -311,8 +311,12 @@ public sealed class MainForm : Form
     }
     internal static bool IsReauthError(Exception error) => error is ProviderException { RequiresReauth: true };
     internal static string ErrorMessage(ProviderKind kind, Exception error, DisplayPreferences display)
+        => ErrorMessage(kind.UsesApiKey(), error, display);
+    internal static string ErrorMessage(Account account, Exception error, DisplayPreferences display)
+        => ErrorMessage(account.Kind.UsesApiKey(account.Credential), error, display);
+    private static string ErrorMessage(bool usesApiKey, Exception error, DisplayPreferences display)
         => IsReauthError(error)
-            ? AppStrings.Get(kind.UsesApiKey() ? "Error.ReauthApiKey" : "Error.ReauthOAuth", display)
+            ? AppStrings.Get(usesApiKey ? "Error.ReauthApiKey" : "Error.ReauthOAuth", display)
             : AppLog.Friendly(error, display);
     private void Notify(Account account, UsageSnapshot snapshot)
     {

@@ -357,6 +357,8 @@ try
     }
 
     UsageChecks.Run();
+    CursorUnifiedChecks.Run();
+    OpenCodeChecks.Run();
     LimitsCacheChecks.Run(directory);
     DisabledAccountChecks.Run(directory);
     StorageConcurrencyChecks.Run(directory);

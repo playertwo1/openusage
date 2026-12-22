@@ -1,6 +1,6 @@
 # Etapa: Sincronização com Upstream (`robinebers/openusage`)
 
-**Estado:** Em andamento (`U0`, `U1` e `U2` concluídas em 22/12; próxima: `U3`). Atualizado em 22/12/2026.
+**Estado:** Em andamento (`U0`, `U1`, `U2` e `U3` concluídas em 22/12; próxima: `U4`). Atualizado em 22/12/2026.
 
 **Objetivo:** Trazer para o fork (`playertwo1/openusage` — Windows, CLI e Android) as correções, melhorias de segurança e funcionalidades úteis publicadas em `robinebers/openusage` desde o fork (`7129ab29`) até `v0.8.3-beta.1` (`c36bce4a`, 275 commits), sem portar código macOS-only.
 
@@ -13,7 +13,7 @@ Este arquivo é só um índice. Para trabalhar numa fase, leia apenas o document
 | U0 | Correções rápidas de precisão (Grok, Cursor, Ollama, formatadores) e alertas | CP0 | Concluída 22/12 | [U0 — Correções de Precisão](upstream-sync/U0-CORRECOES-PRECISAO.md) |
 | U1 | Blindagem de domínios/URLs, tratamento offline no refresh e retry de grants Claude | CP1 | Concluída 22/12 | [U1 — Segurança e Resiliência](upstream-sync/U1-SEGURANCA-RESILIENCIA.md) |
 | U2 | Switch `Enabled` para pausar contas e `openusage --refresh` na CLI | CP2 | Concluída 22/12 | [U2 — Pausar Contas e CLI Refresh](upstream-sync/U2-PAUSAR-E-CLI-REFRESH.md) |
-| U3 | Leitura de contas unificadas no Cursor e API key Go + Console no OpenCode | CP3 | Não iniciada | [U3 — Cursor e OpenCode](upstream-sync/U3-CURSOR-OPENCODE.md) |
+| U3 | Leitura de contas unificadas no Cursor e API key Go + Console no OpenCode | CP3 | Concluída 22/12 | [U3 — Cursor e OpenCode](upstream-sync/U3-CURSOR-OPENCODE.md) |
 | U4 | Listagem detalhada e consumo manual de resets acumulados (Claude/Codex) | CP4 | Não iniciada | [U4 — Resets Manuais](upstream-sync/U4-RESETS-MANUAIS.md) |
 | U5 | Itens opcionais sob demanda: unificar contas, Capy, Amp e Antigravity CLI | CP5 | Condicional a CP4 | [U5 — Opcionais](upstream-sync/U5-OPCIONAIS.md) |
 

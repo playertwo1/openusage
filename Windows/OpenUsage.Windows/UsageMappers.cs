@@ -174,6 +174,19 @@ public static partial class UsageMappers
         return new("Go", rows);
     }
 
+    /// <summary>The plan by the names OpenCode's own pages give it; null when the Console names none we know.</summary>
+    public static string? OpenCodePlan(JsonNode? goStatus) => F(goStatus, "product").Text() switch
+    {
+        "go" => "Go", "go-plus" => "Go Plus", "go-teams" => "Go Teams", _ => null
+    };
+
+    public static string? OpenCodeErrorType(string? body)
+    {
+        if (string.IsNullOrWhiteSpace(body)) return null;
+        try { return F(F(JsonNode.Parse(body), "error"), "type").Text(); }
+        catch (System.Text.Json.JsonException) { return null; }
+    }
+
     public static UsageSnapshot OpenRouter(JsonNode? credits, JsonNode? key)
     {
         var rows = new List<Metric>();

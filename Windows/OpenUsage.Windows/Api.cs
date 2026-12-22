@@ -34,13 +34,17 @@ public sealed class Api : IDisposable
         else if (body is not null) request.Content = new StringContent(System.Text.Json.JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
         using var response = await client.SendAsync(request, ct);
         if (!response.IsSuccessStatusCode && !(allowOAuthError && response.StatusCode == HttpStatusCode.BadRequest))
+        {
+            string? errorBody = null;
+            try { errorBody = await response.Content.ReadAsStringAsync(ct); } catch (Exception ex) when (ex is HttpRequestException or IOException) { }
             throw new ProviderException(response.StatusCode switch
             {
                 HttpStatusCode.Unauthorized => "Your Sign-In Has Expired. Sign In Again Or Update Your API Key To Keep Your Settings.",
                 HttpStatusCode.Forbidden => "The Provider Denied Access. Check The Account's Plan And Permissions.",
                 HttpStatusCode.TooManyRequests => "The Provider Is Rate Limiting Requests. Try Again Later.",
                 _ => $"The Provider Returned HTTP {(int)response.StatusCode}. Try Again Later."
-            }, (int)response.StatusCode, retryAfterDelay: RetryAfterDelay(response));
+            }, (int)response.StatusCode, retryAfterDelay: RetryAfterDelay(response)) { ResponseBody = errorBody };
+        }
         try
         {
             var content = await response.Content.ReadAsStringAsync(ct);

@@ -180,8 +180,8 @@ public sealed partial class DashboardView : C.UserControl
         }));
         button.SetResourceReference(ForegroundProperty, pinned ? "Accent" : "Muted"); return button;
     }
-    private static string ReauthActionLabel(ProviderKind kind, DisplayPreferences display)
-        => AppStrings.Get(kind.UsesApiKey() ? "Dashboard.Menu.UpdateApiKey" : "Dashboard.Menu.SignInAgain", display);
+    private static string ReauthActionLabel(Account account, DisplayPreferences display)
+        => AppStrings.Get(account.Kind.UsesApiKey(account.Credential) ? "Dashboard.Menu.UpdateApiKey" : "Dashboard.Menu.SignInAgain", display);
 
     private C.ContextMenu AccountMenu(Account account)
     {
@@ -191,7 +191,7 @@ public sealed partial class DashboardView : C.UserControl
         Item(menu, AppStrings.Get("Dashboard.Menu.MoveAccountDown", display), () => Save(() => store.MoveAccount(account.Id, 1)));
         var enabled = store.IsEnabled(account.Id);
         Item(menu, AppStrings.Get(enabled ? "Dashboard.Menu.PauseAccount" : "Dashboard.Menu.ResumeAccount", display), () => Save(() => store.SetEnabled(account.Id, !enabled)));
-        Item(menu, ReauthActionLabel(account.Kind, display), () => SignInAgainRequested?.Invoke(account));
+        Item(menu, ReauthActionLabel(account, display), () => SignInAgainRequested?.Invoke(account));
         menu.Items.Add(new C.Separator());
         Item(menu, AppStrings.Get("Dashboard.Menu.RemoveAccount", display), () => RemoveRequested?.Invoke(account));
         return menu;
@@ -212,7 +212,7 @@ public sealed partial class DashboardView : C.UserControl
         message.Margin = new W.Thickness(0, 0, 10, 0);
         row.Children.Add(message);
 
-        var actionLabel = ReauthActionLabel(account.Kind, display);
+        var actionLabel = ReauthActionLabel(account, display);
         var recover = new C.Button
         {
             Content = actionLabel,

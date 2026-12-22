@@ -54,11 +54,34 @@ public sealed class UsageService(Api api, Func<DateTimeOffset>? clock = null)
             }, ct: ct)),
             ProviderKind.Grok => await Grok(credential, ct, accountId),
             ProviderKind.Ollama => await Ollama(credential, ct, accountId),
-            ProviderKind.OpenCode => UsageMappers.OpenCode(await api.GetAsync("https://opencode.ai/zen/go/v1/usage", token, ct: ct)),
+            ProviderKind.OpenCode => await OpenCode(credential, ct, accountId),
             ProviderKind.OpenRouter => await OpenRouter(token, ct),
             ProviderKind.Zai => await Zai(credential, ct, accountId),
             _ => throw new ProviderException("This Provider Is Not Supported.")
         };
+    }
+
+    /// <summary>An API key reads usage alone (no plan); a Console sign-in names its workspace and also reads the Go plan.</summary>
+    private async Task<UsageSnapshot> OpenCode(Credential credential, CancellationToken ct, Guid? accountId)
+    {
+        var token = credential.AccessToken;
+        var console = credential.IsOpenCodeConsole();
+        var org = credential.Extras?.GetValueOrDefault(Providers.OpenCodeOrgKey);
+        Dictionary<string, string>? headers = console ? new() { ["x-opencode-org-id"] = org! } : null;
+        JsonNode body;
+        try { body = await api.GetAsync("https://opencode.ai/zen/go/v1/usage", token, headers, ct); }
+        catch (ProviderException error) when (error.StatusCode is 401 or 403)
+        {
+            if (error.StatusCode == 403 && UsageMappers.OpenCodeErrorType(error.ResponseBody) == "EntitlementError")
+                throw new ProviderException("No OpenCode Go Subscription On This Account.", 403);
+            if (!console) throw new ProviderException("OpenCode Rejected The API Key. Replace It To Keep Your Settings.", error.StatusCode, requiresReauth: true);
+            throw;
+        }
+        var usage = UsageMappers.OpenCode(body, Now());
+        if (!console) return usage;
+        var status = await Hourly(ProviderKind.OpenCode, credential, "plan", () => api.GetAsync(
+            "https://opencode.ai/console/api/go/status", token, new() { ["x-org-id"] = org! }, ct), ct, accountId: accountId);
+        return usage with { Plan = UsageMappers.OpenCodePlan(status) };
     }
 
     private async Task<UsageSnapshot> Claude(Credential credential, bool force, CancellationToken ct, Guid? accountId)

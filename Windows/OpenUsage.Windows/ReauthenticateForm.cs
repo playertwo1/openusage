@@ -9,6 +9,7 @@ internal sealed class ReauthenticateForm : Form
     private readonly AccountStore store;
     private readonly Account account;
     private readonly Func<ProviderKind, Func<LoginPrompt, CancellationToken, Task<string?>>, CancellationToken, Task<LoginResult>> signInAsync;
+    private readonly Func<string, CancellationToken, Task>? validateKey;
     private readonly C.PasswordBox? key;
     private readonly C.Button? keyPage;
     private readonly C.TextBlock status;
@@ -19,18 +20,21 @@ internal sealed class ReauthenticateForm : Form
     public (ProviderKind Kind, Credential Credential)? Result { get; private set; }
 
     public ReauthenticateForm(AccountStore store, Api api, Account account)
-        : this(store, account, new ProviderLogin(api).SignInAsync) { }
+        : this(store, account, new ProviderLogin(api).SignInAsync,
+            account.Kind.OffersConsoleSignIn() ? (key, ct) => new UsageService(api).FetchAsync(account.Kind, new Credential(key), ct) : null) { }
 
     internal ReauthenticateForm(
         AccountStore store,
         Account account,
-        Func<ProviderKind, Func<LoginPrompt, CancellationToken, Task<string?>>, CancellationToken, Task<LoginResult>> signInAsync)
+        Func<ProviderKind, Func<LoginPrompt, CancellationToken, Task<string?>>, CancellationToken, Task<LoginResult>> signInAsync,
+        Func<string, CancellationToken, Task>? validateKey = null)
     {
+        this.validateKey = validateKey;
         this.store = store;
         this.account = account;
         this.signInAsync = signInAsync;
         var display = store.State.Display;
-        var usesApiKey = account.Kind.UsesApiKey();
+        var usesApiKey = account.Kind.UsesApiKey(account.Credential);
         var providerName = account.Kind.Name();
         string S(string id) => AppStrings.Get(id, display);
         string F(string id, params object[] args) => AppStrings.Format(id, display, args);
@@ -167,7 +171,7 @@ internal sealed class ReauthenticateForm : Form
     {
         if (signingIn is not null || IsDisposed || lifetime is not { } formLifetime) return;
         var display = store.State.Display;
-        var usesApiKey = account.Kind.UsesApiKey();
+        var usesApiKey = account.Kind.UsesApiKey(account.Credential);
         if (usesApiKey && !AccountStore.ValidSecret(key?.Password.Trim()))
         {
             SetStatus(AppStrings.Get("AddAccount.InvalidApiKey", display), isError: true);
@@ -180,6 +184,9 @@ internal sealed class ReauthenticateForm : Form
         SetStatus(AppStrings.Get("AddAccount.Connecting", display), isError: false);
         try
         {
+            if (usesApiKey && validateKey is not null)
+                // A key OpenCode rejects never replaces the one in use.
+                await validateKey(key!.Password.Trim(), cts.Token);
             var loginResult = usesApiKey
                 ? new LoginResult(account.Label, new Credential(key!.Password.Trim()))
                 : await signInAsync(account.Kind, (prompt, ct) => LoginPromptForm.PromptAsync(this, prompt, store.State.Display, ct), cts.Token);
