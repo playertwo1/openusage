@@ -12,11 +12,24 @@ public sealed partial class DashboardView
     private Guid? expanded;
     private bool expansionInitialized;
 
+    private bool IsOverviewVisible(Account account, Metric metric)
+        => !store.IsHidden(account, metric) && (!display.FavoritesOnly || store.IsPinned(account, metric));
+
+    private bool IsAccountVisible(Account account, AccountStatus? status)
+        => !display.FavoritesOnly || status?.Snapshot is not UsageSnapshot snap || snap.Metrics.Any(m => IsOverviewVisible(account, m));
+
+    private string FormatSummary(IEnumerable<Metric> metrics)
+        => string.Join(" · ", metrics.Select(m => m.Label + " " + MetricPresentation.Value(m, display)));
+
     private void EnsureExpansionInitialized(IReadOnlyDictionary<Guid, AccountStatus> statuses)
     {
         if (expansionInitialized) return;
         expanded = store.State.Accounts.FirstOrDefault(account =>
-            MetricPresentation.Window(statuses.GetValueOrDefault(account.Id)?.Snapshot?.Metrics, true, metric => !store.IsHidden(account, metric)) is not null)?.Id;
+        {
+            var status = statuses.GetValueOrDefault(account.Id);
+            return IsAccountVisible(account, status)
+                && MetricPresentation.Window(status?.Snapshot?.Metrics, true, m => IsOverviewVisible(account, m), m => store.IsPinned(account, m)) is not null;
+        })?.Id;
         expansionInitialized = expanded is not null;
     }
 
@@ -27,7 +40,7 @@ public sealed partial class DashboardView
         foreach (var account in store.State.Accounts)
         {
             var status = statuses.GetValueOrDefault(account.Id);
-            if (display.FavoritesOnly && status?.Snapshot is UsageSnapshot snap && !snap.Metrics.Any(m => store.IsPinned(account, m) && !store.IsHidden(account, m))) continue;
+            if (!IsAccountVisible(account, status)) continue;
             rows.Add(ListItem(account, status, now, paces.GetValueOrDefault(account.Id)));
         }
         if (rows.Count == 0) { Empty(store.State.Accounts.Count == 0); return; }
@@ -43,7 +56,9 @@ public sealed partial class DashboardView
 
     private W.UIElement ListItem(Account account, AccountStatus? status, DateTimeOffset now, WeeklyPace? pace)
     {
-        var snapshot = status?.Snapshot; var session = MetricPresentation.Window(snapshot?.Metrics, false, m => !store.IsHidden(account, m)); var weekly = MetricPresentation.Window(snapshot?.Metrics, true, m => !store.IsHidden(account, m));
+        var snapshot = status?.Snapshot;
+        var session = MetricPresentation.Window(snapshot?.Metrics, false, m => IsOverviewVisible(account, m), m => store.IsPinned(account, m));
+        var weekly = MetricPresentation.Window(snapshot?.Metrics, true, m => IsOverviewVisible(account, m), m => store.IsPinned(account, m));
         var open = expanded == account.Id;
         var item = new C.StackPanel(); var shown = AccountName(account);
         var row = Columns(new W.GridLength(1, W.GridUnitType.Star), W.GridLength.Auto, W.GridLength.Auto);
@@ -81,10 +96,28 @@ public sealed partial class DashboardView
         }
         else if (session is null && weekly is null)
         {
-            var message = Text(snapshot is null ? AppStrings.Get("Dashboard.WaitingProviderData", display) : string.Join(" · ", snapshot.Metrics.Where(m => !store.IsHidden(account, m)).Select(m => m.Label + " " + MetricPresentation.Value(m, display))), 12, "Muted");
+            var message = Text(snapshot is null
+                ? AppStrings.Get("Dashboard.WaitingProviderData", display)
+                : FormatSummary(store.Ordered(account, snapshot).Where(m => IsOverviewVisible(account, m))), 12, "Muted");
             message.TextWrapping = W.TextWrapping.Wrap; item.Children.Add(message);
         }
-        else if (pace?.RunsOut == true) item.Children.Add(Text(AppStrings.Get("Dashboard.WeeklyAbovePace", display), 11, "Warning"));
+        else
+        {
+            if (display.FavoritesOnly && snapshot is not null)
+            {
+                var extraFavorites = store.Ordered(account, snapshot)
+                    .Where(m => IsOverviewVisible(account, m) && !ReferenceEquals(m, session) && !ReferenceEquals(m, weekly))
+                    .ToList();
+                if (extraFavorites.Count > 0)
+                {
+                    var extra = Text(FormatSummary(extraFavorites), 11, "Muted");
+                    extra.TextWrapping = W.TextWrapping.Wrap;
+                    if (pace?.RunsOut == true) extra.Margin = new W.Thickness(0, 0, 0, 4);
+                    item.Children.Add(extra);
+                }
+            }
+            if (pace?.RunsOut == true) item.Children.Add(Text(AppStrings.Get("Dashboard.WeeklyAbovePace", display), 11, "Warning"));
+        }
         if (open) item.Children.Add(Details(pace));
         return item;
     }

@@ -1,34 +1,97 @@
 name: Stitch Loops Auto-Merge
-
 on:
   pull_request:
-    types: [opened, reopened, synchronize, ready_for_review]
-
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
 permissions:
-  contents: write
-  pull-requests: write
-
+  contents: read
+  pull-requests: read
+concurrency:
+  group: gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 jobs:
+  paths:
+    runs-on: ubuntu-latest
+    outputs:
+      companion: ${{ steps.plan.outputs.companion }}
+      mobile: ${{ steps.plan.outputs.mobile }}
+      windows: ${{ steps.plan.outputs.windows }}
+      automatic: ${{ steps.plan.outputs.automatic }}
+    steps:
+      - uses: actions/github-script@v7
+        id: plan
+        with:
+          script: |
+            const pr = context.payload.pull_request
+            const files = await github.paginate(github.rest.pulls.listFiles, {...context.repo, pull_number: pr.number, per_page: 100})
+            if (!files.length || files.length !== pr.changed_files) throw Error('Incomplete diff')
+            const paths = files.flatMap(f => [f.filename, f.previous_filename].filter(Boolean))
+            const touches = (...prefixes) => paths.some(p => prefixes.some(x => p.startsWith(x)))
+            const shared = touches('.github/workflows/', 'assets/', 'script/ci/', '.github/actions/')
+            const companion = shared || touches('Android/', 'AndroidSharedUI/')
+            const mobile = shared || touches('AndroidStandalone/', 'AndroidSharedUI/')
+            const windows = shared || touches('Windows/', 'script/windows.ps1')
+            const automatic = paths.every(p => /^(Android|AndroidStandalone|AndroidSharedUI|Windows)\//.test(p) || p === 'script/windows.ps1')
+            for (const [key,value] of Object.entries({companion,mobile,windows,automatic})) core.setOutput(key,String(value))
+  hygiene:
+    uses: ./.github/workflows/hygiene.yml
+  companion:
+    needs: paths
+    if: needs.paths.outputs.companion == 'true'
+    uses: ./.github/workflows/android-companion.yml
+  mobile:
+    needs: paths
+    if: needs.paths.outputs.mobile == 'true'
+    uses: ./.github/workflows/android-mobile.yml
+  windows:
+    needs: paths
+    if: needs.paths.outputs.windows == 'true'
+    uses: ./.github/workflows/windows.yml
+  gate:
+    name: CI Gate
+    needs: [paths, hygiene, companion, mobile, windows]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -e '. as $r | .paths.result == "success" and .hygiene.result == "success" and
+            all(["companion","mobile","windows"][];
+              . as $k | ($r.paths.outputs[$k] == "true" and $r[$k].result == "success") or
+              ($r.paths.outputs[$k] == "false" and $r[$k].result == "skipped"))' <<< "$RESULTS"
   automerge:
     name: Auto-merge Stitch PR
-    runs-on: ubuntu-latest
+    needs: [paths, gate]
     if: >-
-      !github.event.pull_request.draft &&
-      (
-        startsWith(github.head_ref, 'stitch') ||
-        contains(github.event.pull_request.user.login, 'stitch') ||
-        contains(github.event.pull_request.labels.*.name, 'stitch') ||
-        contains(github.event.pull_request.labels.*.name, 'automerge')
-      )
+      always() && !cancelled() && needs.gate.result == 'success' &&
+      needs.paths.outputs.automatic == 'true' && !github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login == 'google-labs-stitch[bot]'
+    permissions:
+      contents: write
+      pull-requests: write
+      checks: read
+      statuses: read
+    runs-on: ubuntu-latest
     steps:
-      - name: Enable auto-merge or merge immediately
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_URL: ${{ github.event.pull_request.html_url }}
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ github.event.pull_request.number }}
         run: |
-          if gh pr merge --auto --squash --delete-branch "$PR_URL"; then
-            echo "Auto-merge ativado para $PR_URL"
-          else
-            echo "PR já está pronto para merge direto; tentando merge imediato..."
-            gh pr merge --squash --delete-branch "$PR_URL"
-          fi
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          for attempt in {1..120}; do
+            checks=$(gh api --paginate "repos/$repo/commits/$SHA/check-runs?per_page=100" | jq -s '[.[].check_runs[] | select(.name != "Auto-merge Stitch PR")]')
+            status=$(gh api "repos/$repo/commits/$SHA/status")
+            jq -e 'all(.[]; .status != "completed" or (.conclusion == "success" or .conclusion == "skipped"))' <<< "$checks" || exit 1
+            jq -e '.state != "failure" and .state != "error"' <<< "$status" || exit 1
+            if jq -e 'any(.[]; .name == "CI Gate" and .conclusion == "success") and all(.[]; .status == "completed")' <<< "$checks" &&
+               jq -e '.total_count == 0 or .state == "success"' <<< "$status"; then
+              gh pr merge "$PR" --repo "$repo" --squash --match-head-commit "$SHA"
+              exit 0
+            fi
+            sleep 15
+          done
+          exit 1

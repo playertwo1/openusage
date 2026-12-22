@@ -91,6 +91,8 @@ public static class LocalizationChecks
         Check(AppStrings.Format("Reauth.HeadingApiKey", ptDisplay, ProviderKind.OpenRouter.Name()) == "Atualizar chave de API de OpenRouter", "Portuguese API-key reauth heading must format provider name");
         Check(AppStrings.Format("Reauth.DuplicateAccount", enDisplay, ProviderKind.Cursor.Name()).Contains("Cursor"), "English duplicate account error must format provider name");
         Check(AppStrings.Format("Reauth.DuplicateAccount", ptDisplay, ProviderKind.Cursor.Name()).Contains("Cursor"), "Portuguese duplicate account error must format provider name");
+        Check(AppStrings.Format("Dashboard.MetricActionsA11y", enDisplay, "Session") == "Session Metric Actions", "English metric actions a11y label must format metric name");
+        Check(AppStrings.Format("Dashboard.MetricActionsA11y", ptDisplay, "Session") == "Ações da métrica Session", "Portuguese metric actions a11y label must format metric name");
         Check(AppStrings.Get("Common.Copied", enDisplay) == "Copied", "English copy confirmation must be Copied");
         Check(AppStrings.Get("Common.Copied", ptDisplay) == "Copiado", "Portuguese copy confirmation must be Copiado");
         Check(!string.IsNullOrWhiteSpace(AppStrings.Get("Error.Clipboard", enDisplay))

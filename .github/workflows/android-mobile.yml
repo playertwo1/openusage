@@ -4,9 +4,7 @@ on:
   push:
     branches: [main]
     paths: ['AndroidStandalone/**', 'AndroidSharedUI/**', '.github/workflows/android-mobile.yml']
-  pull_request:
-    branches: [main]
-    paths: ['AndroidStandalone/**', 'AndroidSharedUI/**', '.github/workflows/android-mobile.yml']
+  workflow_call:
   workflow_dispatch:
 
 permissions:

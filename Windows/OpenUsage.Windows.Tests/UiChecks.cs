@@ -418,8 +418,10 @@ public static class UiChecks
         Check(Descendants(shell.Dashboard).OfType<C.Button>().Any(b => Equals(b.Content, "Add Account")), "Empty View Must Offer Account Setup");
         CheckReauthenticationAndInlineRecovery(directory, renderPath);
         CheckSettingsConfirmationsAndAccessibility(directory);
+        CheckAccountsMetricActionsSeverityAndDialogDefaults(directory);
         CheckMiniWidgetSettingsAndPairingReliability(directory);
         CheckHighContrastResetsFavoritesAndTooltips(directory);
+        CheckOverviewFavoritesAndWindowPriority(directory);
         CheckSettingsDialogsAndMiniWidgetUx(directory);
         CheckMiniWidgetSeverityCues();
     }
@@ -689,6 +691,168 @@ public static class UiChecks
         Descendants(settingsShell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Local Tailscale Bridge").IsChecked = false;
         Check(confirmCalls.Count == 0 && !settingsStore.State.Companion.Enabled && settingsStore.State.Companion.PairedDevices.Single().Id == bleDevice.Id,
             "Disabling LocalBridge With Zero HTTPS Devices Must Not Prompt");
+    }
+
+    private static void CheckAccountsMetricActionsSeverityAndDialogDefaults(string directory)
+    {
+        var testStore = new AccountStore(Path.Combine(directory, "metric-actions-severity"));
+        var account = new Account(Guid.NewGuid(), ProviderKind.Codex, "Personal", new Credential("fixture-only"));
+        testStore.Add(account);
+        testStore.Edit(s =>
+        {
+            s.Display.Theme = ColorTheme.Light;
+            s.Display.Usage = UsageDisplay.Used;
+            s.Display.Language = AppLanguage.En;
+            s.Display.SetWarningLeft(40);
+            s.Display.SetCriticalLeft(20);
+        });
+
+        var now = DateTimeOffset.UtcNow;
+        var snapshot = new UsageSnapshot("Pro",
+        [
+            new("Session", 80, ResetsAt: now.AddHours(3)),
+            new("Sonnet", 60, ResetsAt: now.AddHours(4)),
+            new("Opus", 30, ResetsAt: now.AddHours(4)),
+            new("Weekly", 55, ResetsAt: now.AddHours(115)),
+            new("Extra Usage", 100, Unit: "credits")
+        ]);
+        var testStatuses = new Dictionary<Guid, AccountStatus>
+        {
+            [account.Id] = new() { Snapshot = snapshot, FetchedAt = now }
+        };
+
+        var testShell = new ShellView(testStore, false);
+        testShell.Accounts.LayoutChanged += () => testShell.Render(testStatuses, false, "Fixture");
+        testShell.Navigate("Accounts");
+        testShell.Render(testStatuses, false, "Fixture");
+        Render(testShell, 440, 700, null);
+
+        // 1. Every metric row exposes a focusable, tab-reachable action button with FocusRing and preserves row right-click menu.
+        foreach (var metric in snapshot.Metrics)
+        {
+            var actionButton = Descendants(testShell.Accounts).OfType<C.Button>()
+                .Single(b => AutomationProperties.GetName(b) == $"{metric.Label} Metric Actions");
+            Check(actionButton.Focusable && actionButton.IsTabStop && ReferenceEquals(actionButton.FocusVisualStyle, testShell.TryFindResource("FocusRing")),
+                $"Metric Action Button For {metric.Label} Must Be Focusable, Tab-Reachable, And Use FocusRing");
+            Check(actionButton.ContextMenu is not null, $"Metric Action Button For {metric.Label} Must Open MetricMenu");
+            var rowGrid = VisualTreeHelper.GetParent(actionButton) as C.Grid;
+            Check(rowGrid?.ContextMenu is not null, $"Metric Row For {metric.Label} Must Preserve Right-Click ContextMenu");
+        }
+
+        // 2. Reordering metrics via the metric action button menu persists through AccountStore.MoveMetric.
+        var sessionActions = Descendants(testShell.Accounts).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == "Session Metric Actions");
+        var moveMetricDown = sessionActions.ContextMenu.Items.OfType<C.MenuItem>().Single(m => Equals(m.Header, "Move Metric Down"));
+        moveMetricDown.RaiseEvent(new RoutedEventArgs(C.MenuItem.ClickEvent));
+        Check(testStore.Ordered(account, snapshot).Select(m => m.Label).SequenceEqual(["Sonnet", "Session", "Opus", "Weekly", "Extra Usage"]),
+            "Move Metric Down Must Reorder Metrics Via AccountStore.MoveMetric");
+
+        Render(testShell, 440, 700, null);
+        sessionActions = Descendants(testShell.Accounts).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == "Session Metric Actions");
+        var moveMetricUp = sessionActions.ContextMenu.Items.OfType<C.MenuItem>().Single(m => Equals(m.Header, "Move Metric Up"));
+        moveMetricUp.RaiseEvent(new RoutedEventArgs(C.MenuItem.ClickEvent));
+        Check(testStore.Ordered(account, snapshot).Select(m => m.Label).SequenceEqual(["Session", "Sonnet", "Opus", "Weekly", "Extra Usage"]),
+            "Move Metric Up Must Restore Metric Order Via AccountStore.MoveMetric");
+
+        // 3. Accounts view percent values use MetricPresentation.Severity (WarningLeft, CriticalLeft, and weekly pace).
+        Render(testShell, 440, 700, null);
+        System.Windows.Media.Color BrushColor(string key) => ((SolidColorBrush)PresentationTheme.Brush(testShell.Accounts, key)).Color;
+        System.Windows.Media.Color MetricValueColor(string text)
+            => ((SolidColorBrush)Descendants(testShell.Accounts).OfType<C.TextBlock>().Single(t => t.Text == text).Foreground).Color;
+        Check(MetricValueColor("80%") == BrushColor("Danger"), "80% Used With CriticalLeft=20 Must Render As Danger In Accounts");
+        Check(MetricValueColor("60%") == BrushColor("Warning"), "60% Used With WarningLeft=40 Must Render As Warning In Accounts");
+        Check(MetricValueColor("30%") == BrushColor("Foreground"), "30% Used Above Thresholds Must Render As Foreground In Accounts");
+        Check(MetricValueColor("55%") == BrushColor("Warning"), "Weekly Metric Above Pace Must Render As Warning In Accounts");
+
+        testStore.Edit(s => { s.Display.SetWarningLeft(25); s.Display.SetCriticalLeft(10); });
+        testShell.RefreshPreferences();
+        testShell.Render(testStatuses, false, "Fixture");
+        Render(testShell, 440, 700, null);
+        Check(MetricValueColor("80%") == BrushColor("Warning"), "Lowering CriticalLeft To 10 Must Downgrade 80% Used To Warning");
+        Check(MetricValueColor("60%") == BrushColor("Foreground"), "Lowering WarningLeft To 25 Must Clear Warning On 60% Used");
+
+        // 4. Compact row layout at 125% text scale keeps labels, switches, and metric action buttons visible.
+        testStore.Edit(s => s.Display.TextSize = 125);
+        testShell.RefreshPreferences();
+        testShell.Render(testStatuses, false, "Fixture");
+        Render(testShell, 500, 700, null);
+        foreach (var metric in snapshot.Metrics)
+        {
+            var actionButton = Descendants(testShell.Accounts).OfType<C.Button>()
+                .Single(b => AutomationProperties.GetName(b) == $"{metric.Label} Metric Actions");
+            var showSwitch = Descendants(testShell.Accounts).OfType<C.CheckBox>()
+                .Single(c => AutomationProperties.GetName(c) == $"Show {metric.Label} On Dashboard");
+            Check(actionButton.ActualWidth > 0 && actionButton.ActualHeight > 0, $"Metric Action Button For {metric.Label} Must Not Clip At 125% Text Scale");
+            Check(showSwitch.ActualWidth > 0 && showSwitch.ActualHeight > 0, $"Metric Switch For {metric.Label} Must Not Clip At 125% Text Scale");
+        }
+
+        // 5. Metric action button automation names localize in Brazilian Portuguese.
+        testStore.Edit(s => { s.Display.TextSize = 100; s.Display.Language = AppLanguage.PtBr; });
+        testShell.RefreshPreferences();
+        testShell.Render(testStatuses, false, "Fixture");
+        Render(testShell, 440, 700, null);
+        Check(Descendants(testShell.Accounts).OfType<C.Button>().Any(b => AutomationProperties.GetName(b) == "Ações da métrica Session"),
+            "Metric Action Button Automation Name Must Localize In pt-BR");
+
+        // 6. Account dialogs expose exactly one IsDefault submit button.
+        testStore.Edit(s => s.Display.Language = AppLanguage.En);
+        using (var api = new Api())
+        using (var addDialog = new AddAccountForm(testStore, api))
+        {
+            var surface = (FrameworkElement)addDialog.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
+            Render(surface, 430, 470, null);
+            var defaults = Descendants(surface).OfType<C.Button>().Where(b => b.IsDefault).ToArray();
+            Check(defaults.Length == 1 && Equals(defaults[0].Content, "Sign In"), "AddAccountForm Must Have Exactly One IsDefault Submit Button");
+        }
+
+        using (var ct = new CancellationTokenSource())
+        using (var pastedPrompt = new LoginPromptForm(new LoginPrompt("Complete sign-in.", Url: "https://example.com/auth", AcceptsPastedCode: true), ct.Token, testStore.State.Display))
+        {
+            var surface = (FrameworkElement)pastedPrompt.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
+            Render(surface, 440, 375, null);
+            var defaults = Descendants(surface).OfType<C.Button>().Where(b => b.IsDefault).ToArray();
+            Check(defaults.Length == 1 && Equals(defaults[0].Content, "Continue"), "LoginPromptForm With AcceptsPastedCode Must Mark Only Continue As IsDefault");
+            Check(!Descendants(surface).OfType<C.Button>().Single(b => Equals(b.Content, "Open Browser")).IsDefault,
+                "LoginPromptForm Open Browser Button Must Not Be Marked IsDefault");
+        }
+
+        using (var ct = new CancellationTokenSource())
+        using (var browserPrompt = new LoginPromptForm(new LoginPrompt("Complete sign-in.", Url: "https://example.com/auth", AcceptsPastedCode: false), ct.Token, testStore.State.Display))
+        {
+            var surface = (FrameworkElement)browserPrompt.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
+            Render(surface, 440, 320, null);
+            Check(!Descendants(surface).OfType<C.Button>().Any(b => b.IsDefault),
+                "LoginPromptForm Without Pasted Code Must Not Mark Open Browser Or Cancel As IsDefault");
+        }
+
+        var (renameDialog, _) = MainForm.CreateRenameDialog(account, testStore.State.Display);
+        using (renameDialog)
+        {
+            var surface = (FrameworkElement)renameDialog.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
+            Render(surface, 390, 185, null);
+            var defaults = Descendants(surface).OfType<C.Button>().Where(b => b.IsDefault).ToArray();
+            Check(defaults.Length == 1 && Equals(defaults[0].Content, "Save"), "Rename Dialog Must Have Exactly One IsDefault Save Button");
+        }
+
+        using (var api = new Api())
+        using (var reauthOAuth = new ReauthenticateForm(testStore, api, account))
+        {
+            var surface = (FrameworkElement)reauthOAuth.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
+            Render(surface, 420, 320, null);
+            var defaults = Descendants(surface).OfType<C.Button>().Where(b => b.IsDefault).ToArray();
+            Check(defaults.Length == 1 && Equals(defaults[0].Content, "Sign In Again"), "OAuth ReauthenticateForm Must Have Exactly One IsDefault Action Button");
+        }
+
+        var apiKeyAccount = new Account(Guid.NewGuid(), ProviderKind.OpenRouter, "Router", new Credential("sk-fixture"));
+        using (var api = new Api())
+        using (var reauthKey = new ReauthenticateForm(testStore, api, apiKeyAccount))
+        {
+            var surface = (FrameworkElement)reauthKey.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
+            Render(surface, 420, 420, null);
+            var defaults = Descendants(surface).OfType<C.Button>().Where(b => b.IsDefault).ToArray();
+            Check(defaults.Length == 1 && Equals(defaults[0].Content, "Update API Key"), "API-Key ReauthenticateForm Must Have Exactly One IsDefault Action Button");
+        }
     }
 
     private static void CheckMiniWidgetSettingsAndPairingReliability(string directory)
@@ -1038,6 +1202,249 @@ public static class UiChecks
             "Collapsed Mini Widget Icon Pill Must Have Matching ToolTip");
     }
 
+    private static void CheckOverviewFavoritesAndWindowPriority(string directory)
+    {
+        var now = DateTimeOffset.UtcNow;
+
+        // 1. MetricPresentation.Window prefers matching preferred metrics before falling back, while preserving default behavior.
+        Metric[] gravityMetrics =
+        [
+            new("Gemini 5h", 10, ResetsAt: now.AddHours(3)),
+            new("Gemini", 20, ResetsAt: now.AddDays(4)),
+            new("Claude 5h", 30, ResetsAt: now.AddHours(3)),
+            new("Claude Weekly", 40, ResetsAt: now.AddDays(4))
+        ];
+        Check(MetricPresentation.Window(gravityMetrics, false)?.Label == "Gemini 5h"
+            && MetricPresentation.Window(gravityMetrics, true)?.Label == "Gemini",
+            "MetricPresentation.Window Without Prefer Must Preserve Default Label Order");
+        Check(MetricPresentation.Window(gravityMetrics, false, prefer: m => m.Label.StartsWith("Claude", StringComparison.Ordinal))?.Label == "Claude 5h"
+            && MetricPresentation.Window(gravityMetrics, true, prefer: m => m.Label.StartsWith("Claude", StringComparison.Ordinal))?.Label == "Claude Weekly",
+            "MetricPresentation.Window Must Prefer Starred Secondary Windows Over Primary Labels");
+        Check(MetricPresentation.Window(gravityMetrics, false, prefer: _ => false)?.Label == "Gemini 5h"
+            && MetricPresentation.Window(gravityMetrics, true, prefer: _ => false)?.Label == "Gemini",
+            "MetricPresentation.Window Must Fall Back To Usable Match When No Preferred Metric Matches");
+        Check(MetricPresentation.Window(gravityMetrics, false, usable: m => m.Label != "Claude 5h", prefer: m => m.Label.StartsWith("Claude", StringComparison.Ordinal))?.Label == "Gemini 5h",
+            "MetricPresentation.Window Must Not Select Unusable Preferred Metrics");
+
+        // 2. Single-window Favorites: shows only 5h bar, omits Week bar and weekly pace warning, and preserves row width.
+        var singleStore = new AccountStore(Path.Combine(directory, "overview-favorites-single"));
+        var claude = new Account(Guid.NewGuid(), ProviderKind.Claude, "Work", new Credential("fixture-only"));
+        singleStore.Add(claude);
+        singleStore.Edit(s =>
+        {
+            s.Display.Language = AppLanguage.En;
+            s.Display.Theme = ColorTheme.Light;
+            s.Display.Usage = UsageDisplay.Remaining;
+            s.Display.FavoritesOnly = true;
+            s.Pins[AccountStore.MetricKey(claude.Id, "Session")] = true;
+            s.Pins[AccountStore.MetricKey(claude.Id, "Weekly")] = false;
+        });
+        var singleStatuses = new Dictionary<Guid, AccountStatus>
+        {
+            [claude.Id] = new()
+            {
+                Snapshot = new("Max", [
+                    new("Session", 25, ResetsAt: now.AddHours(3)),
+                    new("Weekly", 85, ResetsAt: now.AddHours(120))
+                ]),
+                FetchedAt = now
+            }
+        };
+        var singleShell = new ShellView(singleStore, false);
+        singleShell.Render(singleStatuses, false, "Fixture");
+        Render(singleShell, 440, 600, null);
+        var favTexts = Descendants(singleShell.Dashboard).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
+        var favCellNames = Descendants(singleShell.Dashboard).OfType<C.Grid>().Select(AutomationProperties.GetName).Where(n => !string.IsNullOrEmpty(n)).ToArray();
+        Check(favTexts.Contains("5h") && !favTexts.Contains("Week"),
+            "Favorites Mode With Only Session Starred Must Render 5h Bar And Omit Week Bar");
+        Check(favCellNames.Any(n => n.StartsWith("Session:", StringComparison.Ordinal))
+            && !favCellNames.Any(n => n.StartsWith("Weekly:", StringComparison.Ordinal)),
+            "Favorites Mode With Only Session Starred Must Render Only Session Cell");
+        Check(!favTexts.Contains("Weekly usage above pace"),
+            "Favorites Mode With Unstarred Weekly Must Omit Weekly Pace Warning");
+        var favoritesCardWidth = Descendants(singleShell.Dashboard).OfType<C.Border>().First(b => AutomationProperties.GetName(b) == "Accounts").ActualWidth;
+
+        singleStore.Edit(s => s.Display.FavoritesOnly = false);
+        singleShell.Render(singleStatuses, false, "Fixture");
+        Render(singleShell, 440, 600, null);
+        var allTexts = Descendants(singleShell.Dashboard).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
+        Check(allTexts.Contains("5h") && allTexts.Contains("Week") && allTexts.Contains("Weekly usage above pace"),
+            "All Mode Must Restore Week Bar And Weekly Pace Warning");
+        var allCardWidth = Descendants(singleShell.Dashboard).OfType<C.Border>().First(b => AutomationProperties.GetName(b) == "Accounts").ActualWidth;
+        Check(Math.Abs(favoritesCardWidth - allCardWidth) < 0.5,
+            "Toggling Between Favorites And All Must Not Shift Row Width");
+
+        // 3. Antigravity Claude star priority in Overview (both All and Favorites modes).
+        var gravityStore = new AccountStore(Path.Combine(directory, "overview-favorites-antigravity"));
+        var gravityAccount = new Account(Guid.NewGuid(), ProviderKind.Antigravity, "Studio", new Credential("fixture-only"));
+        gravityStore.Add(gravityAccount);
+        gravityStore.Edit(s =>
+        {
+            s.Display.Language = AppLanguage.En;
+            s.Display.Theme = ColorTheme.Light;
+            s.Display.Usage = UsageDisplay.Remaining;
+            s.Display.FavoritesOnly = false;
+            s.Pins[AccountStore.MetricKey(gravityAccount.Id, "Gemini 5h")] = false;
+            s.Pins[AccountStore.MetricKey(gravityAccount.Id, "Gemini")] = false;
+            s.Pins[AccountStore.MetricKey(gravityAccount.Id, "Claude 5h")] = true;
+            s.Pins[AccountStore.MetricKey(gravityAccount.Id, "Claude Weekly")] = true;
+        });
+        var gravityStatuses = new Dictionary<Guid, AccountStatus>
+        {
+            [gravityAccount.Id] = new()
+            {
+                Snapshot = new("Pro", gravityMetrics),
+                FetchedAt = now
+            }
+        };
+        var gravityShell = new ShellView(gravityStore, false);
+        gravityShell.Render(gravityStatuses, false, "Fixture");
+        Render(gravityShell, 440, 600, null);
+        var gravityAllCells = Descendants(gravityShell.Dashboard).OfType<C.Grid>().Select(AutomationProperties.GetName).Where(n => !string.IsNullOrEmpty(n)).ToArray();
+        Check(gravityAllCells.Any(n => n.StartsWith("Claude 5h:", StringComparison.Ordinal))
+            && gravityAllCells.Any(n => n.StartsWith("Claude Weekly:", StringComparison.Ordinal))
+            && !gravityAllCells.Any(n => n.StartsWith("Gemini", StringComparison.Ordinal)),
+            "Antigravity Overview Must Prioritize Starred Claude Windows Over Unstarred Gemini Windows In All Mode");
+
+        gravityStore.Edit(s => s.Display.FavoritesOnly = true);
+        gravityShell.Render(gravityStatuses, false, "Fixture");
+        Render(gravityShell, 440, 600, null);
+        var gravityFavCells = Descendants(gravityShell.Dashboard).OfType<C.Grid>().Select(AutomationProperties.GetName).Where(n => !string.IsNullOrEmpty(n)).ToArray();
+        Check(gravityFavCells.Any(n => n.StartsWith("Claude 5h:", StringComparison.Ordinal))
+            && gravityFavCells.Any(n => n.StartsWith("Claude Weekly:", StringComparison.Ordinal))
+            && !gravityFavCells.Any(n => n.StartsWith("Gemini", StringComparison.Ordinal)),
+            "Antigravity Overview Must Display Starred Claude Windows In Favorites Mode");
+
+        // 4. Non-window provider Favorites summary respects store.Ordered and hides unstarred/hidden metrics.
+        var cursorStore = new AccountStore(Path.Combine(directory, "overview-favorites-cursor"));
+        var cursor = new Account(Guid.NewGuid(), ProviderKind.Cursor, "Team", new Credential("fixture-only"));
+        cursorStore.Add(cursor);
+        cursorStore.Edit(s =>
+        {
+            s.Display.Language = AppLanguage.En;
+            s.Display.Theme = ColorTheme.Light;
+            s.Display.Usage = UsageDisplay.Remaining;
+            s.Display.FavoritesOnly = true;
+            s.MetricOrder[cursor.Id] = ["On-Demand", "Other Models", "Cursor Models"];
+            s.Pins[AccountStore.MetricKey(cursor.Id, "Cursor Models")] = true;
+            s.Pins[AccountStore.MetricKey(cursor.Id, "Other Models")] = false;
+            s.Pins[AccountStore.MetricKey(cursor.Id, "On-Demand")] = true;
+        });
+        var cursorStatuses = new Dictionary<Guid, AccountStatus>
+        {
+            [cursor.Id] = new()
+            {
+                Snapshot = new("Pro", [
+                    new("Cursor Models", 20),
+                    new("Other Models", 40),
+                    new("On-Demand", 12, Limit: 50, Unit: "usd")
+                ]),
+                FetchedAt = now
+            }
+        };
+        var cursorShell = new ShellView(cursorStore, false);
+        cursorShell.Render(cursorStatuses, false, "Fixture");
+        Render(cursorShell, 440, 600, null);
+        var cursorTexts = Descendants(cursorShell.Dashboard).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
+        Check(cursorTexts.Contains("On-Demand $38.00 left · Cursor Models 80% left"),
+            "Non-Window Provider Favorites Summary Must Join Only Starred Metrics In Store.Ordered Order");
+
+        cursorStore.Edit(s => s.Hidden.Add(AccountStore.MetricKey(cursor.Id, "On-Demand")));
+        cursorShell.Render(cursorStatuses, false, "Fixture");
+        Render(cursorShell, 440, 600, null);
+        var cursorAfterHideTexts = Descendants(cursorShell.Dashboard).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
+        Check(cursorAfterHideTexts.Contains("Cursor Models 80% left")
+            && !cursorAfterHideTexts.Any(t => t.Contains("On-Demand", StringComparison.Ordinal)),
+            "Non-Window Provider Favorites Summary Must Omit Hidden Metrics Even When Starred");
+
+        // 5. Mixed starred window + non-window metric in Favorites mode renders remaining starred metric below the window bar.
+        var mixedStore = new AccountStore(Path.Combine(directory, "overview-favorites-mixed"));
+        var mixedAccount = new Account(Guid.NewGuid(), ProviderKind.Claude, "Plus", new Credential("fixture-only"));
+        mixedStore.Add(mixedAccount);
+        mixedStore.Edit(s =>
+        {
+            s.Display.Language = AppLanguage.En;
+            s.Display.Theme = ColorTheme.Light;
+            s.Display.Usage = UsageDisplay.Remaining;
+            s.Display.FavoritesOnly = true;
+            s.Pins[AccountStore.MetricKey(mixedAccount.Id, "Session")] = true;
+            s.Pins[AccountStore.MetricKey(mixedAccount.Id, "Weekly")] = false;
+            s.Pins[AccountStore.MetricKey(mixedAccount.Id, "Extra Usage")] = true;
+        });
+        var mixedStatuses = new Dictionary<Guid, AccountStatus>
+        {
+            [mixedAccount.Id] = new()
+            {
+                Snapshot = new("Pro", [
+                    new("Session", 25, ResetsAt: now.AddHours(2)),
+                    new("Weekly", 60, ResetsAt: now.AddDays(4)),
+                    new("Extra Usage", 10, Limit: 50, Unit: "usd")
+                ]),
+                FetchedAt = now
+            }
+        };
+        var mixedShell = new ShellView(mixedStore, false);
+        mixedShell.Render(mixedStatuses, false, "Fixture");
+        Render(mixedShell, 440, 600, null);
+        var mixedTexts = Descendants(mixedShell.Dashboard).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
+        Check(mixedTexts.Contains("5h") && !mixedTexts.Contains("Week") && mixedTexts.Contains("Extra Usage $40.00 left"),
+            "Favorites Mode Must Render Remaining Starred Non-Window Metrics Below The Starred Window Bar");
+
+        // 6. Initial row expansion in Favorites mode picks first visible account with a starred weekly window, or none if none exists.
+        var expandStore = new AccountStore(Path.Combine(directory, "overview-favorites-expand"));
+        var sessionOnly = new Account(Guid.NewGuid(), ProviderKind.Claude, "SessionOnly", new Credential("fixture-only"));
+        var weeklyStarred = new Account(Guid.NewGuid(), ProviderKind.Codex, "WeeklyStarred", new Credential("fixture-only"));
+        expandStore.Add(sessionOnly);
+        expandStore.Add(weeklyStarred);
+        expandStore.Edit(s =>
+        {
+            s.Display.Language = AppLanguage.En;
+            s.Display.Theme = ColorTheme.Light;
+            s.Display.FavoritesOnly = true;
+            s.Pins[AccountStore.MetricKey(sessionOnly.Id, "Session")] = true;
+            s.Pins[AccountStore.MetricKey(sessionOnly.Id, "Weekly")] = false;
+            s.Pins[AccountStore.MetricKey(weeklyStarred.Id, "Session")] = false;
+            s.Pins[AccountStore.MetricKey(weeklyStarred.Id, "Weekly")] = true;
+        });
+        var expandStatuses = new Dictionary<Guid, AccountStatus>
+        {
+            [sessionOnly.Id] = new()
+            {
+                Snapshot = new("Pro", [new("Session", 20, ResetsAt: now.AddHours(3)), new("Weekly", 40, ResetsAt: now.AddDays(4))]),
+                FetchedAt = now
+            },
+            [weeklyStarred.Id] = new()
+            {
+                Snapshot = new("Plus", [new("Session", 15, ResetsAt: now.AddHours(3)), new("Weekly", 35, ResetsAt: now.AddDays(4))]),
+                FetchedAt = now
+            }
+        };
+        var expandShell = new ShellView(expandStore, false);
+        expandShell.Render(expandStatuses, false, "Fixture");
+        Render(expandShell, 440, 600, null);
+        var firstHeader = Descendants(expandShell.Dashboard).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Claude SessionOnly");
+        var secondHeader = Descendants(expandShell.Dashboard).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "ChatGPT WeeklyStarred");
+        Check(AutomationProperties.GetItemStatus(firstHeader) == "Collapsed" && AutomationProperties.GetItemStatus(secondHeader) == "Expanded",
+            "Initial Expansion In Favorites Mode Must Select First Visible Account With A Starred Weekly Window");
+
+        var noneExpandStore = new AccountStore(Path.Combine(directory, "overview-favorites-expand-none"));
+        noneExpandStore.Add(sessionOnly);
+        noneExpandStore.Edit(s =>
+        {
+            s.Display.Language = AppLanguage.En;
+            s.Display.Theme = ColorTheme.Light;
+            s.Display.FavoritesOnly = true;
+            s.Pins[AccountStore.MetricKey(sessionOnly.Id, "Session")] = true;
+            s.Pins[AccountStore.MetricKey(sessionOnly.Id, "Weekly")] = false;
+        });
+        var noneExpandShell = new ShellView(noneExpandStore, false);
+        noneExpandShell.Render(new Dictionary<Guid, AccountStatus> { [sessionOnly.Id] = expandStatuses[sessionOnly.Id] }, false, "Fixture");
+        Render(noneExpandShell, 440, 600, null);
+        var onlyHeader = Descendants(noneExpandShell.Dashboard).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Claude SessionOnly");
+        Check(AutomationProperties.GetItemStatus(onlyHeader) == "Collapsed",
+            "Initial Expansion In Favorites Mode Must Leave Rows Collapsed When No Visible Account Has A Starred Weekly Window");
+    }
+
     private static void CheckSettingsDialogsAndMiniWidgetUx(string directory)
     {
         // 1. Settings preserves ScrollViewer.VerticalOffset on Companion toggles and RefreshPreferences,
@@ -1094,6 +1501,80 @@ public static class UiChecks
             "Failed Companion Share Toggle Must Revert CheckBox To Persisted State");
         Check(errors.Count == 1 && errors[0].Message == AppStrings.Get("Error.Storage", settingsStore.State.Display),
             "Failed Companion Share Toggle Must Report Friendly Localized Storage Error");
+
+        // 2b. Settings toggle and EditDisplay errors route through ErrorRequested and reset UI state.
+        var notificationsToggle = Descendants(shell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Low Usage Alerts");
+        Check(notificationsToggle.IsChecked == false && !settingsStore.State.Notifications,
+            "Low Usage Alerts Must Start Disabled");
+        errors.Clear();
+        using (new FileStream(Path.Combine(settingsDir, "accounts.dat"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            notificationsToggle.IsChecked = true;
+        }
+        Render(shell, 440, 400, null);
+        var resetNotificationsToggle = Descendants(shell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Low Usage Alerts");
+        Check(resetNotificationsToggle.IsChecked == false && !settingsStore.State.Notifications,
+            "Failed Notifications Toggle Must Reset CheckBox And Keep Persisted State");
+        Check(errors.Count == 1
+            && errors[0].Title == "OpenUsage"
+            && errors[0].Message == AppStrings.Get("Error.Storage", settingsStore.State.Display),
+            "Failed Notifications Toggle Must Route Friendly Storage Error Through ErrorRequested");
+
+        Action<bool> failingLaunchHandler = _ => throw new InvalidOperationException("Launch registration failed");
+        shell.LaunchAtLoginChanged += failingLaunchHandler;
+        try
+        {
+            var launchToggle = Descendants(shell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Launch At Sign-In");
+            Check(launchToggle.IsChecked == false, "Launch At Sign-In Must Start Disabled");
+            errors.Clear();
+            launchToggle.IsChecked = true;
+            Render(shell, 440, 400, null);
+            var resetLaunchToggle = Descendants(shell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Launch At Sign-In");
+            Check(resetLaunchToggle.IsChecked == false,
+                "Failed Launch At Sign-In Toggle Must Reset CheckBox To Persisted State");
+            Check(errors.Count == 1
+                && errors[0].Title == "OpenUsage"
+                && errors[0].Message == AppStrings.Get("Error.Generic", settingsStore.State.Display),
+                "Failed Launch At Sign-In Toggle Must Route Friendly Error Through ErrorRequested");
+        }
+        finally
+        {
+            shell.LaunchAtLoginChanged -= failingLaunchHandler;
+        }
+
+        var favoritesToggle = Descendants(shell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Favorites Only");
+        Check(favoritesToggle.IsChecked == false && !settingsStore.State.Display.FavoritesOnly,
+            "Favorites Only Must Start Disabled");
+        errors.Clear();
+        using (new FileStream(Path.Combine(settingsDir, "accounts.dat"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            favoritesToggle.IsChecked = true;
+        }
+        Render(shell, 440, 400, null);
+        var resetFavoritesToggle = Descendants(shell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Favorites Only");
+        Check(resetFavoritesToggle.IsChecked == false && !settingsStore.State.Display.FavoritesOnly,
+            "Failed EditDisplay On Settings Must Reset CheckBox And Keep Persisted State");
+        Check(errors.Count == 1
+            && errors[0].Title == "OpenUsage"
+            && errors[0].Message == AppStrings.Get("Error.Storage", settingsStore.State.Display),
+            "Failed EditDisplay On Settings Must Route Friendly Storage Error Through ErrorRequested");
+
+        shell.Navigate("Overview");
+        Render(shell, 440, 400, null);
+        var quickFavoritesButton = Descendants(shell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Favorites");
+        errors.Clear();
+        using (new FileStream(Path.Combine(settingsDir, "accounts.dat"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            Click(quickFavoritesButton);
+        }
+        Render(shell, 440, 400, null);
+        var afterErrorFavoritesButton = Descendants(shell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Favorites");
+        Check(afterErrorFavoritesButton.Tag is null && !settingsStore.State.Display.FavoritesOnly,
+            "Failed EditDisplay On Overview Must Keep Overview Active And Preserve Unselected Favorites State");
+        Check(errors.Count == 1
+            && errors[0].Title == "OpenUsage"
+            && errors[0].Message == AppStrings.Get("Error.Storage", settingsStore.State.Display),
+            "Failed EditDisplay On Overview Must Route Friendly Storage Error Through ErrorRequested");
 
         // 3. LoginPromptForm Copy Link and Copy Code confirm inline and survive COMException.
         var originalClipboardWriter = WindowsIntegration.ClipboardTextWriter;

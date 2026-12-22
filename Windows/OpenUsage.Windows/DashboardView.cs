@@ -136,7 +136,7 @@ public sealed partial class DashboardView : C.UserControl
 
                 if (!manage)
                 {
-                    var weekly = MetricPresentation.Window(snapshot.Metrics, true, m => !store.IsHidden(account, m));
+                    var weekly = MetricPresentation.Window(snapshot.Metrics, true, m => IsOverviewVisible(account, m), m => store.IsPinned(account, m));
                     var pace = weekly is null ? null : WeeklyPace.From(weekly, store.State.History.GetValueOrDefault(account.Id) ?? [], now);
                     overviewPaces[account.Id] = pace;
                     if (pace is not null)

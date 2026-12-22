@@ -1,13 +1,20 @@
 package com.openusage.companion
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
 import androidx.work.ListenableWorker
 import androidx.work.testing.TestListenableWorkerBuilder
 import com.openusage.companion.data.AlertEvaluator
@@ -31,6 +38,7 @@ import com.openusage.companion.network.PairingQrParser
 import com.openusage.companion.network.PairingQrPayload
 import com.openusage.companion.network.RemoteSnapshotResult
 import com.openusage.companion.network.StrictHttpsTransport
+import com.openusage.companion.notifications.CompanionNotificationHelper
 import com.openusage.companion.security.SecretVault
 import com.openusage.companion.ui.CompanionApp
 import com.openusage.companion.ui.CompanionViewModel
@@ -136,7 +144,6 @@ class M2M3M4IntegrationTest {
         )
         val commit1 = store.evaluateAndCommitSnapshot(
             host = host,
-            snapshotJson = validJson,
             incomingSnapshot = snap,
             now = Instant.parse("2026-12-01T12:41:00Z"),
             connectionOnline = true,
@@ -238,7 +245,6 @@ class M2M3M4IntegrationTest {
 
         store.evaluateAndCommitSnapshot(
             host = host,
-            snapshotJson = SnapshotParser.serialize(newer),
             incomingSnapshot = newer,
             now = Instant.parse("2026-12-01T12:41:00Z"),
             connectionOnline = true,
@@ -247,7 +253,6 @@ class M2M3M4IntegrationTest {
 
         val commitAfterOlder = store.evaluateAndCommitSnapshot(
             host = host,
-            snapshotJson = SnapshotParser.serialize(older),
             incomingSnapshot = older,
             now = Instant.parse("2026-12-01T12:42:00Z"),
             connectionOnline = true,
@@ -267,7 +272,6 @@ class M2M3M4IntegrationTest {
         // A subsequent commit with another older reading (12:38, still < 12:40) must continue preserving 12:40 (82%).
         val commitAfterEvenOlder = store.evaluateAndCommitSnapshot(
             host = host,
-            snapshotJson = SnapshotParser.serialize(evenOlder),
             incomingSnapshot = evenOlder,
             now = Instant.parse("2026-12-01T12:43:00Z"),
             connectionOnline = true,
@@ -354,5 +358,175 @@ class M2M3M4IntegrationTest {
         composeRule.onNodeWithTag("btn-scan-qr").assertIsDisplayed()
         composeRule.onNodeWithText("https://bookfael.tail0d87d.ts.net:8444").assertIsDisplayed()
         composeRule.onNodeWithText("654321").assertIsDisplayed()
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class MainActivityDeepLinkTest {
+
+    @get:Rule
+    val composeRule = createEmptyComposeRule()
+
+    private val appContext: Context
+        get() = ApplicationProvider.getApplicationContext()
+
+    private fun seedDemoSnapshot() {
+        val store = CompanionSqliteStore(appContext)
+        store.wipeAll()
+        store.saveConfig(
+            isPaired = true,
+            demoMode = true,
+            hostUrl = "https://bookfael.tail0d87d.ts.net:8444",
+            favorites = emptyList(),
+        )
+    }
+
+    @Test
+    fun coldLaunchPairingDeepLinkRetainsScreenSurvivesRotationAndPopsViaBackButton() {
+        seedDemoSnapshot()
+        val intent = Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("openusage://pair?host=https%3A%2F%2Fbookfael.tail0d87d.ts.net%3A8444&code=849201"),
+            appContext,
+            MainActivity::class.java,
+        )
+
+        ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("screen-pairing").assertIsDisplayed()
+            composeRule.onNodeWithText("https://bookfael.tail0d87d.ts.net:8444").assertIsDisplayed()
+            composeRule.onNodeWithText("849201").assertIsDisplayed()
+            composeRule.onNodeWithText("Ajustes").assertIsDisplayed()
+            composeRule.onNodeWithTag("back-button").assertContentDescriptionEquals("Voltar para Ajustes")
+
+            // Configuration change must preserve both PairingScreen prefill and seeded parent stack.
+            scenario.recreate()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("screen-pairing").assertIsDisplayed()
+            composeRule.onNodeWithText("https://bookfael.tail0d87d.ts.net:8444").assertIsDisplayed()
+            composeRule.onNodeWithText("849201").assertIsDisplayed()
+            composeRule.onNodeWithTag("back-button").assertContentDescriptionEquals("Voltar para Ajustes")
+
+            // On-screen back pops Pairing -> Settings -> Cotas.
+            composeRule.onNodeWithTag("back-button").performClick()
+            composeRule.onNodeWithTag("screen-settings").assertIsDisplayed()
+            composeRule.onNodeWithTag("back-button").performClick()
+            composeRule.onNodeWithTag("screen-cotas").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun coldLaunchPairingDeepLinkPopsViaSystemBackToSettingsThenCotas() {
+        seedDemoSnapshot()
+        val intent = Intent(
+            Intent.ACTION_VIEW,
+            Uri.parse("openusage://pair?host=https%3A%2F%2Fbookfael.tail0d87d.ts.net%3A8444&code=849201"),
+            appContext,
+            MainActivity::class.java,
+        )
+
+        ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("screen-pairing").assertIsDisplayed()
+
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("screen-settings").assertIsDisplayed()
+
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("screen-cotas").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun coldLaunchAccountNotificationDeepLinkRetainsScreenSurvivesRotationAndPopsToCotas() {
+        seedDemoSnapshot()
+        val intent = Intent(appContext, MainActivity::class.java).apply {
+            putExtra(CompanionNotificationHelper.EXTRA_ACCOUNT_ID, "test-anti-2")
+        }
+
+        ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("screen-detail-test-anti-2").assertIsDisplayed()
+            composeRule.onNodeWithText("Claude no Antigravity").assertIsDisplayed()
+            composeRule.onNodeWithText("Cotas").assertIsDisplayed()
+            composeRule.onNodeWithTag("back-button").assertContentDescriptionEquals("Voltar para Cotas")
+
+            // Configuration change must keep AccountDetail and its Cotas parent.
+            scenario.recreate()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("screen-detail-test-anti-2").assertIsDisplayed()
+            composeRule.onNodeWithTag("back-button").assertContentDescriptionEquals("Voltar para Cotas")
+
+            // System back pops to Cotas.
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("screen-cotas").assertIsDisplayed()
+        }
+
+        // Verify on-screen back parity on a fresh cold launch.
+        ActivityScenario.launch<MainActivity>(intent).use {
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("screen-detail-test-anti-2").assertIsDisplayed()
+            composeRule.onNodeWithTag("back-button").performClick()
+            composeRule.onNodeWithTag("screen-cotas").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun warmDeepLinksViaOnNewIntentReplaceStackWithSyntheticParentHierarchy() {
+        seedDemoSnapshot()
+        val launchIntent = Intent(appContext, MainActivity::class.java)
+
+        ActivityScenario.launch<MainActivity>(launchIntent).use { scenario ->
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("screen-cotas").assertIsDisplayed()
+
+            // Navigate to Alerts so the stack is [Cotas, Alerts].
+            composeRule.onNodeWithTag("btn-open-alerts").performClick()
+            composeRule.onNodeWithTag("screen-alerts").assertIsDisplayed()
+
+            // Deliver warm pairing deep link -> replaces stack with [Cotas, Settings, Pairing].
+            val warmPairIntent = Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse("openusage://pair?host=https%3A%2F%2Fbookfael.tail0d87d.ts.net%3A8444&code=112233"),
+                appContext,
+                MainActivity::class.java,
+            )
+            scenario.onActivity { activity ->
+                val onNewIntent = MainActivity::class.java.getDeclaredMethod("onNewIntent", Intent::class.java)
+                onNewIntent.isAccessible = true
+                onNewIntent.invoke(activity, warmPairIntent)
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("screen-pairing").assertIsDisplayed()
+            composeRule.onNodeWithText("112233").assertIsDisplayed()
+            composeRule.onNodeWithTag("back-button").assertContentDescriptionEquals("Voltar para Ajustes")
+
+            // System back pops to Settings (not Alerts).
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("screen-settings").assertIsDisplayed()
+
+            // Deliver warm quota alert deep link while on Settings -> replaces stack with [Cotas, AccountDetail].
+            val warmAccountIntent = Intent(appContext, MainActivity::class.java).apply {
+                putExtra(CompanionNotificationHelper.EXTRA_ACCOUNT_ID, "test-anti-2")
+            }
+            scenario.onActivity { activity ->
+                val onNewIntent = MainActivity::class.java.getDeclaredMethod("onNewIntent", Intent::class.java)
+                onNewIntent.isAccessible = true
+                onNewIntent.invoke(activity, warmAccountIntent)
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("screen-detail-test-anti-2").assertIsDisplayed()
+            composeRule.onNodeWithTag("back-button").assertContentDescriptionEquals("Voltar para Cotas")
+
+            // System back pops to Cotas (not Settings).
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("screen-cotas").assertIsDisplayed()
+        }
     }
 }
