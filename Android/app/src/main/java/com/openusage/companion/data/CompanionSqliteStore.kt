@@ -4,7 +4,6 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
-import com.openusage.companion.model.DEFAULT_SNAPSHOT_TTL
 import com.openusage.companion.model.SnapshotParseResult
 import com.openusage.companion.model.SnapshotParser
 import com.openusage.companion.model.SnapshotV1
@@ -304,7 +303,7 @@ class CompanionSqliteStore(
         incomingSnapshot: SnapshotV1,
         now: Instant,
         connectionOnline: Boolean,
-        ttl: Duration = DEFAULT_SNAPSHOT_TTL,
+        ttl: Duration? = incomingSnapshot.effectiveTtl(),
         notificationsPermissionGranted: Boolean,
         includeAlertHistory: Boolean = true,
     ): AtomicSnapshotCommitResult {

@@ -12,6 +12,7 @@ Não há API Windows equivalente confirmada/documentada no fork atual. Este é u
 
 ## Campos e semântica
 - schemaVersion=1 e generatedAt informa quando o PC montou a resposta, não quando cada cota foi observada.
+- staleTtlSeconds (opcional na raiz) informa o TTL de frescor calculado pelo host Windows em segundos conforme o intervalo de atualização configurado: inteiro positivo (ex.: `2100` para atualização a cada 30 min, com margem acima do intervalo), `null` no modo manual (desativa expiração apenas por idade no cliente, preservando `unavailable`, estado offline, `status: "stale"` do host e tolerância de clock skew de 60 s), ou omitido (fallback para o TTL padrão de 20 min, mantendo compatibilidade com versões anteriores). O cliente rejeita valores negativos, zero ou não inteiros e limita inteiros positivos a um teto seguro (24 h).
 - accounts[].accountId é opaco e único neste host; provider é ID estável; label é neutro. Pode conter duas contas com mesmo rótulo.
 - limits[].metricId é estável por conta e métrica; kind=session, weekly, group ou other. label exibe nome real retornado/normalizado pelo Windows. Sem inventar período ou agrupar dois pools diferentes.
 - usedPercent é número 0–100 ou null. Inverter percentual restante conhecido apenas uma vez, no adaptador Windows; nunca chamar contagem de créditos de percentual sem denominador conhecido. Sem dado é null e status unavailable.

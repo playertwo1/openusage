@@ -145,7 +145,7 @@ private fun AccountLimitDetailRow(
 ) {
     val effectiveStatus = limit.effectiveStatus(
         now = uiState.now,
-        ttl = uiState.ttl,
+        ttl = uiState.effectiveTtl,
         connectionOnline = uiState.connectionOnline,
     )
     val isUnavailable = effectiveStatus == LimitStatus.UNAVAILABLE || limit.usedPercent == null

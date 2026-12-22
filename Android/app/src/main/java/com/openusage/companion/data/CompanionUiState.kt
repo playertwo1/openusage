@@ -64,6 +64,9 @@ data class CompanionUiState(
     val zoneId: ZoneId = DEFAULT_DISPLAY_ZONE,
     val ttl: Duration = DEFAULT_SNAPSHOT_TTL,
 ) {
+    val effectiveTtl: Duration?
+        get() = snapshot?.effectiveTtl(ttl) ?: ttl
+
     val isBluetoothPaired: Boolean
         get() = bluetoothDeviceAddress.isNotBlank()
 

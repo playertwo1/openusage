@@ -155,7 +155,7 @@ class LiveCompanionRepository(
                 incomingSnapshot = parsed,
                 now = now,
                 connectionOnline = online,
-                ttl = _state.value.ttl,
+                ttl = parsed.effectiveTtl(_state.value.ttl),
                 notificationsPermissionGranted = _state.value.alertPrefs.notificationsPermissionGranted,
             )
             _state.update { it.copy(alertHistory = commit.alertHistory) }
@@ -613,7 +613,7 @@ class LiveCompanionRepository(
                     incomingSnapshot = parsed.snapshot,
                     now = now,
                     connectionOnline = true,
-                    ttl = prev.ttl,
+                    ttl = parsed.snapshot.effectiveTtl(prev.ttl),
                     notificationsPermissionGranted = prev.alertPrefs.notificationsPermissionGranted,
                 )
                 sqliteStore.saveLastReachableChannel(channel)

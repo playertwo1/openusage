@@ -95,7 +95,7 @@ class SimulatedCompanionRepository(
                     prefs = current.alertPrefs,
                     now = now,
                     connectionOnline = connectionOnline,
-                    ttl = current.ttl,
+                    ttl = merged.effectiveTtl(current.ttl),
                 )
                 _state.update { prev ->
                     prev.copy(

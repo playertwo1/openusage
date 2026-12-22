@@ -37,7 +37,6 @@ import com.openusage.companion.MainActivity
 import com.openusage.companion.data.CompanionSqliteStore
 import com.openusage.companion.data.CompanionUiState
 import com.openusage.companion.data.FavoriteMetricRef
-import com.openusage.companion.model.DEFAULT_SNAPSHOT_TTL
 import com.openusage.companion.model.LimitStatus
 import com.openusage.companion.model.SnapshotFormatting
 import com.openusage.companion.model.SnapshotParseResult
@@ -83,7 +82,7 @@ object CompanionWidgetStateMapper {
                 )
             } else {
                 val visual = resolveProviderVisual(account.provider)
-                val effective = limit.effectiveStatus(now, DEFAULT_SNAPSHOT_TTL, connectionOnline = true)
+                val effective = limit.effectiveStatus(now, snapshot.effectiveTtl(), connectionOnline = true)
                 WidgetFavoriteEntry(
                     accountId = account.accountId,
                     providerName = visual.displayName,
