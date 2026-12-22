@@ -34,6 +34,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,7 +43,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
 import androidx.lifecycle.Lifecycle
@@ -51,6 +55,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.openusage.mobile.MobileApp
 import com.openusage.mobile.core.ProviderOrder
 import com.openusage.mobile.core.QuotaAlerts
+import com.openusage.mobile.data.TestNotificationResult
 import com.openusage.ui.CompanionTokens
 import com.openusage.ui.GroupItemDivider
 import com.openusage.ui.GroupedCard
@@ -68,7 +73,14 @@ fun SettingsScreen(onBack: () -> Unit) {
     val savedOrder by app.providerOrder.order.collectAsStateWithLifecycle()
     val shownProviders = ProviderOrder.apply(accounts.map { it.provider }, savedOrder)
     var allowed by remember { mutableStateOf(app.notifier.systemAllows()) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { allowed = app.notifier.systemAllows() }
+    var testResult by remember { mutableStateOf<TestNotificationResult?>(null) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        val nowAllowed = app.notifier.systemAllows()
+        if (nowAllowed && testResult != TestNotificationResult.Sent) {
+            testResult = null
+        }
+        allowed = nowAllowed
+    }
 
     val openSystemSettings = {
         context.startActivity(
@@ -117,29 +129,16 @@ fun SettingsScreen(onBack: () -> Unit) {
 
             item(key = "permission") {
                 SectionTitle("Permissão")
-                GroupedCard {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(
-                            if (allowed) "Notificações permitidas" else "Notificações bloqueadas",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = if (allowed) CompanionTokens.ConnectedAccent else CompanionTokens.WarningAccent,
-                        )
-                        Text(
-                            if (allowed) "O Android deixa o OpenUsage avisar sobre as suas cotas."
-                            else "Sem essa permissão o OpenUsage não consegue mostrar nenhum alerta.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = CompanionTokens.TextSecondary,
-                        )
-                        if (allowed) {
-                            OutlinedButton(onClick = {
-                                val sent = app.notifier.postTest()
-                                if (!sent) allowed = app.notifier.systemAllows()
-                            }) { Text("Enviar Notificação de Teste") }
-                        } else {
-                            Button(onClick = requestPermission) { Text("Permitir Notificações") }
-                        }
-                    }
-                }
+                NotificationPermissionCard(
+                    allowed = allowed,
+                    testResult = testResult,
+                    onSendTest = {
+                        testResult = app.notifier.postTestResult()
+                        allowed = app.notifier.systemAllows()
+                    },
+                    onRequestPermission = requestPermission,
+                    onOpenSystemSettings = openSystemSettings,
+                )
             }
 
             item(key = "quota") {
@@ -224,6 +223,69 @@ fun SettingsScreen(onBack: () -> Unit) {
                     color = CompanionTokens.TextSecondary,
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun NotificationPermissionCard(
+    allowed: Boolean,
+    testResult: TestNotificationResult?,
+    onSendTest: () -> Unit,
+    onRequestPermission: () -> Unit,
+    onOpenSystemSettings: () -> Unit,
+) {
+    GroupedCard {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                if (allowed) "Notificações permitidas" else "Notificações bloqueadas",
+                style = MaterialTheme.typography.titleMedium,
+                color = if (allowed) CompanionTokens.ConnectedAccent else CompanionTokens.WarningAccent,
+            )
+            Text(
+                if (allowed) "O Android deixa o OpenUsage avisar sobre as suas cotas."
+                else "Sem essa permissão o OpenUsage não consegue mostrar nenhum alerta.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = CompanionTokens.TextSecondary,
+            )
+            if (allowed) {
+                OutlinedButton(onClick = onSendTest) { Text("Enviar Notificação de Teste") }
+            } else {
+                Button(onClick = onRequestPermission) { Text("Permitir Notificações") }
+            }
+            when (testResult) {
+                TestNotificationResult.Sent -> {
+                    Text(
+                        "Notificação de teste enviada. Se o aviso não aparecer, verifique o modo Não Perturbe ou o volume de notificações.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CompanionTokens.ConnectedAccent,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                }
+                TestNotificationResult.Blocked -> {
+                    Text(
+                        "O Android bloqueou o envio da notificação de teste. Verifique se as notificações e o canal de alertas estão ativados.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CompanionTokens.WarningAccent,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                    TextButton(onClick = onOpenSystemSettings) {
+                        Text("Abrir configurações de notificação")
+                    }
+                }
+                TestNotificationResult.SecurityFailure -> {
+                    Text(
+                        "Não foi possível enviar a notificação de teste porque o Android negou a permissão. Abra as configurações para liberar os alertas.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CompanionTokens.DestructiveAccent,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                    TextButton(onClick = onOpenSystemSettings) {
+                        Text("Abrir configurações de notificação")
+                    }
+                }
+                null -> Unit
             }
         }
     }
