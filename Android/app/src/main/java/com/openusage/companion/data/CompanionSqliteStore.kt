@@ -27,6 +27,7 @@ data class PersistedCompanionState(
     val enable5hWindow: Boolean = true,
     val enableWeeklyWindow: Boolean = true,
     val enabledRemainingBands: Set<AlertBand> = AlertBand.entries.toSet(),
+    val enableResetNotifications: Boolean = false,
     val favorites: List<FavoriteMetricRef> = emptyList(),
     val windowStates: Map<AlertWindowKey, AlertWindowState> = emptyMap(),
     val alertHistory: List<LocalAlertRecord> = emptyList(),
@@ -85,6 +86,9 @@ class CompanionSqliteStore(
         if (oldVersion < 2) {
             migrateV1ToV2(db)
         }
+        if (oldVersion < 3) {
+            migrateV2ToV3(db)
+        }
     }
 
     private fun createWindowStateTable(db: SQLiteDatabase) {
@@ -98,11 +102,18 @@ class CompanionSqliteStore(
                 last_level INTEGER NOT NULL,
                 last_observed_at_ms INTEGER,
                 resets_at_ms INTEGER,
+                last_remaining_percent REAL,
                 updated_at_ms INTEGER NOT NULL,
                 PRIMARY KEY (host, account_id, metric_id, window_id)
             )
             """.trimIndent(),
         )
+    }
+
+    private fun migrateV2ToV3(db: SQLiteDatabase) {
+        if (!hasColumn(db, "alert_window_state", "last_remaining_percent")) {
+            db.execSQL("ALTER TABLE alert_window_state ADD COLUMN last_remaining_percent REAL")
+        }
     }
 
     private fun migrateV1ToV2(db: SQLiteDatabase) {
@@ -236,6 +247,7 @@ class CompanionSqliteStore(
             enable5hWindow = prefs.enable5hWindow,
             enableWeeklyWindow = prefs.enableWeeklyWindow,
             enabledRemainingBands = prefs.enabledRemainingBands,
+            enableResetNotifications = prefs.enableResetNotifications,
             favorites = decodeFavorites(kv[K_FAVORITES]),
             windowStates = windowStates,
             alertHistory = history,
@@ -251,6 +263,7 @@ class CompanionSqliteStore(
         enable5hWindow: Boolean = true,
         enableWeeklyWindow: Boolean = true,
         enabledRemainingBands: Set<AlertBand> = AlertBand.entries.toSet(),
+        enableResetNotifications: Boolean = false,
         favorites: List<FavoriteMetricRef>,
         hostId: String = "",
         bluetoothDeviceAddress: String = "",
@@ -271,6 +284,7 @@ class CompanionSqliteStore(
             putKv(db, K_ALERT_WINDOW_5H, if (enable5hWindow) "1" else "0")
             putKv(db, K_ALERT_WINDOW_WEEKLY, if (enableWeeklyWindow) "1" else "0")
             putKv(db, K_ALERT_BANDS, encodeBands(enabledRemainingBands))
+            putKv(db, K_ALERT_RESET_ENABLED, if (enableResetNotifications) "1" else "0")
             putKv(db, K_ALERT_MIGRATED_V2, "1")
             putKv(db, K_FAVORITES, encodeFavorites(favorites))
             db.setTransactionSuccessful()
@@ -287,12 +301,12 @@ class CompanionSqliteStore(
     @Synchronized
     fun evaluateAndCommitSnapshot(
         host: String,
-        snapshotJson: String,
         incomingSnapshot: SnapshotV1,
         now: Instant,
         connectionOnline: Boolean,
         ttl: Duration = DEFAULT_SNAPSHOT_TTL,
         notificationsPermissionGranted: Boolean,
+        includeAlertHistory: Boolean = true,
     ): AtomicSnapshotCommitResult {
         val db = writableDatabase
         db.beginTransaction()
@@ -329,6 +343,8 @@ class CompanionSqliteStore(
                     else putNull("last_observed_at_ms")
                     if (state.resetsAt != null) put("resets_at_ms", state.resetsAt.toEpochMilli())
                     else putNull("resets_at_ms")
+                    if (state.lastRemainingPercent != null) put("last_remaining_percent", state.lastRemainingPercent)
+                    else putNull("last_remaining_percent")
                     put("updated_at_ms", nowMs)
                 }
                 db.insertWithOnConflict("alert_window_state", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
@@ -352,7 +368,7 @@ class CompanionSqliteStore(
                     put("window_type", record.window.wireId)
                     put("remaining_percent", record.remainingPercent)
                     put("used_percent", record.usedPercent)
-                    put("band", record.band.name)
+                    put("band", if (record.isReset) RESET_BAND_WIRE else record.band?.name ?: RESET_BAND_WIRE)
                     if (record.resetsAt != null) put("resets_at_ms", record.resetsAt.toEpochMilli())
                     else putNull("resets_at_ms")
                     put("emitted_at_ms", record.emittedAt.toEpochMilli())
@@ -361,7 +377,7 @@ class CompanionSqliteStore(
             }
             db.execSQL("DELETE FROM alert_history WHERE id NOT IN (SELECT id FROM alert_history ORDER BY emitted_at_ms DESC LIMIT 50)")
 
-            val history = loadAlertHistory(db)
+            val history = if (includeAlertHistory) loadAlertHistory(db) else emptyList()
             db.setTransactionSuccessful()
             return AtomicSnapshotCommitResult(
                 mergedSnapshot = merged,
@@ -394,6 +410,37 @@ class CompanionSqliteStore(
                 db.delete("kv_state", "k = ?", arrayOf(K_LAST_REACHABLE_CHANNEL))
             } else {
                 putKv(db, K_LAST_REACHABLE_CHANNEL, channel.name)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    @Synchronized
+    fun loadLastLanHostAddress(hostId: String): String? {
+        if (hostId.isBlank()) return null
+        val db = readableDatabase
+        db.rawQuery(
+            "SELECT v FROM kv_state WHERE k = ?",
+            arrayOf(lanHostAddressKey(hostId)),
+        ).use { c ->
+            if (!c.moveToFirst()) return null
+            return c.getString(0)?.trim()?.takeIf { it.isNotEmpty() }
+        }
+    }
+
+    @Synchronized
+    fun saveLastLanHostAddress(hostId: String, address: String?) {
+        if (hostId.isBlank()) return
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val trimmed = address?.trim().orEmpty()
+            if (trimmed.isEmpty()) {
+                db.delete("kv_state", "k = ?", arrayOf(lanHostAddressKey(hostId)))
+            } else {
+                putKv(db, lanHostAddressKey(hostId), trimmed)
             }
             db.setTransactionSuccessful()
         } finally {
@@ -441,9 +488,9 @@ class CompanionSqliteStore(
     ): LinkedHashMap<AlertWindowKey, AlertWindowState> {
         val states = LinkedHashMap<AlertWindowKey, AlertWindowState>()
         val sql = if (hostFilter != null) {
-            "SELECT host, account_id, metric_id, window_id, last_level, last_observed_at_ms, resets_at_ms FROM alert_window_state WHERE host = ?"
+            "SELECT host, account_id, metric_id, window_id, last_level, last_observed_at_ms, resets_at_ms, last_remaining_percent FROM alert_window_state WHERE host = ?"
         } else {
-            "SELECT host, account_id, metric_id, window_id, last_level, last_observed_at_ms, resets_at_ms FROM alert_window_state"
+            "SELECT host, account_id, metric_id, window_id, last_level, last_observed_at_ms, resets_at_ms, last_remaining_percent FROM alert_window_state"
         }
         val args = if (hostFilter != null) arrayOf(hostFilter) else null
         db.rawQuery(sql, args).use { c ->
@@ -456,10 +503,12 @@ class CompanionSqliteStore(
                 )
                 val obs = if (c.isNull(5)) null else Instant.ofEpochMilli(c.getLong(5))
                 val reset = if (c.isNull(6)) null else Instant.ofEpochMilli(c.getLong(6))
+                val lastRemaining = if (c.isNull(7)) null else c.getDouble(7)
                 states[key] = AlertWindowState(
                     lastLevel = c.getInt(4),
                     lastObservedAt = obs,
                     resetsAt = reset,
+                    lastRemainingPercent = lastRemaining,
                 )
             }
         }
@@ -473,7 +522,9 @@ class CompanionSqliteStore(
             null,
         ).use { c ->
             while (c.moveToNext()) {
-                val band = parseBand(c.getString(9)) ?: continue
+                val rawBand = c.getString(9)
+                val isReset = rawBand == RESET_BAND_WIRE
+                val band = if (isReset) null else parseBand(rawBand) ?: continue
                 val window = AlertWindow.fromWireId(c.getString(6)) ?: AlertWindow.FIVE_HOURS
                 val resets = if (c.isNull(10)) null else Instant.ofEpochMilli(c.getLong(10))
                 history.add(
@@ -490,6 +541,7 @@ class CompanionSqliteStore(
                         band = band,
                         resetsAt = resets,
                         emittedAt = Instant.ofEpochMilli(c.getLong(11)),
+                        isReset = isReset,
                     ),
                 )
             }
@@ -515,11 +567,13 @@ class CompanionSqliteStore(
         val enable5h = kv[K_ALERT_WINDOW_5H] != "0"
         val enableWeekly = kv[K_ALERT_WINDOW_WEEKLY] != "0"
         val bands = kv[K_ALERT_BANDS]?.let(::decodeBands) ?: AlertBand.entries.toSet()
+        val enableReset = kv[K_ALERT_RESET_ENABLED] == "1"
         return AlertPreferences(
             alertsEnabled = alertsEnabled,
             enable5hWindow = enable5h,
             enableWeeklyWindow = enableWeekly,
             enabledRemainingBands = bands,
+            enableResetNotifications = enableReset,
             notificationsPermissionGranted = notificationsPermissionGranted,
         )
     }
@@ -584,7 +638,7 @@ class CompanionSqliteStore(
 
     companion object {
         private const val DB_NAME = "openusage_companion.db"
-        private const val DB_VERSION = 2
+        private const val DB_VERSION = 3
         private const val EXPIRED_WINDOW_GRACE_MS = 24L * 60 * 60 * 1000
         private const val NULL_RESET_WINDOW_RETENTION_MS = 14L * 24 * 60 * 60 * 1000
         private const val K_PAIRED = "is_paired"
@@ -595,14 +649,19 @@ class CompanionSqliteStore(
         private const val K_BLE_LABEL = "ble_label"
         private const val K_TRANSPORT_MODE = "transport_mode"
         private const val K_LAST_REACHABLE_CHANNEL = "last_reachable_channel"
+        private const val K_LAST_LAN_HOST_ADDRESS_PREFIX = "last_lan_host_address:"
         private const val K_SNAPSHOT = "last_snapshot_json"
+
+        private fun lanHostAddressKey(hostId: String): String = "$K_LAST_LAN_HOST_ADDRESS_PREFIX$hostId"
         private const val K_ALERT_80 = "alert_80"
         private const val K_ALERT_95 = "alert_95"
         private const val K_ALERTS_ENABLED = "alerts_enabled"
         private const val K_ALERT_WINDOW_5H = "alert_window_5h"
         private const val K_ALERT_WINDOW_WEEKLY = "alert_window_weekly"
         private const val K_ALERT_BANDS = "alert_bands"
+        private const val K_ALERT_RESET_ENABLED = "alert_reset_enabled"
         private const val K_ALERT_MIGRATED_V2 = "alert_migrated_v2"
         private const val K_FAVORITES = "favorites_json"
+        private const val RESET_BAND_WIRE = "RESET"
     }
 }

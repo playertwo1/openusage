@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using W = System.Windows;
 using C = System.Windows.Controls;
 using A = System.Windows.Automation;
@@ -27,7 +29,11 @@ public sealed partial class DashboardView : C.UserControl
     private readonly C.ScrollViewer scroll;
     private AccountStore store = null!;
     private DisplayPreferences display = new();
+    private string? renderSignature;
+    internal int RenderCount { get; private set; }
+    internal int RebuildCount { get; private set; }
     internal int MeasureContentHeightCount { get; private set; }
+    internal void InvalidateSignature() => renderSignature = null;
     public double MeasureContentHeight(double width)
     {
         MeasureContentHeightCount++;
@@ -41,14 +47,125 @@ public sealed partial class DashboardView : C.UserControl
         Content = scroll;
         SetResourceReference(BackgroundProperty, "Background");
     }
-    public void Render(AccountStore store, IReadOnlyDictionary<Guid, AccountStatus> statuses)
+    public bool Render(AccountStore store, IReadOnlyDictionary<Guid, AccountStatus> statuses)
+        => Render(store, statuses, DateTimeOffset.UtcNow);
+
+    internal bool Render(AccountStore store, IReadOnlyDictionary<Guid, AccountStatus> statuses, DateTimeOffset now)
     {
+        RenderCount++;
         this.store = store; display = store.State.Display;
+        if (!manage) EnsureExpansionInitialized(statuses);
+        var signature = BuildRenderSignature(statuses, now, out var overviewPaces, out var managePaces);
+        if (renderSignature == signature) return false;
+        renderSignature = signature;
+        RebuildCount++;
         var offset = scroll.VerticalOffset;
         groups.Children.Clear();
-        if (!manage) { RenderList(statuses); scroll.ScrollToVerticalOffset(offset); return; }
-        RenderManage(statuses);
+        if (!manage) { RenderList(statuses, now, overviewPaces); scroll.ScrollToVerticalOffset(offset); return true; }
+        RenderManage(statuses, now, managePaces);
         scroll.ScrollToVerticalOffset(offset);
+        return true;
+    }
+
+    private string BuildRenderSignature(
+        IReadOnlyDictionary<Guid, AccountStatus> statuses,
+        DateTimeOffset now,
+        out Dictionary<Guid, WeeklyPace?> overviewPaces,
+        out Dictionary<(Guid AccountId, string MetricLabel), WeeklyPace?> managePaces)
+    {
+        overviewPaces = [];
+        managePaces = [];
+        const char field = '\u001f';
+        const char record = '\u001e';
+        var culture = AppStrings.CultureFor(display);
+        var sb = new StringBuilder(512);
+        sb.Append(manage ? 'M' : 'O').Append(field)
+          .Append((int)PresentationTheme.ResolveMode(display)).Append(field)
+          .Append(PresentationTheme.SystemThemeVersion).Append(field)
+          .Append(AppStrings.ResolveLanguage(display.Language)).Append(field)
+          .Append((int)display.Usage).Append(field)
+          .Append((int)display.Reset).Append(field)
+          .Append(display.FavoritesOnly ? '1' : '0').Append(field)
+          .Append(display.HideAccountNames ? '1' : '0').Append(field)
+          .Append(display.WarningLeft).Append(field)
+          .Append(display.CriticalLeft).Append(field)
+          .Append((int)display.RefreshInterval);
+        if (!manage) sb.Append(field).Append(expanded?.ToString("N") ?? "");
+
+        foreach (var account in store.State.Accounts)
+        {
+            sb.Append(record)
+              .Append(account.Id.ToString("N")).Append(field)
+              .Append((int)account.Kind).Append(field)
+              .Append(account.Label).Append(field);
+
+            var status = statuses.GetValueOrDefault(account.Id);
+            sb.Append(status?.Error ?? "").Append(field)
+              .Append(status?.NeedsReauth == true ? '1' : '0').Append(field)
+              .Append(status?.RetryAfter > now ? '1' : '0').Append(field);
+
+            if (status?.FetchedAt is DateTimeOffset fetched)
+            {
+                sb.Append(fetched.ToLocalTime().ToString("HH:mm", culture)).Append(field)
+                  .Append(display.IsStale(fetched, now) ? '1' : '0');
+            }
+            sb.Append(field);
+
+            if (status?.Snapshot is UsageSnapshot snapshot)
+            {
+                sb.Append('S').Append(field).Append(snapshot.Plan ?? "");
+                foreach (var metric in store.Ordered(account, snapshot))
+                {
+                    sb.Append(field)
+                      .Append(metric.Label).Append('|')
+                      .Append(metric.Value.ToString("R", CultureInfo.InvariantCulture)).Append('|')
+                      .Append(metric.Limit?.ToString("R", CultureInfo.InvariantCulture) ?? "").Append('|')
+                      .Append(metric.Unit).Append('|')
+                      .Append(metric.Text ?? "").Append('|')
+                      .Append(store.IsPinned(account, metric) ? '1' : '0').Append('|')
+                      .Append(store.IsHidden(account, metric) ? '1' : '0').Append('|')
+                      .Append(metric.ResetsAt is DateTimeOffset at ? FormatReset(at, display, now) : "");
+
+                    if (manage && MetricPresentation.IsWeekly(metric))
+                    {
+                        var pace = WeeklyPace.From(metric, store.State.History.GetValueOrDefault(account.Id) ?? [], now);
+                        managePaces[(account.Id, metric.Label)] = pace;
+                        sb.Append('|').Append(pace?.RunsOut == true ? '1' : '0');
+                    }
+                }
+
+                if (!manage)
+                {
+                    var weekly = MetricPresentation.Window(snapshot.Metrics, true, m => IsOverviewVisible(account, m), m => store.IsPinned(account, m));
+                    var pace = weekly is null ? null : WeeklyPace.From(weekly, store.State.History.GetValueOrDefault(account.Id) ?? [], now);
+                    overviewPaces[account.Id] = pace;
+                    if (pace is not null)
+                    {
+                        sb.Append(field).Append('P').Append(pace.RunsOut ? '1' : '0');
+                        if (expanded == account.Id)
+                        {
+                            sb.Append('|').Append(pace.Start.UtcTicks)
+                              .Append('|').Append(pace.Used.ToString("0", CultureInfo.InvariantCulture))
+                              .Append('|').Append(pace.Projection.ToString("0", CultureInfo.InvariantCulture))
+                              .Append('|').Append((int)Math.Round(pace.ElapsedHours * 60))
+                              .Append('|').Append(pace.RunOutHours is double runOut ? Math.Round(runOut, 2).ToString("R", CultureInfo.InvariantCulture) : "")
+                              .Append('|').Append(pace.Points.Count);
+                            // The last point is "now": ElapsedHours and Used above already cover it at visible precision.
+                            foreach (var point in pace.Points.SkipLast(1))
+                            {
+                                sb.Append(';').Append(Math.Round(point.Day, 4).ToString("R", CultureInfo.InvariantCulture))
+                                  .Append(',').Append(Math.Round(point.Percent, 2).ToString("R", CultureInfo.InvariantCulture));
+                            }
+                        }
+                    }
+                }
+            }
+            else
+            {
+                sb.Append('N');
+            }
+        }
+        return sb.ToString();
     }
     private C.Button Favorite(Account account, UsageSnapshot snapshot, Metric metric)
     {
