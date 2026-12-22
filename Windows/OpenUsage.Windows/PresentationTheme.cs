@@ -46,6 +46,7 @@ public static partial class PresentationTheme
     internal static Func<bool> SystemDarkReader { get; set; } = ReadSystemDarkFromRegistry;
     internal static int RegistryReadCount { get; private set; }
     internal static int XamlParseCount { get; private set; }
+    internal static int SystemThemeVersion { get; private set; }
 
     static PresentationTheme()
     {
@@ -61,6 +62,7 @@ public static partial class PresentationTheme
         {
             cachedSystemDark = null;
             ThemeCache.Remove(ThemeMode.HighContrast);
+            SystemThemeVersion++;
         }
     }
 

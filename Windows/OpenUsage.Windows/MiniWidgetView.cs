@@ -45,6 +45,9 @@ public sealed record MiniRow(Account Account, string Short, Metric? Session, Met
 
 internal static class MiniParts
 {
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<W.FrameworkElement, string> AppliedSignatures = [];
+    internal static int ApplyCount { get; private set; }
+
     public static C.TextBlock Text(string value, double size, string brush, bool bold = false)
     {
         var text = new C.TextBlock { Text = value, FontSize = size, FontWeight = bold ? W.FontWeights.SemiBold : W.FontWeights.Normal, VerticalAlignment = W.VerticalAlignment.Center, TextTrimming = W.TextTrimming.CharacterEllipsis };
@@ -53,9 +56,13 @@ internal static class MiniParts
     public static void Dark(W.FrameworkElement root) => PresentationTheme.Apply(root, new DisplayPreferences { Theme = ColorTheme.Dark });
     public static void Apply(W.FrameworkElement root, DisplayPreferences display)
     {
+        var signature = $"{display.TextSize}:{W.SystemParameters.HighContrast}:{PresentationTheme.SystemThemeVersion}";
+        if (AppliedSignatures.TryGetValue(root, out var previous) && previous == signature) return;
         Dark(root);
         var scale = display.TextSize / 100d;
         root.LayoutTransform = new System.Windows.Media.ScaleTransform(scale, scale);
+        AppliedSignatures.AddOrUpdate(root, signature);
+        ApplyCount++;
     }
 }
 
@@ -65,11 +72,13 @@ public sealed class MiniWidgetView : C.UserControl
     public event Action? PressStarted;
     public event Action? HoverStarted;
     public event Action? CollapseRequested;
+    internal int RenderCount { get; private set; }
 
     public MiniWidgetView() { MiniParts.Dark(this); }
 
     public void Render(IReadOnlyList<MiniRow> rows, DisplayPreferences display, MiniDockEdges dockedEdges = MiniDockEdges.None)
     {
+        RenderCount++;
         MiniParts.Apply(this, display);
         if (display.MiniCollapsed)
         {

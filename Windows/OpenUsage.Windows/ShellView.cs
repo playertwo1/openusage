@@ -54,6 +54,8 @@ public sealed partial class ShellView : WpfUserControl
     private IReadOnlyDictionary<Guid, AccountStatus> statuses = new Dictionary<Guid, AccountStatus>();
     private string currentPage = "Overview";
     private string? appearance;
+    private string? localizedChromeSignature;
+    private bool pendingLayoutFit;
     private Action? syncSettingsDisplayState;
 
     public double MeasureContentHeight(double width)
@@ -121,19 +123,30 @@ public sealed partial class ShellView : WpfUserControl
     }
 
     internal int RenderCount { get; private set; }
+    internal int LocalizedChromeUpdateCount { get; private set; }
+
+    internal void InvalidateSignatures()
+    {
+        appearance = null;
+        localizedChromeSignature = null;
+        Dashboard.InvalidateSignature();
+        Accounts.InvalidateSignature();
+    }
 
     public void Render(IReadOnlyDictionary<Guid, AccountStatus> statuses, bool refreshing, string statusText)
     {
         RenderCount++;
-        ApplyAppearance();
+        var layoutChanged = ApplyAppearance() || pendingLayoutFit;
+        pendingLayoutFit = false;
         ApplyLocalizedChrome();
         this.statuses = statuses;
         refreshButton.IsEnabled = !refreshing;
         footerStatus.Text = refreshing ? AppStrings.Get("Footer.Refreshing", store.State.Display) : statusText;
-        if (currentPage == "Overview") Dashboard.Render(store, statuses);
-        else if (currentPage == "Accounts") Accounts.Render(store, statuses);
+        var viewChanged = false;
+        if (currentPage == "Overview") viewChanged = Dashboard.Render(store, statuses);
+        else if (currentPage == "Accounts") viewChanged = Accounts.Render(store, statuses);
         UpdateQuickSelection();
-        ContentChanged?.Invoke();
+        if (viewChanged || layoutChanged) ContentChanged?.Invoke();
     }
 
     public void Navigate(string page)
@@ -167,6 +180,7 @@ public sealed partial class ShellView : WpfUserControl
             pageHost.Content = overviewPage;
             Dashboard.Render(store, statuses);
         }
+        pendingLayoutFit = false;
         ContentChanged?.Invoke();
     }
 
@@ -222,7 +236,7 @@ public sealed partial class ShellView : WpfUserControl
 
     public void RefreshPreferences()
     {
-        ApplyAppearance();
+        if (ApplyAppearance()) pendingLayoutFit = true;
         ApplyLocalizedChrome();
         UpdateQuickSelection();
         if (currentPage == "Settings") SetSettingsPage(preserveScroll: true);
@@ -237,6 +251,10 @@ public sealed partial class ShellView : WpfUserControl
     private void ApplyLocalizedChrome()
     {
         var display = store.State.Display;
+        var signature = $"{AppStrings.ResolveLanguage(display.Language)}:{PresentationTheme.SystemThemeVersion}";
+        if (localizedChromeSignature == signature) return;
+        localizedChromeSignature = signature;
+        LocalizedChromeUpdateCount++;
         if (navigation.TryGetValue("Overview", out var overviewButton))
         {
             var label = AppStrings.Get("Nav.Overview", display);
@@ -268,12 +286,21 @@ public sealed partial class ShellView : WpfUserControl
         try
         {
             store.Edit(state => update(state.Display));
-            ApplyAppearance();
+            if (ApplyAppearance()) pendingLayoutFit = true;
             ApplyLocalizedChrome();
-            DisplayChanged?.Invoke();
-            if (currentPage == "Overview") Dashboard.Render(store, statuses);
-            else if (currentPage == "Accounts") Accounts.Render(store, statuses);
-            else if (currentPage == "Settings") syncSettingsDisplayState?.Invoke();
+            if (DisplayChanged is not null) DisplayChanged.Invoke();
+            else
+            {
+                var changed = currentPage == "Overview"
+                    ? Dashboard.Render(store, statuses)
+                    : currentPage == "Accounts" && Accounts.Render(store, statuses);
+                if (changed || pendingLayoutFit)
+                {
+                    pendingLayoutFit = false;
+                    ContentChanged?.Invoke();
+                }
+            }
+            if (currentPage == "Settings") syncSettingsDisplayState?.Invoke();
             UpdateQuickSelection();
         }
         catch (Exception error)
@@ -289,15 +316,16 @@ public sealed partial class ShellView : WpfUserControl
         Navigate(page);
     }
 
-    private void ApplyAppearance()
+    private bool ApplyAppearance()
     {
         var display = store.State.Display;
-        var signature = $"{display.Theme}:{PresentationTheme.IsDark(display)}:{SystemParameters.HighContrast}:{display.TextSize}";
-        if (appearance == signature) return;
+        var signature = $"{display.Theme}:{PresentationTheme.IsDark(display)}:{SystemParameters.HighContrast}:{display.TextSize}:{PresentationTheme.SystemThemeVersion}";
+        if (appearance == signature) return false;
         PresentationTheme.Apply(this, display);
         var scale = display.TextSize / 100d;
         LayoutTransform = new ScaleTransform(scale, scale);
         appearance = signature;
+        return true;
     }
 
     private WpfButton IconButton(string icon, string name, Action action)
