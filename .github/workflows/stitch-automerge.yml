@@ -68,6 +68,7 @@ jobs:
       needs.paths.outputs.automatic == 'true' && !github.event.pull_request.draft &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.user.login == 'google-labs-stitch[bot]'
+    timeout-minutes: 35
     permissions:
       contents: write
       pull-requests: write
@@ -77,21 +78,71 @@ jobs:
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ github.event.pull_request.head.sha }}
-          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
           repo="$GITHUB_REPOSITORY"
-          for attempt in {1..120}; do
-            checks=$(gh api --paginate "repos/$repo/commits/$SHA/check-runs?per_page=100" | jq -s '[.[].check_runs[] | select(.name != "Auto-merge Stitch PR")]')
-            status=$(gh api "repos/$repo/commits/$SHA/status")
-            jq -e 'all(.[]; .status != "completed" or (.conclusion == "success" or .conclusion == "skipped"))' <<< "$checks" || exit 1
-            jq -e '.state != "failure" and .state != "error"' <<< "$status" || exit 1
-            if jq -e 'any(.[]; .name == "CI Gate" and .conclusion == "success") and all(.[]; .status == "completed")' <<< "$checks" &&
-               jq -e '.total_count == 0 or .state == "success"' <<< "$status"; then
-              gh pr merge "$PR" --repo "$repo" --squash --match-head-commit "$SHA"
-              exit 0
+          MAX_ATTEMPTS=120
+          MAX_REGISTRATION_ATTEMPTS=10
+          ATTEMPT=0
+          CHECKS_PASSED=false
+          TOTAL=0
+          PENDING=0
+          FAILED=0
+          STATUS_COUNT=0
+          STATUS_STATE="pending"
+
+          while [ "$ATTEMPT" -lt "$MAX_ATTEMPTS" ]; do
+            ATTEMPT=$((ATTEMPT + 1))
+
+            checks=$(gh api --paginate "repos/$repo/commits/$HEAD_SHA/check-runs?per_page=100" | jq -s '[.[].check_runs[] | select(.name != "Auto-merge Stitch PR" and .name != "Stitch Loops Auto-Merge")]')
+            status=$(gh api "repos/$repo/commits/$HEAD_SHA/status")
+
+            TOTAL=$(jq 'length' <<< "$checks")
+            PENDING=$(jq '[.[] | select(.status != "completed")] | length' <<< "$checks")
+            FAILED=$(jq '[.[] | select(.status == "completed") | select(.conclusion != "success" and .conclusion != "neutral" and .conclusion != "skipped")] | length' <<< "$checks")
+            STATUS_COUNT=$(jq '.total_count' <<< "$status")
+            STATUS_STATE=$(jq -r '.state' <<< "$status")
+
+            echo "[Attempt $ATTEMPT] Check-runs: total=$TOTAL, pending=$PENDING, failed=$FAILED | Statuses: count=$STATUS_COUNT, state=$STATUS_STATE"
+
+            if [ "$FAILED" -gt 0 ]; then
+              echo "ERROR: $FAILED check(s) failed. Auto-merge cancelled:"
+              jq -r '.[] | select(.status == "completed") | select(.conclusion != "success" and .conclusion != "neutral" and .conclusion != "skipped") | " - \(.name): \(.conclusion)"' <<< "$checks"
+              exit 1
             fi
+
+            if [ "$STATUS_COUNT" -gt 0 ] && { [ "$STATUS_STATE" = "failure" ] || [ "$STATUS_STATE" = "error" ]; }; then
+              echo "ERROR: Commit status failed ($STATUS_STATE). Auto-merge cancelled."
+              exit 1
+            fi
+
+            if [ "$TOTAL" -eq 0 ] && [ "$STATUS_COUNT" -eq 0 ] && [ "$ATTEMPT" -ge "$MAX_REGISTRATION_ATTEMPTS" ]; then
+              echo "ERROR: No CI checks or commit statuses registered for $HEAD_SHA after $ATTEMPT attempts. Auto-merge cancelled."
+              exit 1
+            fi
+
+            if { [ "$TOTAL" -gt 0 ] || [ "$STATUS_COUNT" -gt 0 ]; } \
+              && [ "$PENDING" -eq 0 ] \
+              && [ "$FAILED" -eq 0 ] \
+              && jq -e 'any(.[]; .name == "CI Gate" and .conclusion == "success")' <<< "$checks" >/dev/null \
+              && { [ "$STATUS_COUNT" -eq 0 ] || [ "$STATUS_STATE" = "success" ]; }; then
+              CHECKS_PASSED=true
+              echo "All checks completed green (total=$TOTAL, statuses=$STATUS_COUNT). Proceeding with merge..."
+              break
+            fi
+
             sleep 15
           done
-          exit 1
+
+          if [ "$CHECKS_PASSED" != "true" ] \
+            || [ $((TOTAL + STATUS_COUNT)) -le 0 ] \
+            || [ "$PENDING" -ne 0 ] \
+            || [ "$FAILED" -ne 0 ] \
+            || { [ "$STATUS_COUNT" -gt 0 ] && [ "$STATUS_STATE" != "success" ]; }; then
+            echo "ERROR: Timed out or CI readiness checks not satisfied for $HEAD_SHA (total=$TOTAL, statuses=$STATUS_COUNT, pending=$PENDING, failed=$FAILED, status_state=$STATUS_STATE). Auto-merge cancelled."
+            exit 1
+          fi
+
+          gh pr merge "$PR_NUMBER" --repo "$repo" --squash --match-head-commit "$HEAD_SHA"
