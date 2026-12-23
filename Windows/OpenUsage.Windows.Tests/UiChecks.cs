@@ -1731,6 +1731,10 @@ public static class UiChecks
             var manageOpened = false;
             overview.ManageRequested += () => manageOpened = true;
             overview.Render(miniStore, tsStatuses);
+            // The visual tree only exists after a layout pass.
+            overview.Measure(new System.Windows.Size(420, 800));
+            overview.Arrange(new Rect(0, 0, 420, 800));
+            overview.UpdateLayout();
             Check(Descendants(overview).OfType<C.TextBlock>().Any(t => t.Text == AppStrings.Get("Dashboard.Empty.TitlePaused", miniStore.State.Display)),
                 "Overview must show all-paused empty title when all accounts are paused");
             var openAccountsBtn = Descendants(overview).OfType<C.Button>()
@@ -1740,6 +1744,9 @@ public static class UiChecks
 
             var manageView = new DashboardView(manage: true);
             manageView.Render(miniStore, tsStatuses);
+            manageView.Measure(new System.Windows.Size(420, 800));
+            manageView.Arrange(new Rect(0, 0, 420, 800));
+            manageView.UpdateLayout();
             Check(Descendants(manageView).OfType<C.TextBlock>().Any(t => t.Text == AppStrings.Get("Dashboard.PausedBadge", miniStore.State.Display)),
                 "Accounts paused card must display Paused pill");
             Check(!Descendants(manageView).OfType<C.TextBlock>().Any(t => t.Text is "Pro" or "Plus"),
