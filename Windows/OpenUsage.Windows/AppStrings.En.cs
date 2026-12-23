@@ -50,6 +50,11 @@ public static partial class AppStrings
         ["Settings.FavoritesOnly.Hint"] = "Show only starred metrics in Overview",
         ["Settings.HideAccountNames"] = "Hide Account Names",
         ["Settings.HideAccountNames.Hint"] = "Keep your account labels private",
+        ["Settings.UnifyAccounts"] = "Unify Accounts",
+        ["Settings.UnifyAccounts.Hint"] = "Show accounts of the same provider as one combined card in Overview",
+        ["Dashboard.UnifiedAccountsCount"] = "{0} accounts",
+        ["Dashboard.UnifiedErrors"] = "{0} with errors",
+        ["Dashboard.UnifiedLoading"] = "{0} loading",
 
         ["Settings.Group.PriorityLimits"] = "Priority Limits",
         ["Settings.Warning"] = "Warning",

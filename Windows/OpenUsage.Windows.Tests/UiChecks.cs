@@ -389,10 +389,10 @@ public static class UiChecks
         {
             var surface = dialog.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
             Render((FrameworkElement)surface, 540, 590, Variant(renderPath, "add-account"));
-            Check(Descendants(surface).OfType<C.ComboBox>().Single().Items.Count == 10, "Every Provider Must Remain Available In Account Setup");
+            Check(Descendants(surface).OfType<C.ComboBox>().Single().Items.Count == Enum.GetValues<ProviderKind>().Length, "Every Provider Must Remain Available In Account Setup");
             Check(Descendants(surface).OfType<C.TextBlock>().Any(t => t.Text == "Claude"), "Closed Provider Selector Must Name Its Default Selection");
             var provider = Descendants(surface).OfType<C.ComboBox>().Single();
-            provider.SelectedIndex = 8;
+            provider.SelectedIndex = Array.IndexOf(Enum.GetValues<ProviderKind>(), ProviderKind.OpenRouter);
             Render((FrameworkElement)surface, 540, 590, Variant(renderPath, "add-api-key"));
             Check(Descendants(surface).OfType<C.TextBlock>().Any(t => t.Text == "OpenRouter"), "Closed Provider Selector Must Show A Changed Selection");
         }

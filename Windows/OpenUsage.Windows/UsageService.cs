@@ -45,7 +45,9 @@ public sealed class UsageService(Api api, Func<DateTimeOffset>? clock = null)
             ProviderKind.Claude => await Claude(credential, force, ct, accountId),
             ProviderKind.Codex => await Codex(credential, ct),
             ProviderKind.Cursor => await Cursor(credential, ct, accountId),
+            ProviderKind.Amp => await AmpUsage.FetchAsync(api, credential, ct),
             ProviderKind.Antigravity => await Antigravity(credential, ct, accountId),
+            ProviderKind.Capy => await CapyUsage.FetchAsync(api, credential, ct),
             ProviderKind.Copilot => UsageMappers.Copilot(await api.GetAsync("https://api.github.com/copilot_internal/user", headers: new()
             {
                 ["Authorization"] = "token " + token, ["Editor-Version"] = "vscode/1.96.2",

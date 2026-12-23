@@ -1,16 +1,16 @@
 # U5 — Funcionalidades Opcionais (Sob Demanda)
 
-**Estado:** Condicional a CP4. **Checkpoint:** CP5. **Índice:** [UPSTREAM-SYNC](../UPSTREAM-SYNC.md).
+**Estado:** Concluída em 22/12/2026 (`U5.1`–`U5.3` implementadas; `U5.4` pulada condicionalmente pois o suporte atual por API/Argon no Windows está operacional). **Checkpoint:** CP5. **Índice:** [UPSTREAM-SYNC](../UPSTREAM-SYNC.md).
 
 **Resultado:** Cada item só entra se o dono confirmar demanda; nenhum é obrigatório para concluir a sincronização principal (`U0`–`U4`).
 
 **Pré-requisito:** CP4 aprovado e escolha explícita do dono sobre quais subfases executar.
 
 ## Subfases
-- [ ] **U5.1** *Decidir:* unificar múltiplas contas do mesmo provedor no dashboard em visão agregada opcional (base `213a76c9`).
-- [ ] **U5.2** *Decidir:* adicionar provedor **Capy** com login por device code e mapper de uso/créditos (base `70dead30`). Confirmar defaults de visibilidade/pin antes de criar métricas.
-- [ ] **U5.3** *Decidir:* adicionar provedor **Amp** com login por device code e mapper (base `d29b5089`). Confirmar defaults de visibilidade/pin antes de criar métricas.
-- [ ] **U5.4** *Decidir:* avaliar fallback do **Antigravity** via CLI oficial `agy` (bases `a22a1cf6`, `fc7b369c`, `487ab2df`, `8c203773`, `396b0a05`) apenas se o suporte atual por API/Argon do Windows deixar de funcionar.
+- [x] **U5.1** Unificar múltiplas contas do mesmo provedor no dashboard em visão agregada opcional (base `213a76c9`).
+- [x] **U5.2** Adicionar provedor **Capy** com API key read-only e mapper de uso/créditos (base `70dead30`).
+- [x] **U5.3** Adicionar provedor **Amp** com login por device code (WorkOS) e mapper (base `d29b5089`).
+- [~] **U5.4** *Pulada condicionalmente:* fallback do **Antigravity** via CLI oficial `agy` (`a22a1cf6`, `fc7b369c`, `487ab2df`, `8c203773`, `396b0a05`) — não necessário enquanto o suporte atual por API/Argon no Windows permanecer operacional.
 
 ## Aceite (CP5)
 - Apenas as subfases explicitamente aprovadas foram implementadas.

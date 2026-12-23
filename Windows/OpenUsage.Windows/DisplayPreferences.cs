@@ -32,6 +32,7 @@ public sealed class DisplayPreferences
     public RefreshInterval RefreshInterval { get; set; } = RefreshInterval.FiveMinutes;
     public bool FavoritesOnly { get; set; }
     public bool HideAccountNames { get; set; }
+    public bool UnifyAccounts { get; set; }
     public int TextSize { get; set; } = 100;
     public const int DefaultWarningLeft = 30;
     public const int DefaultCriticalLeft = 15;

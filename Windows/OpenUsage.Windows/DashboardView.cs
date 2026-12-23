@@ -88,6 +88,7 @@ public sealed partial class DashboardView : C.UserControl
           .Append((int)display.Reset).Append(field)
           .Append(display.FavoritesOnly ? '1' : '0').Append(field)
           .Append(display.HideAccountNames ? '1' : '0').Append(field)
+          .Append(display.UnifyAccounts ? '1' : '0').Append(field)
           .Append(display.WarningLeft).Append(field)
           .Append(display.CriticalLeft).Append(field)
           .Append((int)display.RefreshInterval);

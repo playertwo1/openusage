@@ -1,6 +1,6 @@
 namespace OpenUsage.Windows;
 
-public enum ProviderKind { Claude, Codex, Cursor, Antigravity, Copilot, Grok, Ollama, OpenCode, OpenRouter, Zai }
+public enum ProviderKind { Claude, Codex, Cursor, Amp, Antigravity, Capy, Copilot, Grok, Ollama, OpenCode, OpenRouter, Zai }
 
 public static class Providers
 {
@@ -8,7 +8,7 @@ public static class Providers
     {
         ProviderKind.Codex => "ChatGPT", ProviderKind.Zai => "Z.ai", _ => kind.ToString()
     };
-    public static bool UsesApiKey(this ProviderKind kind) => kind is ProviderKind.Ollama or ProviderKind.OpenCode or ProviderKind.OpenRouter or ProviderKind.Zai;
+    public static bool UsesApiKey(this ProviderKind kind) => kind is ProviderKind.Capy or ProviderKind.Ollama or ProviderKind.OpenCode or ProviderKind.OpenRouter or ProviderKind.Zai;
     /// <summary>OpenCode accounts saved before the Console sign-in hold a bare Go API key; a Console sign-in always carries its workspace.</summary>
     public const string OpenCodeOrgKey = "org_id";
     public static bool IsOpenCodeConsole(this Credential credential) => !string.IsNullOrWhiteSpace(credential.Extras?.GetValueOrDefault(OpenCodeOrgKey));
@@ -18,6 +18,7 @@ public static class Providers
     public static bool OffersConsoleSignIn(this ProviderKind kind) => kind == ProviderKind.OpenCode;
     public static string? KeyPage(this ProviderKind kind) => kind switch
     {
+        ProviderKind.Capy => "https://capy.ai/settings/api",
         ProviderKind.Ollama => "https://ollama.com/settings/keys",
         ProviderKind.OpenCode => "https://opencode.ai/console",
         ProviderKind.OpenRouter => "https://openrouter.ai/settings/management-keys",
@@ -28,7 +29,9 @@ public static class Providers
     {
         ProviderKind.Claude or ProviderKind.Codex => label is "Session" or "Weekly",
         ProviderKind.Cursor => label is "Cursor Models" or "Other Models",
+        ProviderKind.Amp => label is "Agent Usage" or "Amp Free",
         ProviderKind.Antigravity => label is "Gemini 5h" or "Gemini",
+        ProviderKind.Capy => label == "Credits",
         ProviderKind.Copilot => label == "Credits", ProviderKind.Grok => label == "Weekly",
         ProviderKind.Ollama => label == "Monthly", ProviderKind.OpenCode => label == "Session",
         ProviderKind.OpenRouter => label == "Balance", ProviderKind.Zai => label is "Session" or "Weekly", _ => false

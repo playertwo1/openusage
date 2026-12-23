@@ -50,6 +50,11 @@ public static partial class AppStrings
         ["Settings.FavoritesOnly.Hint"] = "Mostrar apenas métricas favoritadas na Visão Geral",
         ["Settings.HideAccountNames"] = "Ocultar nomes das contas",
         ["Settings.HideAccountNames.Hint"] = "Manter os nomes das suas contas privados",
+        ["Settings.UnifyAccounts"] = "Unificar contas",
+        ["Settings.UnifyAccounts.Hint"] = "Mostrar contas do mesmo provedor como um único cartão combinado na Visão geral",
+        ["Dashboard.UnifiedAccountsCount"] = "{0} contas",
+        ["Dashboard.UnifiedErrors"] = "{0} com erro",
+        ["Dashboard.UnifiedLoading"] = "{0} carregando",
 
         ["Settings.Group.PriorityLimits"] = "Limites de prioridade",
         ["Settings.Warning"] = "Aviso",

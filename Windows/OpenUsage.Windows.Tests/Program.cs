@@ -360,6 +360,9 @@ try
     CursorUnifiedChecks.Run();
     OpenCodeChecks.Run();
     ResetClaimChecks.Run();
+    UnifiedAccountsChecks.Run();
+    AmpChecks.Run();
+    CapyChecks.Run();
     LimitsCacheChecks.Run(directory);
     DisabledAccountChecks.Run(directory);
     StorageConcurrencyChecks.Run(directory);

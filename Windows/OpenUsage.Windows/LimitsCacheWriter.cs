@@ -151,6 +151,21 @@ public sealed class LimitsCacheWriter
             "Credits" => ("credits", Balance(metric, "usd")),
             _ => null
         },
+        ProviderKind.Amp => metric.Label switch
+        {
+            "Agent Usage" => ("agent", ConsumptionOrBounded(metric, "usd")),
+            "Orb Hours" => ("orbHours", ConsumptionOrBounded(metric, "hours")),
+            "Amp Free" => ("free", BoundedConsumption(metric, "percent", 100, windowSeconds: 86400)),
+            "Individual Credits" => ("credits", Balance(metric, "usd")),
+            _ => null
+        },
+        ProviderKind.Capy => metric.Label switch
+        {
+            "Credits" => ("credits", ConsumptionOrBounded(metric, "usd")),
+            "Reviews" => ("reviews", ConsumptionOrBounded(metric, "credits")),
+            "Minutes" => ("minutes", ConsumptionOrBounded(metric, "minutes")),
+            _ => null
+        },
         ProviderKind.Antigravity => metric.Label switch
         {
             "Gemini 5h" => ("geminiSession", BoundedConsumption(metric, "percent", 100, windowSeconds: 18000)),

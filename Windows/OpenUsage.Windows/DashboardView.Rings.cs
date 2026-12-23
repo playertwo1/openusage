@@ -37,9 +37,21 @@ public sealed partial class DashboardView
     {
         EnsureExpansionInitialized(statuses);
         var rows = new List<W.UIElement>();
+        var unified = new HashSet<ProviderKind>();
         foreach (var account in store.State.Accounts)
         {
             if (!store.IsEnabled(account.Id)) continue;
+            if (display.UnifyAccounts)
+            {
+                var siblings = store.State.Accounts.Where(a => a.Kind == account.Kind && store.IsEnabled(a.Id)).ToList();
+                if (UnifiedAccounts.ShouldUnify(display, siblings.Count))
+                {
+                    if (!unified.Add(account.Kind)) continue;
+                    var group = UnifiedAccounts.Build(siblings, a => statuses.GetValueOrDefault(a.Id), display, IsOverviewVisible);
+                    if (group is not null && (!display.FavoritesOnly || group.Metrics.Count > 0)) rows.Add(UnifiedItem(group, now));
+                    continue;
+                }
+            }
             var status = statuses.GetValueOrDefault(account.Id);
             if (!IsAccountVisible(account, status)) continue;
             rows.Add(ListItem(account, status, now, paces.GetValueOrDefault(account.Id)));
@@ -120,6 +132,51 @@ public sealed partial class DashboardView
             if (pace?.RunsOut == true) item.Children.Add(Text(AppStrings.Get("Dashboard.WeeklyAbovePace", display), 11, "Warning"));
         }
         if (open) item.Children.Add(Details(pace));
+        return item;
+    }
+
+    private W.UIElement UnifiedItem(UnifiedAccountGroup group, DateTimeOffset now)
+    {
+        var session = MetricPresentation.Window(group.Metrics, false);
+        var weekly = MetricPresentation.Window(group.Metrics, true);
+        var item = new C.StackPanel { Margin = new W.Thickness(12, 12, 12, 12) };
+        var row = Columns(new W.GridLength(1, W.GridUnitType.Star), W.GridLength.Auto);
+        row.Margin = new W.Thickness(0, 0, 0, 10);
+        var title = Columns(W.GridLength.Auto, new W.GridLength(1, W.GridUnitType.Star));
+        var icon = PresentationTheme.ProviderIcon(group.Kind, 23); icon.Margin = new W.Thickness(0, 0, 10, 0); title.Children.Add(icon);
+        var names = new C.StackPanel();
+        names.Children.Add(Text(group.Kind.Name(), 15, "Foreground", true));
+        names.Children.Add(Text(AppStrings.Format("Dashboard.UnifiedAccountsCount", display, group.Count), 12, "Muted"));
+        Put(title, names, 1); row.Children.Add(title);
+        if (group.Plan is string plan)
+        {
+            var badge = new C.Border { CornerRadius = new W.CornerRadius(4), Padding = new W.Thickness(6, 2, 6, 2), VerticalAlignment = W.VerticalAlignment.Center, Child = Text(plan, 9, "Accent", true) };
+            badge.SetResourceReference(C.Border.BackgroundProperty, "AccentSoft"); Put(row, badge, 1);
+        }
+        item.Children.Add(row);
+        A.AutomationProperties.SetName(item, $"{group.Kind.Name()} {AppStrings.Format("Dashboard.UnifiedAccountsCount", display, group.Count)}");
+        foreach (var (metric, caption) in new[] { (session, AppStrings.Get("Metric.Window.5h", display)), (weekly, AppStrings.Get("Metric.Window.Week", display)) })
+        {
+            if (metric is null) continue;
+            var metricRow = Columns(new W.GridLength(68), new W.GridLength(1, W.GridUnitType.Star));
+            metricRow.Margin = new W.Thickness(0, 3, 0, 9);
+            metricRow.Children.Add(Text(caption, 12, "Muted"));
+            Put(metricRow, Cell(metric, now), 1); item.Children.Add(metricRow);
+        }
+        var others = group.Metrics.Where(m => !ReferenceEquals(m, session) && !ReferenceEquals(m, weekly)).ToList();
+        if (others.Count > 0)
+        {
+            var extra = Text(FormatSummary(others), 11, "Muted"); extra.TextWrapping = W.TextWrapping.Wrap; item.Children.Add(extra);
+        }
+        var notes = new List<string>();
+        if (group.ErrorCount > 0) notes.Add(AppStrings.Format("Dashboard.UnifiedErrors", display, group.ErrorCount));
+        if (group.LoadingCount > 0) notes.Add(AppStrings.Format("Dashboard.UnifiedLoading", display, group.LoadingCount));
+        if (notes.Count > 0)
+        {
+            var note = Text(string.Join(" · ", notes), 11, group.ErrorCount > 0 ? "Danger" : "Muted");
+            note.TextWrapping = W.TextWrapping.Wrap; note.Margin = new W.Thickness(0, 4, 0, 0); item.Children.Add(note);
+        }
+        else if (group.Metrics.Count == 0) item.Children.Add(Text(AppStrings.Get("Dashboard.WaitingProviderData", display), 12, "Muted"));
         return item;
     }
 

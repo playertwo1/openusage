@@ -44,6 +44,7 @@ public sealed partial class ProviderLogin(Api api)
                 ProviderKind.Cursor => await CursorSignInAsync(prompt, timeout.Token),
                 ProviderKind.Copilot or ProviderKind.Grok => await DeviceSignInAsync(kind, prompt, timeout.Token),
                 ProviderKind.OpenCode => await OpenCodeSignInAsync(prompt, timeout.Token),
+                ProviderKind.Amp => await AmpAsync(prompt, timeout.Token),
                 _ => throw new ProviderException("This Provider Requires An API Key.")
             };
         }
@@ -56,6 +57,7 @@ public sealed partial class ProviderLogin(Api api)
     public async Task<Credential> RefreshAsync(ProviderKind kind, Credential credential, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(credential.RefreshToken)) return credential;
+        if (kind == ProviderKind.Amp) return await RefreshAmpAsync(credential, ct);
         var fields = new Dictionary<string, string>
         {
             ["grant_type"] = "refresh_token", ["refresh_token"] = credential.RefreshToken

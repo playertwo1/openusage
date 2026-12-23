@@ -55,6 +55,8 @@ public sealed partial class ShellView
             value => EditDisplay(d => d.FavoritesOnly = value)));
         Row(displayGroup, S("Settings.HideAccountNames"), S("Settings.HideAccountNames.Hint"), Toggle(S("Settings.HideAccountNames"), display.HideAccountNames,
             value => EditDisplay(d => d.HideAccountNames = value)));
+        Row(displayGroup, S("Settings.UnifyAccounts"), S("Settings.UnifyAccounts.Hint"), Toggle(S("Settings.UnifyAccounts"), display.UnifyAccounts,
+            value => EditDisplay(d => d.UnifyAccounts = value)));
 
         var limits = Group(page, S("Settings.Group.PriorityLimits"));
         WpfComboBox? warningChoice = null, criticalChoice = null;
