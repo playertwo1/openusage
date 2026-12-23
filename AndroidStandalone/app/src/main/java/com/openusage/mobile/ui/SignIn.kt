@@ -84,18 +84,29 @@ fun ProviderPicker(onPick: (Provider) -> Unit, onDismiss: () -> Unit) {
     )
 }
 
-private fun openInBrowser(context: Context, url: String) {
-    val uri = Uri.parse(url)
+/**
+ * Claude's "Continue with Google" opens a popup that must report back to the page that opened it. Firefox puts that
+ * popup in a second Custom Tab, where the report is lost and the page never signs in, so Claude gets a normal tab.
+ */
+internal fun usesCustomTab(provider: Provider): Boolean = provider != Provider.CLAUDE
+
+internal fun browserIntent(url: String, browser: String, customTab: Boolean): Intent =
+    Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE).setPackage(browser).apply {
+        if (customTab) {
+            // Browsers supporting Custom Tabs keep the authorization page in the app's task.
+            putExtras(Bundle().apply { putBinder("android.support.customtabs.extra.SESSION", null) })
+        } else {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    }
+
+private fun openInBrowser(context: Context, url: String, customTab: Boolean) {
     val manager = context.packageManager
     val browsers = manager.queryIntentActivities(
         Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER), 0,
     ).map { it.activityInfo.packageName }.distinct()
     val links = browsers.mapNotNull { browser ->
-        Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
-            .setPackage(browser)
-            // Browsers supporting Custom Tabs keep the authorization page in the app's task.
-            .putExtras(Bundle().apply { putBinder("android.support.customtabs.extra.SESSION", null) })
-            .takeIf { it.resolveActivity(manager) != null }
+        browserIntent(url, browser, customTab).takeIf { it.resolveActivity(manager) != null }
     }
     val preferred = manager.resolveActivity(
         Intent(Intent.ACTION_VIEW, Uri.parse("https://example.org/")),
@@ -130,7 +141,6 @@ fun SignInDialog(
     onUseBrowser: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
-    val open: (String) -> Unit = openUrl ?: { openInBrowser(context, it) }
     val provider = when (state) {
         is SignInState.Browser -> state.provider
         is SignInState.Device -> state.provider
@@ -138,12 +148,14 @@ fun SignInDialog(
         is SignInState.Failed -> state.provider
         SignInState.Idle -> return
     }
+    val open: (String) -> Unit = openUrl ?: { openInBrowser(context, it, usesCustomTab(provider)) }
     AlertDialog(
         shape = RoundedCornerShape(CompanionTokens.GroupCornerRadius),
         containerColor = CompanionTokens.SurfaceGrouped,
         onDismissRequest = onCancel,
         properties = DialogProperties(
-            dismissOnBackPress = true,
+            // Back is how people return from the browser; one press too many must not discard the sign-in.
+            dismissOnBackPress = state is SignInState.Failed,
             dismissOnClickOutside = state is SignInState.Failed,
         ),
         title = { Text("Entrar em ${provider.displayName}") },
@@ -204,7 +216,7 @@ fun SignInContent(
                     Text("Concluindo o login…")
                 }
                 Text(
-                    "Use Cancelar ou o botão Voltar do Android para interromper o login.",
+                    "Para interromper o login, use Cancelar.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -222,13 +234,13 @@ private fun BrowserStep(
     onPaste: (String) -> Unit,
     onUseDeviceCode: (Provider) -> Unit,
 ) {
-    LaunchedEffect(state.url) { open(state.url) }
+    LaunchedEffect(state.url) { if (!state.restored) open(state.url) }
     var pasted by remember(state.url) { mutableStateOf("") }
     Text("Se o Firefox sugerir outro aplicativo, escolha “Permanecer no Firefox”. Após autorizar, volte ao OpenUsage Mobile.")
     Button(onClick = { open(state.url) }, modifier = Modifier.fillMaxWidth()) { Text("Abrir navegador de novo") }
     Spacer(Modifier.height(4.dp))
     Text(
-        "Se o navegador não voltar ao app, copie o código que a página mostrar, ou o endereço inteiro da barra, e cole aqui.",
+        "Se a página ficar carregando depois de autorizar, volte ao app. Se o login não concluir, copie o código que a página mostrar, ou o endereço inteiro da barra, e cole aqui.",
         style = MaterialTheme.typography.bodySmall,
     )
     OutlinedTextField(

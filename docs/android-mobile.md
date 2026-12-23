@@ -21,6 +21,10 @@ codes, return manually after approving. Approval polling resumes when Mobile is 
 If the browser can't reach the app (it shows "can't connect"), copy the whole address from the address bar
 and paste it into the sign-in dialog. The app checks that it belongs to the sign-in you started.
 
+Android Back does not cancel a sign-in in progress; use **Cancelar**. If Android closes the app while the browser is
+open, reopening Mobile within 15 minutes continues the same browser sign-in. Its progress is stored encrypted, like
+the accounts, and is erased when the sign-in ends.
+
 Signing in to an account that is already in the list replaces its sign-in. New accounts go to the bottom.
 **Remover conta** in the card's menu deletes the sign-in from the phone.
 

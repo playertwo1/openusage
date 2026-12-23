@@ -17,8 +17,8 @@ import javax.crypto.spec.GCMParameterSpec
  * Keeps the account list (sign-ins included) as one AES-GCM blob. The key lives in the Android Keystore and never
  * leaves it, so the file is useless off this device. Stored in no-backup storage.
  */
-class KeystoreSecretStore(context: Context) : SecretStore {
-    private val file = AtomicFile(File(context.noBackupFilesDir, "accounts.bin"))
+class KeystoreSecretStore(context: Context, fileName: String = "accounts.bin") : SecretStore {
+    private val file = AtomicFile(File(context.noBackupFilesDir, fileName))
 
     override fun read(): String? {
         val bytes = try {

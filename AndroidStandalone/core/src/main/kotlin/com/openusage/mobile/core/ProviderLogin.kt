@@ -1,6 +1,7 @@
 package com.openusage.mobile.core
 
 import kotlinx.coroutines.delay
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -16,7 +17,36 @@ class BrowserSignIn internal constructor(
     val state: String,
     internal val pkce: Pkce,
     val loopback: LoopbackServer,
-)
+) {
+    fun pending(targetAccountId: String?, now: Long): PendingBrowserSignIn =
+        PendingBrowserSignIn(provider, state, pkce.verifier, loopback.port, targetAccountId, now)
+}
+
+/**
+ * What a browser sign-in needs to continue after Android ends the app's process while the browser is in front.
+ * Holds the PKCE verifier, so it is stored encrypted like the accounts.
+ */
+@Serializable
+data class PendingBrowserSignIn(
+    val provider: Provider,
+    val state: String,
+    val verifier: String,
+    val port: Int,
+    val targetAccountId: String? = null,
+    val startedAtMillis: Long,
+) {
+    fun isFresh(now: Long): Boolean = now - startedAtMillis in 0..MAX_AGE_MILLIS
+
+    fun encode(): String = LenientJson.encodeToString(serializer(), this)
+
+    override fun toString(): String = "PendingBrowserSignIn(<redacted>)"
+
+    companion object {
+        private const val MAX_AGE_MILLIS = 15 * 60_000L
+
+        fun decode(text: String): PendingBrowserSignIn = LenientJson.decodeFromString(serializer(), text)
+    }
+}
 
 /** A device-code sign-in in progress: show [userCode] and send the user to [verificationUrl]. */
 class DeviceSignIn internal constructor(
@@ -48,10 +78,24 @@ class ProviderLogin(
         require(supportsBrowser(provider))
         val pkce = Pkce.generate()
         val state = base64Url(ByteArray(32).also(SecureRandom()::nextBytes))
-        val (port, path) = when (provider) {
-            Provider.CODEX -> 1455 to "/auth/callback"
-            Provider.ANTIGRAVITY -> 51121 to "/oauth-callback"
-            else -> 0 to "/callback"
+        val port = when (provider) {
+            Provider.CODEX -> 1455
+            Provider.ANTIGRAVITY -> 51121
+            else -> 0
+        }
+        return listen(provider, state, pkce, port, returnLink)
+    }
+
+    /** Continues a saved sign-in on the same port, so the page already open in the browser still works. */
+    fun resumeBrowser(pending: PendingBrowserSignIn, returnLink: String? = null): BrowserSignIn = listen(
+        pending.provider, pending.state, Pkce(pending.verifier, Pkce.challenge(pending.verifier)), pending.port, returnLink,
+    )
+
+    private fun listen(provider: Provider, state: String, pkce: Pkce, port: Int, returnLink: String?): BrowserSignIn {
+        val path = when (provider) {
+            Provider.CODEX -> "/auth/callback"
+            Provider.ANTIGRAVITY -> "/oauth-callback"
+            else -> "/callback"
         }
         val server = try {
             LoopbackServer(state, port, path, returnLink)

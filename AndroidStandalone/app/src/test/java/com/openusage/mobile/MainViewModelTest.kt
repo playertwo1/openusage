@@ -156,6 +156,87 @@ class MainViewModelTest {
         assertTrue(updated.usageHistory.containsAll(initial.usageHistory))
     }
 
+    @Test
+    fun claudeSignInSurvivesProcessDeathAndCompletesOnTheSamePort() {
+        val http = HttpClient { req ->
+            when (req.url) {
+                ProviderLogin.CLAUDE_TOKEN -> HttpResponse(200, """{"access_token":"at","refresh_token":"rt","expires_in":3600}""")
+                ProviderLogin.CLAUDE_PROFILE ->
+                    HttpResponse(200, """{"account":{"email":"dev@claude.ai","uuid":"u"},"organization":{"uuid":"o"}}""")
+                else -> HttpResponse(200, """{"five_hour":{"utilization":12.0}}""")
+            }
+        }
+        val api = ProviderApi(http)
+        val pending = MemorySecretStore()
+        val login = ProviderLogin(api)
+
+        val firstRepository = AccountRepository(MemorySecretStore(), login, UsageService(api))
+        val first = MainViewModel(firstRepository, login, pending)
+        val owner = androidx.lifecycle.ViewModelStore().apply { put("first", first) }
+        first.startSignIn(Provider.CLAUDE)
+        waitUntil { first.signIn.value is SignInState.Browser }
+        val query = URI((first.signIn.value as SignInState.Browser).url).rawQuery.split("&")
+            .associate { it.substringBefore("=") to java.net.URLDecoder.decode(it.substringAfter("="), "UTF-8") }
+        val redirect = URI(query.getValue("redirect_uri"))
+
+        // The process ends: its scope and listener go away, only the saved sign-in stays.
+        owner.clear()
+        waitUntil { runCatching { java.net.Socket("127.0.0.1", redirect.port).close() }.isFailure }
+
+        val repository = AccountRepository(MemorySecretStore(), login, UsageService(api))
+        val second = MainViewModel(repository, login, pending)
+        waitUntil { second.signIn.value is SignInState.Browser }
+        assertTrue((second.signIn.value as SignInState.Browser).restored)
+        java.net.Socket("127.0.0.1", redirect.port).use { socket ->
+            socket.getOutputStream().write(
+                "GET /callback?code=c1&state=${query["state"]} HTTP/1.1\r\nHost: localhost\r\n\r\n".toByteArray(),
+            )
+            assertTrue(socket.getInputStream().readBytes().decodeToString().startsWith("HTTP/1.1 200"))
+        }
+        second.setResumed(true)
+
+        waitUntil { repository.accounts.value.singleOrNull()?.lastSnapshot != null }
+        assertEquals("dev@claude.ai", repository.accounts.value.single().label)
+        assertEquals(SignInState.Idle, second.signIn.value)
+        assertEquals("", pending.value)
+    }
+
+    @Test
+    fun cancelledOrStaleSignInIsNotRestored() {
+        val api = ProviderApi { HttpResponse(404, "") }
+        val login = ProviderLogin(api)
+        val pending = MemorySecretStore()
+        fun viewModel() = MainViewModel(AccountRepository(MemorySecretStore(), login, UsageService(api)), login, pending)
+
+        val cancelled = viewModel()
+        cancelled.startSignIn(Provider.CLAUDE)
+        waitUntil { cancelled.signIn.value is SignInState.Browser }
+        assertTrue(pending.value!!.isNotBlank())
+        cancelled.cancelSignIn()
+        assertEquals(SignInState.Idle, viewModel().signIn.value)
+
+        pending.value = com.openusage.mobile.core.PendingBrowserSignIn(Provider.CLAUDE, "s", "v", 0, null, 0L).encode()
+        assertEquals(SignInState.Idle, viewModel().signIn.value)
+    }
+
+    @Test
+    fun failureWhileSavingTheAccountIsShownInsteadOfCrashing() {
+        val api = ProviderApi { HttpResponse(200, """{"access_token":"at"}""") }
+        val login = ProviderLogin(api)
+        val broken = object : com.openusage.mobile.core.SecretStore {
+            override fun read(): String? = null
+            override fun write(text: String) = throw IOException("disk")
+        }
+        val viewModel = MainViewModel(AccountRepository(broken, login, UsageService(api)), login)
+        viewModel.setResumed(true)
+        viewModel.startSignIn(Provider.CLAUDE)
+        waitUntil { viewModel.signIn.value is SignInState.Browser }
+        val state = (viewModel.signIn.value as SignInState.Browser).url.substringAfter("&state=").substringBefore("&")
+        viewModel.submitPastedCode("code#$state")
+        waitUntil { viewModel.signIn.value is SignInState.Failed }
+        assertTrue(viewModel.accounts.value.isEmpty())
+    }
+
     private fun waitUntil(timeoutMs: Long = 5_000L, predicate: () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {

@@ -154,7 +154,7 @@ class AccountCardAndSignInTest {
     }
 
     @Test
-    fun signInDialogDismissesOnSystemBackInAllStates() {
+    fun signInDialogDismissesOnSystemBackOnlyWhenFailed() {
         val states = listOf(
             SignInState.Device(Provider.GROK, "ABCD-EFGH", "https://accounts.x.ai/device"),
             SignInState.Working(Provider.CLAUDE),
@@ -177,7 +177,8 @@ class AccountCardAndSignInTest {
             }
         }
 
-        states.forEachIndexed { index, state ->
+        states.forEach { state ->
+            val before = cancelCount
             if (state is SignInState.Browser) {
                 compose.mainClock.autoAdvance = false
                 currentState = state
@@ -195,8 +196,19 @@ class AccountCardAndSignInTest {
             compose.runOnUiThread {
                 dialog!!.onBackPressedDispatcher.onBackPressed()
             }
-            assertEquals("Expected system Back to invoke onCancel for $state", index + 1, cancelCount)
+            val expected = if (state is SignInState.Failed) before + 1 else before
+            assertEquals("Unexpected system Back result for $state", expected, cancelCount)
         }
+    }
+
+    @Test
+    fun claudeOpensInANormalBrowserTabSoItsGooglePopupCanReportBack() {
+        val session = "android.support.customtabs.extra.SESSION"
+        fun intent(provider: Provider) =
+            com.openusage.mobile.ui.browserIntent("https://example.org", "b", com.openusage.mobile.ui.usesCustomTab(provider))
+        assertFalse(intent(Provider.CLAUDE).hasExtra(session))
+        assertTrue(intent(Provider.CLAUDE).flags and android.content.Intent.FLAG_ACTIVITY_NEW_TASK != 0)
+        assertTrue(intent(Provider.ANTIGRAVITY).hasExtra(session))
     }
 
     @Test
@@ -334,7 +346,7 @@ class AccountCardAndSignInTest {
             abs(spinnerCenterY - labelCenterY) <= 4f,
         )
 
-        compose.onNodeWithText("Use Cancelar ou o botão Voltar do Android para interromper o login.")
+        compose.onNodeWithText("Para interromper o login, use Cancelar.")
             .assertIsDisplayed()
     }
 }

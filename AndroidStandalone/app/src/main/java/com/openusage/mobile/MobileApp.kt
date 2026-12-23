@@ -11,6 +11,7 @@ import com.openusage.mobile.core.AccountRepository
 import com.openusage.mobile.core.JdkHttpClient
 import com.openusage.mobile.core.ProviderApi
 import com.openusage.mobile.core.ProviderLogin
+import com.openusage.mobile.core.SecretStore
 import com.openusage.mobile.core.UsageService
 import com.openusage.mobile.data.KeystoreSecretStore
 import com.openusage.mobile.data.NotificationSettingsStore
@@ -22,6 +23,8 @@ import java.util.concurrent.TimeUnit
 
 class MobileApp : Application() {
     lateinit var login: ProviderLogin
+        private set
+    lateinit var pendingSignIn: SecretStore
         private set
     lateinit var repository: AccountRepository
         private set
@@ -36,6 +39,7 @@ class MobileApp : Application() {
         super.onCreate()
         val api = ProviderApi(JdkHttpClient())
         login = ProviderLogin(api)
+        pendingSignIn = KeystoreSecretStore(this, "pending-sign-in.bin")
         // Never logs credentials or response bodies: core only passes provider names and status codes here.
         notificationSettings = NotificationSettingsStore(this)
         providerOrder = ProviderOrderStore(this)
