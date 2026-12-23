@@ -394,6 +394,15 @@ public static class ResetClaimChecks
                     Check(form.StatusText == "Reset utilizado com sucesso!", "N2+N5: follow-up read failure must preserve Claimed message: " + form.StatusText);
                     Check(form.CurrentItems.Count == 1 && form.CurrentItems[0].Id == other.Id, "N2: spent item must be removed from list even if follow-up read fails");
                     Check(form.TranslateOutcome("The reset may still be going through. Check the list again before trying once more.").Contains("Confira a lista"), "N5: pt-BR ambiguous message");
+                    var prevCulture = Thread.CurrentThread.CurrentUICulture;
+                    try
+                    {
+                        Thread.CurrentThread.CurrentUICulture = System.Globalization.CultureInfo.GetCultureInfo("pt-BR");
+                        using var autoForm = new ResetDetailForm(acct, [], new DisplayPreferences { Language = AppLanguage.Auto },
+                            (_, _, _) => Task.FromResult(new ResetClaimOutcome(ResetClaimStatus.Claimed, "Reset claimed. Enjoy!", true)));
+                        Check(autoForm.TranslateOutcome("Reset claimed. Enjoy!") == "Reset utilizado com sucesso!", "N5: Auto language under pt-BR must translate outcome");
+                    }
+                    finally { Thread.CurrentThread.CurrentUICulture = prevCulture; }
                 }
                 catch (Exception ex) { staError = ex; }
             });
@@ -424,12 +433,15 @@ public static class ResetClaimChecks
                     if (req.RequestUri!.AbsolutePath == "/api/balance")
                     {
                         var now = Interlocked.Increment(ref inFlight);
-                        int prev;
-                        while (now > (prev = Volatile.Read(ref maxInFlight)))
-                            Interlocked.CompareExchange(ref maxInFlight, now, prev);
-                        if (now >= 2) gate.TrySetResult();
-                        await gate.Task.WaitAsync(TimeSpan.FromSeconds(5));
-                        Interlocked.Decrement(ref inFlight);
+                        try
+                        {
+                            int prev;
+                            while (now > (prev = Volatile.Read(ref maxInFlight)))
+                                Interlocked.CompareExchange(ref maxInFlight, now, prev);
+                            if (now >= 2) gate.TrySetResult();
+                            await gate.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                        }
+                        finally { Interlocked.Decrement(ref inFlight); }
                         return Json(HttpStatusCode.OK, """{"included":{"session":{"remaining_percent":80}}}""");
                     }
                     return Json(HttpStatusCode.OK, """{"plan":"pro"}""");

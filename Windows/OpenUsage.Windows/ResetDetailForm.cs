@@ -178,7 +178,7 @@ internal sealed class ResetDetailForm : Form
 
     internal string TranslateOutcome(string message)
     {
-        if (display.Language != AppLanguage.PtBr) return message;
+        if (!Portuguese) return message;
         return message switch
         {
             "Reset claimed. Enjoy!" => "Reset utilizado com sucesso!",
