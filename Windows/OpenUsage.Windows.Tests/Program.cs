@@ -320,7 +320,7 @@ try
         try { guardApi.GetAsync("http://api.example.com/usage", token: "secret-token").GetAwaiter().GetResult(); }
         catch (ProviderException) { rejectedInsecure = true; }
         Check(rejectedInsecure && !insecureHandlerCalled, "Api Must Reject Non-Loopback HTTP Credential URL Without Sending Request");
-        Api.ValidateCredentialUrl("https://api.example.com/usage");
+        Api.ValidateCredentialUrl("https://api.anthropic.com/usage");
         Api.ValidateCredentialUrl("http://127.0.0.1:12345/callback");
         var badUrlRejected = false;
         try { Api.ValidateCredentialUrl("not-a-url"); } catch (ProviderException) { badUrlRejected = true; }
@@ -363,6 +363,8 @@ try
     UnifiedAccountsChecks.Run();
     AmpChecks.Run();
     CapyChecks.Run();
+    LegacyMigrationChecks.Run();
+    CliRefreshPipeChecks.Run();
     LimitsCacheChecks.Run(directory);
     DisabledAccountChecks.Run(directory);
     StorageConcurrencyChecks.Run(directory);

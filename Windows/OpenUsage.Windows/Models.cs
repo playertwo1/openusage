@@ -1,6 +1,20 @@
 namespace OpenUsage.Windows;
 
-public enum ProviderKind { Claude, Codex, Cursor, Amp, Antigravity, Capy, Copilot, Grok, Ollama, OpenCode, OpenRouter, Zai }
+public enum ProviderKind
+{
+    Claude = 0,
+    Codex = 1,
+    Cursor = 2,
+    Antigravity = 3,
+    Copilot = 4,
+    Grok = 5,
+    Ollama = 6,
+    OpenCode = 7,
+    OpenRouter = 8,
+    Zai = 9,
+    Amp = 10,
+    Capy = 11
+}
 
 public static class Providers
 {

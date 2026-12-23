@@ -69,13 +69,13 @@ internal sealed class ResetDetailForm : Form
     private C.Border Row(ResetItem item, DateTimeOffset now)
     {
         var panel = new C.StackPanel();
-        var title = DialogSurface.Text(item.Title, 14); title.FontWeight = W.FontWeights.SemiBold; title.Margin = new W.Thickness(0, 0, 0, 2); panel.Children.Add(title);
-        var refills = DialogSurface.Text(F("Resets.Refills", item.RefillsDescription), 12, true); refills.Margin = new W.Thickness(0, 0, 0, 2); panel.Children.Add(refills);
+        var title = DialogSurface.Text(TitleOf(item), 14); title.FontWeight = W.FontWeights.SemiBold; title.Margin = new W.Thickness(0, 0, 0, 2); panel.Children.Add(title);
+        var refills = DialogSurface.Text(F("Resets.Refills", RefillsOf(item)), 12, true); refills.Margin = new W.Thickness(0, 0, 0, 2); panel.Children.Add(refills);
         panel.Children.Add(DialogSurface.Text(Expiry(item, now), 12, true));
 
         if (pending is { } p && p.Id == item.Id)
         {
-            var confirm = DialogSurface.Text(F("Resets.Confirm", item.Title, item.RefillsDescription), 12);
+            var confirm = DialogSurface.Text(F("Resets.Confirm", TitleOf(item), RefillsOf(item)), 12);
             confirm.FontWeight = W.FontWeights.SemiBold; panel.Children.Add(confirm);
             var row = new C.WrapPanel();
             row.Children.Add(DialogSurface.Button(S("Resets.ConfirmUse"), () => _ = ClaimAsync(item), primary: true));
@@ -86,7 +86,7 @@ internal sealed class ResetDetailForm : Form
         {
             var use = DialogSurface.Button(S("Resets.Use"), () => { pending = item; SetStatus("", Tone.Muted); Render(); }, primary: true);
             use.IsEnabled = item.UsableNow && !busy;
-            System.Windows.Automation.AutomationProperties.SetName(use, F("Resets.UseA11y", item.Title));
+            System.Windows.Automation.AutomationProperties.SetName(use, F("Resets.UseA11y", TitleOf(item)));
             use.HorizontalAlignment = W.HorizontalAlignment.Left; use.Margin = new W.Thickness(0, 4, 0, 0);
             panel.Children.Add(use);
         }
@@ -94,6 +94,36 @@ internal sealed class ResetDetailForm : Form
         card.SetResourceReference(C.Border.BackgroundProperty, "Surface");
         card.SetResourceReference(C.Border.BorderBrushProperty, "Border");
         return card;
+    }
+
+    private bool Portuguese => AppStrings.CultureFor(display).Name == AppStrings.PtBrCode;
+
+    private string TitleOf(ResetItem item) => !Portuguese ? item.Title : item.Kind switch
+    {
+        ResetKind.Session => "Sessão", ResetKind.Weekly => "Semanal", ResetKind.Fable => "Fable", ResetKind.FullReset => "Reset completo", _ => "Outro"
+    };
+
+    /// <summary>The mappers describe a reset in English; in pt-BR the known phrasings are translated so the row never mixes languages.</summary>
+    private string RefillsOf(ResetItem item)
+    {
+        var text = item.RefillsDescription;
+        if (!Portuguese) return text;
+        const string giveBack = " and gives back what Fable used of your weekly limit";
+        var suffix = "";
+        if (text.EndsWith(giveBack, StringComparison.Ordinal)) { text = text[..^giveBack.Length]; suffix = " e devolve o que o Fable usou do seu limite semanal"; }
+        static string Name(string n) => n switch { "session" => "sessão", "weekly" => "semanal", _ => n };
+        string translated;
+        if (text == "Refills all your limits") translated = "todos os seus limites";
+        else if (text == "Refills your limits") translated = "seus limites";
+        else if (text.StartsWith("Refills your ", StringComparison.Ordinal) && text.EndsWith(" limit", StringComparison.Ordinal))
+            translated = "seu limite de " + Name(text["Refills your ".Length..^" limit".Length]);
+        else if (text.StartsWith("Refills your ", StringComparison.Ordinal) && text.EndsWith(" limits", StringComparison.Ordinal))
+        {
+            var list = text["Refills your ".Length..^" limits".Length].Replace(" and ", ", ").Split(", ").Select(Name).ToList();
+            translated = "seus limites de " + (list.Count == 1 ? list[0] : string.Join(", ", list.Take(list.Count - 1)) + " e " + list[^1]);
+        }
+        else return item.RefillsDescription;
+        return translated + suffix;
     }
 
     private string Expiry(ResetItem item, DateTimeOffset now)
@@ -112,7 +142,8 @@ internal sealed class ResetDetailForm : Form
         var requestId = Guid.NewGuid().ToString("N");
         try
         {
-            var outcome = await claimAsync(item, requestId, lifetime.Token);
+            // The POST is never cancelled by closing the form: an abandoned request may still land, so it finishes and the service keeps its request id.
+            var outcome = await claimAsync(item, requestId, CancellationToken.None);
             if (IsDisposed) return;
             SetStatus(outcome.Message, outcome.Status switch
             {
@@ -123,7 +154,7 @@ internal sealed class ResetDetailForm : Form
             });
             if (outcome.ShouldRefresh && refreshItemsAsync is not null)
             {
-                try { items = await refreshItemsAsync(); }
+                try { var fresh = await refreshItemsAsync(); if (!lifetime.IsCancellationRequested) items = fresh; }
                 catch (OperationCanceledException) { }
                 catch (Exception error) { AppLog.Error("ResetRefresh", error, account.Id); if (!IsDisposed) SetStatus(AppLog.Friendly(error, display), Tone.Danger); }
             }

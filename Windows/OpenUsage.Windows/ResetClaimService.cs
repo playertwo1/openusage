@@ -29,7 +29,19 @@ public sealed partial class ResetClaimService(Api api, UsageService usage, Provi
     private static ResetClaimOutcome Gone() =>
         Outcome(ResetClaimStatus.Refused, "That reset is no longer available.", true);
 
+    private const string SignInAgain = "Your sign-in expired. Use Sign In Again to renew it (your settings are kept).";
+
     public async Task<ResetClaimOutcome> ClaimAsync(Account account, ResetItem item, string requestId, CancellationToken ct = default)
+    {
+        // A refresh token is single-use: always start from the credential the store holds now, never from a stale Account the caller kept.
+        var latest = store.State.Accounts.FirstOrDefault(a => a.Id == account.Id) ?? account;
+        var outcome = await ClaimCoreAsync(latest, item, requestId, ct);
+        // After a claim that landed or may have landed, the cached reset lists are stale.
+        if (outcome.ShouldRefresh) usage.InvalidateResetCache(account.Kind, account.Id);
+        return outcome;
+    }
+
+    private async Task<ResetClaimOutcome> ClaimCoreAsync(Account account, ResetItem item, string requestId, CancellationToken ct)
     {
         if (account.Kind is not (ProviderKind.Claude or ProviderKind.Codex))
             return Outcome(ResetClaimStatus.Refused, "This provider has no resets to use.", false);
@@ -40,8 +52,8 @@ public sealed partial class ResetClaimService(Api api, UsageService usage, Provi
         try { credential = await FreshCredentialAsync(account, ct); }
         catch (ProviderException error)
         {
-            return Outcome(ResetClaimStatus.Failed, error.RequiresReauth
-                ? "Your sign-in expired. Remove the account and add it again." : error.Message, false);
+            return Outcome(ResetClaimStatus.Failed, error.RequiresReauth || error.StatusCode == 401
+                ? SignInAgain : error.Message, false);
         }
         catch (Exception error) when (!ct.IsCancellationRequested && error is HttpRequestException or TaskCanceledException)
         {
@@ -53,7 +65,7 @@ public sealed partial class ResetClaimService(Api api, UsageService usage, Provi
         try { source = await usage.FetchResetSourceAsync(account.Kind, credential, ct); }
         catch (ProviderException error) when (error.StatusCode == 401)
         {
-            return Outcome(ResetClaimStatus.Failed, "Your sign-in expired. Remove the account and add it again.", false);
+            return Outcome(ResetClaimStatus.Failed, SignInAgain, false);
         }
         catch (ProviderException error)
         {
@@ -105,7 +117,7 @@ public sealed partial class ResetClaimService(Api api, UsageService usage, Provi
             }
             catch (ProviderException error) when (error.StatusCode == 401)
             {
-                return Outcome(ResetClaimStatus.Failed, "Your sign-in expired. Remove the account and add it again.", false);
+                return Outcome(ResetClaimStatus.Failed, SignInAgain, false);
             }
             catch (Exception error) when (!ct.IsCancellationRequested && error is ProviderException or HttpRequestException or TaskCanceledException)
             {
@@ -115,6 +127,8 @@ public sealed partial class ResetClaimService(Api api, UsageService usage, Provi
         if (string.IsNullOrEmpty(organization) || !Regex.IsMatch(organization, "^[A-Za-z0-9-]{1,64}$"))
             return Outcome(ResetClaimStatus.Failed, "Couldn't identify this Claude organization, so the reset wasn't used.", false);
 
+        // Remember the request id before anything leaves the machine: if the POST is cancelled or dies unexpectedly, the next attempt must replay it.
+        unsettled[key] = request;
         JsonNode answer;
         try
         {
@@ -125,6 +139,8 @@ public sealed partial class ResetClaimService(Api api, UsageService usage, Provi
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception error) when (error is HttpRequestException or TaskCanceledException) { return Settle(key, request, Unconfirmed()); }
 
+        // HTTP 200 whose body isn't an object can't be read as an answer: the claim may have landed.
+        if (answer is not JsonObject) return Settle(key, request, Unconfirmed());
         var result = answer["result"].Text();
         if (result == "unavailable") result = answer["reason"].Text();
         var outcome = result switch
@@ -135,7 +151,8 @@ public sealed partial class ResetClaimService(Api api, UsageService usage, Provi
             "not_next_grant" => Outcome(ResetClaimStatus.Refused, NotNextMessage(item, UsageMappers.ClaudeNextGrantKind(grants)), true),
             "reset_unconfirmed" or "stamp_indeterminate" => Unconfirmed(),
             "cooldown" or "paused" or "low_priority_active" => Outcome(ResetClaimStatus.Refused, "Resets can't be used right now. Try again later.", true),
-            _ => Outcome(ResetClaimStatus.Failed, "Couldn't reset usage. Please try again.", false)
+            // An answer we don't know (HTTP 200) never proves the claim failed.
+            _ => Unconfirmed()
         };
         return Settle(key, request, outcome);
     }
@@ -158,11 +175,11 @@ public sealed partial class ResetClaimService(Api api, UsageService usage, Provi
     private static ResetClaimOutcome ClassifyClaudeError(ProviderException error)
     {
         if (error.StatusCode == 403 && error.ResponseBody?.Contains("scope requirement", StringComparison.Ordinal) == true)
-            return Outcome(ResetClaimStatus.Refused, "This sign-in can't use resets. Remove the account and add it again.", false);
+            return Outcome(ResetClaimStatus.Refused, "This sign-in can't use resets. Remove the account and add it again to grant that permission.", false);
         return error.StatusCode switch
         {
-            // The sign-in was just renewed, so a 401 means its grant lacks user:inference, not that it expired.
-            401 => Outcome(ResetClaimStatus.Refused, "This sign-in isn't allowed to use resets. Remove the account and add it again to grant that permission.", false),
+            // A 401 is an expired or revoked session; Sign In Again renews it (and asks for user:inference) without losing settings.
+            401 => Outcome(ResetClaimStatus.Refused, "This sign-in isn't accepted for resets. Use Sign In Again to renew it (your settings are kept).", false),
             403 => Outcome(ResetClaimStatus.Refused, "Anthropic refused to use this reset for this account.", false),
             429 => Outcome(ResetClaimStatus.Refused, "Anthropic is rate limiting requests. Try again later.", false),
             408 or >= 500 => Unconfirmed(),
@@ -179,6 +196,7 @@ public sealed partial class ResetClaimService(Api api, UsageService usage, Provi
         var request = unsettled.GetValueOrDefault(key) ?? requestId;
         if (string.IsNullOrWhiteSpace(request) || request.Length > 128)
             return Outcome(ResetClaimStatus.Refused, "Couldn't use this reset: its request identifier isn't valid.", false);
+        unsettled[key] = request;
         JsonNode answer;
         try
         {
@@ -190,7 +208,7 @@ public sealed partial class ResetClaimService(Api api, UsageService usage, Provi
         {
             return Settle(key, request, error.StatusCode switch
             {
-                401 or 403 => Outcome(ResetClaimStatus.Failed, "Your sign-in expired. Remove the account and add it again.", false),
+                401 or 403 => Outcome(ResetClaimStatus.Failed, SignInAgain, false),
                 429 => Outcome(ResetClaimStatus.Refused, "ChatGPT is rate limiting requests. Try again later.", false),
                 408 or >= 500 or null => Unconfirmed(),
                 >= 200 and < 300 => Unconfirmed(),
@@ -201,12 +219,13 @@ public sealed partial class ResetClaimService(Api api, UsageService usage, Provi
         catch (Exception error) when (error is HttpRequestException or TaskCanceledException) { return Settle(key, request, Unconfirmed()); }
 
         // Every protocol code arrives as HTTP 200 with the outcome in the body; already_redeemed proves an earlier claim landed.
+        if (answer is not JsonObject) return Settle(key, request, Unconfirmed());
         return Settle(key, request, answer["code"].Text() switch
         {
             "reset" or "already_redeemed" => Outcome(ResetClaimStatus.Claimed, "Reset claimed. Enjoy!", true),
             "nothing_to_reset" => Outcome(ResetClaimStatus.Refused, "Your usage doesn't need a reset yet.", false),
             "no_credit" => Gone(),
-            _ => Outcome(ResetClaimStatus.Failed, "Couldn't reset usage. Please try again.", false)
+            _ => Unconfirmed()
         });
     }
 }

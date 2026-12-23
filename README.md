@@ -70,6 +70,7 @@ flowchart LR
         P1["Claude · Codex · Cursor"]
         P2["Antigravity · Copilot · Grok"]
         P3["Ollama · OpenCode · OpenRouter · Z.ai"]
+        P4["Amp · Capy"]
     end
 
     subgraph Windows["OpenUsage Windows (.NET 10)"]
@@ -267,8 +268,8 @@ Read-only: it asks for the same minimal scopes as the desktop app and never send
 
 | Sign-In Method | Providers |
 |---|---|
-| **Browser OAuth or Device Code** | **Claude** (5h, Weekly, Reset Grants) · **ChatGPT / Codex** · **Cursor** (Plan + Extra Usage) · **Antigravity** (Gemini & 3P quota groups) · **GitHub Copilot** · **Grok** |
-| **API Key** | **Ollama** · **OpenCode** · **OpenRouter** (Management key) · **Z.ai** |
+| **Browser OAuth or Device Code** | **Claude** (5h, Weekly, Reset Grants) · **ChatGPT / Codex** · **Cursor** (Plan + Extra Usage) · **Antigravity** (Gemini & 3P quota groups) · **GitHub Copilot** · **Grok** · **Amp** (Device Code) |
+| **API Key** | **Ollama** · **OpenCode** · **OpenRouter** (Management key) · **Z.ai** · **Capy** |
 
 Multiple accounts from the same provider are fully supported. Available metrics reflect exactly what each provider API returns for your plan. See [Provider details](docs/providers.md).
 

@@ -32,11 +32,27 @@ public static class ResetClaimChecks
     private static string Grant(string id, int left, int days, string extra) =>
         $"{{\"id\":\"{id}\",\"resets_left\":{left},\"ends_at\":\"{Date(days)}\",\"usable_now\":true,{extra}}}";
 
+    private static readonly List<string> TempDirectories = [];
+
     public static void Run()
     {
-        MapperChecks();
-        LoginScopeCheckAsync().GetAwaiter().GetResult();
-        ClaimChecksAsync().GetAwaiter().GetResult();
+        try
+        {
+            MapperChecks();
+            LoginScopeCheckAsync().GetAwaiter().GetResult();
+            RefreshScopeFallbackCheckAsync().GetAwaiter().GetResult();
+            ClaimChecksAsync().GetAwaiter().GetResult();
+            ExtraClaimChecksAsync().GetAwaiter().GetResult();
+        }
+        finally
+        {
+            string[] directories;
+            lock (TempDirectories) directories = [.. TempDirectories];
+            foreach (var directory in directories)
+            {
+                try { Directory.Delete(directory, true); } catch { }
+            }
+        }
     }
 
     private static void MapperChecks()
@@ -101,11 +117,22 @@ public static class ResetClaimChecks
     private sealed class Server
     {
         public readonly List<(string Url, string Body)> Posts = [];
+        public readonly List<string?> PostAuth = [];
+        public int TokenCalls;
         public string Fetch = Grants(Grant("g_session", 1, 3, "\"type\":\"session\"") + "," + Grant("g_weekly", 1, 9, "\"type\":\"weekly\""));
         public Func<HttpRequestMessage, string, Task<HttpResponseMessage>> OnPost = (_, _) => Task.FromResult(Json(HttpStatusCode.OK, "{\"result\":\"reset\"}"));
         public Api Api() => new(new Reply((request, body) =>
         {
-            if (request.Method == HttpMethod.Post) { lock (Posts) Posts.Add((request.RequestUri!.ToString(), body)); return OnPost(request, body); }
+            if (request.RequestUri!.AbsolutePath == "/v1/oauth/token")
+            {
+                var n = Interlocked.Increment(ref TokenCalls);
+                return Task.FromResult(Json(HttpStatusCode.OK, $"{{\"access_token\":\"new-{n}\",\"refresh_token\":\"refresh-{n}\",\"expires_in\":315360000}}"));
+            }
+            if (request.Method == HttpMethod.Post)
+            {
+                lock (Posts) { Posts.Add((request.RequestUri!.ToString(), body)); PostAuth.Add(request.Headers.Authorization?.Parameter); }
+                return OnPost(request, body);
+            }
             return Task.FromResult(request.RequestUri!.Host switch
             {
                 "api.anthropic.com" => Json(HttpStatusCode.OK, Fetch),
@@ -117,21 +144,108 @@ public static class ResetClaimChecks
 
     private static (ResetClaimService Service, Account Account, Server Server, Api Api) Setup(ProviderKind kind, Server? server = null)
     {
+        var (service, account, srv, api, _, _) = SetupFull(kind, server);
+        return (service, account, srv, api);
+    }
+
+    private static (ResetClaimService Service, Account Account, Server Server, Api Api, AccountStore Store, UsageService Usage) SetupFull(
+        ProviderKind kind, Server? server = null, bool expired = false)
+    {
         server ??= new Server();
         var api = server.Api();
         var directory = Path.Combine(Path.GetTempPath(), "openusage-reset-" + Guid.NewGuid().ToString("N"));
+        lock (TempDirectories) TempDirectories.Add(directory);
         var store = new AccountStore(directory);
         var extras = kind == ProviderKind.Claude
             ? new Dictionary<string, string> { ["account_identity"] = "acct-1/org-1" }
             : new Dictionary<string, string> { ["chatgpt_account_id"] = "gpt-1" };
-        var account = new Account(Guid.NewGuid(), kind, "test", new Credential("token", "refresh", Now.AddHours(8), extras));
+        var account = new Account(Guid.NewGuid(), kind, "test", new Credential("token", "refresh", expired ? Now.AddMinutes(-1) : Now.AddHours(8), extras));
         store.Add(account);
-        var service = new ResetClaimService(api, new UsageService(api, () => Now), new ProviderLogin(api), store, () => Now);
-        return (service, account, server, api);
+        var usage = new UsageService(api, () => Now);
+        var service = new ResetClaimService(api, usage, new ProviderLogin(api), store, () => Now);
+        return (service, account, server, api, store, usage);
     }
 
     private static ResetItem Item(string grantId, ResetKind kind = ResetKind.Session) =>
         new("claude:" + grantId + ":1", kind, UsageMappers.ResetTitle(kind), "Refills", Now.AddDays(3), true, GrantId: grantId);
+
+    private static async Task RefreshScopeFallbackCheckAsync()
+    {
+        var bodies = new List<string>();
+        using var api = new Api(new Reply((request, body) =>
+        {
+            Check(request.RequestUri!.AbsolutePath == "/v1/oauth/token", "only the token endpoint is called");
+            lock (bodies) bodies.Add(body);
+            return Task.FromResult(bodies.Count == 1
+                ? Json(HttpStatusCode.BadRequest, "{\"error\":\"invalid_scope\"}")
+                : Json(HttpStatusCode.OK, "{\"access_token\":\"a2\",\"refresh_token\":\"r2\",\"expires_in\":3600}"));
+        }));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var renewed = await new ProviderLogin(api).RefreshAsync(ProviderKind.Claude, new Credential("old", "r1", Now.AddMinutes(-1), null), timeout.Token);
+        Check(renewed.AccessToken == "a2" && bodies.Count == 2, "invalid_scope on refresh retries once");
+        Check(J(bodies[0])["scope"].Text() == "user:profile user:inference", "first refresh asks for both scopes");
+        Check(J(bodies[1])["scope"].Text() == "user:profile" && J(bodies[1])["refresh_token"].Text() == "r1", "the retry asks for user:profile alone with the same refresh token");
+    }
+
+    private static async Task ExtraClaimChecksAsync()
+    {
+        // A1: a cancelled POST keeps its request id, and the next attempt replays exactly that id.
+        {
+            var (service, account, server, api, _, _) = SetupFull(ProviderKind.Claude);
+            using var _a = api;
+            using var cts = new CancellationTokenSource();
+            server.OnPost = (_, _) => { cts.Cancel(); throw new OperationCanceledException(cts.Token); };
+            var cancelled = false;
+            try { await service.ClaimAsync(account, Item("g_session"), "req-a", cts.Token); }
+            catch (OperationCanceledException) { cancelled = true; }
+            Check(cancelled && server.Posts.Count == 1, "a cancelled claim propagates the cancellation after one POST");
+            server.OnPost = (_, _) => Task.FromResult(Json(HttpStatusCode.OK, "{\"result\":\"already_used\"}"));
+            var outcome = await service.ClaimAsync(account, Item("g_session"), "req-b");
+            Check(server.Posts.Count == 2 && J(server.Posts[1].Body)["request_id"].Text() == "req-a", "the attempt after a cancelled POST replays the same request id");
+            Check(outcome.Status == ResetClaimStatus.Claimed, "already_used counts as claimed");
+            await service.ClaimAsync(account, Item("g_session"), "req-c");
+            Check(J(server.Posts[2].Body)["request_id"].Text() == "req-c", "a definite answer ends the unsettled request id");
+        }
+        // A2: after a claim the cached reset list is dropped, so the next read shows the new state.
+        {
+            var cedar = Grants(Grant("g_session", 1, 3, "\"type\":\"session\""));
+            var server = new Server { Fetch = "{\"five_hour\":{\"utilization\":10},\"cedar_ember\":" + cedar[("{\"cedar_ember\":".Length)..] };
+            var (service, account, _, api, _, usage) = SetupFull(ProviderKind.Claude, server);
+            using var _a = api;
+            var before = await usage.FetchAsync(ProviderKind.Claude, account.Credential, force: true, accountId: account.Id);
+            Check(before.Resets is { Count: 1 }, "the list shows the reset before the claim");
+            var outcome = await service.ClaimAsync(account, Item("g_session"), "req-1");
+            Check(outcome.Status == ResetClaimStatus.Claimed, "claim succeeds");
+            server.Fetch = "{\"five_hour\":{\"utilization\":10},\"cedar_ember\":{\"eligible\":true,\"next_grant_id\":\"\",\"grants\":[]}}";
+            var after = await usage.FetchAsync(ProviderKind.Claude, account.Credential, force: true, accountId: account.Id);
+            Check(after.Resets is null or { Count: 0 }, "InvalidateResetCache forces a new read: the list shows 0 resets after the claim");
+        }
+        // A3: a second claim with the old Account reads the rotated credential from the store and never refreshes twice.
+        {
+            var (service, account, server, api, store, _) = SetupFull(ProviderKind.Claude, expired: true);
+            using var _a = api;
+            await service.ClaimAsync(account, Item("g_session"), "req-1");
+            Check(server.TokenCalls == 1 && server.PostAuth[0] == "new-1", "the first claim refreshes once and uses the new token");
+            var stored = store.State.Accounts.First(a => a.Id == account.Id).Credential;
+            Check(stored.AccessToken == "new-1" && stored.RefreshToken == "refresh-1", "the rotated credential is stored");
+            await service.ClaimAsync(account, Item("g_session"), "req-2");
+            Check(server.TokenCalls == 1, "the stale Account never triggers a second refresh with the used refresh token");
+            Check(server.PostAuth[1] == "new-1", "the second claim uses the credential from the store");
+        }
+        // M5: HTTP 200 with an unknown result or a body that isn't an object is Ambiguous and keeps the request id.
+        var odd = new (string Name, string Body)[] { ("unknown result", "{\"result\":\"brand_new_state\"}"), ("body that isn't JSON", "ok"), ("JSON string body", "\"ok\"") };
+        foreach (var (name, body) in odd)
+        {
+            var (service, account, server, api) = Setup(ProviderKind.Claude);
+            using var _a = api;
+            server.OnPost = (_, _) => Task.FromResult(Json(HttpStatusCode.OK, body));
+            var outcome = await service.ClaimAsync(account, Item("g_session"), "req-a");
+            Check(outcome.Status == ResetClaimStatus.Ambiguous && outcome.ShouldRefresh, name + " is Ambiguous with a refresh");
+            server.OnPost = (_, _) => Task.FromResult(Json(HttpStatusCode.OK, "{\"result\":\"reset\"}"));
+            await service.ClaimAsync(account, Item("g_session"), "req-b");
+            Check(server.Posts.Count == 2 && J(server.Posts[1].Body)["request_id"].Text() == "req-a", name + " keeps the request id for the next attempt");
+        }
+    }
 
     private static async Task ClaimChecksAsync()
     {
@@ -199,7 +313,7 @@ public static class ResetClaimChecks
             using var _ = api;
             server.OnPost = (_, _) => Task.FromResult(Json(HttpStatusCode.Unauthorized, "{}"));
             var outcome = await service.ClaimAsync(account, Item("g_session"), "req-1");
-            Check(outcome.Status == ResetClaimStatus.Refused && outcome.Message.Contains("add it again") && server.Posts.Count == 1, "401 is a refusal that points at re-adding the account");
+            Check(outcome.Status == ResetClaimStatus.Refused && outcome.Message.Contains("Sign In Again") && !outcome.Message.Contains("Remove the account") && server.Posts.Count == 1, "401 is a refusal that points at Sign In Again, not at re-adding the account");
         }
         // not_next_grant names the reset to use first.
         {

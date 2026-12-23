@@ -14,7 +14,7 @@ namespace OpenUsage.Windows;
 /// </summary>
 public sealed class CliRefreshPipeServer : IDisposable
 {
-    private static readonly TimeSpan RefreshTimeout = TimeSpan.FromSeconds(25);
+    private readonly TimeSpan refreshTimeout;
     private const int MaxLineLength = 512;
 
     private readonly Func<string?, CancellationToken, Task<bool>> onRefresh;
@@ -22,11 +22,13 @@ public sealed class CliRefreshPipeServer : IDisposable
     private readonly CancellationTokenSource cts = new();
     private Task? loop;
     private bool disposed;
+    private static readonly int[] RetryDelayMs = [200, 500, 1000, 2000, 5000];
 
-    public CliRefreshPipeServer(Func<string?, CancellationToken, Task<bool>> onRefresh, string? pipeName = null)
+    public CliRefreshPipeServer(Func<string?, CancellationToken, Task<bool>> onRefresh, string? pipeName = null, TimeSpan? refreshTimeout = null)
     {
         this.onRefresh = onRefresh;
         this.pipeName = pipeName ?? PipeNameForCurrentUser();
+        this.refreshTimeout = refreshTimeout ?? TimeSpan.FromSeconds(25);
     }
 
     public static string PipeNameForCurrentUser()
@@ -48,28 +50,32 @@ public sealed class CliRefreshPipeServer : IDisposable
         var user = WindowsIdentity.GetCurrent().User!;
         security.AddAccessRule(new PipeAccessRule(user, PipeAccessRights.FullControl, AccessControlType.Allow));
         return NamedPipeServerStreamAcl.Create(
-            pipeName, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
+            pipeName, PipeDirection.InOut, NamedPipeServerStream.MaxAllowedServerInstances, PipeTransmissionMode.Byte,
             PipeOptions.Asynchronous, 4096, 4096, security);
     }
 
     private async Task RunAsync(CancellationToken ct)
     {
+        var failures = 0;
         while (!ct.IsCancellationRequested)
         {
             try
             {
-                await using var server = CreateServer();
+                var server = CreateServer();
                 await server.WaitForConnectionAsync(ct).ConfigureAwait(false);
-                await HandleClientAsync(server, ct).ConfigureAwait(false);
+                failures = 0;
+                _ = Task.Run(async () => { await using (server) await HandleClientAsync(server, ct).ConfigureAwait(false); }, CancellationToken.None);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 break;
             }
-            catch (Exception)
+            catch (Exception error)
             {
-                // A bad client or a transient pipe error must never end the loop.
-                try { await Task.Delay(200, ct).ConfigureAwait(false); }
+                if (ct.IsCancellationRequested) break;
+                AppLog.Event($"CliRefreshPipe accept/create failed: {error.GetType().Name}: {error.Message}");
+                var delay = RetryDelayMs[Math.Min(failures++, RetryDelayMs.Length - 1)];
+                try { await Task.Delay(delay, ct).ConfigureAwait(false); }
                 catch (OperationCanceledException) { break; }
             }
         }
@@ -92,7 +98,7 @@ public sealed class CliRefreshPipeServer : IDisposable
             {
                 var provider = parts.Length > 1 ? parts[1].ToLowerInvariant() : null;
                 using var refreshCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                refreshCts.CancelAfter(RefreshTimeout);
+                refreshCts.CancelAfter(refreshTimeout);
                 reply = await onRefresh(provider, refreshCts.Token).ConfigureAwait(false)
                     ? "OK"
                     : "ERR refresh failed";
@@ -141,7 +147,5 @@ public sealed class CliRefreshPipeServer : IDisposable
         if (disposed) return;
         disposed = true;
         cts.Cancel();
-        try { loop?.Wait(TimeSpan.FromSeconds(2)); } catch { }
-        cts.Dispose();
     }
 }

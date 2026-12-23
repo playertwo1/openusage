@@ -26,6 +26,7 @@ public sealed record MiniRow(Account Account, string Short, Metric? Session, Met
         var rows = new List<MiniRow>();
         foreach (var account in store.State.Accounts)
         {
+            if (!store.IsEnabled(account.Id)) continue;
             if (statuses.GetValueOrDefault(account.Id)?.Snapshot is not UsageSnapshot snapshot) continue;
             var session = MetricPresentation.Window(snapshot.Metrics, false, m => !store.IsHidden(account, m)); var weekly = MetricPresentation.Window(snapshot.Metrics, true, m => !store.IsHidden(account, m));
             if (session is null && weekly is null) continue;
@@ -38,7 +39,7 @@ public sealed record MiniRow(Account Account, string Short, Metric? Session, Met
     public static string ShortName(Account account, IReadOnlyList<Account> all)
     {
         var same = all.Where(a => a.Kind == account.Kind).ToList();
-        var letters = account.Kind switch { ProviderKind.Claude => "C", ProviderKind.Codex => "Cx", ProviderKind.Cursor => "Cu", ProviderKind.Copilot => "Cp", ProviderKind.Antigravity => "AG", ProviderKind.Grok => "Gk", ProviderKind.Ollama => "Ol", ProviderKind.OpenCode => "OC", ProviderKind.OpenRouter => "OR", _ => "Z" };
+        var letters = account.Kind switch { ProviderKind.Claude => "C", ProviderKind.Codex => "Cx", ProviderKind.Cursor => "Cu", ProviderKind.Copilot => "Cp", ProviderKind.Antigravity => "AG", ProviderKind.Grok => "Gk", ProviderKind.Ollama => "Ol", ProviderKind.OpenCode => "OC", ProviderKind.OpenRouter => "OR", ProviderKind.Amp => "Am", ProviderKind.Capy => "Cp", _ => "Z" };
         return same.Count > 1 ? letters + (same.FindIndex(a => a.Id == account.Id) + 1) : letters;
     }
 }

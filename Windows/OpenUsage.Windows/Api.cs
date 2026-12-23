@@ -20,7 +20,7 @@ public sealed class Api : IDisposable
     {
         var sendsCredential = token is not null
             || headers?.Keys.Any(k => k.Equals("Authorization", StringComparison.OrdinalIgnoreCase) || k.Equals("Cookie", StringComparison.OrdinalIgnoreCase)) == true;
-        if (sendsCredential) ValidateCredentialUrl(url);
+        if (sendsCredential || BodyHasOAuthSecret(body)) ValidateCredentialUrl(url);
         using var request = new HttpRequestMessage(method, url);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
         if (token is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -54,13 +54,35 @@ public sealed class Api : IDisposable
         }
         catch (System.Text.Json.JsonException) { throw new ProviderException("The Provider Returned An Invalid Response.", (int)response.StatusCode); }
     }
+    private static readonly HashSet<string> TrustedHosts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "platform.claude.com", "claude.ai", "api.anthropic.com", "chatgpt.com", "auth.openai.com", "api.openai.com",
+        "api2.cursor.sh", "cursor.com", "oauth2.googleapis.com", "www.googleapis.com", "accounts.google.com",
+        "cloudcode-pa.googleapis.com", "daily-cloudcode-pa.googleapis.com", "api.github.com", "github.com",
+        "auth.x.ai", "api.x.ai", "cli-chat-proxy.grok.com", "ollama.com", "opencode.ai", "openrouter.ai",
+        "api.z.ai", "z.ai", "api.capy.ai", "capy.ai", "ampcode.com", "authapi.ampcode.com",
+        "localhost", "127.0.0.1", "::1", "[::1]"
+    };
+
+    private static bool BodyHasOAuthSecret(object? body) => body switch
+    {
+        null => false,
+        Dictionary<string, string> form => form.Keys.Any(IsOAuthSecretKey),
+        _ => System.Text.Json.JsonSerializer.SerializeToNode(body) is JsonObject obj && obj.Any(p => IsOAuthSecretKey(p.Key))
+    };
+    private static bool IsOAuthSecretKey(string key)
+        => key.Equals("refresh_token", StringComparison.OrdinalIgnoreCase) || key.Equals("client_secret", StringComparison.OrdinalIgnoreCase);
+
     public static void ValidateCredentialUrl(string url)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
             throw new ProviderException("Refusing to send credentials to an invalid URL.");
-        if (uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) return;
-        if (uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) && uri.IsLoopback) return;
-        throw new ProviderException("Refusing to send credentials over an insecure URL.");
+        var isHttps = uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
+        var isLoopbackHttp = uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) && uri.IsLoopback;
+        if (!isHttps && !isLoopbackHttp)
+            throw new ProviderException("Refusing to send credentials over an insecure URL.");
+        if (!TrustedHosts.Contains(uri.Host))
+            throw new ProviderException("Refusing to send credentials to an untrusted host.");
     }
 
     private static TimeSpan? RetryAfterDelay(HttpResponseMessage response)

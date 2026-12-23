@@ -22,6 +22,7 @@ public sealed partial class DashboardView : C.UserControl
     public event Action<Account>? ResetsRequested;
     public event Action<Account>? RemoveRequested;
     public event Action? LayoutChanged;
+    public event Action<Account, bool>? AccountEnabledChanged;
     public event Action? AddRequested;
     public event Action? ShowAllRequested;
     public event Action? ManageRequested;
@@ -192,7 +193,7 @@ public sealed partial class DashboardView : C.UserControl
         Item(menu, AppStrings.Get("Dashboard.Menu.MoveAccountUp", display), () => Save(() => store.MoveAccount(account.Id, -1)));
         Item(menu, AppStrings.Get("Dashboard.Menu.MoveAccountDown", display), () => Save(() => store.MoveAccount(account.Id, 1)));
         var enabled = store.IsEnabled(account.Id);
-        Item(menu, AppStrings.Get(enabled ? "Dashboard.Menu.PauseAccount" : "Dashboard.Menu.ResumeAccount", display), () => Save(() => store.SetEnabled(account.Id, !enabled)));
+        Item(menu, AppStrings.Get(enabled ? "Dashboard.Menu.PauseAccount" : "Dashboard.Menu.ResumeAccount", display), () => Save(() => { store.SetEnabled(account.Id, !enabled); AccountEnabledChanged?.Invoke(account, !enabled); }));
         Item(menu, ReauthActionLabel(account, display), () => SignInAgainRequested?.Invoke(account));
         if (account.Kind is ProviderKind.Claude or ProviderKind.Codex)
             Item(menu, AppStrings.Get("Resets.Title", display), () => ResetsRequested?.Invoke(account));

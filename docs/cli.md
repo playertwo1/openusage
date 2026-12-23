@@ -20,7 +20,7 @@ stderr and exits 3. Tests may override the pipe name with the `OPENUSAGE_REFRESH
 
 The provider argument names accounts by plain string matching. An account id (the `providers` key in
 the output, `codex@1a2b3c4d`) names that account. A provider kind (`claude`, `codex`, `cursor`,
-`antigravity`, `copilot`, `grok`, `ollama`, `opencode`, `openrouter`, `zai`) names every account of
+`antigravity`, `copilot`, `grok`, `ollama`, `opencode`, `openrouter`, `zai`, `amp`, `capy`) names every account of
 that kind. Anything else is an error. There is no aliasing or account-picking logic.
 
 ## Install on `PATH`
@@ -120,6 +120,8 @@ app, with its reason in the account's right-click menu.
 | OpenCode | `session`, `weekly`, `monthly` |
 | OpenRouter | `balance` |
 | Z.ai | `session`, `weekly`, `webSearches` |
+| Amp | `agent`, `orbHours`, `free`, `credits` |
+| Capy | `credits`, `reviews`, `minutes` |
 
 Antigravity's `argonWeekly` is the separate Gemini 4 Argon weekly quota and is omitted when the account has none.
 Charts, colours, subtitles, badges, layout state, and spend periods (OpenRouter's today, week, and

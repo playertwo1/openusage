@@ -30,6 +30,7 @@ public sealed class MainForm : Form
     private RefreshInterval activeRefreshInterval;
     private string statusText;
     private bool refreshing;
+    private Task? activeRefreshTask;
     private bool reauthenticating;
     private bool pendingTimerRestart;
     private bool exiting;
@@ -67,7 +68,6 @@ public sealed class MainForm : Form
         bluetoothCompanion = new BluetoothCompanionServer(store, statusSnapshot);
         lanCompanion = new LanCompanionServer(store, statusSnapshot);
         cliRefreshPipe = new CliRefreshPipeServer(HandleCliRefreshAsync);
-        cliRefreshPipe.Start();
         Text = "OpenUsage";
         AutoScaleMode = AutoScaleMode.Dpi;
         FormBorderStyle = FormBorderStyle.None;
@@ -119,11 +119,13 @@ public sealed class MainForm : Form
             view.RenameRequested += Rename;
             view.RemoveRequested += Remove;
             view.LayoutChanged += () => { shell.RefreshPreferences(); WriteLimitsCache(); Render(); };
+            view.AccountEnabledChanged += (account, enabled) => { if (enabled) _ = RefreshAsync(force: true, onlyAccountId: account.Id); };
         }
         timer.Tick += (_, _) => _ = RefreshAsync();
         secondaryTimer.Tick += (_, _) => _ = TriggerSecondaryTimerTickAsync();
         Shown += (_, _) =>
         {
+            cliRefreshPipe.Start();
             if (background) Hide();
             SyncRefreshTimers(restart: true, startSecondary: false);
             _ = RefreshAsync();
@@ -263,14 +265,27 @@ public sealed class MainForm : Form
         catch (Exception error) { AppLog.Error("Remove", error, account.Id); ShowError(error); }
     }
 
-    internal async Task RefreshAsync(bool force = false, Guid? onlyAccountId = null)
+    internal Task RefreshAsync(bool force = false, Guid? onlyAccountId = null)
     {
-        if (refreshing || lifetime.IsCancellationRequested) return;
+        if (lifetime.IsCancellationRequested) return Task.CompletedTask;
+        if (activeRefreshTask is { IsCompleted: false } running) return RefreshAfterAsync(running, force, onlyAccountId);
+        activeRefreshTask = RunRefreshAsync(force, onlyAccountId);
+        return activeRefreshTask;
+    }
+
+    private async Task RefreshAfterAsync(Task running, bool force, Guid? onlyAccountId)
+    {
+        try { await running; } catch { }
+        if (!lifetime.IsCancellationRequested) await RefreshAsync(force, onlyAccountId);
+    }
+
+    private async Task RunRefreshAsync(bool force, Guid? onlyAccountId)
+    {
         timer.Stop();
         secondaryTimer.Stop();
-        refreshing = true; statusText = AppStrings.Get("Footer.Refreshing", store.State.Display); Render();
         try
         {
+            refreshing = true; statusText = AppStrings.Get("Footer.Refreshing", store.State.Display); Render();
             await refreshCoordinator.RefreshAsync(force, onlyAccountId);
         }
         finally
@@ -322,8 +337,10 @@ public sealed class MainForm : Form
             (item, requestId, ct) => resetClaims.ClaimAsync(account, item, requestId, ct),
             async () =>
             {
-                await RefreshAsync(force: true);
-                return statuses.TryGetValue(account.Id, out var updated) && updated.Snapshot?.Resets is { } latest ? latest : [];
+                var current = store.State.Accounts.FirstOrDefault(a => a.Id == account.Id) ?? account;
+                var fresh = await usage.ReadResetsAsync(current.Kind, current.Credential);
+                _ = RefreshAsync(force: true, onlyAccountId: current.Id);
+                return fresh;
             });
         dialog.ShowDialog(this);
     }
@@ -362,7 +379,7 @@ public sealed class MainForm : Form
         SyncMini();
         var display = store.State.Display;
         var favorites = new List<string>();
-        foreach (var account in store.State.Accounts)
+        foreach (var account in store.State.Accounts.Where(a => store.IsEnabled(a.Id)))
             if (statuses.GetValueOrDefault(account.Id)?.Snapshot is UsageSnapshot snapshot)
                 foreach (var metric in store.Ordered(account, snapshot).Where(m => store.IsPinned(account, m)))
                 {
@@ -594,25 +611,29 @@ public sealed class MainForm : Form
             pendingTimerRestart = true;
         }
     }
-    private Task<bool> HandleCliRefreshAsync(string? provider, CancellationToken ct)
+    private async Task<bool> HandleCliRefreshAsync(string? provider, CancellationToken ct)
     {
         if (IsDisposed || lifetime.IsCancellationRequested || ct.IsCancellationRequested)
-            return Task.FromResult(false);
+            return false;
         var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var targets = store.State.Accounts.Where(a => store.IsEnabled(a.Id) && (string.IsNullOrWhiteSpace(provider)
+            || a.Kind.ToString().Equals(provider, StringComparison.OrdinalIgnoreCase)
+            || LimitsCacheWriter.AccountId(a).Equals(provider, StringComparison.OrdinalIgnoreCase))).ToArray();
+        if (!string.IsNullOrWhiteSpace(provider) && targets.Length == 0) return false;
         try
         {
             if (InvokeRequired)
             {
                 BeginInvoke(async () =>
                 {
-                    try { await RefreshAsync(force: true); tcs.TrySetResult(true); }
+                    try { await RefreshTargetsAsync(targets); tcs.TrySetResult(targets.All(a => statuses.TryGetValue(a.Id, out var s) && string.IsNullOrEmpty(s.Error))); }
                     catch (Exception error) { AppLog.Error("CliRefresh", error); tcs.TrySetResult(false); }
                 });
             }
             else
             {
-                _ = RefreshAsync(force: true).ContinueWith(
-                    t => tcs.TrySetResult(!t.IsFaulted && !t.IsCanceled),
+                _ = RefreshTargetsAsync(targets).ContinueWith(
+                    t => tcs.TrySetResult(!t.IsFaulted && !t.IsCanceled && targets.All(a => statuses.TryGetValue(a.Id, out var s) && string.IsNullOrEmpty(s.Error))),
                     TaskScheduler.Default);
             }
         }
@@ -621,7 +642,13 @@ public sealed class MainForm : Form
             AppLog.Error("CliRefresh", error);
             tcs.TrySetResult(false);
         }
-        return tcs.Task;
+        try { return await tcs.Task.WaitAsync(ct); }
+        catch (OperationCanceledException) { return false; }
+    }
+
+    private async Task RefreshTargetsAsync(Account[] targets)
+    {
+        foreach (var account in targets) await RefreshAsync(force: true, onlyAccountId: account.Id);
     }
 
     private void WriteLimitsCache()

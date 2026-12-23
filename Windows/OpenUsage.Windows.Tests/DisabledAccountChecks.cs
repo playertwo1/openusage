@@ -20,6 +20,16 @@ public static class DisabledAccountChecks
         }
     }
 
+    private sealed class BlockingHandler(TaskCompletionSource started, TaskCompletionSource release) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            started.TrySetResult();
+            await release.Task;
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent("{}") };
+        }
+    }
+
     public static void Run(string directory)
     {
         var dir = Path.Combine(directory, "disabled-accounts");
@@ -53,6 +63,21 @@ public static class DisabledAccountChecks
         Check(total == 0 && !statuses.ContainsKey(one.Id), "Paused account must not make HTTP requests or publish status");
         coordinator.RefreshSecondaryAsync().GetAwaiter().GetResult();
         Check(total == 0, "Secondary refresh must skip paused accounts");
+
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using (var blockingApi = new Api(new BlockingHandler(started, release)))
+        {
+            var inFlightStatuses = new ConcurrentDictionary<Guid, AccountStatus>();
+            var inFlight = new AccountRefreshCoordinator(store, new UsageService(blockingApi), new ProviderLogin(blockingApi), inFlightStatuses, cts.Token, (_, _) => { }, () => { });
+            store.SetEnabled(one.Id, true);
+            var refresh = inFlight.RefreshAsync(force: true, onlyAccountId: one.Id);
+            started.Task.GetAwaiter().GetResult();
+            store.SetEnabled(one.Id, false);
+            release.TrySetResult();
+            refresh.GetAwaiter().GetResult();
+            Check(!inFlightStatuses.TryGetValue(one.Id, out var late) || late.Snapshot is null, "In-flight response after pause is discarded without publishing snapshot");
+        }
 
         // No alerts.
         store.Edit(s => s.Notifications = true);

@@ -43,7 +43,7 @@ public sealed class UsageService(Api api, Func<DateTimeOffset>? clock = null)
         return kind switch
         {
             ProviderKind.Claude => await Claude(credential, force, ct, accountId),
-            ProviderKind.Codex => await Codex(credential, ct),
+            ProviderKind.Codex => await Codex(credential, ct, accountId),
             ProviderKind.Cursor => await Cursor(credential, ct, accountId),
             ProviderKind.Amp => await AmpUsage.FetchAsync(api, credential, ct),
             ProviderKind.Antigravity => await Antigravity(credential, ct, accountId),
@@ -260,14 +260,14 @@ public sealed class UsageService(Api api, Func<DateTimeOffset>? clock = null)
         }
     }
 
-    private async Task<UsageSnapshot> Codex(Credential credential, CancellationToken ct)
+    private async Task<UsageSnapshot> Codex(Credential credential, CancellationToken ct, Guid? accountId = null)
     {
         Dictionary<string, string>? headers = null;
         if (credential.Extras?.GetValueOrDefault("chatgpt_account_id") is { Length: > 0 } id)
             headers = new() { ["ChatGPT-Account-Id"] = id };
         var usage = await api.GetAsync("https://chatgpt.com/backend-api/wham/usage", credential.AccessToken, headers, ct);
         // The list (with each credit's expiry) is a separate endpoint; ask only when the usage count says there is one.
-        var credits = usage["rate_limit_reset_credits"]?["available_count"].Number() is not > 0 ? null : await Hourly(ProviderKind.Codex, credential, "reset-credits", () => api.GetAsync(CodexResetCreditsUrl, credential.AccessToken, CodexResetHeaders(credential), ct), ct);
+        var credits = usage["rate_limit_reset_credits"]?["available_count"].Number() is not > 0 ? null : await Hourly(ProviderKind.Codex, credential, "reset-credits", () => api.GetAsync(CodexResetCreditsUrl, credential.AccessToken, CodexResetHeaders(credential), ct), ct, accountId: accountId);
         return UsageMappers.Codex(usage, Now(), credits);
     }
 
@@ -477,6 +477,27 @@ public sealed class UsageService(Api api, Func<DateTimeOffset>? clock = null)
     }
 
     internal int SecondaryCacheCount => secondary.Count;
+
+    /// <summary>Drops the cached reset lists (Claude 15 min / Codex 1 h) so the next read goes to the provider, e.g. right after a claim.</summary>
+    public void InvalidateResetCache(ProviderKind kind, Guid? accountId = null)
+    {
+        if (kind == ProviderKind.Codex)
+        {
+            var suffix = accountId is Guid id ? ":acct:" + id.ToString("N") : null;
+            foreach (var key in secondary.Keys)
+                if (key.StartsWith("Codex:reset-credits:", StringComparison.Ordinal) && (suffix is null || key.EndsWith(suffix, StringComparison.Ordinal)))
+                    secondary.TryRemove(key, out _);
+        }
+        else if (kind == ProviderKind.Claude)
+        {
+            var wanted = accountId is Guid id ? "acct:" + id.ToString("N") : null;
+            foreach (var pair in claudeGrants)
+            {
+                if (wanted is not null && pair.Key != wanted) continue;
+                lock (pair.Value.Gate) pair.Value.AskedAt = null;
+            }
+        }
+    }
 
     // Cache entries are keyed by account id, so a re-sign-in (possibly into a different provider account) must drop them.
     public void ForgetAccount(Guid accountId)

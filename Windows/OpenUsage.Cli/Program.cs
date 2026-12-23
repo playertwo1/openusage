@@ -108,7 +108,7 @@ public static class Program
         try
         {
             using var client = new System.IO.Pipes.NamedPipeClientStream(
-                ".", RefreshPipeName(), System.IO.Pipes.PipeDirection.InOut);
+                ".", RefreshPipeName(), System.IO.Pipes.PipeDirection.InOut, System.IO.Pipes.PipeOptions.CurrentUserOnly);
             client.Connect(2_000);
             var command = providerId is null ? "refresh\n" : $"refresh {providerId}\n";
             var bytes = System.Text.Encoding.UTF8.GetBytes(command);

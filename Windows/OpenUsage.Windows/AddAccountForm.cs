@@ -90,7 +90,14 @@ internal sealed class AddAccountForm : Form
             if (kind.OffersConsoleSignIn() && usesKey)
                 // A rejected key or a missing Go subscription surfaces here, before anything is saved.
                 await new UsageService(api).FetchAsync(kind, new Credential(key.Password.Trim()), signingIn.Token);
-            var result = usesKey ? new LoginResult(kind.Name() + " Account", new Credential(key.Password.Trim())) : await login.SignInAsync(kind, (prompt, ct) => LoginPromptForm.PromptAsync(this, prompt, store.State.Display, ct), signingIn.Token);
+            string? capyName = null;
+            if (kind == ProviderKind.Capy && usesKey)
+            {
+                // A rejected Capy key surfaces here, before anything is saved.
+                var body = await UsageMappers.CapyBalanceBodyAsync(api, new Credential(key.Password.Trim()), signingIn.Token);
+                capyName = CapyUsage.OrganizationName(body) ?? "Capy";
+            }
+            var result = usesKey ? new LoginResult(capyName ?? kind.Name() + " Account", new Credential(key.Password.Trim())) : await login.SignInAsync(kind, (prompt, ct) => LoginPromptForm.PromptAsync(this, prompt, store.State.Display, ct), signingIn.Token);
             signingIn.Token.ThrowIfCancellationRequested();
             var name = string.IsNullOrWhiteSpace(label.Text) ? result.Label : label.Text.Trim();
             store.Add(new Account(Guid.NewGuid(), kind, name, result.Credential));

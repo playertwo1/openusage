@@ -168,7 +168,7 @@ public static class LoginChecks
         using var unauthorizedApi = new Api(new ReplyHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized))));
         try
         {
-            await unauthorizedApi.GetAsync("https://example.test/usage", "expired-token");
+            await unauthorizedApi.GetAsync("https://api.anthropic.com/usage", "expired-token");
             throw new Exception("Login Check Failed: HTTP 401 Must Be Rejected");
         }
         catch (ProviderException error)
