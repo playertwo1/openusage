@@ -20,7 +20,7 @@ public static class LimitsReader
     public static readonly HashSet<string> KnownKinds = new(StringComparer.OrdinalIgnoreCase)
     {
         "claude", "codex", "cursor", "antigravity", "copilot",
-        "grok", "ollama", "opencode", "openrouter", "zai"
+        "grok", "ollama", "opencode", "openrouter", "zai", "amp", "capy"
     };
 
     public static string DefaultCachePath =>
@@ -101,7 +101,10 @@ public static class LimitsReader
                 if (filter is not null && !MatchesFilter(kv.Key, filter)) continue;
 
                 var clone = (JsonObject)providerObj.DeepClone();
-                clone["stale"] = ComputeStale(clone["expiresAt"]?.GetValue<string>(), generatedAt);
+                var expiresAtRaw = clone["expiresAt"] is JsonValue expiresAtVal && expiresAtVal.TryGetValue<string>(out var parsedExpiresAt)
+                    ? parsedExpiresAt
+                    : null;
+                clone["stale"] = ComputeStale(expiresAtRaw, generatedAt);
                 filteredProviders[kv.Key] = clone;
             }
         }
