@@ -155,12 +155,14 @@ fun AlertsScreen(
                     onCheckedChange = { onEvent(CompanionEvent.SetResetNotifications(it)) },
                     modifier = Modifier.testTag("switch-alert-reset"),
                 )
+                val anyAlertEnabled = uiState.alertPrefs.alertsEnabled || uiState.alertPrefs.enableResetNotifications
                 GroupItemDivider()
                 CompanionSwitchRow(
                     title = "Janela de 5 h",
                     subtitle = "Cotas de sessão e grupos de 5 h",
                     checked = uiState.alertPrefs.enable5hWindow,
                     onCheckedChange = { onEvent(CompanionEvent.SetAlertWindow(AlertWindow.FIVE_HOURS, it)) },
+                    enabled = anyAlertEnabled,
                     modifier = Modifier.testTag("switch-window-5h"),
                 )
                 GroupItemDivider()
@@ -169,6 +171,7 @@ fun AlertsScreen(
                     subtitle = "Cotas semanais e grupos semanais",
                     checked = uiState.alertPrefs.enableWeeklyWindow,
                     onCheckedChange = { onEvent(CompanionEvent.SetAlertWindow(AlertWindow.WEEKLY, it)) },
+                    enabled = anyAlertEnabled,
                     modifier = Modifier.testTag("switch-window-weekly"),
                 )
                 AlertBand.entries.forEach { band ->
@@ -178,7 +181,34 @@ fun AlertsScreen(
                         subtitle = "Equivale a ${100 - band.remainingPercent}% usado",
                         checked = band in uiState.alertPrefs.enabledRemainingBands,
                         onCheckedChange = { onEvent(CompanionEvent.SetAlertBand(band, it)) },
+                        enabled = uiState.alertPrefs.alertsEnabled,
                         modifier = Modifier.testTag("switch-band-${band.remainingPercent}"),
+                    )
+                }
+                val configWarning = when {
+                    !uiState.alertPrefs.notificationsPermissionGranted || !anyAlertEnabled -> null
+                    !uiState.alertPrefs.enable5hWindow && !uiState.alertPrefs.enableWeeklyWindow ->
+                        "Nenhuma janela ativa. Ative a janela de 5 h ou semanal para receber alertas."
+                    uiState.alertPrefs.alertsEnabled &&
+                        uiState.alertPrefs.enabledRemainingBands.isEmpty() &&
+                        !uiState.alertPrefs.enableResetNotifications ->
+                        "Nenhuma faixa selecionada e alertas de reinício desativados. Ative ao menos uma faixa ou alertas de reinício para receber avisos."
+                    uiState.alertPrefs.alertsEnabled &&
+                        uiState.alertPrefs.enabledRemainingBands.isEmpty() &&
+                        uiState.alertPrefs.enableResetNotifications ->
+                        "Nenhuma faixa de cota restante selecionada. Apenas alertas de reinício serão emitidos."
+                    else -> null
+                }
+                if (configWarning != null) {
+                    GroupItemDivider()
+                    Text(
+                        text = configWarning,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CompanionTokens.WarningAccent,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp)
+                            .testTag("alert-config-warning"),
                     )
                 }
             }
@@ -210,7 +240,7 @@ fun AlertsScreen(
                         modifier = Modifier.padding(16.dp),
                     )
                 }
-            } else if (!uiState.alertPrefs.alertsEnabled) {
+            } else if (!uiState.alertPrefs.alertsEnabled && !uiState.alertPrefs.enableResetNotifications) {
                 GroupedCard {
                     Text(
                         text = "Alertas locais desativados nas preferências.",

@@ -201,6 +201,25 @@ fun BluetoothPairingScreen(
                         )
                     }
 
+                    if (!uiState.isPairing && (selectedAddress.isBlank() || codeInput.isBlank())) {
+                        val prereqHint = when {
+                            selectedAddress.isBlank() && codeInput.isBlank() ->
+                                "Selecione um PC encontrado e digite o código de 6 dígitos para parear."
+                            selectedAddress.isBlank() ->
+                                "Selecione um PC encontrado para parear."
+                            else ->
+                                "Digite o código de 6 dígitos exibido no Windows para parear."
+                        }
+                        Text(
+                            text = prereqHint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CompanionTokens.TextSecondary,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("text-ble-pair-prereq"),
+                        )
+                    }
+
                     Button(
                         onClick = {
                             onEvent(
@@ -258,7 +277,7 @@ fun BluetoothPairingScreen(
                     color = CompanionTokens.TextSecondary,
                 )
                 Text(
-                    text = "2. Clique em Generate Bluetooth Code para abrir a janela de 5 minutos.",
+                    text = "2. Clique em Gerar código Bluetooth para abrir a janela de 5 minutos.",
                     style = MaterialTheme.typography.bodySmall,
                     color = CompanionTokens.TextSecondary,
                 )

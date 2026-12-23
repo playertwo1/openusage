@@ -26,6 +26,7 @@ public sealed partial class DashboardView
         if (expansionInitialized) return;
         expanded = store.State.Accounts.FirstOrDefault(account =>
         {
+            if (!store.IsEnabled(account.Id)) return false;
             var status = statuses.GetValueOrDefault(account.Id);
             return IsAccountVisible(account, status)
                 && MetricPresentation.Window(status?.Snapshot?.Metrics, true, m => IsOverviewVisible(account, m), m => store.IsPinned(account, m)) is not null;
@@ -38,9 +39,11 @@ public sealed partial class DashboardView
         EnsureExpansionInitialized(statuses);
         var rows = new List<W.UIElement>();
         var unified = new HashSet<ProviderKind>();
+        var enabledCount = 0;
         foreach (var account in store.State.Accounts)
         {
             if (!store.IsEnabled(account.Id)) continue;
+            enabledCount++;
             if (display.UnifyAccounts)
             {
                 var siblings = store.State.Accounts.Where(a => a.Kind == account.Kind && store.IsEnabled(a.Id)).ToList();
@@ -56,7 +59,16 @@ public sealed partial class DashboardView
             if (!IsAccountVisible(account, status)) continue;
             rows.Add(ListItem(account, status, now, paces.GetValueOrDefault(account.Id)));
         }
-        if (rows.Count == 0) { Empty(store.State.Accounts.Count == 0); return; }
+        if (rows.Count == 0)
+        {
+            var kind = store.State.Accounts.Count == 0
+                ? EmptyKind.First
+                : enabledCount == 0
+                    ? EmptyKind.AllPaused
+                    : EmptyKind.Favorites;
+            Empty(kind);
+            return;
+        }
         var list = new C.StackPanel();
         for (var i = 0; i < rows.Count; i++)
         {

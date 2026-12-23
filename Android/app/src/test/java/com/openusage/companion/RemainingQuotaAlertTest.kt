@@ -1121,4 +1121,59 @@ class RemainingQuotaAlertTest {
         assertEquals(null, store.loadLastLanHostAddress("host-a"))
         store.close()
     }
+
+    @Test
+    fun resetNotificationsEmitWhenRemainingAlertsDisabledAndSuppressWhenBothDisabled() {
+        val evaluator = AlertEvaluator()
+        val host = "host-reset-decoupled"
+        val t0 = Instant.parse("2026-12-01T12:00:00Z")
+        val reset1 = Instant.parse("2026-12-01T15:00:00Z")
+
+        val resetOnlyMasterOffPrefs = AlertPreferences(
+            alertsEnabled = false,
+            enable5hWindow = true,
+            enableWeeklyWindow = true,
+            enabledRemainingBands = AlertBand.entries.toSet(),
+            enableResetNotifications = true,
+            notificationsPermissionGranted = true,
+        )
+        val bothOffPrefs = resetOnlyMasterOffPrefs.copy(enableResetNotifications = false)
+
+        fun snapshotOf(used: Double, observedAt: Instant, windowId: String = "w-5h-decoupled") =
+            SnapshotV1(
+                schemaVersion = 1,
+                generatedAt = observedAt.plusSeconds(5),
+                accounts = listOf(
+                    AccountSnapshot(
+                        accountId = "cl-1",
+                        provider = "claude",
+                        label = "Conta 1",
+                        limits = listOf(
+                            limit("5h", LimitKind.SESSION, "Janela de 5 h", used, observedAt, reset1, windowId),
+                        ),
+                    ),
+                ),
+            )
+
+        // Baseline reading -> no alert.
+        assertTrue(evaluator.evaluate(host, snapshotOf(10.0, t0), resetOnlyMasterOffPrefs, t0.plusSeconds(10), true).isEmpty())
+
+        // Exhaust quota (100% used) with alertsEnabled=false -> threshold band alerts MUST be suppressed.
+        assertTrue(
+            "Threshold alerts must be suppressed when alertsEnabled=false",
+            evaluator.evaluate(host, snapshotOf(100.0, t0.plusSeconds(60)), resetOnlyMasterOffPrefs, t0.plusSeconds(65), true).isEmpty(),
+        )
+
+        // Restore quota (0% used) with enableResetNotifications=true -> reset alert MUST still emit.
+        val restored = evaluator.evaluate(host, snapshotOf(0.0, t0.plusSeconds(120)), resetOnlyMasterOffPrefs, t0.plusSeconds(125), true)
+        assertEquals(1, restored.size)
+        assertTrue(restored.single().isReset)
+        assertEquals(null, restored.single().band)
+
+        // With both alertsEnabled=false and enableResetNotifications=false -> both threshold and reset are suppressed.
+        val evaluator2 = AlertEvaluator()
+        assertTrue(evaluator2.evaluate(host, snapshotOf(10.0, t0), bothOffPrefs, t0.plusSeconds(10), true).isEmpty())
+        assertTrue(evaluator2.evaluate(host, snapshotOf(100.0, t0.plusSeconds(60)), bothOffPrefs, t0.plusSeconds(65), true).isEmpty())
+        assertTrue(evaluator2.evaluate(host, snapshotOf(0.0, t0.plusSeconds(120)), bothOffPrefs, t0.plusSeconds(125), true).isEmpty())
+    }
 }

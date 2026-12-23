@@ -84,9 +84,20 @@ public static class LocalizationChecks
         Check(alerts[0].Title == "Claude · Trabalho", "Provider and user account alias must remain preserved in alerts");
         alertStore.Edit(s => s.ResetNotifications = true);
         var ptResetAlerts = tracker.Evaluate(alertStore, acc, new UsageSnapshot("Max", [new("Session", 0, ResetsAt: now.AddHours(7)), new("Weekly", 0, ResetsAt: now.AddDays(10))]), now);
-        Check(ptResetAlerts.Count == 2 && ptResetAlerts.All(a => !a.Critical), "pt-BR reset alerts must emit for both 5h and weekly windows");
+        Check(ptResetAlerts.Count == 2 && ptResetAlerts.All(a => !a.Critical && a.Severity == UsageAlertSeverity.Success), "pt-BR reset alerts must emit Success severity for both 5h and weekly windows");
         Check(ptResetAlerts[0].Body == "5 horas reiniciou · restam 100%", $"pt-BR 5h reset body mismatch: {ptResetAlerts[0].Body}");
         Check(ptResetAlerts[1].Body == "Semanal reiniciou · restam 100%", $"pt-BR weekly reset body mismatch: {ptResetAlerts[1].Body}");
+
+        // 5a. Paused-account empty state, badge, and inline Resume strings in EN and pt-BR.
+        var enPausedDisplay = new DisplayPreferences { Language = AppLanguage.En };
+        Check(AppStrings.Get("Dashboard.Empty.TitlePaused", enPausedDisplay) == "All Accounts Are Paused", "English all-paused title mismatch");
+        Check(AppStrings.Get("Dashboard.Empty.TitlePaused", ptDisplay) == "Todas as contas estão pausadas", "Portuguese all-paused title mismatch");
+        Check(AppStrings.Get("Dashboard.PausedBadge", enPausedDisplay) == "Paused", "English Paused badge mismatch");
+        Check(AppStrings.Get("Dashboard.PausedBadge", ptDisplay) == "Pausada", "Portuguese Paused badge mismatch");
+        Check(AppStrings.Get("Dashboard.ResumeAction", enPausedDisplay) == "Resume", "English Resume action mismatch");
+        Check(AppStrings.Get("Dashboard.ResumeAction", ptDisplay) == "Reativar", "Portuguese Resume action mismatch");
+        Check(AppStrings.Format("Dashboard.ResumeActionA11y", enPausedDisplay, "Work") == "Resume Work", "English Resume a11y mismatch");
+        Check(AppStrings.Format("Dashboard.ResumeActionA11y", ptDisplay, "Trabalho") == "Reativar Trabalho", "Portuguese Resume a11y mismatch");
 
         // 5b. Parameterized re-authentication strings in English and Brazilian Portuguese.
         var enDisplay = new DisplayPreferences { Language = AppLanguage.En };

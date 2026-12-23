@@ -158,11 +158,12 @@ class AlertEvaluator {
             ttl: Duration? = snapshot.effectiveTtl(),
             existingStates: Map<AlertWindowKey, AlertWindowState>,
         ): AlertEvaluationResult {
+            val remainingActive = prefs.alertsEnabled && prefs.enabledRemainingBands.isNotEmpty()
+            val resetActive = prefs.enableResetNotifications
             if (!prefs.notificationsPermissionGranted ||
-                !prefs.alertsEnabled ||
+                (!remainingActive && !resetActive) ||
                 !connectionOnline ||
                 host.isBlank() ||
-                (prefs.enabledRemainingBands.isEmpty() && !prefs.enableResetNotifications) ||
                 (!prefs.enable5hWindow && !prefs.enableWeeklyWindow)
             ) {
                 return AlertEvaluationResult(emptyList(), emptyMap())
@@ -189,8 +190,12 @@ class AlertEvaluator {
                     }
 
                     val remaining = 100.0 - usedPercent
-                    val matchedBand = enabledBandsAscending.firstOrNull {
-                        remaining <= it.remainingPercent.toDouble()
+                    val matchedBand = if (prefs.alertsEnabled) {
+                        enabledBandsAscending.firstOrNull {
+                            remaining <= it.remainingPercent.toDouble()
+                        }
+                    } else {
+                        null
                     }
                     val level = matchedBand?.remainingPercent ?: 100
                     val key = AlertWindowKey(
@@ -267,7 +272,7 @@ class AlertEvaluator {
                         }
                     }
 
-                    if (matchedBand != null && level < previousLevel) {
+                    if (prefs.alertsEnabled && matchedBand != null && level < previousLevel) {
                         emitted.add(
                             LocalAlertRecord(
                                 id = "$host:${account.accountId}:${limit.metricId}:$windowId:${matchedBand.remainingPercent}:${observedAt.toEpochMilli()}",

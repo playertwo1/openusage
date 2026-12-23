@@ -95,6 +95,7 @@ public static class RefreshConcurrencyChecks
         await MainFormTimerLifecycleChecks(Path.Combine(directory, "mainform-timers"));
         await AccountRemovalCancellationCheck(Path.Combine(directory, "remove-cancel"));
         await WeeklyBatchOffUiThreadAndSingleWriteCheck(Path.Combine(directory, "weekly-batch"));
+        await SecondaryRefreshCacheGuardAndOffloadCheck(Path.Combine(directory, "secondary-cache-guard"));
         await RenderCoalescingCheck(Path.Combine(directory, "render-coalesce"));
         await BenchmarkChecks(Path.Combine(directory, "benchmark"));
         await ConcurrentAppLogChecks(Path.Combine(directory, "applog"));
@@ -2063,6 +2064,74 @@ public static class RefreshConcurrencyChecks
                 Check(!form.IsReauthenticating && form.PrimaryTimerEnabled && form.SecondaryTimerEnabled && !form.PendingTimerRestart,
                     "Exiting SignInAgain after primary RefreshAsync completed must restart both polling timers");
             }, sta: true);
+        }
+    }
+
+    private static async Task SecondaryRefreshCacheGuardAndOffloadCheck(string directory)
+    {
+        // 1. No Claude accounts -> RefreshSecondaryAsync must skip onCacheWrite.
+        {
+            var dir = Path.Combine(directory, "no-claude");
+            Directory.CreateDirectory(dir);
+            var store = new AccountStore(dir);
+            store.Add(new Account(Guid.NewGuid(), ProviderKind.Codex, "Codex Only", new Credential("tok")));
+            var statuses = new ConcurrentDictionary<Guid, AccountStatus>();
+            var cacheWrites = 0;
+            using var api = new Api(new AsyncHandler((_, _) => Task.FromResult(Ok("{}"))));
+            using var cts = new CancellationTokenSource();
+            var coordinator = new AccountRefreshCoordinator(store, new UsageService(api), new ProviderLogin(api), statuses, cts.Token, (_, _) => { }, () => { }, onCacheWrite: () => Interlocked.Increment(ref cacheWrites));
+            await coordinator.RefreshSecondaryAsync();
+            Check(cacheWrites == 0, "RefreshSecondaryAsync must skip cache write when no Claude accounts exist");
+        }
+
+        // 2. Claude account without prior status (no snapshot updated) -> must skip onCacheWrite.
+        {
+            var dir = Path.Combine(directory, "no-update");
+            Directory.CreateDirectory(dir);
+            var store = new AccountStore(dir);
+            store.Add(new Account(Guid.NewGuid(), ProviderKind.Claude, "Claude NoStatus", new Credential("tok")));
+            var statuses = new ConcurrentDictionary<Guid, AccountStatus>();
+            var cacheWrites = 0;
+            using var api = new Api(new AsyncHandler((_, _) => Task.FromResult(Ok(ClaudeGrantsFixture))));
+            using var cts = new CancellationTokenSource();
+            var coordinator = new AccountRefreshCoordinator(store, new UsageService(api), new ProviderLogin(api), statuses, cts.Token, (_, _) => { }, () => { }, onCacheWrite: () => Interlocked.Increment(ref cacheWrites));
+            await coordinator.RefreshSecondaryAsync();
+            Check(cacheWrites == 0, "RefreshSecondaryAsync must skip cache write when no snapshot updates");
+        }
+
+        // 3. Claude account updates snapshot -> onCacheWrite runs once off the UI thread.
+        {
+            var dir = Path.Combine(directory, "offload");
+            Directory.CreateDirectory(dir);
+            var store = new AccountStore(dir);
+            var claude = new Account(Guid.NewGuid(), ProviderKind.Claude, "Claude Active", new Credential("tok"));
+            store.Add(claude);
+            var statuses = new ConcurrentDictionary<Guid, AccountStatus>();
+            using var api = new Api(new AsyncHandler((req, _) =>
+            {
+                var path = req.RequestUri!.AbsolutePath;
+                var body = path.Contains("usage") ? ClaudeFixture : path.Contains("profile") ? ClaudeProfileFixture : ClaudeGrantsFixture;
+                return Task.FromResult(Ok(body));
+            }));
+            using var cts = new CancellationTokenSource();
+            var usageService = new UsageService(api);
+            var cacheWrites = 0;
+            var cacheWriteThreadId = -1;
+            var coordinator = new AccountRefreshCoordinator(store, usageService, new ProviderLogin(api), statuses, cts.Token, (_, _) => { }, () => { }, onCacheWrite: () =>
+            {
+                Interlocked.Increment(ref cacheWrites);
+                cacheWriteThreadId = Environment.CurrentManagedThreadId;
+            });
+            await coordinator.RefreshAsync(force: true);
+            Interlocked.Exchange(ref cacheWrites, 0);
+            cacheWriteThreadId = -1;
+
+            await SingleThreadedContext.RunAsync(async uiThreadId =>
+            {
+                await coordinator.RefreshSecondaryAsync();
+                Check(cacheWrites == 1, "RefreshSecondaryAsync must write cache when Claude snapshot updates");
+                Check(cacheWriteThreadId != uiThreadId, "RefreshSecondaryAsync must offload cache write off UI SynchronizationContext");
+            });
         }
     }
 

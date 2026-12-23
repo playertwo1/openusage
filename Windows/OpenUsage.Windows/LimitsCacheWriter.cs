@@ -15,7 +15,14 @@ public sealed class LimitsCacheWriter
     };
 
     private readonly Lock gate = new();
+    private readonly Lock scheduleGate = new();
     private readonly string path;
+    private bool writePending;
+    private bool workerRunning;
+    private Task activeBackgroundTask = Task.CompletedTask;
+    private Func<(IReadOnlyList<Account> Accounts, IReadOnlyDictionary<Guid, AccountStatus> Statuses, DisplayPreferences Display, IReadOnlySet<Guid>? Disabled)>? pendingSnapshotProvider;
+    private CancellationToken pendingCancellationToken;
+    private Action<Exception>? pendingErrorHandler;
 
     public string CachePath => path;
 
@@ -99,6 +106,78 @@ public sealed class LimitsCacheWriter
                 try { if (File.Exists(temporary)) File.Delete(temporary); }
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
+            }
+        }
+    }
+
+    public void ScheduleWrite(
+        Func<(IReadOnlyList<Account> Accounts, IReadOnlyDictionary<Guid, AccountStatus> Statuses, DisplayPreferences Display, IReadOnlySet<Guid>? Disabled)> snapshotProvider,
+        CancellationToken cancellationToken = default,
+        Action<Exception>? onError = null)
+    {
+        if (cancellationToken.IsCancellationRequested) return;
+        lock (scheduleGate)
+        {
+            pendingSnapshotProvider = snapshotProvider;
+            pendingCancellationToken = cancellationToken;
+            pendingErrorHandler = onError;
+            writePending = true;
+            if (workerRunning) return;
+            workerRunning = true;
+            activeBackgroundTask = Task.Run(DrainScheduledWrites);
+        }
+    }
+
+    internal Task WaitForIdleAsync()
+    {
+        lock (scheduleGate)
+            return activeBackgroundTask;
+    }
+
+    private void DrainScheduledWrites()
+    {
+        while (true)
+        {
+            Func<(IReadOnlyList<Account> Accounts, IReadOnlyDictionary<Guid, AccountStatus> Statuses, DisplayPreferences Display, IReadOnlySet<Guid>? Disabled)>? provider;
+            CancellationToken ct;
+            Action<Exception>? onError;
+            lock (scheduleGate)
+            {
+                if (!writePending)
+                {
+                    workerRunning = false;
+                    return;
+                }
+                writePending = false;
+                provider = pendingSnapshotProvider;
+                ct = pendingCancellationToken;
+                onError = pendingErrorHandler;
+            }
+
+            if (ct.IsCancellationRequested || provider is null)
+            {
+                lock (scheduleGate)
+                {
+                    if (!writePending)
+                    {
+                        workerRunning = false;
+                        return;
+                    }
+                }
+                continue;
+            }
+
+            try
+            {
+                var (accounts, statuses, display, disabled) = provider();
+                if (!ct.IsCancellationRequested)
+                    Write(accounts, statuses, display, disabled: disabled);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+            catch (ObjectDisposedException) when (ct.IsCancellationRequested) { }
+            catch (Exception error)
+            {
+                onError?.Invoke(error);
             }
         }
     }

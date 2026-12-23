@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 
 namespace OpenUsage.Cli;
 
-public sealed record LimitsReadResult(string Json, bool HasSnapshots);
+public sealed record LimitsReadResult(string Json, bool HasSnapshots, bool IsCorrupt = false);
 
 public sealed class UnknownProviderException(string providerId)
     : Exception($"Unknown provider: {providerId}")
@@ -29,6 +29,30 @@ public static class LimitsReader
             "OpenUsage.Windows",
             FileName);
 
+    public static bool IsValidFilter(string filter)
+    {
+        if (string.IsNullOrWhiteSpace(filter))
+            return false;
+        if (KnownKinds.Contains(filter))
+            return true;
+
+        var at = filter.IndexOf('@');
+        if (at <= 0 || at != filter.LastIndexOf('@') || at == filter.Length - 1)
+            return false;
+
+        var kind = filter[..at];
+        var accountSuffix = filter[(at + 1)..];
+        if (!KnownKinds.Contains(kind))
+            return false;
+
+        foreach (var ch in accountSuffix)
+        {
+            if (char.IsWhiteSpace(ch))
+                return false;
+        }
+        return true;
+    }
+
     public static LimitsReadResult Read(string? cachePath = null, string? providerFilter = null, DateTimeOffset? now = null)
     {
         var path = cachePath ?? DefaultCachePath;
@@ -36,19 +60,44 @@ public static class LimitsReader
         var filter = providerFilter?.Trim().ToLowerInvariant();
 
         JsonObject? cachedProviders = null;
+        var isCorrupt = false;
         if (File.Exists(path))
         {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            var root = JsonNode.Parse(stream) as JsonObject;
-            cachedProviders = root?["providers"] as JsonObject;
+            try
+            {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                var parsed = JsonNode.Parse(stream);
+                if (parsed is JsonObject root && root["providers"] is JsonObject providersObj)
+                {
+                    cachedProviders = providersObj;
+                }
+                else
+                {
+                    isCorrupt = true;
+                }
+            }
+            catch (JsonException)
+            {
+                isCorrupt = true;
+            }
         }
 
+        if (isCorrupt)
+        {
+            if (filter is not null && !IsValidFilter(filter))
+                throw new UnknownProviderException(filter);
+
+            return new LimitsReadResult(BuildEnvelope(generatedAt, new JsonObject()), HasSnapshots: false, IsCorrupt: true);
+        }
+
+        var hasAnyCachedProviders = false;
         var filteredProviders = new JsonObject();
         if (cachedProviders is not null)
         {
             foreach (var kv in cachedProviders)
             {
                 if (kv.Value is not JsonObject providerObj) continue;
+                hasAnyCachedProviders = true;
                 if (filter is not null && !MatchesFilter(kv.Key, filter)) continue;
 
                 var clone = (JsonObject)providerObj.DeepClone();
@@ -57,18 +106,26 @@ public static class LimitsReader
             }
         }
 
-        if (filter is not null && filteredProviders.Count == 0 && !KnownKinds.Contains(filter))
-            throw new UnknownProviderException(filter);
+        if (filter is not null && filteredProviders.Count == 0)
+        {
+            var allowed = hasAnyCachedProviders ? KnownKinds.Contains(filter) : IsValidFilter(filter);
+            if (!allowed)
+                throw new UnknownProviderException(filter);
+        }
 
+        return new LimitsReadResult(BuildEnvelope(generatedAt, filteredProviders), filteredProviders.Count > 0);
+    }
+
+    internal static string BuildEnvelope(DateTimeOffset generatedAt, JsonObject providers)
+    {
         var envelope = new JsonObject
         {
             ["schema"] = SchemaVersion,
             ["generatedAt"] = FormatTimestamp(generatedAt),
-            ["providers"] = filteredProviders,
+            ["providers"] = providers,
             ["errors"] = new JsonArray()
         };
-
-        return new LimitsReadResult(envelope.ToJsonString(), filteredProviders.Count > 0);
+        return envelope.ToJsonString();
     }
 
     private static bool MatchesFilter(string accountId, string filter)

@@ -19,7 +19,7 @@ public static class Program
           -v, --version
           -h, --help
 
-        Exit codes: 0 printed, 2 bad arguments or unknown provider, 3 app not running or refresh failed, 4 nothing fetched yet.
+        Exit codes: 0 printed, 2 bad arguments or unknown provider, 3 app not running or refresh failed, 4 nothing fetched yet, 5 corrupt or unreadable cache.
         """;
 
     public static int Main(string[] args)
@@ -59,6 +59,11 @@ public static class Program
 
             var result = LimitsReader.Read(cachePath, parsed.ProviderId, now);
             stdout.WriteLine(result.Json);
+            if (result.IsCorrupt)
+            {
+                stderr.WriteLine("openusage: limits cache is corrupt; open OpenUsage or run 'openusage --refresh' to rebuild it");
+                return 5;
+            }
             if (!result.HasSnapshots)
             {
                 stderr.WriteLine("openusage: nothing fetched yet; open OpenUsage and add or refresh an account");
@@ -80,8 +85,8 @@ public static class Program
         }
         catch (Exception ex)
         {
-            stderr.WriteLine($"openusage: {ex.Message}");
-            return 4;
+            stderr.WriteLine($"openusage: could not read limits cache: {ex.Message}");
+            return 5;
         }
     }
 

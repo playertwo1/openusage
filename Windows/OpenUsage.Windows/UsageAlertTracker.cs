@@ -1,6 +1,16 @@
 namespace OpenUsage.Windows;
 
-public sealed record UsageAlert(string Title, string Body, bool Critical);
+public enum UsageAlertSeverity
+{
+    Success,
+    Warning,
+    Critical
+}
+
+public sealed record UsageAlert(string Title, string Body, UsageAlertSeverity Severity)
+{
+    public bool Critical => Severity == UsageAlertSeverity.Critical;
+}
 
 /// <summary>
 /// Evaluates 5h and weekly low-usage and quota-reset notifications per account and reset window,
@@ -60,7 +70,7 @@ public sealed class UsageAlertTracker
             if (store.State.ResetNotifications && (restoredFromDepletion || resetIncreasedQuota))
             {
                 var resetText = AppStrings.Format("Alert.ResetBody", display, windowLabel, $"{Math.Clamp(remaining, 0, 100):0}");
-                alerts.Add(new UsageAlert(title, resetText, false));
+                alerts.Add(new UsageAlert(title, resetText, UsageAlertSeverity.Success));
             }
 
             if (!store.State.Notifications || level >= previous) continue;
@@ -69,7 +79,7 @@ public sealed class UsageAlertTracker
                 text += pace.RunsOut
                     ? AppStrings.Format("Alert.RunsOutSuffix", display, pace.RunOutDay(display))
                     : AppStrings.Get("Alert.OnPaceSuffix", display);
-            alerts.Add(new UsageAlert(title, text, level <= display.CriticalLeft));
+            alerts.Add(new UsageAlert(title, text, level <= display.CriticalLeft ? UsageAlertSeverity.Critical : UsageAlertSeverity.Warning));
         }
         return alerts;
     }

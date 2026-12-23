@@ -116,11 +116,11 @@ try
     var resetA = DateTimeOffset.UtcNow.AddHours(4);
     var resetB = resetA.AddHours(5);
     var firstDrop = tracker.Evaluate(alertStore, profileOne, new UsageSnapshot("Pro", [new("Session", 55, ResetsAt: resetA)]), DateTimeOffset.UtcNow);
-    Check(firstDrop.Count == 1 && !firstDrop[0].Critical, "Configured Warning Threshold Must Fire At 45 Percent Left");
+    Check(firstDrop.Count == 1 && !firstDrop[0].Critical && firstDrop[0].Severity == UsageAlertSeverity.Warning, "Configured Warning Threshold Must Fire At 45 Percent Left With Warning Severity");
     var duplicateDrop = tracker.Evaluate(alertStore, profileOne, new UsageSnapshot("Pro", [new("Session", 56, ResetsAt: resetA)]), DateTimeOffset.UtcNow);
     Check(duplicateDrop.Count == 0, "Same Window And Level Must Deduplicate");
     var secondProfileDrop = tracker.Evaluate(alertStore, profileTwo, new UsageSnapshot("Max", [new("Session", 75, ResetsAt: resetA)]), DateTimeOffset.UtcNow);
-    Check(secondProfileDrop.Count == 1 && secondProfileDrop[0].Critical, "Second Profile Must Evaluate Alerts Independently");
+    Check(secondProfileDrop.Count == 1 && secondProfileDrop[0].Critical && secondProfileDrop[0].Severity == UsageAlertSeverity.Critical, "Second Profile Must Evaluate Alerts Independently With Critical Severity");
     var slidingDrop = tracker.Evaluate(alertStore, profileOne, new UsageSnapshot("Pro", [new("Session", 55, ResetsAt: resetB)]), DateTimeOffset.UtcNow);
     Check(slidingDrop.Count == 0, "Sliding Reset Before Prior Reset Passes Must Not Start New Alert Window");
     var newWindowDrop = tracker.Evaluate(alertStore, profileOne, new UsageSnapshot("Pro", [new("Session", 55, ResetsAt: resetB.AddHours(5))]), resetB.AddMinutes(1));
@@ -154,7 +154,7 @@ try
     // Usage drops to 100% used (0% left), then restores to 100% left -> emits non-critical reset alert even with Notifications=false.
     Check(resetTracker.Evaluate(resetStore, resetProfile, new UsageSnapshot("Pro", [new("Session", 100, ResetsAt: resetWin1)]), DateTimeOffset.UtcNow).Count == 0, "Depletion Must Not Emit Reset Alert");
     var restoredAlerts = resetTracker.Evaluate(resetStore, resetProfile, new UsageSnapshot("Pro", [new("Session", 0, ResetsAt: resetWin1)]), DateTimeOffset.UtcNow);
-    Check(restoredAlerts.Count == 1 && !restoredAlerts[0].Critical && restoredAlerts[0].Title == "ChatGPT · Work Codex" && restoredAlerts[0].Body == "Session reset · 100% left", "Depleted-To-Restored Transition Must Emit Non-Critical Reset Alert");
+    Check(restoredAlerts.Count == 1 && !restoredAlerts[0].Critical && restoredAlerts[0].Severity == UsageAlertSeverity.Success && restoredAlerts[0].Title == "ChatGPT · Work Codex" && restoredAlerts[0].Body == "Session reset · 100% left", "Depleted-To-Restored Transition Must Emit Success Reset Alert");
     // Repeated poll in same window must deduplicate.
     Check(resetTracker.Evaluate(resetStore, resetProfile, new UsageSnapshot("Pro", [new("Session", 0, ResetsAt: resetWin1)]), DateTimeOffset.UtcNow).Count == 0, "Repeated Poll After Restore Must Deduplicate");
     // Jitter under 5 minutes with higher remaining quota (not depleted) must remain suppressed.
