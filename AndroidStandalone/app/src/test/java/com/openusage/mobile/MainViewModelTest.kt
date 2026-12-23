@@ -9,12 +9,15 @@ import com.openusage.mobile.core.MemorySecretStore
 import com.openusage.mobile.core.Provider
 import com.openusage.mobile.core.ProviderApi
 import com.openusage.mobile.core.ProviderLogin
+import com.openusage.mobile.core.SecretStore
 import com.openusage.mobile.core.UsageService
 import com.openusage.mobile.ui.MainViewModel
 import com.openusage.mobile.ui.SignInState
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import java.net.URI
@@ -24,8 +27,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.IOException
+import java.util.Collections
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
@@ -213,10 +219,15 @@ class MainViewModelTest {
         waitUntil { cancelled.signIn.value is SignInState.Browser }
         assertTrue(pending.value!!.isNotBlank())
         cancelled.cancelSignIn()
-        assertEquals(SignInState.Idle, viewModel().signIn.value)
+        waitUntil { pending.value == "" }
+        val afterCancel = viewModel()
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(SignInState.Idle, afterCancel.signIn.value)
 
         pending.value = com.openusage.mobile.core.PendingBrowserSignIn(Provider.CLAUDE, "s", "v", 0, null, 0L).encode()
-        assertEquals(SignInState.Idle, viewModel().signIn.value)
+        val afterStale = viewModel()
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(SignInState.Idle, afterStale.signIn.value)
     }
 
     @Test
@@ -235,6 +246,102 @@ class MainViewModelTest {
         viewModel.submitPastedCode("code#$state")
         waitUntil { viewModel.signIn.value is SignInState.Failed }
         assertTrue(viewModel.accounts.value.isEmpty())
+    }
+
+    @Test
+    fun pendingStoreReadsAndWritesRunOnInjectedIoDispatcher() {
+        val mainThread = Thread.currentThread().name
+        val readThreads = Collections.synchronizedList(mutableListOf<String>())
+        val writeThreads = Collections.synchronizedList(mutableListOf<String>())
+        val pending = object : SecretStore {
+            @Volatile var value: String? = null
+            override fun read(): String? {
+                readThreads += Thread.currentThread().name
+                return value
+            }
+            override fun write(text: String) {
+                writeThreads += Thread.currentThread().name
+                value = text
+            }
+        }
+        val executor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "test-pending-io") }
+        try {
+            val ioDispatcher = executor.asCoroutineDispatcher()
+            val api = ProviderApi { HttpResponse(200, """{"access_token":"at"}""") }
+            val login = ProviderLogin(api)
+            val repo = AccountRepository(MemorySecretStore(), login, UsageService(api), ioDispatcher = ioDispatcher)
+            val viewModel = MainViewModel(repo, login, pending, ioDispatcher = ioDispatcher)
+
+            waitUntil { readThreads.isNotEmpty() }
+            assertEquals(1, readThreads.size)
+            assertTrue("Expected test-pending-io thread, got ${readThreads.single()}", readThreads.single().startsWith("test-pending-io"))
+            assertNotEquals(mainThread, readThreads.single())
+
+            viewModel.startSignIn(Provider.CLAUDE)
+            waitUntil { viewModel.signIn.value is SignInState.Browser }
+            viewModel.cancelSignIn()
+            waitUntil { pending.value == "" && writeThreads.size >= 2 }
+
+            writeThreads.forEach { threadName ->
+                assertTrue("Expected test-pending-io thread, got $threadName", threadName.startsWith("test-pending-io"))
+                assertNotEquals(mainThread, threadName)
+            }
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun cancelSignInSerializesAfterInFlightSavePending() {
+        val saveStarted = CountDownLatch(1)
+        val releaseSave = CountDownLatch(1)
+        val blockFirstNonEmptyWrite = AtomicBoolean(true)
+        val activeWrites = AtomicInteger(0)
+        val overlappingWrites = AtomicInteger(0)
+        val writtenValues = Collections.synchronizedList(mutableListOf<String>())
+        val pending = object : SecretStore {
+            @Volatile var value: String? = null
+            override fun read(): String? = value
+            override fun write(text: String) {
+                if (activeWrites.incrementAndGet() > 1) {
+                    overlappingWrites.incrementAndGet()
+                }
+                try {
+                    if (text.isNotEmpty() && blockFirstNonEmptyWrite.compareAndSet(true, false)) {
+                        saveStarted.countDown()
+                        assertTrue(releaseSave.await(5, TimeUnit.SECONDS))
+                    }
+                    value = text
+                    writtenValues += text
+                } finally {
+                    activeWrites.decrementAndGet()
+                }
+            }
+        }
+
+        val executor = Executors.newFixedThreadPool(2) { runnable -> Thread(runnable, "test-pending-pool") }
+        try {
+            val ioDispatcher = executor.asCoroutineDispatcher()
+            val api = ProviderApi { HttpResponse(404, "") }
+            val login = ProviderLogin(api)
+            val repo = AccountRepository(MemorySecretStore(), login, UsageService(api), ioDispatcher = ioDispatcher)
+            val viewModel = MainViewModel(repo, login, pending, ioDispatcher = ioDispatcher)
+
+            viewModel.startSignIn(Provider.CLAUDE)
+            waitUntil { saveStarted.count == 0L }
+
+            // Cancel while savePending is still blocked inside pendingStore.write().
+            viewModel.cancelSignIn()
+            assertEquals(SignInState.Idle, viewModel.signIn.value)
+
+            releaseSave.countDown()
+            waitUntil { writtenValues.size >= 2 && writtenValues.last() == "" }
+
+            assertEquals("pendingStore writes must not overlap", 0, overlappingWrites.get())
+            assertEquals("Final pendingStore value must be cleared after cancelSignIn", "", pending.value)
+        } finally {
+            executor.shutdownNow()
+        }
     }
 
     private fun waitUntil(timeoutMs: Long = 5_000L, predicate: () -> Boolean) {
