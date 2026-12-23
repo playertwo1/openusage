@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.openusage.companion.data.ActiveChannel
 import com.openusage.companion.data.AlertBand
+import com.openusage.companion.data.AlertPreferences
 import com.openusage.companion.data.CompanionUiState
 import com.openusage.companion.data.ConnectionIssue
 import com.openusage.companion.data.SimulatedCompanionRepository
@@ -51,6 +52,7 @@ import com.openusage.companion.ui.cotas.CotasScreen
 import com.openusage.companion.ui.settings.BluetoothPairingScreen
 import com.openusage.companion.ui.settings.CAMERA_INIT_ERROR_MESSAGE
 import com.openusage.companion.ui.settings.FavoritesScreen
+import com.openusage.companion.ui.settings.PairingScreen
 import com.openusage.companion.ui.settings.QrScannerOverlayContent
 import com.openusage.companion.ui.settings.SettingsScreen
 import com.openusage.companion.ui.theme.CompanionTheme
@@ -552,6 +554,163 @@ class AccessibleControlsAndScannerBackTest {
         assertTrue(callbackRan)
         assertFalse(showOverlay)
         composeRule.onNodeWithTag("qr-scanner-error").assertDoesNotExist()
+    }
+
+    @Test
+    fun alertsScreenGatesBandAndWindowSwitchesAndShowsConfigWarnings() {
+        var alertPrefs by mutableStateOf(
+            AlertPreferences(
+                alertsEnabled = false,
+                enable5hWindow = true,
+                enableWeeklyWindow = true,
+                enabledRemainingBands = AlertBand.entries.toSet(),
+                enableResetNotifications = true,
+                notificationsPermissionGranted = true,
+            ),
+        )
+
+        composeRule.setContent {
+            CompanionTheme {
+                AlertsScreen(
+                    uiState = CompanionUiState(alertPrefs = alertPrefs),
+                    onBackToCotas = {},
+                    onOpenAccount = {},
+                    onEvent = {},
+                )
+            }
+        }
+
+        // With alertsEnabled=false and enableResetNotifications=true:
+        // Reset and window switches stay enabled; all 5 band switches are disabled.
+        composeRule.onNodeWithTag("screen-alerts").performScrollToNode(hasTestTag("switch-alert-reset"))
+        composeRule.onNodeWithTag("switch-alert-reset").assertIsEnabled()
+        composeRule.onNodeWithTag("screen-alerts").performScrollToNode(hasTestTag("switch-window-5h"))
+        composeRule.onNodeWithTag("switch-window-5h").assertIsEnabled()
+        composeRule.onNodeWithTag("screen-alerts").performScrollToNode(hasTestTag("switch-window-weekly"))
+        composeRule.onNodeWithTag("switch-window-weekly").assertIsEnabled()
+        for (band in AlertBand.entries) {
+            val tag = "switch-band-${band.remainingPercent}"
+            composeRule.onNodeWithTag("screen-alerts").performScrollToNode(hasTestTag(tag))
+            composeRule.onNodeWithTag(tag).assertIsNotEnabled()
+        }
+        composeRule.onNodeWithTag("alert-config-warning").assertDoesNotExist()
+
+        // With both alertsEnabled=false and enableResetNotifications=false:
+        // Window switches are disabled, reset switch remains enabled.
+        alertPrefs = alertPrefs.copy(enableResetNotifications = false)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("screen-alerts").performScrollToNode(hasTestTag("switch-alert-reset"))
+        composeRule.onNodeWithTag("switch-alert-reset").assertIsEnabled()
+        composeRule.onNodeWithTag("screen-alerts").performScrollToNode(hasTestTag("switch-window-5h"))
+        composeRule.onNodeWithTag("switch-window-5h").assertIsNotEnabled()
+        composeRule.onNodeWithTag("screen-alerts").performScrollToNode(hasTestTag("switch-window-weekly"))
+        composeRule.onNodeWithTag("switch-window-weekly").assertIsNotEnabled()
+
+        // With alertsEnabled=true and both windows off: inline warning is shown.
+        alertPrefs = alertPrefs.copy(alertsEnabled = true, enable5hWindow = false, enableWeeklyWindow = false)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("screen-alerts").performScrollToNode(hasTestTag("alert-config-warning"))
+        composeRule.onNodeWithTag("alert-config-warning").assertIsDisplayed()
+        composeRule.onNodeWithText("Nenhuma janela ativa", substring = true).assertIsDisplayed()
+
+        // With alertsEnabled=true, a window on, and all bands off (and reset off): inline warning is shown.
+        alertPrefs = alertPrefs.copy(enable5hWindow = true, enabledRemainingBands = emptySet())
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("screen-alerts").performScrollToNode(hasTestTag("alert-config-warning"))
+        composeRule.onNodeWithTag("alert-config-warning").assertIsDisplayed()
+        composeRule.onNodeWithText("Nenhuma faixa selecionada", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun settingsScreenAlertSummaryReflectsPreferencesAndMisconfiguration() {
+        var alertPrefs by mutableStateOf(
+            AlertPreferences(
+                alertsEnabled = false,
+                enableResetNotifications = false,
+                notificationsPermissionGranted = true,
+            ),
+        )
+
+        composeRule.setContent {
+            CompanionTheme {
+                SettingsScreen(
+                    uiState = CompanionUiState(alertPrefs = alertPrefs),
+                    onBackToCotas = {},
+                    onOpenPairing = {},
+                    onOpenBluetoothPairing = {},
+                    onOpenFavorites = {},
+                    onOpenAlerts = {},
+                    onEvent = {},
+                    showDebugTools = false,
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("screen-settings").performScrollToNode(hasTestTag("nav-settings-alerts"))
+        composeRule.onNodeWithText("Alertas desativados").assertIsDisplayed()
+
+        alertPrefs = alertPrefs.copy(alertsEnabled = true, enable5hWindow = false, enableWeeklyWindow = false)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Nenhuma janela ativa — nenhum alerta será emitido").assertIsDisplayed()
+
+        alertPrefs = alertPrefs.copy(
+            enable5hWindow = true,
+            enableWeeklyWindow = true,
+            enableResetNotifications = true,
+            enabledRemainingBands = AlertBand.entries.toSet(),
+        )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Restantes: 50%, 40%, 30%, 20%, 10% · Reinício ativado · Janelas: 5 h e semanal")
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun bluetoothPairingScreenShowsPrerequisiteHintAndPortugueseCopy() {
+        val host = DiscoveredBluetoothHost(address = "AA:BB:CC:DD:EE:01", displayName = "Notebook")
+        val stateWithHost = CompanionUiState(
+            bluetoothDeviceAddress = host.address,
+            bluetoothHostLabel = host.displayName,
+            discoveredBluetoothHosts = listOf(host),
+        )
+
+        composeRule.setContent {
+            CompanionTheme {
+                BluetoothPairingScreen(
+                    uiState = stateWithHost,
+                    onBackToSettings = {},
+                    onPairedSuccess = {},
+                    onEvent = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Gerar código Bluetooth", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Generate Bluetooth Code", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("screen-bluetooth-pairing").performScrollToNode(hasTestTag("text-ble-pair-prereq"))
+        composeRule.onNodeWithTag("text-ble-pair-prereq").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("input-ble-pair-code").performTextInput("ABCD-1234")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("text-ble-pair-prereq").assertDoesNotExist()
+    }
+
+    @Test
+    fun pairingScreenUsesPortugueseCopyWithoutEnglishOrBrandLeak() {
+        composeRule.setContent {
+            CompanionTheme {
+                PairingScreen(
+                    uiState = CompanionUiState(),
+                    onBackToSettings = {},
+                    onPairedSuccess = {},
+                    onEvent = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Gerar código", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("neste celular", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Generate Code", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Galaxy", substring = true).assertDoesNotExist()
     }
 
     private class ImmediateListenableFuture<T>(

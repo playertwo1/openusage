@@ -245,16 +245,9 @@ fun SettingsScreen(
                     modifier = Modifier.testTag("settings-switch-alerts-enabled"),
                 )
                 GroupItemDivider()
-                val bandSummary = if (uiState.alertPrefs.enabledRemainingBands.isEmpty()) {
-                    "Nenhuma faixa selecionada"
-                } else {
-                    uiState.alertPrefs.enabledRemainingBands
-                        .sortedByDescending { it.remainingPercent }
-                        .joinToString(", ") { "${it.remainingPercent}%" }
-                }
                 SettingsNavRow(
                     title = "Janelas e faixas de alerta",
-                    subtitle = "Restantes: $bandSummary",
+                    subtitle = formatSettingsAlertSummary(uiState.alertPrefs),
                     onClick = onOpenAlerts,
                     testTag = "nav-settings-alerts",
                 )
@@ -601,12 +594,12 @@ fun PairingScreen(
                     color = CompanionTokens.TextSecondary,
                 )
                 Text(
-                    text = "2. Clique em Generate Code para exibir o código e o QR.",
+                    text = "2. Clique em Gerar código para exibir o código e o QR.",
                     style = MaterialTheme.typography.bodySmall,
                     color = CompanionTokens.TextSecondary,
                 )
                 Text(
-                    text = "3. Com o Tailscale ativo no Galaxy, toque em Escanear QR Code.",
+                    text = "3. Com o Tailscale ativo neste celular, toque em Escanear QR Code.",
                     style = MaterialTheme.typography.bodySmall,
                     color = CompanionTokens.TextSecondary,
                 )
@@ -619,6 +612,39 @@ fun PairingScreen(
             }
         }
     }
+}
+
+private fun formatSettingsAlertSummary(prefs: com.openusage.companion.data.AlertPreferences): String {
+    if (!prefs.alertsEnabled && !prefs.enableResetNotifications) {
+        return "Alertas desativados"
+    }
+    if (!prefs.enable5hWindow && !prefs.enableWeeklyWindow) {
+        return "Nenhuma janela ativa — nenhum alerta será emitido"
+    }
+    if (prefs.alertsEnabled && prefs.enabledRemainingBands.isEmpty() && !prefs.enableResetNotifications) {
+        return "Nenhuma faixa ativa — nenhum alerta será emitido"
+    }
+    val parts = mutableListOf<String>()
+    if (prefs.alertsEnabled) {
+        val bandSummary = if (prefs.enabledRemainingBands.isEmpty()) {
+            "nenhuma faixa"
+        } else {
+            prefs.enabledRemainingBands
+                .sortedByDescending { it.remainingPercent }
+                .joinToString(", ") { "${it.remainingPercent}%" }
+        }
+        parts.add("Restantes: $bandSummary")
+    }
+    if (prefs.enableResetNotifications) {
+        parts.add("Reinício ativado")
+    }
+    val windows = when {
+        prefs.enable5hWindow && prefs.enableWeeklyWindow -> "Janelas: 5 h e semanal"
+        prefs.enable5hWindow -> "Janela: 5 h"
+        else -> "Janela: semanal"
+    }
+    parts.add(windows)
+    return parts.joinToString(" · ")
 }
 
 @Composable

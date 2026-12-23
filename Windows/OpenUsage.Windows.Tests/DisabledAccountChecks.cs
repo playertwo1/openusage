@@ -96,6 +96,8 @@ public static class DisabledAccountChecks
         Check(!cache.Contains(LimitsCacheWriter.AccountId(one)) && cache.Contains(LimitsCacheWriter.AccountId(two)), "limits-cache omits only the paused account");
         var companion = CompanionSnapshotProjector.BuildJson(store.State, map, now);
         Check(!companion.Contains(store.State.Companion.AccountIds[one.Id]) && companion.Contains(store.State.Companion.AccountIds[two.Id]), "Companion snapshot omits only the paused account");
+        var miniRows = MiniRow.Build(store, map);
+        Check(miniRows.Count == 1 && miniRows[0].Account.Id == two.Id, "MiniRow.Build must exclude paused accounts with cached snapshots");
 
         // Resume keeps credentials, order, hidden and sharing.
         var orderBefore = store.State.Accounts.Select(a => a.Id).ToArray();

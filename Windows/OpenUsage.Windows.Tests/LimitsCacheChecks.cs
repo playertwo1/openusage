@@ -208,6 +208,35 @@ public static class LimitsCacheChecks
         var pruned = JsonNode.Parse(File.ReadAllText(writer.CachePath))!["providers"]!.AsObject();
         Check(!pruned.ContainsKey("codex@1a2b3c4d"), "Removed account must be pruned from cache");
         Check(pruned["claude@11111111"]!["stale"]?.GetValue<bool>() == true, "Snapshot past expiresAt must have stale=true");
+
+        // Verify coalesced background writes preserve the latest state and respect cancellation.
+        var bgDir = Path.Combine(directory, "limits-cache-bg");
+        Directory.CreateDirectory(bgDir);
+        var bgWriter = new LimitsCacheWriter(bgDir);
+        var latestAccounts = new List<Account> { claude };
+        var latestStatuses = new ConcurrentDictionary<Guid, AccountStatus>
+        {
+            [claude.Id] = statuses[claude.Id]
+        };
+        var latestDisplay = new DisplayPreferences { RefreshInterval = RefreshInterval.FiveMinutes };
+        for (var i = 0; i < 8; i++)
+        {
+            var currentAccounts = i == 7 ? latestAccounts.ToArray() : new[] { claude, cursor };
+            bgWriter.ScheduleWrite(() => (currentAccounts, latestStatuses, latestDisplay, null));
+        }
+        bgWriter.WaitForIdleAsync().GetAwaiter().GetResult();
+        Check(File.Exists(bgWriter.CachePath), "Scheduled background write must create cache file");
+        var bgProviders = JsonNode.Parse(File.ReadAllText(bgWriter.CachePath))!["providers"]!.AsObject();
+        Check(bgProviders.Count == 1 && bgProviders.ContainsKey("claude@11111111"), "Coalesced background writes must persist latest state");
+
+        using var canceledCts = new CancellationTokenSource();
+        canceledCts.Cancel();
+        var canceledDir = Path.Combine(directory, "limits-cache-canceled");
+        Directory.CreateDirectory(canceledDir);
+        var canceledWriter = new LimitsCacheWriter(canceledDir);
+        canceledWriter.ScheduleWrite(() => (latestAccounts.ToArray(), latestStatuses, latestDisplay, null), canceledCts.Token);
+        canceledWriter.WaitForIdleAsync().GetAwaiter().GetResult();
+        Check(!File.Exists(canceledWriter.CachePath), "Canceled background write must not write cache file");
     }
 
     private static string[] ResourceKeys(JsonNode? providerNode)

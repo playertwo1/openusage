@@ -98,6 +98,57 @@ try
         Check(stderr.ToString().Contains("Unknown provider: notaprovider"), "Unknown provider error message");
     }
 
+    // 5b. Valid account ID with missing cache -> exit code 4; malformed account IDs -> exit code 2
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var code = CliApp.Run(["codex@1a2b3c4d"], stdout, stderr, missingCache, readNow);
+        Check(code == 4, "Valid account ID with missing cache must exit with code 4");
+        var doc = JsonNode.Parse(stdout.ToString())!.AsObject();
+        Check(doc["schema"]?.GetValue<string>() == "openusage.limits.v1", "Empty envelope must carry schema for valid account ID");
+        Check(doc["providers"]!.AsObject().Count == 0, "Empty envelope must have empty providers for valid account ID");
+        Check(stderr.ToString().Contains("nothing fetched yet"), "Valid account ID with missing cache must print hint to stderr");
+    }
+
+    foreach (var malformed in new[] { "codex@", "@1a2b3c4d", "codex@a@b", "notaprovider@1a2b3c4d" })
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var code = CliApp.Run([malformed], stdout, stderr, missingCache, readNow);
+        Check(code == 2, $"Malformed account ID '{malformed}' must exit with code 2 on missing cache");
+        Check(stdout.ToString().Length == 0, $"Malformed account ID '{malformed}' must not print envelope");
+    }
+
+    // 5c. Corrupt cache files -> valid empty JSON envelope + recovery hint + exit code 5
+    foreach (var (name, content) in new[]
+    {
+        ("truncated.json", "{\"schema\":\"openusage.limits.v1\",\"providers\":{"),
+        ("non-object-root.json", "[1, 2, 3]"),
+        ("non-object-providers.json", "{\"schema\":\"openusage.limits.v1\",\"providers\":[]}")
+    })
+    {
+        var corruptPath = Path.Combine(tempDir, name);
+        File.WriteAllText(corruptPath, content);
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var code = CliApp.Run([], stdout, stderr, corruptPath, readNow);
+        Check(code == 5, $"Corrupt cache ({name}) must exit with code 5");
+        var doc = JsonNode.Parse(stdout.ToString())!.AsObject();
+        Check(doc["schema"]?.GetValue<string>() == "openusage.limits.v1", $"Corrupt cache ({name}) must print valid empty envelope");
+        Check(doc["providers"]!.AsObject().Count == 0, $"Corrupt cache ({name}) must have empty providers");
+        Check(stderr.ToString().Contains("corrupt", StringComparison.OrdinalIgnoreCase), $"Corrupt cache ({name}) must write recovery hint to stderr");
+        Check(!stderr.ToString().Contains("JsonException", StringComparison.OrdinalIgnoreCase), $"Corrupt cache ({name}) must not leak raw JsonException");
+
+        // Malformed filter against corrupt cache must still exit 2.
+        var badOut = new StringWriter();
+        var badErr = new StringWriter();
+        Check(CliApp.Run(["codex@"], badOut, badErr, corruptPath, readNow) == 2 && badOut.ToString().Length == 0,
+            $"Malformed filter on corrupt cache ({name}) must exit 2");
+    }
+
+    // Help text documents exit code 5
+    Check(CliApp.HelpText.Contains("5 corrupt or unreadable cache", StringComparison.Ordinal), "HelpText must document exit code 5");
+
     // 6. Populated cache: filtering, order preservation, and live staleness recomputation
     var cachePath = Path.Combine(tempDir, "limits-cache.json");
     File.WriteAllText(cachePath, """

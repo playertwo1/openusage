@@ -28,6 +28,7 @@ public sealed class MainForm : Form
     private readonly System.Windows.Forms.Timer secondaryTimer = new() { Interval = 150 * 1000 };
     private readonly CancellationTokenSource lifetime = new();
     private RefreshInterval activeRefreshInterval;
+    private (Guid Id, bool Enabled)[] lastCacheAccountState = [];
     private string statusText;
     private bool refreshing;
     private Task? activeRefreshTask;
@@ -56,6 +57,7 @@ public sealed class MainForm : Form
     {
         this.store = store; this.api = api; this.background = background;
         activeRefreshInterval = store.State.Display.RefreshInterval;
+        lastCacheAccountState = CaptureCacheAccountState();
         statusText = AppStrings.RefreshStatusText(store.State.Display);
         usage = new UsageService(api); login = new ProviderLogin(api);
         renderScheduler = new CoalescedRenderScheduler(Render);
@@ -83,7 +85,15 @@ public sealed class MainForm : Form
         shell.RefreshRequested += () => _ = RefreshAsync(force: true);
         shell.HideRequested += Hide;
         shell.ExitRequested += () => { exiting = true; Close(); };
-        shell.DisplayChanged += () => { statusText = IdleStatusText(); SyncRefreshTimers(); ApplyAppearance(); WriteLimitsCache(); Render(); };
+        shell.DisplayChanged += () =>
+        {
+            var intervalChanged = store.State.Display.RefreshInterval != activeRefreshInterval;
+            statusText = IdleStatusText();
+            SyncRefreshTimers();
+            ApplyAppearance();
+            if (intervalChanged) ScheduleLimitsCacheWrite();
+            Render();
+        };
         shell.CompanionChanged += SyncCompanion;
         shell.CompanionPairRequested = () => companionBridge.StartPairing();
         shell.CompanionRevokeRequested = () =>
@@ -118,7 +128,17 @@ public sealed class MainForm : Form
             view.ResetsRequested += ShowResets;
             view.RenameRequested += Rename;
             view.RemoveRequested += Remove;
-            view.LayoutChanged += () => { shell.RefreshPreferences(); WriteLimitsCache(); Render(); };
+            view.LayoutChanged += () =>
+            {
+                shell.RefreshPreferences();
+                var currentAccountState = CaptureCacheAccountState();
+                if (!currentAccountState.SequenceEqual(lastCacheAccountState))
+                {
+                    lastCacheAccountState = currentAccountState;
+                    ScheduleLimitsCacheWrite();
+                }
+                Render();
+            };
             view.AccountEnabledChanged += (account, enabled) => { if (enabled) _ = RefreshAsync(force: true, onlyAccountId: account.Id); };
         }
         timer.Tick += (_, _) => _ = RefreshAsync();
@@ -259,7 +279,8 @@ public sealed class MainForm : Form
             usage.ForgetAccount(account.Id);
             refreshCoordinator.CancelAccount(account.Id);
             statuses.TryRemove(account.Id, out _);
-            WriteLimitsCache();
+            lastCacheAccountState = CaptureCacheAccountState();
+            ScheduleLimitsCacheWrite();
             Render();
         }
         catch (Exception error) { AppLog.Error("Remove", error, account.Id); ShowError(error); }
@@ -367,7 +388,7 @@ public sealed class MainForm : Form
     {
         foreach (var alert in alertTracker.Evaluate(store, account, snapshot, DateTimeOffset.UtcNow))
         {
-            if (mini is not null && store.State.Display.MiniWidget) mini.ShowAlert(account.Kind, alert.Title, alert.Body, alert.Critical);
+            if (mini is not null && store.State.Display.MiniWidget) mini.ShowAlert(account.Kind, alert.Title, alert.Body, alert.Severity);
             else tray.ShowBalloonTip(8000, alert.Title, alert.Body, alert.Critical ? ToolTipIcon.Warning : ToolTipIcon.Info);
         }
     }
@@ -660,9 +681,21 @@ public sealed class MainForm : Form
             ? Task.CompletedTask
             : RefreshAsync(force: true, onlyAccountIds: targets.Select(a => a.Id).ToHashSet());
 
+    private (Guid Id, bool Enabled)[] CaptureCacheAccountState()
+        => store.State.Accounts.Select(a => (a.Id, store.IsEnabled(a.Id))).ToArray();
+
+    private void ScheduleLimitsCacheWrite()
+    {
+        if (lifetime.IsCancellationRequested) return;
+        limitsCache.ScheduleWrite(
+            () => (store.State.Accounts.ToArray(), statuses, store.State.Display, store.State.Disabled.ToHashSet()),
+            lifetime.Token,
+            error => AppLog.Error("LimitsCache", error));
+    }
+
     private void WriteLimitsCache()
     {
-        try { limitsCache.Write(store.State.Accounts, statuses, store.State.Display, disabled: store.State.Disabled); }
+        try { limitsCache.Write(store.State.Accounts.ToArray(), statuses, store.State.Display, disabled: store.State.Disabled.ToHashSet()); }
         catch (Exception error) { AppLog.Error("LimitsCache", error); }
     }
     private string IdleStatusText() => hotkeyRegistered

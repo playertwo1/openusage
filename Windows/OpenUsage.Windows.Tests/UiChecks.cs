@@ -1675,7 +1675,7 @@ public static class UiChecks
             Check(((ScaleTransform)miniView.ContextMenu.LayoutTransform).ScaleX == 1.25,
                 "MiniWidgetForm ContextMenu Must Apply TextSize ScaleTransform");
 
-            miniWidgetForm.ShowAlert(ProviderKind.Claude, "Claude · Work", "Session: 10% left", danger: true);
+            miniWidgetForm.ShowAlert(ProviderKind.Claude, "Claude · Work", "Session: 10% left", UsageAlertSeverity.Critical);
             var alertView = miniWidgetForm.AlertView!;
             Check(((ScaleTransform)alertView.LayoutTransform).ScaleX == 1.25,
                 "AlertForm Must Apply TextSize ScaleTransform");
@@ -1687,6 +1687,68 @@ public static class UiChecks
             alertView.Resources["Surface"] = highContrastSurface;
             Check(ReferenceEquals(alertBorder.Background, highContrastSurface),
                 "AlertForm Pill Background Must Dynamically Resolve Surface Resource");
+
+            // Queueing, deduplication, FIFO advance, Success brush, cap at 10, and flyout clearing.
+            miniWidgetForm.ShowAlert(ProviderKind.Claude, "Claude · Work", "Session: 10% left", UsageAlertSeverity.Critical); // duplicate of active
+            Check(miniWidgetForm.QueuedAlertCount == 0, "Duplicate of active alert must not enqueue");
+            miniWidgetForm.ShowAlert(ProviderKind.Codex, "ChatGPT · Personal", "Session reset · 100% left", UsageAlertSeverity.Success);
+            miniWidgetForm.ShowAlert(ProviderKind.Codex, "ChatGPT · Personal", "Session reset · 100% left", UsageAlertSeverity.Success); // duplicate of queued
+            Check(miniWidgetForm.QueuedAlertCount == 1, "Duplicate queued alert must be skipped");
+            for (var i = 0; i < 15; i++)
+                miniWidgetForm.ShowAlert(ProviderKind.Cursor, $"Cursor · #{i}", $"Weekly: {20 - (i % 10)}% left", UsageAlertSeverity.Warning);
+            Check(miniWidgetForm.QueuedAlertCount == 10, "Alert queue must be capped at 10 pending items");
+
+            miniWidgetForm.SimulateAlertTimeout();
+            Check(miniWidgetForm.QueuedAlertCount == 9 && miniWidgetForm.IsAlertVisible, "Timeout must advance FIFO to next queued alert");
+            var successAlertView = miniWidgetForm.AlertView!;
+            var successAccent = Descendants(successAlertView).OfType<C.Border>().First(b => b.Width == 3);
+            Check(ReferenceEquals(successAccent.Background, successAlertView.TryFindResource("Success")),
+                "Quota reset alert must resolve Success theme brush");
+
+            miniWidgetForm.ShowFlyout();
+            Check(miniWidgetForm.QueuedAlertCount == 0 && !miniWidgetForm.IsAlertVisible,
+                "Opening flyout must clear pending alerts and hide active alert");
+
+            // Paused account timestamps must not leak into MiniWidgetForm.LastUpdated.
+            var activeAcc = new Account(Guid.NewGuid(), ProviderKind.Claude, "Active", new Credential("tok-a"));
+            var pausedAcc = new Account(Guid.NewGuid(), ProviderKind.Codex, "Paused", new Credential("tok-p"));
+            miniStore.Add(activeAcc);
+            miniStore.Add(pausedAcc);
+            miniStore.SetEnabled(pausedAcc.Id, false);
+            var activeTime = DateTimeOffset.UtcNow.AddMinutes(-10);
+            var pausedTime = DateTimeOffset.UtcNow;
+            var tsStatuses = new Dictionary<Guid, AccountStatus>
+            {
+                [activeAcc.Id] = new AccountStatus { FetchedAt = activeTime, Snapshot = new UsageSnapshot("Pro", [new("Session", 20)]) },
+                [pausedAcc.Id] = new AccountStatus { FetchedAt = pausedTime, Snapshot = new UsageSnapshot("Plus", [new("Session", 30)]) }
+            };
+            miniWidgetForm.Render(tsStatuses, "Fixture");
+            Check(miniWidgetForm.LastUpdated == activeTime, "MiniWidgetForm.Render must exclude paused account FetchedAt timestamps");
+
+            // Overview all-paused empty state + Accounts Paused pill & inline Resume button.
+            miniStore.SetEnabled(activeAcc.Id, false);
+            var overview = new DashboardView(manage: false);
+            var manageOpened = false;
+            overview.ManageRequested += () => manageOpened = true;
+            overview.Render(miniStore, tsStatuses);
+            Check(Descendants(overview).OfType<C.TextBlock>().Any(t => t.Text == AppStrings.Get("Dashboard.Empty.TitlePaused", miniStore.State.Display)),
+                "Overview must show all-paused empty title when all accounts are paused");
+            var openAccountsBtn = Descendants(overview).OfType<C.Button>()
+                .Single(b => Equals(b.Content, AppStrings.Get("Dashboard.Empty.OpenAccounts", miniStore.State.Display)));
+            openAccountsBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Check(manageOpened, "All-paused empty state Open Accounts button must raise ManageRequested");
+
+            var manageView = new DashboardView(manage: true);
+            manageView.Render(miniStore, tsStatuses);
+            Check(Descendants(manageView).OfType<C.TextBlock>().Any(t => t.Text == AppStrings.Get("Dashboard.PausedBadge", miniStore.State.Display)),
+                "Accounts paused card must display Paused pill");
+            Check(!Descendants(manageView).OfType<C.TextBlock>().Any(t => t.Text is "Pro" or "Plus"),
+                "Accounts paused card must hide stale Plan badge");
+            var resumeBtn = Descendants(manageView).OfType<C.Button>()
+                .First(b => Equals(b.Content, AppStrings.Get("Dashboard.ResumeAction", miniStore.State.Display)));
+            resumeBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            Check(miniStore.IsEnabled(activeAcc.Id) || miniStore.IsEnabled(pausedAcc.Id),
+                "Clicking inline Resume button must re-enable the paused account");
         }
     }
 

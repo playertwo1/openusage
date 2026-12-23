@@ -12,6 +12,9 @@ public sealed class MiniWidgetForm : Form
     private readonly MiniWidgetView view = new();
     private readonly FlyoutForm flyout;
     private readonly AlertForm alert = new();
+    private const int MaxQueuedAlerts = 10;
+    private readonly Queue<PendingAlert> alertQueue = new();
+    private PendingAlert? currentAlert;
     private readonly System.Windows.Forms.Timer hover = new() { Interval = 300 };
     private readonly System.Windows.Forms.Timer leave = new() { Interval = 200 };
     private IReadOnlyList<MiniRow> rows = [];
@@ -25,6 +28,10 @@ public sealed class MiniWidgetForm : Form
     internal int FitCount { get; private set; }
     internal int RegionReplaceCount { get; private set; }
     internal System.Windows.Controls.UserControl? AlertView => alert.CurrentView;
+    internal int QueuedAlertCount => alertQueue.Count;
+    internal bool IsAlertVisible => alert.Visible;
+    internal DateTimeOffset? LastUpdated => updated;
+    internal void SimulateAlertTimeout() => alert.TriggerTimeout();
     public event Action? OpenRequested;
     public event Action? RefreshRequested;
     public event Action? HideRequested;
@@ -38,7 +45,8 @@ public sealed class MiniWidgetForm : Form
         BackColor = Color.FromArgb(0, 0, 0);
         Controls.Add(new ElementHost { Dock = DockStyle.Fill, Child = view, BackColor = BackColor });
         flyout = new FlyoutForm(store);
-        alert.Clicked += () => { alert.Hide(); OpenRequested?.Invoke(); };
+        alert.Clicked += () => { ClearAlertQueue(); alert.Hide(); OpenRequested?.Invoke(); };
+        alert.Expired += OnAlertExpired;
         flyout.OpenRequested += () => { flyout.Hide(); OpenRequested?.Invoke(); };
         flyout.ContentChanged += () => { if (flyout.Visible) PositionFlyout(); };
         flyout.VisibleChanged += (_, _) => { if (flyout.Visible) leave.Start(); else leave.Stop(); };
@@ -83,7 +91,12 @@ public sealed class MiniWidgetForm : Form
         var opacity = display.SoftTransparency && !System.Windows.SystemParameters.HighContrast ? .90 : 1;
         if (Opacity != opacity) Opacity = opacity;
         rows = MiniRow.Build(store, statuses);
-        updated = statuses.Values.Select(s => s.FetchedAt).Where(t => t.HasValue).DefaultIfEmpty(null).Max();
+        updated = store.State.Accounts
+            .Where(a => store.IsEnabled(a.Id))
+            .Select(a => statuses.GetValueOrDefault(a.Id)?.FetchedAt)
+            .Where(t => t.HasValue)
+            .DefaultIfEmpty(null)
+            .Max();
         status = statusText;
         var screen = SavedScreen();
         var dockedEdges = display.MiniCollapsed && screen is not null
@@ -347,6 +360,7 @@ public sealed class MiniWidgetForm : Form
     // Opens beside the widget on whichever side has room, always inside the work area.
     public void ShowFlyout()
     {
+        ClearAlertQueue();
         alert.Hide();
         flyout.Render(rows, updated, status);
         PositionFlyout();
@@ -354,13 +368,53 @@ public sealed class MiniWidgetForm : Form
         leave.Start();
     }
 
-    // A low-usage alert that grows out of the widget, in the widget's own look. Gives way to the hover flyout.
+    // A low-usage or quota-reset alert that grows out of the widget, in the widget's own look. Gives way to the hover flyout.
     public void ShowAlert(ProviderKind kind, string title, string text, bool danger)
+        => ShowAlert(kind, title, text, danger ? UsageAlertSeverity.Critical : UsageAlertSeverity.Warning);
+
+    public void ShowAlert(ProviderKind kind, string title, string text, UsageAlertSeverity severity)
+    {
+        var item = new PendingAlert(kind, title, text, severity);
+        if (alert.Visible)
+        {
+            if (currentAlert == item || alertQueue.Contains(item)) return;
+            if (alertQueue.Count >= MaxQueuedAlerts) return;
+            alertQueue.Enqueue(item);
+            return;
+        }
+        PresentAlert(item);
+    }
+
+    private void PresentAlert(PendingAlert item)
     {
         if (flyout.Visible) flyout.Hide();
-        alert.Present(kind, title, text, danger, store.State.Display);
+        currentAlert = item;
+        alert.Present(item.Kind, item.Title, item.Text, item.Severity, store.State.Display);
         PositionBeside(alert);
         alert.Show();
+    }
+
+    private void OnAlertExpired()
+    {
+        currentAlert = null;
+        if (IsDisposed || alertQueue.Count == 0) return;
+        PresentAlert(alertQueue.Dequeue());
+    }
+
+    private void ClearAlertQueue()
+    {
+        alertQueue.Clear();
+        currentAlert = null;
+    }
+
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        if (!Visible)
+        {
+            ClearAlertQueue();
+            alert.Hide();
+        }
     }
 
     private void PositionFlyout() => PositionBeside(flyout);
@@ -410,9 +464,11 @@ public sealed class MiniWidgetForm : Form
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaysChanged; hover.Dispose(); leave.Dispose(); flyout.Dispose(); alert.Dispose(); }
+        if (disposing) { ClearAlertQueue(); Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaysChanged; hover.Dispose(); leave.Dispose(); flyout.Dispose(); alert.Dispose(); }
         base.Dispose(disposing);
     }
+
+    private sealed record PendingAlert(ProviderKind Kind, string Title, string Text, UsageAlertSeverity Severity);
 
     // The hover flyout is its own non-activating window so it never takes focus from what the user is doing.
     private sealed class FlyoutForm : Form
@@ -454,28 +510,41 @@ public sealed class MiniWidgetForm : Form
         }
     }
 
-    // The alert bubble: same black pill, border and type as the widget, with a Warning or Danger accent. Never takes focus.
+    // The alert bubble: same black pill, border and type as the widget, with a Success, Warning, or Danger accent. Never takes focus.
     private sealed class AlertForm : Form
     {
         private readonly ElementHost host = new() { Dock = DockStyle.Fill };
         private readonly System.Windows.Forms.Timer timer = new() { Interval = 8000 };
         public event Action? Clicked;
+        public event Action? Expired;
         public AlertForm()
         {
             FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; AutoScaleMode = AutoScaleMode.Dpi;
             BackColor = Color.Black; host.BackColor = BackColor; Controls.Add(host);
-            timer.Tick += (_, _) => Hide();
+            timer.Tick += (_, _) => TriggerTimeout();
             VisibleChanged += (_, _) => { timer.Stop(); if (Visible) timer.Start(); };
             _ = Handle; // DeviceDpi is only correct once the window exists, and Present sizes from it
+        }
+        public void TriggerTimeout()
+        {
+            timer.Stop();
+            Hide();
+            Expired?.Invoke();
         }
         public System.Windows.Controls.UserControl? CurrentView { get; private set; }
         protected override bool ShowWithoutActivation => true;
         protected override CreateParams CreateParams { get { var p = base.CreateParams; p.ExStyle |= 0x08000000 | 0x00000080; return p; } }
-        public void Present(ProviderKind kind, string title, string text, bool danger, DisplayPreferences display)
+        public void Present(ProviderKind kind, string title, string text, UsageAlertSeverity severity, DisplayPreferences display)
         {
             var view = new System.Windows.Controls.UserControl(); MiniParts.Apply(view, display);
             var accent = new System.Windows.Controls.Border { Width = 3, CornerRadius = new System.Windows.CornerRadius(2), Margin = new System.Windows.Thickness(0, 0, 10, 0) };
-            accent.SetResourceReference(System.Windows.Controls.Border.BackgroundProperty, danger ? "Danger" : "Warning");
+            var accentBrush = severity switch
+            {
+                UsageAlertSeverity.Critical => "Danger",
+                UsageAlertSeverity.Success => "Success",
+                _ => "Warning"
+            };
+            accent.SetResourceReference(System.Windows.Controls.Border.BackgroundProperty, accentBrush);
             var heading = new System.Windows.Controls.StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
             var icon = PresentationTheme.ProviderIcon(kind, 14); icon.Margin = new System.Windows.Thickness(0, 0, 6, 0); heading.Children.Add(icon);
             heading.Children.Add(MiniParts.Text(title, 11, "Foreground", true));

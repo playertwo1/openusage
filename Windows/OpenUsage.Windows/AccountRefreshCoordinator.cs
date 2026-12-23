@@ -101,15 +101,22 @@ internal sealed class AccountRefreshCoordinator
 
     public async Task RefreshSecondaryAsync()
     {
+        var uiContext = SynchronizationContext.Current;
         var candidates = store.State.Accounts
             .Where(a => a.Kind == ProviderKind.Claude && store.IsEnabled(a.Id))
             .ToArray();
-        var tasks = new Task[candidates.Length];
+        if (candidates.Length == 0) return;
+        var tasks = new Task<bool>[candidates.Length];
         for (var i = 0; i < candidates.Length; i++)
             tasks[i] = RefreshSecondaryAccountAsync(candidates[i]);
-        await Task.WhenAll(tasks).ConfigureAwait(false);
-        if (onCacheWrite is not null && !lifetimeToken.IsCancellationRequested)
-            WriteLimitsCache();
+        var updated = await Task.WhenAll(tasks).ConfigureAwait(false);
+        if (onCacheWrite is not null && !lifetimeToken.IsCancellationRequested && updated.Any(changed => changed))
+        {
+            if (uiContext is not null && SynchronizationContext.Current == uiContext)
+                await Task.Run(WriteLimitsCache).ConfigureAwait(false);
+            else
+                WriteLimitsCache();
+        }
     }
 
     private async Task RefreshAccountAsync(
@@ -205,11 +212,11 @@ internal sealed class AccountRefreshCoordinator
         }
     }
 
-    private async Task RefreshSecondaryAccountAsync(Account original)
+    private async Task<bool> RefreshSecondaryAccountAsync(Account original)
     {
-        if (lifetimeToken.IsCancellationRequested) return;
+        if (lifetimeToken.IsCancellationRequested) return false;
         var account = store.State.Accounts.FirstOrDefault(a => a.Id == original.Id);
-        if (account is null || !store.IsEnabled(account.Id) || !statuses.TryGetValue(account.Id, out var state) || state.RetryAfter > clock()) return;
+        if (account is null || !store.IsEnabled(account.Id) || !statuses.TryGetValue(account.Id, out var state) || state.RetryAfter > clock()) return false;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetimeToken);
         activeRequests[account.Id] = timeout;
         timeout.CancelAfter(secondaryTimeout);
@@ -219,28 +226,34 @@ internal sealed class AccountRefreshCoordinator
             if (ProviderLogin.NeedsRefresh(account.Kind, credential, clock()))
             {
                 credential = await RenewAsync(account, timeout.Token).ConfigureAwait(false);
-                if (!store.State.Accounts.Any(a => a.Id == account.Id)) return;
+                if (!store.State.Accounts.Any(a => a.Id == account.Id)) return false;
             }
             UsageSnapshot? snapshot;
             try { snapshot = await usage.RefreshSecondaryAsync(account.Kind, credential, timeout.Token, account.Id).ConfigureAwait(false); }
             catch (ProviderException error) when (error.StatusCode == 401 && credential.RefreshToken is not null)
             {
                 var latest = store.State.Accounts.FirstOrDefault(a => a.Id == account.Id);
-                if (latest is null) return;
+                if (latest is null) return false;
                 credential = await RenewAsync(latest, timeout.Token).ConfigureAwait(false);
-                if (!store.State.Accounts.Any(a => a.Id == account.Id)) return;
+                if (!store.State.Accounts.Any(a => a.Id == account.Id)) return false;
                 snapshot = await usage.RefreshSecondaryAsync(account.Kind, credential, timeout.Token, account.Id).ConfigureAwait(false);
             }
-            if (snapshot is not null && store.State.Accounts.Any(a => a.Id == account.Id) && store.IsEnabled(account.Id)) state.Snapshot = snapshot;
+            if (snapshot is not null && store.State.Accounts.Any(a => a.Id == account.Id) && store.IsEnabled(account.Id))
+            {
+                state.Snapshot = snapshot;
+                return true;
+            }
+            return false;
         }
         catch (Exception error)
         {
-            if (lifetimeToken.IsCancellationRequested) return;
-            if (error is OperationCanceledException && !store.State.Accounts.Any(a => a.Id == account.Id)) return;
+            if (lifetimeToken.IsCancellationRequested) return false;
+            if (error is OperationCanceledException && !store.State.Accounts.Any(a => a.Id == account.Id)) return false;
             AppLog.Error("SecondaryRefresh", error, account.Id);
             state.Error = MainForm.ErrorMessage(account, error, store.State.Display);
             state.NeedsReauth = MainForm.IsReauthError(error);
             if (error is ProviderException { StatusCode: 429 } limited) SaveBackoff(account, state, limited);
+            return false;
         }
         finally
         {

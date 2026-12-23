@@ -51,6 +51,7 @@ snapshot cache at `%LOCALAPPDATA%\OpenUsage.Windows\limits-cache.json` and never
 | 2 | Invalid arguments, or a provider argument that names no account. |
 | 3 | `--refresh` could not reach the running app (not running, timed out, or the refresh failed). |
 | 4 | Nothing fetched yet for the named accounts: open OpenUsage and add or refresh an account. The empty envelope is still printed. |
+| 5 | Limits cache is corrupt or unreadable: open OpenUsage or run `openusage --refresh` to rebuild it. The empty envelope is still printed when the cache is corrupt. |
 
 ## Output
 

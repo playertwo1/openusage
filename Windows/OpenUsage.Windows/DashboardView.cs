@@ -258,15 +258,40 @@ public sealed partial class DashboardView : C.UserControl
     }
     private static void Item(C.ContextMenu menu, string title, Action action) { var item = new C.MenuItem { Header = title }; item.Click += (_, _) => action(); menu.Items.Add(item); }
     private void SetVisible(Account account, Metric metric, bool shown) => Save(() => store.Edit(state => { var key = AccountStore.MetricKey(account.Id, metric.Label); if (shown) state.Hidden.Remove(key); else state.Hidden.Add(key); }));
-    private void Empty(bool first)
+    private enum EmptyKind { First, AllPaused, Favorites }
+
+    private void Empty(EmptyKind kind)
     {
         var empty = new C.StackPanel { Margin = new W.Thickness(5, 40, 5, 20) };
         var logos = new C.StackPanel { Orientation = C.Orientation.Horizontal, HorizontalAlignment = W.HorizontalAlignment.Center, Margin = new W.Thickness(0, 0, 0, 20) };
-        foreach (var kind in new[] { ProviderKind.Claude, ProviderKind.Codex, ProviderKind.Cursor }) { var icon = PresentationTheme.ProviderIcon(kind, 30); icon.Margin = new W.Thickness(10, 0, 10, 0); logos.Children.Add(icon); }
+        foreach (var kindLogo in new[] { ProviderKind.Claude, ProviderKind.Codex, ProviderKind.Cursor }) { var icon = PresentationTheme.ProviderIcon(kindLogo, 30); icon.Margin = new W.Thickness(10, 0, 10, 0); logos.Children.Add(icon); }
         empty.Children.Add(logos);
-        var title = Text(AppStrings.Get(first ? "Dashboard.Empty.TitleFirst" : "Dashboard.Empty.TitleFavorites", display), 18, "Foreground", true); title.TextAlignment = W.TextAlignment.Center; empty.Children.Add(title);
-        var detail = Text(AppStrings.Get(first ? "Dashboard.Empty.DetailFirst" : "Dashboard.Empty.DetailFavorites", display), 12, "Muted"); detail.TextWrapping = W.TextWrapping.Wrap; detail.TextAlignment = W.TextAlignment.Center; detail.Margin = new W.Thickness(5, 10, 5, 20); empty.Children.Add(detail);
-        if (first) { var add = new C.Button { Content = AppStrings.Get("Footer.AddAccount", display), HorizontalAlignment = W.HorizontalAlignment.Center }; add.SetResourceReference(StyleProperty, "PrimaryButton"); add.Click += (_, _) => AddRequested?.Invoke(); empty.Children.Add(add); }
+        var (titleKey, detailKey) = kind switch
+        {
+            EmptyKind.First => ("Dashboard.Empty.TitleFirst", "Dashboard.Empty.DetailFirst"),
+            EmptyKind.AllPaused => ("Dashboard.Empty.TitlePaused", "Dashboard.Empty.DetailPaused"),
+            _ => ("Dashboard.Empty.TitleFavorites", "Dashboard.Empty.DetailFavorites")
+        };
+        var title = Text(AppStrings.Get(titleKey, display), 18, "Foreground", true); title.TextAlignment = W.TextAlignment.Center; empty.Children.Add(title);
+        var detail = Text(AppStrings.Get(detailKey, display), 12, "Muted"); detail.TextWrapping = W.TextWrapping.Wrap; detail.TextAlignment = W.TextAlignment.Center; detail.Margin = new W.Thickness(5, 10, 5, 20); empty.Children.Add(detail);
+        if (kind == EmptyKind.First)
+        {
+            var addLabel = AppStrings.Get("Footer.AddAccount", display);
+            var add = new C.Button { Content = addLabel, HorizontalAlignment = W.HorizontalAlignment.Center };
+            add.SetResourceReference(StyleProperty, "PrimaryButton");
+            A.AutomationProperties.SetName(add, addLabel);
+            add.Click += (_, _) => AddRequested?.Invoke();
+            empty.Children.Add(add);
+        }
+        else if (kind == EmptyKind.AllPaused)
+        {
+            var manageLabel = AppStrings.Get("Dashboard.Empty.OpenAccounts", display);
+            var manageButton = new C.Button { Content = manageLabel, HorizontalAlignment = W.HorizontalAlignment.Center };
+            manageButton.SetResourceReference(StyleProperty, "PrimaryButton");
+            A.AutomationProperties.SetName(manageButton, manageLabel);
+            manageButton.Click += (_, _) => ManageRequested?.Invoke();
+            empty.Children.Add(manageButton);
+        }
         else
         {
             var actions = new C.StackPanel { Orientation = C.Orientation.Horizontal, HorizontalAlignment = W.HorizontalAlignment.Center };

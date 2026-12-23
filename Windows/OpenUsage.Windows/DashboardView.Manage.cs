@@ -31,7 +31,7 @@ public sealed partial class DashboardView
             header.ContextMenu = providerMenu; groups.Children.Add(header);
             foreach (var account in members) groups.Children.Add(AccountList(account, statuses.GetValueOrDefault(account.Id), now, paces));
         }
-        if (groups.Children.Count == 0) Empty(true);
+        if (groups.Children.Count == 0) Empty(EmptyKind.First);
     }
 
     private W.UIElement AccountList(
@@ -40,11 +40,26 @@ public sealed partial class DashboardView
         DateTimeOffset now,
         IReadOnlyDictionary<(Guid AccountId, string MetricLabel), WeeklyPace?> paces)
     {
+        var isEnabled = store.IsEnabled(account.Id);
         var list = new C.StackPanel();
         var head = Columns(new W.GridLength(1, W.GridUnitType.Star), W.GridLength.Auto, W.GridLength.Auto);
         head.Height = 40; head.Margin = new W.Thickness(12, 0, 8, 0);
         var name = Text(account.Label, 13, "Foreground", true); name.Margin = new W.Thickness(0, 0, 8, 0); head.Children.Add(name);
-        if (status?.Snapshot?.Plan is string plan)
+        if (!isEnabled)
+        {
+            var pausedPill = new C.Border
+            {
+                CornerRadius = new W.CornerRadius(4),
+                BorderThickness = new W.Thickness(1),
+                Padding = new W.Thickness(6, 1, 6, 1),
+                VerticalAlignment = W.VerticalAlignment.Center,
+                Child = Text(AppStrings.Get("Dashboard.PausedBadge", display), 10, "Muted", true)
+            };
+            pausedPill.SetResourceReference(C.Border.BackgroundProperty, "Raised");
+            pausedPill.SetResourceReference(C.Border.BorderBrushProperty, "Border");
+            Put(head, pausedPill, 1);
+        }
+        else if (status?.Snapshot?.Plan is string plan)
         {
             var badge = new C.Border { CornerRadius = new W.CornerRadius(4), Padding = new W.Thickness(6, 1, 6, 1), VerticalAlignment = W.VerticalAlignment.Center, Child = Text(plan, 10, "Accent", true) };
             badge.SetResourceReference(C.Border.BackgroundProperty, "AccentSoft"); Put(head, badge, 1);
@@ -52,11 +67,31 @@ public sealed partial class DashboardView
         var more = IconButton("More", AppStrings.Get("Dashboard.AccountActionsA11y", display), () => { }); more.ContextMenu = AccountMenu(account); more.Margin = new W.Thickness(6, 0, 0, 0);
         more.Click += (_, _) => { more.ContextMenu.PlacementTarget = more; more.ContextMenu.IsOpen = true; }; Put(head, more, 2);
         list.Children.Add(head);
-        if (!store.IsEnabled(account.Id))
+        if (!isEnabled)
         {
             list.Children.Add(Line());
-            var paused = Text(AppStrings.Get("Dashboard.AccountPaused", display), 11, "Muted"); paused.TextWrapping = W.TextWrapping.Wrap; paused.Margin = new W.Thickness(12, 8, 12, 8); list.Children.Add(paused);
-            var pausedCard = new C.Border { CornerRadius = new W.CornerRadius(10), Child = list, ClipToBounds = true, Margin = new W.Thickness(0, 0, 0, 8), Opacity = 0.7 };
+            var pausedRow = Columns(new W.GridLength(1, W.GridUnitType.Star), W.GridLength.Auto);
+            pausedRow.Margin = new W.Thickness(12, 8, 12, 8);
+            var paused = Text(AppStrings.Get("Dashboard.AccountPaused", display), 11, "Muted");
+            paused.TextWrapping = W.TextWrapping.Wrap;
+            paused.Margin = new W.Thickness(0, 0, 10, 0);
+            pausedRow.Children.Add(paused);
+
+            var resume = new C.Button
+            {
+                Content = AppStrings.Get("Dashboard.ResumeAction", display),
+                FontSize = 11,
+                Padding = new W.Thickness(10, 5, 10, 5),
+                MinHeight = 26,
+                VerticalAlignment = W.VerticalAlignment.Center
+            };
+            resume.SetResourceReference(StyleProperty, "PrimaryButton");
+            A.AutomationProperties.SetName(resume, AppStrings.Format("Dashboard.ResumeActionA11y", display, account.Label));
+            resume.Click += (_, _) => Save(() => { store.SetEnabled(account.Id, true); AccountEnabledChanged?.Invoke(account, true); });
+            Put(pausedRow, resume, 1);
+            list.Children.Add(pausedRow);
+
+            var pausedCard = new C.Border { CornerRadius = new W.CornerRadius(10), Child = list, ClipToBounds = true, Margin = new W.Thickness(0, 0, 0, 8), Opacity = 0.85 };
             pausedCard.SetResourceReference(C.Border.BackgroundProperty, "Surface"); A.AutomationProperties.SetName(pausedCard, AppStrings.Format("Dashboard.AccountMetricsA11y", display, account.Label)); return pausedCard;
         }
         if (status?.Error is string error) list.Children.Add(ErrorNotice(account, error, status.NeedsReauth, new W.Thickness(12, 0, 12, 8)));
