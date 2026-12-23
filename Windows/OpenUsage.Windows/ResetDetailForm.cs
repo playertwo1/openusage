@@ -134,6 +134,10 @@ internal sealed class ResetDetailForm : Form
         return F("Resets.ExpiresIn", duration, date);
     }
 
+    internal Task RunClaimForTestAsync(ResetItem item) => ClaimAsync(item);
+    internal string StatusText => status.Text;
+    internal IReadOnlyList<ResetItem> CurrentItems => items;
+
     private async Task ClaimAsync(ResetItem item)
     {
         if (busy || IsDisposed) return;
@@ -145,23 +149,64 @@ internal sealed class ResetDetailForm : Form
             // The POST is never cancelled by closing the form: an abandoned request may still land, so it finishes and the service keeps its request id.
             var outcome = await claimAsync(item, requestId, CancellationToken.None);
             if (IsDisposed) return;
-            SetStatus(outcome.Message, outcome.Status switch
+            SetStatus(TranslateOutcome(outcome.Message), outcome.Status switch
             {
                 ResetClaimStatus.Claimed => Tone.Success,
                 ResetClaimStatus.Refused => Tone.Warning,
                 ResetClaimStatus.Ambiguous => Tone.Warning,
                 _ => Tone.Danger
             });
+            if (outcome.Status == ResetClaimStatus.Claimed)
+                items = items.Where(x => x.Id != item.Id).ToList();
             if (outcome.ShouldRefresh && refreshItemsAsync is not null)
             {
                 try { var fresh = await refreshItemsAsync(); if (!lifetime.IsCancellationRequested) items = fresh; }
                 catch (OperationCanceledException) { }
-                catch (Exception error) { AppLog.Error("ResetRefresh", error, account.Id); if (!IsDisposed) SetStatus(AppLog.Friendly(error, display), Tone.Danger); }
+                catch (Exception error)
+                {
+                    AppLog.Error("ResetRefresh", error, account.Id);
+                    // Never overwrite a Claimed or Ambiguous status with a follow-up read error: the user might re-confirm and spend another reset.
+                    if (!IsDisposed && outcome.Status is not (ResetClaimStatus.Claimed or ResetClaimStatus.Ambiguous))
+                        SetStatus(AppLog.Friendly(error, display), Tone.Danger);
+                }
             }
         }
         catch (OperationCanceledException) { }
         catch (Exception error) { AppLog.Error("ResetClaim", error, account.Id); if (!IsDisposed) SetStatus(AppLog.Friendly(error, display), Tone.Danger); }
         finally { busy = false; if (!IsDisposed) Render(); }
+    }
+
+    internal string TranslateOutcome(string message)
+    {
+        if (display.Language != AppLanguage.PtBr) return message;
+        return message switch
+        {
+            "Reset claimed. Enjoy!" => "Reset utilizado com sucesso!",
+            "That reset is no longer available." => "Esse reset não está mais disponível.",
+            "This provider has no resets to use." => "Este provedor não possui resets disponíveis.",
+            "That reset can't be used right now." => "Esse reset não pode ser usado agora.",
+            "Your usage doesn't need a reset yet." => "Seu uso ainda não precisa de um reset.",
+            "The reset may still be going through. Check the list again before trying once more." => "O reset pode ainda estar sendo processado. Confira a lista novamente antes de tentar de novo.",
+            "Resets can't be used right now. Try again later." => "Os resets não podem ser usados agora. Tente novamente mais tarde.",
+            "Your sign-in expired. Use Sign In Again to renew it (your settings are kept)." => "Sua sessão expirou. Use Entrar novamente para renovar (suas configurações são mantidas).",
+            "This sign-in isn't accepted for resets. Use Sign In Again to renew it (your settings are kept)." => "Este login não é aceito para resets. Use Entrar novamente para renovar (suas configurações são mantidas).",
+            "This sign-in can't use resets. Remove the account and add it again to grant that permission." => "Este login não tem permissão para usar resets. Remova a conta e adicione novamente para conceder essa permissão.",
+            "Anthropic refused to use this reset for this account." => "A Anthropic recusou o uso deste reset para esta conta.",
+            "Anthropic is rate limiting requests. Try again later." => "A Anthropic está limitando requisições. Tente novamente mais tarde.",
+            "ChatGPT is rate limiting requests. Try again later." => "O ChatGPT está limitando requisições. Tente novamente mais tarde.",
+            "Couldn't connect. Check your internet connection and try again." => "Não foi possível conectar. Verifique sua conexão e tente novamente.",
+            "Couldn't prepare the reset. Check your internet connection and try again." => "Não foi possível preparar o reset. Verifique sua conexão e tente novamente.",
+            "Couldn't reset usage. Please try again." => "Não foi possível usar o reset. Tente novamente.",
+            "Couldn't use this reset: its identifier isn't valid." => "Não foi possível usar este reset: identificador inválido.",
+            "Couldn't use this reset: its request identifier isn't valid." => "Não foi possível usar este reset: identificador de requisição inválido.",
+            "Couldn't identify this Claude organization, so the reset wasn't used." => "Não foi possível identificar esta organização do Claude, então o reset não foi usado.",
+            "Use your other reset first. Anthropic spends your resets in order." => "Use seu outro reset primeiro. A Anthropic consome seus resets em ordem.",
+            _ when message.StartsWith("Use the ", StringComparison.Ordinal) && message.EndsWith(" reset first. Anthropic spends your resets in order.", StringComparison.Ordinal)
+                => $"Use o reset {message[8..^52]} primeiro. A Anthropic consome seus resets em ordem.",
+            _ when message.StartsWith("Couldn't check the reset before using it: ", StringComparison.Ordinal)
+                => "Não foi possível verificar o reset antes de usar: " + message[42..],
+            _ => message
+        };
     }
 
     private void SetStatus(string text, Tone tone)

@@ -266,27 +266,30 @@ public sealed class MainForm : Form
     }
 
     internal Task RefreshAsync(bool force = false, Guid? onlyAccountId = null)
+        => RefreshAsync(force, onlyAccountId is { } id ? new HashSet<Guid> { id } : null);
+
+    internal Task RefreshAsync(bool force, IReadOnlySet<Guid>? onlyAccountIds)
     {
         if (lifetime.IsCancellationRequested) return Task.CompletedTask;
-        if (activeRefreshTask is { IsCompleted: false } running) return RefreshAfterAsync(running, force, onlyAccountId);
-        activeRefreshTask = RunRefreshAsync(force, onlyAccountId);
+        if (activeRefreshTask is { IsCompleted: false } running) return RefreshAfterAsync(running, force, onlyAccountIds);
+        activeRefreshTask = RunRefreshAsync(force, onlyAccountIds);
         return activeRefreshTask;
     }
 
-    private async Task RefreshAfterAsync(Task running, bool force, Guid? onlyAccountId)
+    private async Task RefreshAfterAsync(Task running, bool force, IReadOnlySet<Guid>? onlyAccountIds)
     {
         try { await running; } catch { }
-        if (!lifetime.IsCancellationRequested) await RefreshAsync(force, onlyAccountId);
+        if (!lifetime.IsCancellationRequested) await RefreshAsync(force, onlyAccountIds);
     }
 
-    private async Task RunRefreshAsync(bool force, Guid? onlyAccountId)
+    private async Task RunRefreshAsync(bool force, IReadOnlySet<Guid>? onlyAccountIds)
     {
         timer.Stop();
         secondaryTimer.Stop();
         try
         {
             refreshing = true; statusText = AppStrings.Get("Footer.Refreshing", store.State.Display); Render();
-            await refreshCoordinator.RefreshAsync(force, onlyAccountId);
+            await refreshCoordinator.RefreshAsync(force, onlyAccountIds);
         }
         finally
         {
@@ -308,12 +311,19 @@ public sealed class MainForm : Form
         return RefreshSecondaryAsync();
     }
 
-    internal async Task RefreshSecondaryAsync()
+    internal Task RefreshSecondaryAsync()
     {
-        if (refreshing || lifetime.IsCancellationRequested) return;
-        refreshing = true;
+        if (activeRefreshTask is { IsCompleted: false } || refreshing || lifetime.IsCancellationRequested)
+            return Task.CompletedTask;
+        activeRefreshTask = RunSecondaryRefreshAsync();
+        return activeRefreshTask;
+    }
+
+    private async Task RunSecondaryRefreshAsync()
+    {
         try
         {
+            refreshing = true;
             await refreshCoordinator.RefreshSecondaryAsync();
         }
         finally
@@ -338,9 +348,8 @@ public sealed class MainForm : Form
             async () =>
             {
                 var current = store.State.Accounts.FirstOrDefault(a => a.Id == account.Id) ?? account;
-                var fresh = await usage.ReadResetsAsync(current.Kind, current.Credential);
-                _ = RefreshAsync(force: true, onlyAccountId: current.Id);
-                return fresh;
+                try { return await usage.ReadResetsAsync(current.Kind, current.Credential); }
+                finally { _ = RefreshAsync(force: true, onlyAccountId: current.Id); }
             });
         dialog.ShowDialog(this);
     }
@@ -646,10 +655,10 @@ public sealed class MainForm : Form
         catch (OperationCanceledException) { return false; }
     }
 
-    private async Task RefreshTargetsAsync(Account[] targets)
-    {
-        foreach (var account in targets) await RefreshAsync(force: true, onlyAccountId: account.Id);
-    }
+    private Task RefreshTargetsAsync(Account[] targets)
+        => targets.Length == 0
+            ? Task.CompletedTask
+            : RefreshAsync(force: true, onlyAccountIds: targets.Select(a => a.Id).ToHashSet());
 
     private void WriteLimitsCache()
     {

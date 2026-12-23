@@ -101,7 +101,8 @@ public sealed partial class ResetClaimService(Api api, UsageService usage, Provi
         var grantId = item.GrantId!;
         var key = account.Id.ToString("N") + "/" + grantId;
         // A claim whose answer never arrived may have landed; replaying its request id lets Anthropic answer "already_used".
-        var request = unsettled.GetValueOrDefault(key) ?? requestId;
+        var hadUnsettled = unsettled.TryGetValue(key, out var priorRequest);
+        var request = hadUnsettled ? priorRequest! : requestId;
         if (!GrantIdPattern().IsMatch(grantId) || !RequestIdPattern().IsMatch(request))
             return Outcome(ResetClaimStatus.Refused, "Couldn't use this reset: its identifier isn't valid.", false);
 
@@ -135,7 +136,7 @@ public sealed partial class ResetClaimService(Api api, UsageService usage, Provi
             answer = await api.SendAsync(HttpMethod.Post, $"https://api.anthropic.com/api/organizations/{organization}/reset_rate_limits",
                 credential.AccessToken, new { program = "cedar_ember", grant_id = grantId, request_id = request }, ClaudeHeaders, ct);
         }
-        catch (ProviderException error) { return Settle(key, request, ClassifyClaudeError(error)); }
+        catch (ProviderException error) { return Settle(key, request, ClassifyClaudeError(error), keepIfUnsettled: hadUnsettled); }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception error) when (error is HttpRequestException or TaskCanceledException) { return Settle(key, request, Unconfirmed()); }
 
@@ -164,10 +165,11 @@ public sealed partial class ResetClaimService(Api api, UsageService usage, Provi
     private static ResetClaimOutcome Unconfirmed() => Outcome(ResetClaimStatus.Ambiguous,
         "The reset may still be going through. Check the list again before trying once more.", true);
 
-    private ResetClaimOutcome Settle(string key, string request, ResetClaimOutcome outcome)
+    private ResetClaimOutcome Settle(string key, string request, ResetClaimOutcome outcome, bool keepIfUnsettled = false)
     {
-        // Only an unanswered or unconfirmed claim keeps its request id; any definite answer ends it.
-        if (outcome.Status == ResetClaimStatus.Ambiguous) unsettled[key] = request;
+        // Only an unanswered or unconfirmed claim keeps its request id; a 4xx during a replay of an already-uncertain claim
+        // (e.g. 429 after an earlier 502) must NOT discard the request id, because the earlier POST may have landed.
+        if (outcome.Status == ResetClaimStatus.Ambiguous || keepIfUnsettled) unsettled[key] = request;
         else unsettled.TryRemove(key, out _);
         return outcome;
     }
@@ -193,7 +195,8 @@ public sealed partial class ResetClaimService(Api api, UsageService usage, Provi
     private async Task<ResetClaimOutcome> ClaimCodexAsync(Account account, Credential credential, ResetItem item, string requestId, CancellationToken ct)
     {
         var key = account.Id.ToString("N") + "/" + item.RecordId;
-        var request = unsettled.GetValueOrDefault(key) ?? requestId;
+        var hadUnsettled = unsettled.TryGetValue(key, out var priorRequest);
+        var request = hadUnsettled ? priorRequest! : requestId;
         if (string.IsNullOrWhiteSpace(request) || request.Length > 128)
             return Outcome(ResetClaimStatus.Refused, "Couldn't use this reset: its request identifier isn't valid.", false);
         unsettled[key] = request;
@@ -213,7 +216,7 @@ public sealed partial class ResetClaimService(Api api, UsageService usage, Provi
                 408 or >= 500 or null => Unconfirmed(),
                 >= 200 and < 300 => Unconfirmed(),
                 _ => Outcome(ResetClaimStatus.Failed, "Couldn't reset usage. Please try again.", false)
-            });
+            }, keepIfUnsettled: hadUnsettled);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception error) when (error is HttpRequestException or TaskCanceledException) { return Settle(key, request, Unconfirmed()); }

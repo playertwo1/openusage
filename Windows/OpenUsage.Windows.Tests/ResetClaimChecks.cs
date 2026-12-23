@@ -342,6 +342,111 @@ public static class ResetClaimChecks
             server.OnPost = (_, _) => Task.FromResult(Json(HttpStatusCode.BadGateway, "{}"));
             outcome = await service.ClaimAsync(account, item, "req-3");
             Check(outcome.Status == ResetClaimStatus.Ambiguous && server.Posts.Count == 1, "Codex 502 is Ambiguous after one POST");
+            server.OnPost = (_, _) => Task.FromResult(Json(HttpStatusCode.OK, "{\"code\":\"mystery_code\"}"));
+            outcome = await service.ClaimAsync(account, item, "req-4");
+            Check(outcome.Status == ResetClaimStatus.Ambiguous && J(server.Posts[1].Body)["redeem_request_id"].Text() == "req-3", "Codex unknown HTTP 200 is Ambiguous and replays unsettled requestId");
         }
+        // N4: 502 -> 429 -> third attempt must preserve the original request id A, A, A.
+        {
+            var (service, account, server, api) = Setup(ProviderKind.Claude);
+            using var _ = api;
+            var step = 0;
+            server.OnPost = (_, _) =>
+            {
+                step++;
+                return Task.FromResult(step switch
+                {
+                    1 => Json(HttpStatusCode.BadGateway, "{}"),
+                    2 => Json(HttpStatusCode.TooManyRequests, "{}"),
+                    _ => Json(HttpStatusCode.OK, "{\"result\":\"already_used\"}")
+                });
+            };
+            var first = await service.ClaimAsync(account, Item("g_session"), "req-A");
+            var second = await service.ClaimAsync(account, Item("g_session"), "req-B");
+            var third = await service.ClaimAsync(account, Item("g_session"), "req-C");
+            Check(first.Status == ResetClaimStatus.Ambiguous && second.Status == ResetClaimStatus.Refused && third.Status == ResetClaimStatus.Claimed, "N4 sequence statuses");
+            Check(server.Posts.Count == 3
+                && J(server.Posts[0].Body)["request_id"].Text() == "req-A"
+                && J(server.Posts[1].Body)["request_id"].Text() == "req-A"
+                && J(server.Posts[2].Body)["request_id"].Text() == "req-A", "N4: 4xx on replay must never discard unsettled request_id");
+        }
+        // N2, N5 & N6: follow-up refresh error must not overwrite Claimed status or restore spent row; pt-BR localization; MiniWidget badges.
+        {
+            Exception? staError = null;
+            var sta = new Thread(() =>
+            {
+                try
+                {
+                    var acct = new Account(Guid.NewGuid(), ProviderKind.Claude, "Pt", new Credential("tok"));
+                    var spent = Item("g_session");
+                    var other = Item("g_weekly", ResetKind.Weekly);
+                    using var form = new ResetDetailForm(acct, [spent, other], new DisplayPreferences { Language = AppLanguage.PtBr },
+                        (_, _, _) => Task.FromResult(new ResetClaimOutcome(ResetClaimStatus.Claimed, "Reset claimed. Enjoy!", true)),
+                        () => Task.FromException<IReadOnlyList<ResetItem>>(new HttpRequestException("offline after claim")));
+                    var claimTask = form.RunClaimForTestAsync(spent);
+                    var deadline = DateTime.UtcNow.AddSeconds(5);
+                    while (!claimTask.IsCompleted && DateTime.UtcNow < deadline)
+                    {
+                        System.Windows.Forms.Application.DoEvents();
+                        Thread.Sleep(5);
+                    }
+                    claimTask.GetAwaiter().GetResult();
+                    Check(form.StatusText == "Reset utilizado com sucesso!", "N2+N5: follow-up read failure must preserve Claimed message: " + form.StatusText);
+                    Check(form.CurrentItems.Count == 1 && form.CurrentItems[0].Id == other.Id, "N2: spent item must be removed from list even if follow-up read fails");
+                    Check(form.TranslateOutcome("The reset may still be going through. Check the list again before trying once more.").Contains("Confira a lista"), "N5: pt-BR ambiguous message");
+                }
+                catch (Exception ex) { staError = ex; }
+            });
+            sta.SetApartmentState(ApartmentState.STA);
+            sta.Start();
+            sta.Join();
+            if (staError is not null) throw staError;
+            var copilot = new Account(Guid.NewGuid(), ProviderKind.Copilot, "Cop", new Credential("t"));
+            var amp = new Account(Guid.NewGuid(), ProviderKind.Amp, "Amp", new Credential("t"));
+            var capy = new Account(Guid.NewGuid(), ProviderKind.Capy, "Cap", new Credential("t"));
+            var all = new[] { copilot, amp, capy };
+            Check(MiniRow.ShortName(copilot, all) == "Cp" && MiniRow.ShortName(amp, all) == "Am" && MiniRow.ShortName(capy, all) == "Cy", "N6: Copilot (Cp), Amp (Am) and Capy (Cy) must have distinct badges");
+        }
+        // N3: AccountRefreshCoordinator refreshes multiple target IDs in a single parallel pass.
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "openusage-n3-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var store = new AccountStore(dir);
+                var a1 = new Account(Guid.NewGuid(), ProviderKind.Ollama, "O1", new Credential("k1"));
+                var a2 = new Account(Guid.NewGuid(), ProviderKind.Ollama, "O2", new Credential("k2"));
+                var a3 = new Account(Guid.NewGuid(), ProviderKind.Ollama, "O3", new Credential("k3"));
+                store.Add(a1); store.Add(a2); store.Add(a3);
+                var inFlight = 0; var maxInFlight = 0;
+                var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                using var api = new Api(new AsyncHandler(async req =>
+                {
+                    if (req.RequestUri!.AbsolutePath == "/api/balance")
+                    {
+                        var now = Interlocked.Increment(ref inFlight);
+                        int prev;
+                        while (now > (prev = Volatile.Read(ref maxInFlight)))
+                            Interlocked.CompareExchange(ref maxInFlight, now, prev);
+                        if (now >= 2) gate.TrySetResult();
+                        await gate.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                        Interlocked.Decrement(ref inFlight);
+                        return Json(HttpStatusCode.OK, """{"included":{"session":{"remaining_percent":80}}}""");
+                    }
+                    return Json(HttpStatusCode.OK, """{"plan":"pro"}""");
+                }));
+                var statuses = new System.Collections.Concurrent.ConcurrentDictionary<Guid, AccountStatus>();
+                using var cts = new CancellationTokenSource();
+                var coord = new AccountRefreshCoordinator(store, new UsageService(api), new ProviderLogin(api), statuses, cts.Token, (_, _) => { }, () => { });
+                await coord.RefreshAsync(force: true, onlyAccountIds: new HashSet<Guid> { a1.Id, a2.Id });
+                Check(maxInFlight >= 2 && statuses.ContainsKey(a1.Id) && statuses.ContainsKey(a2.Id) && !statuses.ContainsKey(a3.Id),
+                    "N3: RefreshAsync(onlyAccountIds) must refresh target subset in parallel without touching excluded accounts");
+            }
+            finally { try { Directory.Delete(dir, true); } catch { } }
+        }
+    }
+
+    private sealed class AsyncHandler(Func<HttpRequestMessage, Task<HttpResponseMessage>> handle) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => handle(request);
     }
 }

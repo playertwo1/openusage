@@ -59,19 +59,24 @@ public sealed class CliRefreshPipeServer : IDisposable
         var failures = 0;
         while (!ct.IsCancellationRequested)
         {
+            NamedPipeServerStream? server = null;
             try
             {
-                var server = CreateServer();
+                server = CreateServer();
                 await server.WaitForConnectionAsync(ct).ConfigureAwait(false);
+                var connected = server;
+                server = null;
                 failures = 0;
-                _ = Task.Run(async () => { await using (server) await HandleClientAsync(server, ct).ConfigureAwait(false); }, CancellationToken.None);
+                _ = Task.Run(async () => { await using (connected) await HandleClientAsync(connected, ct).ConfigureAwait(false); }, CancellationToken.None);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
+                server?.Dispose();
                 break;
             }
             catch (Exception error)
             {
+                server?.Dispose();
                 if (ct.IsCancellationRequested) break;
                 AppLog.Event($"CliRefreshPipe accept/create failed: {error.GetType().Name}: {error.Message}");
                 var delay = RetryDelayMs[Math.Min(failures++, RetryDelayMs.Length - 1)];

@@ -39,7 +39,7 @@ public sealed record MiniRow(Account Account, string Short, Metric? Session, Met
     public static string ShortName(Account account, IReadOnlyList<Account> all)
     {
         var same = all.Where(a => a.Kind == account.Kind).ToList();
-        var letters = account.Kind switch { ProviderKind.Claude => "C", ProviderKind.Codex => "Cx", ProviderKind.Cursor => "Cu", ProviderKind.Copilot => "Cp", ProviderKind.Antigravity => "AG", ProviderKind.Grok => "Gk", ProviderKind.Ollama => "Ol", ProviderKind.OpenCode => "OC", ProviderKind.OpenRouter => "OR", ProviderKind.Amp => "Am", ProviderKind.Capy => "Cp", _ => "Z" };
+        var letters = account.Kind switch { ProviderKind.Claude => "C", ProviderKind.Codex => "Cx", ProviderKind.Cursor => "Cu", ProviderKind.Copilot => "Cp", ProviderKind.Antigravity => "AG", ProviderKind.Grok => "Gk", ProviderKind.Ollama => "Ol", ProviderKind.OpenCode => "OC", ProviderKind.OpenRouter => "OR", ProviderKind.Amp => "Am", ProviderKind.Capy => "Cy", _ => "Z" };
         return same.Count > 1 ? letters + (same.FindIndex(a => a.Id == account.Id) + 1) : letters;
     }
 }

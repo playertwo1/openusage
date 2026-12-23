@@ -69,11 +69,14 @@ internal sealed class AccountRefreshCoordinator
         }
     }
 
-    public async Task RefreshAsync(bool force = false, Guid? onlyAccountId = null)
+    public Task RefreshAsync(bool force = false, Guid? onlyAccountId = null)
+        => RefreshAsync(force, onlyAccountId is { } id ? new HashSet<Guid> { id } : null);
+
+    public async Task RefreshAsync(bool force, IReadOnlySet<Guid>? onlyAccountIds)
     {
         var uiContext = SynchronizationContext.Current;
         var candidates = store.State.Accounts
-            .Where(account => store.IsEnabled(account.Id) && (onlyAccountId is null || account.Id == onlyAccountId))
+            .Where(account => store.IsEnabled(account.Id) && (onlyAccountIds is null || onlyAccountIds.Contains(account.Id)))
             .ToArray();
         var weeklyBatch = new ConcurrentQueue<(Account Account, UsageSnapshot Snapshot, DateTimeOffset At)>();
         var tasks = new Task[candidates.Length];
