@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 
 namespace OpenUsage.Cli;
 
-public sealed record LimitsReadResult(string Json, bool HasSnapshots, bool IsCorrupt = false);
+public sealed record LimitsReadResult(string Json, JsonObject Envelope, bool HasSnapshots, bool IsCorrupt = false);
 
 public sealed class UnknownProviderException(string providerId)
     : Exception($"Unknown provider: {providerId}")
@@ -53,7 +53,12 @@ public static class LimitsReader
         return true;
     }
 
-    public static LimitsReadResult Read(string? cachePath = null, string? providerFilter = null, DateTimeOffset? now = null)
+    private static readonly JsonSerializerOptions PrettyJsonOptions = new()
+    {
+        WriteIndented = true
+    };
+
+    public static LimitsReadResult Read(string? cachePath = null, string? providerFilter = null, DateTimeOffset? now = null, bool pretty = false)
     {
         var path = cachePath ?? DefaultCachePath;
         var generatedAt = (now ?? DateTimeOffset.UtcNow).ToUniversalTime();
@@ -87,7 +92,8 @@ public static class LimitsReader
             if (filter is not null && !IsValidFilter(filter))
                 throw new UnknownProviderException(filter);
 
-            return new LimitsReadResult(BuildEnvelope(generatedAt, new JsonObject()), HasSnapshots: false, IsCorrupt: true);
+            var corruptEnvelope = CreateEnvelope(generatedAt, new JsonObject());
+            return new LimitsReadResult(SerializeEnvelope(corruptEnvelope, pretty), corruptEnvelope, HasSnapshots: false, IsCorrupt: true);
         }
 
         var hasAnyCachedProviders = false;
@@ -113,20 +119,24 @@ public static class LimitsReader
                 throw new UnknownProviderException(filter);
         }
 
-        return new LimitsReadResult(BuildEnvelope(generatedAt, filteredProviders), filteredProviders.Count > 0);
+        var envelope = CreateEnvelope(generatedAt, filteredProviders);
+        return new LimitsReadResult(SerializeEnvelope(envelope, pretty), envelope, filteredProviders.Count > 0);
     }
 
-    internal static string BuildEnvelope(DateTimeOffset generatedAt, JsonObject providers)
-    {
-        var envelope = new JsonObject
+    internal static JsonObject CreateEnvelope(DateTimeOffset generatedAt, JsonObject providers)
+        => new()
         {
             ["schema"] = SchemaVersion,
             ["generatedAt"] = FormatTimestamp(generatedAt),
             ["providers"] = providers,
             ["errors"] = new JsonArray()
         };
-        return envelope.ToJsonString();
-    }
+
+    internal static string BuildEnvelope(DateTimeOffset generatedAt, JsonObject providers, bool pretty = false)
+        => SerializeEnvelope(CreateEnvelope(generatedAt, providers), pretty);
+
+    internal static string SerializeEnvelope(JsonObject envelope, bool pretty = false)
+        => pretty ? envelope.ToJsonString(PrettyJsonOptions) : envelope.ToJsonString();
 
     private static bool MatchesFilter(string accountId, string filter)
     {

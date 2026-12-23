@@ -54,7 +54,9 @@ try
         var stdout = new StringWriter();
         var stderr = new StringWriter();
         var code = CliApp.Run(["--help"], stdout, stderr);
-        Check(code == 0 && stdout.ToString().Contains("Usage: openusage [--refresh] [provider]") && stderr.ToString().Length == 0, "--help output");
+        var help = stdout.ToString();
+        Check(code == 0 && help.Contains("Usage: openusage [--refresh] [--format <text|json>] [--pretty] [provider]") && stderr.ToString().Length == 0, "--help output");
+        Check(help.Contains("--format <text|json>") && help.Contains("--pretty"), "--help must document --format and --pretty");
     }
 
     {
@@ -315,7 +317,194 @@ try
     }
     Environment.SetEnvironmentVariable(pipeEnv, null);
 
-    Console.WriteLine("PASS: OpenUsage.Cli Argument Parsing, Filtering, Staleness And Exit Code Checks");
+    // 8. --format and --pretty argument parsing and validation
+    Check(CliArguments.Parse(["--format", "text"]) is { Format: OutputFormat.Text, Pretty: false }, "--format text parsing");
+    Check(CliArguments.Parse(["--format=text"]) is { Format: OutputFormat.Text, Pretty: false }, "--format=text parsing");
+    Check(CliArguments.Parse(["--format", "JSON"]) is { Format: OutputFormat.Json, Pretty: false }, "--format JSON case-insensitive parsing");
+    Check(CliArguments.Parse(["--format=json", "--pretty"]) is { Format: OutputFormat.Json, Pretty: true }, "--format=json --pretty parsing");
+    Check(CliArguments.Parse(["--pretty", "codex"]) is { Format: null, Pretty: true, ProviderId: "codex" }, "--pretty with provider parsing");
+
+    foreach (var badArgs in new string[][]
+    {
+        ["--format"],
+        ["--format="],
+        ["--format", "yaml"],
+        ["--format=toon"],
+        ["--pretty", "--format", "text"],
+        ["--format=text", "--pretty"]
+    })
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var code = CliApp.Run(badArgs, stdout, stderr, cachePath, readNow);
+        Check(code == 2, $"Invalid format combination '{string.Join(' ', badArgs)}' must exit 2");
+        Check(stdout.ToString().Length == 0, $"Invalid format combination '{string.Join(' ', badArgs)}' must not write to stdout");
+        Check(stderr.ToString().Length > 0, $"Invalid format combination '{string.Join(' ', badArgs)}' must write error to stderr");
+    }
+
+    // 9. Pretty JSON output and non-interactive compact JSON default
+    {
+        var compactOut = new StringWriter();
+        var compactErr = new StringWriter();
+        var compactCode = CliApp.Run(["--format", "json"], compactOut, compactErr, cachePath, readNow, isInteractive: true);
+        Check(compactCode == 0 && compactErr.ToString().Length == 0, "--format json in interactive terminal must exit 0");
+        var compactText = compactOut.ToString().TrimEnd('\r', '\n');
+        Check(!compactText.Contains('\n'), "Compact JSON must be single-line");
+        Check(JsonNode.Parse(compactText)!["schema"]?.GetValue<string>() == "openusage.limits.v1", "Compact JSON must be valid envelope");
+
+        var prettyOut = new StringWriter();
+        var prettyErr = new StringWriter();
+        var prettyCode = CliApp.Run(["--pretty"], prettyOut, prettyErr, cachePath, readNow, isInteractive: false);
+        Check(prettyCode == 0 && prettyErr.ToString().Length == 0, "--pretty must exit 0");
+        var prettyText = prettyOut.ToString().TrimEnd('\r', '\n');
+        Check(prettyText.Contains('\n') && prettyText.Contains("  \"schema\": \"openusage.limits.v1\""), "--pretty must indent JSON");
+        Check(JsonNode.Parse(prettyText)!["providers"]!.AsObject().Count == 3, "--pretty output must parse to full envelope");
+
+        // --pretty in an interactive terminal implies JSON instead of text
+        var ttyPrettyOut = new StringWriter();
+        var ttyPrettyErr = new StringWriter();
+        var ttyPrettyCode = CliApp.Run(["--pretty"], ttyPrettyOut, ttyPrettyErr, cachePath, readNow, isInteractive: true);
+        Check(ttyPrettyCode == 0 && ttyPrettyErr.ToString().Length == 0, "--pretty on interactive TTY must exit 0");
+        Check(JsonNode.Parse(ttyPrettyOut.ToString())!["schema"]?.GetValue<string>() == "openusage.limits.v1", "--pretty on interactive TTY must output JSON");
+        Check(ttyPrettyOut.ToString().TrimEnd('\r', '\n').Contains('\n'), "--pretty on interactive TTY must be indented");
+    }
+
+    // 10. Interactive TTY default -> human-readable text output, stale markers, empty resources
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var code = CliApp.Run([], stdout, stderr, cachePath, readNow, isInteractive: true);
+        Check(code == 0 && stderr.ToString().Length == 0, "Interactive TTY default must exit 0 with empty stderr");
+        var text = stdout.ToString();
+        Check(!text.TrimStart().StartsWith('{'), "Interactive TTY default must render text, not JSON");
+        Check(text.Contains("ChatGPT (codex@1a2b3c4d) - Pro 200"), "Text output must show displayName, account id, and plan");
+        Check(!text.Contains("ChatGPT (codex@1a2b3c4d) - Pro 200 [stale]"), "Fresh provider must not have [stale] marker");
+        Check(text.Contains("Claude (claude@aaaa1111) - Max 5x [stale]"), "Stale provider must include [stale] marker");
+        Check(text.Contains("42% used (58% remaining)"), "Text output must format bounded percent consumption");
+        Check(text.Contains("ChatGPT (codex@deadbeef) - Plus") && text.Contains("(no resources)"), "Provider with empty resources must render (no resources)");
+    }
+
+    // 11. Rich resources in text mode: bounded/unbounded consumption, balance, usd, requests, resetsAt
+    var richCachePath = Path.Combine(tempDir, "rich-limits-cache.json");
+    File.WriteAllText(richCachePath, """
+        {
+          "schema": "openusage.limits.v1",
+          "generatedAt": "2026-07-13T01:40:00.000Z",
+          "providers": {
+            "codex@1a2b3c4d": {
+              "displayName": "ChatGPT",
+              "plan": "Pro 200",
+              "fetchedAt": "2026-07-13T01:39:30.000Z",
+              "expiresAt": "2026-07-13T01:44:30.000Z",
+              "stale": false,
+              "resources": {
+                "session": {
+                  "kind": "consumption",
+                  "unit": "percent",
+                  "used": 42,
+                  "limit": 100,
+                  "remaining": 58,
+                  "utilization": 0.42,
+                  "resetsAt": "2026-07-13T06:00:00.000Z",
+                  "windowSeconds": 18000
+                },
+                "credits": {
+                  "kind": "balance",
+                  "unit": "credits",
+                  "available": 821
+                }
+              }
+            },
+            "cursor@2222bbbb": {
+              "displayName": "Cursor",
+              "fetchedAt": "2026-07-13T01:39:30.000Z",
+              "expiresAt": "2026-07-13T01:44:30.000Z",
+              "stale": false,
+              "resources": {
+                "requests": {
+                  "kind": "consumption",
+                  "unit": "requests",
+                  "used": 120,
+                  "limit": 500,
+                  "remaining": 380,
+                  "utilization": 0.24
+                },
+                "onDemand": {
+                  "kind": "consumption",
+                  "unit": "usd",
+                  "used": 12.5
+                }
+              }
+            },
+            "openrouter@3333cccc": {
+              "displayName": "OpenRouter",
+              "fetchedAt": "2026-07-13T01:39:30.000Z",
+              "expiresAt": "2026-07-13T01:44:30.000Z",
+              "stale": false,
+              "resources": {
+                "balance": {
+                  "kind": "balance",
+                  "unit": "usd",
+                  "available": 19.75
+                }
+              }
+            }
+          },
+          "errors": []
+        }
+        """);
+
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var code = CliApp.Run(["--format=text"], stdout, stderr, richCachePath, readNow, isInteractive: false);
+        Check(code == 0 && stderr.ToString().Length == 0, "--format=text must exit 0");
+        var text = stdout.ToString();
+        Check(text.Contains("session  42% used (58% remaining)  resets 2026-07-13T06:00:00.000Z"), "Text must include resetsAt when present");
+        Check(text.Contains("credits  821 credits available"), "Text must format balance with unit");
+        Check(text.Contains("Cursor (cursor@2222bbbb)") && !text.Contains("Cursor (cursor@2222bbbb) -"), "Missing plan must not emit trailing dash");
+        Check(text.Contains("requests  120 / 500 requests used (380 remaining)"), "Text must format bounded non-percent consumption");
+        Check(text.Contains("onDemand  $12.50 used"), "Text must format unbounded usd consumption without inventing limit/remaining");
+        Check(text.Contains("balance  $19.75 available"), "Text must format usd balance");
+    }
+
+    // 12. Empty and corrupt caches in text mode omit raw JSON on stdout, preserving exit codes & stderr hints
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var code = CliApp.Run(["--format", "text"], stdout, stderr, missingCache, readNow);
+        Check(code == 4, "Missing cache in text mode must exit 4");
+        Check(stdout.ToString().Length == 0, "Missing cache in text mode must not write raw JSON to stdout");
+        Check(stderr.ToString().Contains("nothing fetched yet"), "Missing cache in text mode must preserve stderr hint");
+    }
+
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var code = CliApp.Run([], stdout, stderr, missingCache, readNow, isInteractive: true);
+        Check(code == 4 && stdout.ToString().Length == 0 && stderr.ToString().Contains("nothing fetched yet"),
+            "Missing cache on interactive TTY must exit 4 with empty stdout and stderr hint");
+    }
+
+    {
+        var corruptPath = Path.Combine(tempDir, "truncated.json");
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var code = CliApp.Run(["--format", "text"], stdout, stderr, corruptPath, readNow);
+        Check(code == 5, "Corrupt cache in text mode must exit 5");
+        Check(stdout.ToString().Length == 0, "Corrupt cache in text mode must not write raw JSON to stdout");
+        Check(stderr.ToString().Contains("corrupt", StringComparison.OrdinalIgnoreCase), "Corrupt cache in text mode must preserve stderr hint");
+
+        // Corrupt cache with --pretty still writes indented empty JSON envelope
+        var prettyOut = new StringWriter();
+        var prettyErr = new StringWriter();
+        var prettyCode = CliApp.Run(["--pretty"], prettyOut, prettyErr, corruptPath, readNow, isInteractive: true);
+        Check(prettyCode == 5, "Corrupt cache with --pretty must exit 5");
+        Check(prettyOut.ToString().TrimEnd('\r', '\n').Contains('\n'), "Corrupt cache with --pretty must write indented JSON envelope");
+        Check(JsonNode.Parse(prettyOut.ToString())!["providers"]!.AsObject().Count == 0, "Corrupt cache with --pretty must have empty providers");
+    }
+
+    Console.WriteLine("PASS: OpenUsage.Cli Argument Parsing, Filtering, Staleness, Formatting And Exit Code Checks");
 }
 finally
 {
