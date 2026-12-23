@@ -52,3 +52,4 @@ jobs:
             dist/windows/win-x64/OpenUsage.exe
             dist/windows/win-x64/bin/openusage.exe
             dist/windows/OpenUsage-Setup-x64.exe
+            dist/windows/SHA256SUMS.txt

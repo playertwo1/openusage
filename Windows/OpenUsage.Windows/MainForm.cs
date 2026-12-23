@@ -19,6 +19,9 @@ public sealed class MainForm : Form
     private readonly LimitsCacheWriter limitsCache = new();
     private readonly AccountRefreshCoordinator refreshCoordinator;
     private readonly CoalescedRenderScheduler renderScheduler;
+    private readonly WindowsUpdateService updateService;
+    private readonly bool ownsUpdateService;
+    private readonly bool isInstalledCopy;
     private readonly ShellView shell;
     private DashboardView dashboard => shell.Dashboard;
     private DashboardView accounts => shell.Accounts;
@@ -26,12 +29,16 @@ public sealed class MainForm : Form
     private readonly ContextMenuStrip trayMenu = new();
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 5 * 60 * 1000 };
     private readonly System.Windows.Forms.Timer secondaryTimer = new() { Interval = 150 * 1000 };
+    private readonly System.Windows.Forms.Timer updateTimer = new() { Interval = 6 * 60 * 60 * 1000 };
     private readonly CancellationTokenSource lifetime = new();
     private RefreshInterval activeRefreshInterval;
     private (Guid Id, bool Enabled)[] lastCacheAccountState = [];
     private string statusText;
     private bool refreshing;
     private Task? activeRefreshTask;
+    private bool checkingUpdates;
+    private bool installingUpdate;
+    private UpdateUiState updateUiState;
     private bool reauthenticating;
     private bool pendingTimerRestart;
     private bool exiting;
@@ -53,9 +60,13 @@ public sealed class MainForm : Form
     internal MiniWidgetForm? MiniWidget => mini;
     internal ConcurrentDictionary<Guid, AccountStatus> Statuses => statuses;
 
-    public MainForm(AccountStore store, Api api, bool background = false)
+    public MainForm(AccountStore store, Api api, bool background = false, WindowsUpdateService? updateService = null, bool? isInstalledCopy = null)
     {
         this.store = store; this.api = api; this.background = background;
+        this.updateService = updateService ?? new WindowsUpdateService();
+        ownsUpdateService = updateService is null;
+        this.isInstalledCopy = isInstalledCopy ?? WindowsIntegration.IsInstalledViaInnoSetup();
+        updateUiState = new UpdateUiState(UpdateUiStatus.Idle, this.updateService.CurrentVersion, this.isInstalledCopy);
         activeRefreshInterval = store.State.Display.RefreshInterval;
         lastCacheAccountState = CaptureCacheAccountState();
         statusText = AppStrings.RefreshStatusText(store.State.Display);
@@ -116,6 +127,11 @@ public sealed class MainForm : Form
         _ = SyncBluetoothCompanionAsync();
         shell.OpenDataRequested += () => { try { WindowsIntegration.OpenDataFolder(); } catch (Exception error) { ShowError(error); } };
         shell.LaunchAtLoginChanged += value => WindowsIntegration.LaunchAtLogin = value;
+        shell.CheckForUpdatesRequested += () => _ = CheckForUpdatesAsync(manual: true);
+        shell.InstallUpdateRequested += release => _ = InstallUpdateAsync(release);
+        shell.OpenReleasePageRequested += OpenUpdateReleasePage;
+        shell.AutoCheckUpdatesChanged += _ => SyncUpdateTimer();
+        shell.SetUpdateState(updateUiState);
         shell.DragRequested += () => { WindowsIntegration.ReleaseCapture(); WindowsIntegration.SendMessage(Handle, 0x00A1, 2, 0); };
         ApplyAppearance(resize: true);
         tray = new NotifyIcon { Icon = Icon, Text = "OpenUsage", Visible = true, ContextMenuStrip = trayMenu };
@@ -143,12 +159,15 @@ public sealed class MainForm : Form
         }
         timer.Tick += (_, _) => _ = RefreshAsync();
         secondaryTimer.Tick += (_, _) => _ = TriggerSecondaryTimerTickAsync();
+        updateTimer.Tick += (_, _) => _ = CheckForUpdatesAsync(manual: false);
         Shown += (_, _) =>
         {
             cliRefreshPipe.Start();
             if (background) Hide();
             SyncRefreshTimers(restart: true, startSecondary: false);
+            SyncUpdateTimer();
             _ = RefreshAsync();
+            _ = RunStartupUpdateCheckAsync();
         };
         FormClosing += (_, e) =>
         {
@@ -425,6 +444,12 @@ public sealed class MainForm : Form
             trayMenu.Items.Clear();
             trayMenu.Items.Add(AppStrings.Get("Main.Tray.Open", display), null, (_, _) => ShowPanel());
             trayMenu.Items.Add(AppStrings.Get("Main.Tray.Refresh", display), null, (_, _) => _ = RefreshAsync(force: true));
+            trayMenu.Items.Add(AppStrings.Get("Main.Tray.CheckForUpdates", display), null, (_, _) =>
+            {
+                ShowPanel();
+                shell.Navigate("Settings");
+                _ = CheckForUpdatesAsync(manual: true);
+            });
             trayMenu.Items.Add(AppStrings.Get(display.MiniWidget ? "Main.Tray.HideMini" : "Main.Tray.ShowMini", display), null, (_, _) => ToggleMini());
             trayMenu.Items.Add(new ToolStripSeparator());
             foreach (var text in favorites)
@@ -698,6 +723,159 @@ public sealed class MainForm : Form
         try { limitsCache.Write(store.State.Accounts.ToArray(), statuses, store.State.Display, disabled: store.State.Disabled.ToHashSet()); }
         catch (Exception error) { AppLog.Error("LimitsCache", error); }
     }
+    private void SyncUpdateTimer()
+    {
+        if (IsDisposed || lifetime.IsCancellationRequested) return;
+        if (store.State.Updates.AutoCheck)
+        {
+            if (!updateTimer.Enabled) updateTimer.Start();
+        }
+        else
+        {
+            updateTimer.Stop();
+        }
+    }
+
+    private async Task RunStartupUpdateCheckAsync()
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(15), lifetime.Token);
+            if (lifetime.IsCancellationRequested || IsDisposed) return;
+            if (store.State.Updates.AutoCheck)
+                await CheckForUpdatesAsync(manual: false);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error) { AppLog.Error("StartupUpdateCheck", error); }
+    }
+
+    internal async Task CheckForUpdatesAsync(bool manual)
+    {
+        if (checkingUpdates || installingUpdate || IsDisposed || lifetime.IsCancellationRequested) return;
+        checkingUpdates = true;
+        if (manual)
+            PublishUpdateState(updateUiState with { Status = UpdateUiStatus.Checking });
+        try
+        {
+            var result = await updateService.CheckForUpdatesAsync(lifetime.Token);
+            if (IsDisposed || lifetime.IsCancellationRequested) return;
+            if (result.CheckedAt is { } checkedAt && result.Kind is UpdateCheckKind.UpToDate or UpdateCheckKind.UpdateAvailable)
+            {
+                try
+                {
+                    store.Edit(state =>
+                    {
+                        state.Updates.LastCheckedAt = checkedAt;
+                        if (manual && result.Kind == UpdateCheckKind.UpdateAvailable)
+                            state.Updates.SnoozedTag = null;
+                    });
+                }
+                catch (Exception error) { AppLog.Error("SaveUpdateCheck", error); }
+            }
+
+            var nextStatus = result.Kind switch
+            {
+                UpdateCheckKind.UpdateAvailable => UpdateUiStatus.UpdateAvailable,
+                UpdateCheckKind.UpToDate => UpdateUiStatus.UpToDate,
+                UpdateCheckKind.RateLimited => UpdateUiStatus.RateLimited,
+                UpdateCheckKind.Offline => UpdateUiStatus.Offline,
+                _ => UpdateUiStatus.Error
+            };
+
+            if (!manual && nextStatus is UpdateUiStatus.RateLimited or UpdateUiStatus.Offline or UpdateUiStatus.Error)
+                return;
+
+            var release = result.Kind == UpdateCheckKind.UpdateAvailable ? result.Release : null;
+            PublishUpdateState(new UpdateUiState(nextStatus, result.CurrentVersion, isInstalledCopy, release));
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error)
+        {
+            AppLog.Error("CheckForUpdates", error);
+            if (manual && !IsDisposed && !lifetime.IsCancellationRequested)
+                PublishUpdateState(updateUiState with { Status = UpdateUiStatus.Error });
+        }
+        finally
+        {
+            checkingUpdates = false;
+        }
+    }
+
+    internal async Task InstallUpdateAsync(UpdateRelease release)
+    {
+        if (!isInstalledCopy)
+        {
+            OpenUpdateReleasePage(release.ReleaseUrl);
+            return;
+        }
+        if (installingUpdate || IsDisposed || lifetime.IsCancellationRequested) return;
+        installingUpdate = true;
+        try
+        {
+            var result = await updateService.DownloadAndInstallAsync(
+                release,
+                stage =>
+                {
+                    var uiStage = stage switch
+                    {
+                        UpdateInstallStage.DownloadingChecksums => UpdateUiStatus.DownloadingChecksums,
+                        UpdateInstallStage.DownloadingInstaller => UpdateUiStatus.DownloadingInstaller,
+                        UpdateInstallStage.VerifyingChecksum => UpdateUiStatus.VerifyingChecksum,
+                        _ => UpdateUiStatus.LaunchingInstaller
+                    };
+                    PublishUpdateState(new UpdateUiState(uiStage, updateService.CurrentVersion, isInstalledCopy, release));
+                },
+                lifetime.Token);
+
+            if (IsDisposed || lifetime.IsCancellationRequested) return;
+
+            var finalStatus = result.Kind switch
+            {
+                UpdateInstallKind.Launched => UpdateUiStatus.LaunchingInstaller,
+                UpdateInstallKind.ChecksumMismatch => UpdateUiStatus.ChecksumMismatch,
+                UpdateInstallKind.MissingChecksum => UpdateUiStatus.MissingChecksum,
+                UpdateInstallKind.LaunchFailed => UpdateUiStatus.LaunchFailed,
+                _ => UpdateUiStatus.Error
+            };
+            PublishUpdateState(new UpdateUiState(finalStatus, updateService.CurrentVersion, isInstalledCopy, release));
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error)
+        {
+            AppLog.Error("InstallUpdate", error);
+            if (!IsDisposed && !lifetime.IsCancellationRequested)
+                PublishUpdateState(new UpdateUiState(UpdateUiStatus.Error, updateService.CurrentVersion, isInstalledCopy, release));
+        }
+        finally
+        {
+            installingUpdate = false;
+        }
+    }
+
+    private void OpenUpdateReleasePage(string url)
+    {
+        try
+        {
+            var target = WindowsUpdateService.IsTrustedUpdateUrl(url) ? url : WindowsUpdateService.ReleasesPageUrl;
+            WindowsIntegration.OpenUrl(target);
+        }
+        catch (Exception error)
+        {
+            AppLog.Error("OpenReleasePage", error);
+            ShowError(error);
+        }
+    }
+
+    private void PublishUpdateState(UpdateUiState next)
+    {
+        updateUiState = next;
+        if (IsDisposed) return;
+        if (InvokeRequired && IsHandleCreated)
+            BeginInvoke(() => { if (!IsDisposed) shell.SetUpdateState(next); });
+        else
+            shell.SetUpdateState(next);
+    }
+
     private string IdleStatusText() => hotkeyRegistered
         ? AppStrings.RefreshStatusText(store.State.Display)
         : AppStrings.Get("Status.ShortcutInUse", store.State.Display);
@@ -713,6 +891,8 @@ public sealed class MainForm : Form
             lanCompanion.Dispose();
             cliRefreshPipe.Dispose();
             lifetime.Cancel(); timer.Stop(); timer.Dispose(); secondaryTimer.Stop(); secondaryTimer.Dispose();
+            updateTimer.Stop(); updateTimer.Dispose();
+            if (ownsUpdateService) updateService.Dispose();
             if (hotkeyRegistered) WindowsIntegration.UnregisterHotKey(Handle, 1);
             mini?.Dispose();
             tray.Visible = false; tray.Dispose(); trayMenu.Dispose(); lifetime.Dispose();
