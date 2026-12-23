@@ -359,6 +359,7 @@ try
     UsageChecks.Run();
     CursorUnifiedChecks.Run();
     OpenCodeChecks.Run();
+    ResetClaimChecks.Run();
     LimitsCacheChecks.Run(directory);
     DisabledAccountChecks.Run(directory);
     StorageConcurrencyChecks.Run(directory);

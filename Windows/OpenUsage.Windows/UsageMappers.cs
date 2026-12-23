@@ -67,10 +67,10 @@ public static partial class UsageMappers
             var match = System.Text.RegularExpressions.Regex.Match(tier, @"\d+x");
             if (match.Success) plan += " " + match.Value;
         }
-        return Result(plan, rows);
+        return Result(plan, rows) with { Resets = ClaudeResets(grants, now ?? DateTimeOffset.UtcNow) };
     }
 
-    public static UsageSnapshot Codex(JsonNode body, DateTimeOffset? now = null)
+    public static UsageSnapshot Codex(JsonNode body, DateTimeOffset? now = null, JsonNode? resetCredits = null)
     {
         Object(body);
         var rows = new List<Metric>();
@@ -89,7 +89,105 @@ public static partial class UsageMappers
             "prolite" => "Pro 100", "pro" => "Pro 200", "promax" => "Pro 500",
             "self_serve_business_prolite" => "Business Premium", _ => Title(rawPlan)
         };
-        return Result(plan, rows);
+        return Result(plan, rows) with { Resets = CodexResets(resetCredits, now ?? DateTimeOffset.UtcNow) };
+    }
+
+    public static string ResetTitle(ResetKind kind) => kind switch
+    {
+        ResetKind.Session => "Session", ResetKind.Weekly => "Weekly", ResetKind.Fable => "Fable", ResetKind.FullReset => "Full Reset", _ => "Other"
+    };
+
+    private static IReadOnlyList<ResetItem> OrderResets(IEnumerable<ResetItem> items) => items
+        .OrderBy(item => item.ExpiresAt is null).ThenBy(item => item.ExpiresAt).ThenBy(item => item.Kind)
+        .ThenBy(item => item.Id, StringComparer.Ordinal).ToList();
+
+    /// <summary>What a Claude grant refills, decided as Claude Code decides it: a grant that gives back the week's Fable use is a Fable reset whatever its type says, then the type, then the windows it clears.</summary>
+    private static ResetKind ClaudeGrantKind(JsonNode grant)
+    {
+        if (F(grant, "gives_back_weekly").Bool() == true) return ResetKind.Fable;
+        switch (F(grant, "type").Text())
+        {
+            case "session": return ResetKind.Session;
+            case "weekly": return ResetKind.Weekly;
+            case "full": return ResetKind.FullReset;
+        }
+        var clears = Items(F(grant, "clears")).Select(c => c.Text()).ToList();
+        var known = new[] { "five_hour", "seven_day", "seven_day_overage_included" };
+        if (clears.Any(c => c is null || !known.Contains(c))) return ResetKind.Other;
+        var session = clears.Contains("five_hour");
+        var other = clears.Any(c => c != "five_hour");
+        if (session && !other) return ResetKind.Session;
+        if (other && !session) return ResetKind.Weekly;
+        return ResetKind.FullReset;
+    }
+
+    private static string ClaudeRefills(JsonNode grant, ResetKind kind)
+    {
+        var names = new List<string>();
+        foreach (var window in Items(F(grant, "clears")))
+        {
+            var name = window.Text() switch { "five_hour" => "session", "seven_day" => "weekly", "seven_day_overage_included" => "Fable", _ => null };
+            if (name is null) { names.Clear(); break; }
+            names.Add(name);
+        }
+        if (names.Count == 0)
+            return kind switch
+            {
+                ResetKind.Session => "Refills your session limit", ResetKind.Weekly => "Refills your weekly limit",
+                ResetKind.Fable => "Refills your Fable limit", ResetKind.FullReset => "Refills all your limits", _ => "Refills your limits"
+            };
+        var text = names.Count == 1 ? $"Refills your {names[0]} limit"
+            : $"Refills your {string.Join(", ", names.Take(names.Count - 1))} and {names[^1]} limits";
+        if (F(grant, "gives_back_weekly").Bool() == true && !Items(F(grant, "clears")).Any(c => c.Text() == "seven_day"))
+            text += " and gives back what Fable used of your weekly limit";
+        return text;
+    }
+
+    /// <summary>One item per reset left on each grant, listing only eligible, unexpired grants, soonest expiry first.</summary>
+    public static IReadOnlyList<ResetItem> ClaudeResets(JsonNode? grants, DateTimeOffset now)
+    {
+        var reset = F(grants, "cedar_ember");
+        if (reset is not JsonObject || F(reset, "eligible").Bool() != true) return [];
+        var items = new List<ResetItem>();
+        foreach (var grant in Items(F(reset, "grants")))
+        {
+            var id = F(grant, "id").Text();
+            if (string.IsNullOrEmpty(id) || F(grant, "resets_left").Number() is not double left) return [];
+            var expiry = FlexibleDate(F(grant, "ends_at"));
+            if (expiry is { } at && at <= now) continue;
+            var kind = ClaudeGrantKind(grant);
+            var usable = F(grant, "usable_now").Bool() == true && F(grant, "paused").Bool() != true;
+            var refills = ClaudeRefills(grant, kind);
+            for (var i = 0; i < Math.Min(Math.Max(0, Math.Floor(left)), 1000); i++)
+                items.Add(new($"claude:{id}:{i + 1}", kind, ResetTitle(kind), refills, expiry, usable, GrantId: id));
+        }
+        return OrderResets(items);
+    }
+
+    /// <summary>The kind of the grant Anthropic spends next, for a claim refused as not_next_grant.</summary>
+    public static ResetKind? ClaudeNextGrantKind(JsonNode? grants)
+    {
+        var reset = F(grants, "cedar_ember");
+        var next = F(reset, "next_grant_id").Text();
+        if (string.IsNullOrEmpty(next)) return null;
+        var grant = Items(F(reset, "grants")).FirstOrDefault(g => F(g, "id").Text() == next);
+        return grant is null ? null : ClaudeGrantKind(grant);
+    }
+
+    /// <summary>ChatGPT's one reset type refills every limit, so each available credit lists as a Full Reset.</summary>
+    public static IReadOnlyList<ResetItem> CodexResets(JsonNode? list, DateTimeOffset now)
+    {
+        var items = new List<ResetItem>();
+        foreach (var credit in Items(F(list, "credits")))
+        {
+            var status = F(credit, "status").Text();
+            var id = F(credit, "id").Text();
+            if ((status is not null && status != "available") || string.IsNullOrEmpty(id)) continue;
+            var expiry = FlexibleDate(F(credit, "expires_at"));
+            if (expiry is { } at && at <= now) continue;
+            items.Add(new($"codex:{id}", ResetKind.FullReset, ResetTitle(ResetKind.FullReset), "Refills all your limits", expiry, true, RecordId: id));
+        }
+        return OrderResets(items);
     }
 
     private static void CodexWindows(JsonNode? rate, string sessionLabel, string weekLabel, List<Metric> rows, DateTimeOffset now)

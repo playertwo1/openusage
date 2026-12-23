@@ -44,7 +44,11 @@ public sealed record Metric(string Label, double Value, double? Limit = null, st
     public string Display => Text ?? (Unit == "percent" ? $"{Value:0.#}% Used" : Limit.HasValue ? $"{Format(Value)} / {Format(Limit.Value)}" : Format(Value));
     private string Format(double value) => Unit == "usd" ? $"${value:0.00}" : $"{value:0.##}{(Unit is "count" or "percent" ? "" : " " + Unit)}";
 }
-public sealed record UsageSnapshot(string? Plan, IReadOnlyList<Metric> Metrics);
+public sealed record UsageSnapshot(string? Plan, IReadOnlyList<Metric> Metrics, IReadOnlyList<ResetItem>? Resets = null);
+public enum ResetKind { Session, Weekly, Fable, FullReset, Other }
+public sealed record ResetItem(string Id, ResetKind Kind, string Title, string RefillsDescription, DateTimeOffset? ExpiresAt, bool UsableNow, string? GrantId = null, string? RecordId = null);
+public enum ResetClaimStatus { Claimed, Refused, Ambiguous, Failed }
+public sealed record ResetClaimOutcome(ResetClaimStatus Status, string Message, bool ShouldRefresh);
 public sealed record LoginResult(string Label, Credential Credential);
 public sealed record LoginPrompt(string Message, string? Url = null, string? Code = null, bool AcceptsPastedCode = false);
 

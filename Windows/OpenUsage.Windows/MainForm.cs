@@ -9,6 +9,7 @@ public sealed class MainForm : Form
     private readonly Api api;
     private readonly UsageService usage;
     private readonly ProviderLogin login;
+    private readonly ResetClaimService resetClaims;
     private readonly ConcurrentDictionary<Guid, AccountStatus> statuses = [];
     private readonly UsageAlertTracker alertTracker = new();
     private readonly CompanionBridgeServer companionBridge;
@@ -58,6 +59,7 @@ public sealed class MainForm : Form
         usage = new UsageService(api); login = new ProviderLogin(api);
         renderScheduler = new CoalescedRenderScheduler(Render);
         refreshCoordinator = new AccountRefreshCoordinator(store, usage, login, statuses, lifetime.Token, Notify, renderScheduler.RequestRender, onCacheWrite: WriteLimitsCache);
+        resetClaims = new ResetClaimService(api, usage, login, store);
         Func<IReadOnlyDictionary<Guid, AccountStatus>> statusSnapshot = () => statuses.ToDictionary(
             kv => kv.Key,
             kv => new AccountStatus { Snapshot = kv.Value.Snapshot, FetchedAt = kv.Value.FetchedAt, Error = kv.Value.Error, NeedsReauth = kv.Value.NeedsReauth, RetryAfter = kv.Value.RetryAfter });
@@ -113,6 +115,7 @@ public sealed class MainForm : Form
         {
             view.AddRequested += AddAccount;
             view.SignInAgainRequested += SignInAgain;
+            view.ResetsRequested += ShowResets;
             view.RenameRequested += Rename;
             view.RemoveRequested += Remove;
             view.LayoutChanged += () => { shell.RefreshPreferences(); WriteLimitsCache(); Render(); };
@@ -309,6 +312,22 @@ public sealed class MainForm : Form
             }
         }
     }
+    private void ShowResets(Account account)
+    {
+        var items = statuses.TryGetValue(account.Id, out var status) && status.Snapshot?.Resets is { } resets ? resets : [];
+        using var dialog = new ResetDetailForm(
+            account,
+            items,
+            store.State.Display,
+            (item, requestId, ct) => resetClaims.ClaimAsync(account, item, requestId, ct),
+            async () =>
+            {
+                await RefreshAsync(force: true);
+                return statuses.TryGetValue(account.Id, out var updated) && updated.Snapshot?.Resets is { } latest ? latest : [];
+            });
+        dialog.ShowDialog(this);
+    }
+
     internal static bool IsReauthError(Exception error) => error is ProviderException { RequiresReauth: true };
     internal static string ErrorMessage(ProviderKind kind, Exception error, DisplayPreferences display)
         => ErrorMessage(kind.UsesApiKey(), error, display);

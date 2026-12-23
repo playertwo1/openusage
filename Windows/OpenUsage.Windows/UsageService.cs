@@ -263,7 +263,35 @@ public sealed class UsageService(Api api, Func<DateTimeOffset>? clock = null)
         Dictionary<string, string>? headers = null;
         if (credential.Extras?.GetValueOrDefault("chatgpt_account_id") is { Length: > 0 } id)
             headers = new() { ["ChatGPT-Account-Id"] = id };
-        return UsageMappers.Codex(await api.GetAsync("https://chatgpt.com/backend-api/wham/usage", credential.AccessToken, headers, ct));
+        var usage = await api.GetAsync("https://chatgpt.com/backend-api/wham/usage", credential.AccessToken, headers, ct);
+        // The list (with each credit's expiry) is a separate endpoint; ask only when the usage count says there is one.
+        var credits = usage["rate_limit_reset_credits"]?["available_count"].Number() is not > 0 ? null : await Hourly(ProviderKind.Codex, credential, "reset-credits", () => api.GetAsync(CodexResetCreditsUrl, credential.AccessToken, CodexResetHeaders(credential), ct), ct);
+        return UsageMappers.Codex(usage, Now(), credits);
+    }
+
+    internal const string CodexResetCreditsUrl = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits";
+    internal const string ClaudeResetGrantsUrl = "https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1";
+
+    internal static Dictionary<string, string> CodexResetHeaders(Credential credential)
+    {
+        var headers = new Dictionary<string, string> { ["OpenAI-Beta"] = "codex-1", ["originator"] = "Codex Desktop" };
+        if (credential.Extras?.GetValueOrDefault("chatgpt_account_id") is { Length: > 0 } id) headers["ChatGPT-Account-Id"] = id;
+        return headers;
+    }
+
+    /// <summary>Reads the provider's raw reset list straight from the provider, never from the hourly cache, so a claim acts on the live state. Throws on any failure.</summary>
+    internal Task<JsonNode> FetchResetSourceAsync(ProviderKind kind, Credential credential, CancellationToken ct = default) => kind switch
+    {
+        ProviderKind.Claude => api.GetAsync(ClaudeResetGrantsUrl, credential.AccessToken, ClaudeHeaders, ct),
+        ProviderKind.Codex => api.GetAsync(CodexResetCreditsUrl, credential.AccessToken, CodexResetHeaders(credential), ct),
+        _ => throw new ProviderException("This Provider Has No Resets.")
+    };
+
+    /// <summary>The live, unexpired resets of an account, read fresh (no cache) for the check before a claim.</summary>
+    public async Task<IReadOnlyList<ResetItem>> ReadResetsAsync(ProviderKind kind, Credential credential, CancellationToken ct = default)
+    {
+        var source = await FetchResetSourceAsync(kind, credential, ct);
+        return kind == ProviderKind.Claude ? UsageMappers.ClaudeResets(source, Now()) : UsageMappers.CodexResets(source, Now());
     }
 
     private async Task<UsageSnapshot> Grok(Credential credential, CancellationToken ct, Guid? accountId)

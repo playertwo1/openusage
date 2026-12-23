@@ -19,6 +19,7 @@ public sealed partial class DashboardView : C.UserControl
 {
     public event Action<Account>? RenameRequested;
     public event Action<Account>? SignInAgainRequested;
+    public event Action<Account>? ResetsRequested;
     public event Action<Account>? RemoveRequested;
     public event Action? LayoutChanged;
     public event Action? AddRequested;
@@ -192,6 +193,8 @@ public sealed partial class DashboardView : C.UserControl
         var enabled = store.IsEnabled(account.Id);
         Item(menu, AppStrings.Get(enabled ? "Dashboard.Menu.PauseAccount" : "Dashboard.Menu.ResumeAccount", display), () => Save(() => store.SetEnabled(account.Id, !enabled)));
         Item(menu, ReauthActionLabel(account, display), () => SignInAgainRequested?.Invoke(account));
+        if (account.Kind is ProviderKind.Claude or ProviderKind.Codex)
+            Item(menu, AppStrings.Get("Resets.Title", display), () => ResetsRequested?.Invoke(account));
         menu.Items.Add(new C.Separator());
         Item(menu, AppStrings.Get("Dashboard.Menu.RemoveAccount", display), () => RemoveRequested?.Invoke(account));
         return menu;

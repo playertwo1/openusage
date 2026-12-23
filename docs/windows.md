@@ -56,6 +56,14 @@ token usable and displays an account-specific warning. For any account, open its
 the inline button on an expired card—and choose **Sign In Again** (OAuth) or **Update API Key** to
 refresh credentials without removing the account.
 
+Accounts with accumulated resets can list them in a **Resets** dialog (title, what each refills, and a
+countdown with the expiry date; an expired or imminent reset shows **Expiring**). **Use** is enabled only
+for a reset that is usable now and always opens an explicit confirmation naming the reset and the window
+it refills. Cancelling never contacts the provider. Each confirmed spend carries a fresh request id and
+the buttons stay disabled while it runs. If the outcome is ambiguous (for example a timeout or dropped
+connection after the request was sent), OpenUsage never retries the POST automatically: the list is
+refreshed and you must confirm again, so a reset cannot be spent twice.
+
 Provider response mapping and metric defaults follow the current Swift edition. All metrics start
 shown. Providers keep insertion order; a new account goes after its provider's existing accounts.
 **Accounts** supports renaming, removal, provider/account reordering and metric visibility. Right-click

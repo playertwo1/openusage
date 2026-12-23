@@ -14,6 +14,9 @@ public sealed partial class ProviderLogin(Api api)
     internal static bool NeedsRefresh(ProviderKind kind, Credential credential, DateTimeOffset now) =>
         credential.RefreshToken is not null && credential.ExpiresAt <= now.Add(kind == ProviderKind.Cursor ? TimeSpan.FromDays(7) : TimeSpan.FromMinutes(5));
 
+    /// <summary>Spending a reset needs user:inference besides the user:profile the usage reads use; a sign-in from before it renews with the profile scope alone.</summary>
+    internal const string ClaudeScopes = "user:profile user:inference";
+    internal const string ClaudeProfileOnlyScopes = "user:profile";
     private const string ClaudeClient = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
     private const string CodexClient = "app_EMoamEEZ73f0CkXaXp7hrann";
     private const string GoogleClient = "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com";
@@ -62,8 +65,8 @@ public sealed partial class ProviderLogin(Api api)
         switch (kind)
         {
             case ProviderKind.Claude:
-                url = ClaudeTokenUrl; fields["client_id"] = ClaudeClient; fields["scope"] = "user:profile";
-                body = new { grant_type = "refresh_token", refresh_token = credential.RefreshToken, client_id = ClaudeClient, scope = "user:profile" };
+                url = ClaudeTokenUrl; fields["client_id"] = ClaudeClient; fields["scope"] = ClaudeScopes;
+                body = ClaudeRefreshBody(credential.RefreshToken, ClaudeScopes);
                 break;
             case ProviderKind.Codex:
                 url = CodexTokenUrl; fields["client_id"] = CodexClient; body = fields; break;
@@ -78,7 +81,14 @@ public sealed partial class ProviderLogin(Api api)
                 body = new { grant_type = "refresh_token", client_id = CursorClient, refresh_token = credential.RefreshToken }; break;
             default: return credential;
         }
-        var data = await api.SendAsync(HttpMethod.Post, url, body: body, ct: ct);
+        JsonNode data;
+        try { data = await api.SendAsync(HttpMethod.Post, url, body: body, ct: ct); }
+        catch (ProviderException error) when (kind == ProviderKind.Claude && error.StatusCode == 400
+            && error.ResponseBody?.Contains("invalid_scope", StringComparison.Ordinal) == true)
+        {
+            // Anthropic refuses to widen an older sign-in's scopes on refresh; renew with the scopes it has.
+            data = await api.SendAsync(HttpMethod.Post, url, body: ClaudeRefreshBody(credential.RefreshToken, ClaudeProfileOnlyScopes), ct: ct);
+        }
         if (data["shouldLogout"].Bool() == true) throw new ProviderException("Your Sign-In Has Expired. Sign In Again.", requiresReauth: true);
         var token = Token(data, credential);
         if (kind == ProviderKind.Cursor)
@@ -87,6 +97,9 @@ public sealed partial class ProviderLogin(Api api)
             token = token with { ExpiresAt = DateTimeOffset.UtcNow.AddHours(1) };
         return token;
     }
+
+    private static object ClaudeRefreshBody(string refreshToken, string scope) =>
+        new { grant_type = "refresh_token", refresh_token = refreshToken, client_id = ClaudeClient, scope };
 
     private async Task<LoginResult> BrowserSignInAsync(ProviderKind kind,
         Func<LoginPrompt, CancellationToken, Task<string?>> prompt, CancellationToken ct)
@@ -105,7 +118,7 @@ public sealed partial class ProviderLogin(Api api)
         {
             var client = kind == ProviderKind.Claude ? ClaudeClient : kind == ProviderKind.Codex ? CodexClient : GoogleClient;
             var url = kind == ProviderKind.Claude ? "https://claude.ai/oauth/authorize" : kind == ProviderKind.Codex ? "https://auth.openai.com/oauth/authorize" : "https://accounts.google.com/o/oauth2/v2/auth";
-            var scope = kind == ProviderKind.Claude ? "user:profile" : kind == ProviderKind.Codex ? "openid profile email offline_access" : "https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/userinfo.email";
+            var scope = kind == ProviderKind.Claude ? ClaudeScopes : kind == ProviderKind.Codex ? "openid profile email offline_access" : "https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/userinfo.email";
             var query = new Dictionary<string, string>
             {
                 ["client_id"] = client, ["response_type"] = "code", ["redirect_uri"] = callback.RedirectUri,
