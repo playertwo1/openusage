@@ -15,6 +15,7 @@ internal sealed class AddAccountForm : Form
     private readonly Api api;
     private readonly C.StackPanel keyBlock = new() { Margin = new W.Thickness(0, 16, 0, 0) };
     private readonly C.TextBlock status = DialogSurface.Text("", 11, true);
+    private readonly C.Button keyPage;
     private readonly C.Button signIn;
     private readonly ProviderLogin login;
     private readonly AccountStore store;
@@ -46,14 +47,14 @@ internal sealed class AddAccountForm : Form
         methodConsole.SetResourceReference(C.Control.ForegroundProperty, "Foreground"); methodKey.SetResourceReference(C.Control.ForegroundProperty, "Foreground");
         methodBlock.Children.Add(DialogSurface.Text(S("AddAccount.Method"), 12)); methodBlock.Children.Add(methodConsole); methodBlock.Children.Add(methodKey); content.Children.Add(methodBlock);
         keyBlock.Children.Add(DialogSurface.Text(S("AddAccount.ApiKey"), 12)); A.SetName(key, S("AddAccount.ApiKey")); keyBlock.Children.Add(key);
-        var keyPage = DialogSurface.Button(S("AddAccount.CreateApiKey"), () =>
+        keyPage = DialogSurface.Button(S("AddAccount.CreateApiKey"), () =>
         {
             try { WindowsIntegration.OpenUrl(Selected.KeyPage()!); }
             catch (Exception error) { AppLog.Error("KeyPage", error); SetStatus(AppLog.Friendly(error, display), isError: true); }
         });
         keyPage.HorizontalAlignment = W.HorizontalAlignment.Left; keyPage.Margin = new W.Thickness(0, 5, 0, 0); keyBlock.Children.Add(keyPage); content.Children.Add(keyBlock);
         status.Margin = new W.Thickness(0, 16, 0, 16); content.Children.Add(status);
-        var buttons = new C.WrapPanel(); signIn = DialogSurface.Button(S("AddAccount.SignIn"), () => _ = SignInAsync(), primary: true, isDefault: true); buttons.Children.Add(signIn); buttons.Children.Add(DialogSurface.Button(S("Main.Cancel"), Close)); content.Children.Add(buttons);
+        var buttons = new C.WrapPanel(); signIn = DialogSurface.Button(S("AddAccount.SignIn"), () => _ = SignInAsync(), primary: true, isDefault: true); buttons.Children.Add(signIn); buttons.Children.Add(DialogSurface.Button(S("Main.Cancel"), Close, isCancel: true)); content.Children.Add(buttons);
         DialogSurface.Host(this, new C.ScrollViewer { Content = content, VerticalScrollBarVisibility = C.ScrollBarVisibility.Auto }, display);
         void SyncMethod()
         {
@@ -84,7 +85,7 @@ internal sealed class AddAccountForm : Form
         var usesKey = UsesKey;
         if (usesKey && !AccountStore.ValidSecret(key.Password.Trim())) { SetStatus(AppStrings.Get("AddAccount.InvalidApiKey", display), isError: true); return; }
         signingIn = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token); signingIn.CancelAfter(TimeSpan.FromMinutes(15));
-        provider.IsEnabled = signIn.IsEnabled = key.IsEnabled = label.IsEnabled = methodConsole.IsEnabled = methodKey.IsEnabled = false; SetStatus(AppStrings.Get(kind.OffersConsoleSignIn() && usesKey ? "AddAccount.CheckingKey" : "AddAccount.Connecting", display), isError: false);
+        provider.IsEnabled = signIn.IsEnabled = key.IsEnabled = keyPage.IsEnabled = label.IsEnabled = methodConsole.IsEnabled = methodKey.IsEnabled = false; SetStatus(AppStrings.Get(kind.OffersConsoleSignIn() && usesKey ? "AddAccount.CheckingKey" : "AddAccount.Connecting", display), isError: false);
         try
         {
             if (kind.OffersConsoleSignIn() && usesKey)
@@ -105,7 +106,7 @@ internal sealed class AddAccountForm : Form
         }
         catch (OperationCanceledException) { if (!IsDisposed) SetStatus(AppStrings.Get("AddAccount.Cancelled", display), isError: false); }
         catch (Exception error) { AppLog.Error("SignIn", error); if (!IsDisposed) SetStatus(AppLog.Friendly(error, display), isError: true); }
-        finally { signingIn.Dispose(); signingIn = null; if (!IsDisposed) provider.IsEnabled = signIn.IsEnabled = key.IsEnabled = label.IsEnabled = methodConsole.IsEnabled = methodKey.IsEnabled = true; }
+        finally { signingIn.Dispose(); signingIn = null; if (!IsDisposed) provider.IsEnabled = signIn.IsEnabled = key.IsEnabled = keyPage.IsEnabled = label.IsEnabled = methodConsole.IsEnabled = methodKey.IsEnabled = true; }
     }
 
     private void SetStatus(string text, bool isError)

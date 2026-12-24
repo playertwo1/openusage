@@ -76,6 +76,11 @@ android {
             isIncludeAndroidResources = true
             all {
                 it.systemProperty("robolectric.graphicsMode", "NATIVE")
+                it.systemProperty(
+                    "robolectric.dependency.repo.url",
+                    "https://maven-central.storage-download.googleapis.com/maven2",
+                )
+                it.systemProperty("robolectric.dependency.repo.id", "maven-central-gcs")
                 it.maxHeapSize = "2g"
             }
         }

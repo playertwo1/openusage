@@ -1,0 +1,69 @@
+name: PR CI
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: pr-ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  paths:
+    runs-on: ubuntu-latest
+    outputs:
+      companion: ${{ steps.plan.outputs.companion }}
+      mobile: ${{ steps.plan.outputs.mobile }}
+      windows: ${{ steps.plan.outputs.windows }}
+    steps:
+      - uses: actions/github-script@v7
+        id: plan
+        with:
+          script: |
+            const pr = context.payload.pull_request
+            const files = await github.paginate(github.rest.pulls.listFiles, {...context.repo, pull_number: pr.number, per_page: 100})
+            if (!files.length || files.length !== pr.changed_files) throw Error('Incomplete diff')
+            const paths = files.flatMap(f => [f.filename, f.previous_filename].filter(Boolean))
+            const touches = (...prefixes) => paths.some(p => prefixes.some(x => p.startsWith(x)))
+            const shared = touches('.github/workflows/', 'assets/', 'script/ci/', '.github/actions/')
+            const companion = shared || touches('Android/', 'AndroidSharedUI/')
+            const mobile = shared || touches('AndroidStandalone/', 'AndroidSharedUI/')
+            const windows = shared || touches('Windows/', 'script/windows.ps1')
+            for (const [key, value] of Object.entries({companion, mobile, windows})) core.setOutput(key, String(value))
+
+  hygiene:
+    uses: ./.github/workflows/hygiene.yml
+
+  companion:
+    needs: paths
+    if: needs.paths.outputs.companion == 'true'
+    uses: ./.github/workflows/android-companion.yml
+
+  mobile:
+    needs: paths
+    if: needs.paths.outputs.mobile == 'true'
+    uses: ./.github/workflows/android-mobile.yml
+
+  windows:
+    needs: paths
+    if: needs.paths.outputs.windows == 'true'
+    uses: ./.github/workflows/windows.yml
+
+  gate:
+    name: CI Gate
+    needs: [paths, hygiene, companion, mobile, windows]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -e '. as $r | .paths.result == "success" and .hygiene.result == "success" and
+            all(["companion","mobile","windows"][];
+              . as $k | ($r.paths.outputs[$k] == "true" and $r[$k].result == "success") or
+              ($r.paths.outputs[$k] == "false" and $r[$k].result == "skipped"))' <<< "$RESULTS"

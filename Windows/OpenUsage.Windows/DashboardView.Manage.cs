@@ -42,8 +42,9 @@ public sealed partial class DashboardView
     {
         var isEnabled = store.IsEnabled(account.Id);
         var list = new C.StackPanel();
+        C.Grid.SetIsSharedSizeScope(list, true);
         var head = Columns(new W.GridLength(1, W.GridUnitType.Star), W.GridLength.Auto, W.GridLength.Auto);
-        head.Height = 40; head.Margin = new W.Thickness(12, 0, 8, 0);
+        head.MinHeight = 40; head.Margin = new W.Thickness(12, 4, 8, 4);
         var name = Text(account.Label, 13, "Foreground", true); name.Margin = new W.Thickness(0, 0, 8, 0); head.Children.Add(name);
         if (!isEnabled)
         {
@@ -102,7 +103,7 @@ public sealed partial class DashboardView
         {
             list.Children.Add(Line());
             var stale = display.IsStale(fetched, now) ? AppStrings.Get("Dashboard.OutOfDateSuffix", display) : "";
-            var updated = Text(AppStrings.Format("Dashboard.UpdatedAt", display, fetched.ToLocalTime().ToString("HH:mm", AppStrings.CultureFor(display)), stale), 10, "Muted"); updated.Margin = new W.Thickness(12, 0, 12, 0); updated.Height = 26; updated.VerticalAlignment = W.VerticalAlignment.Center; list.Children.Add(updated);
+            var updated = Text(AppStrings.Format("Dashboard.UpdatedAt", display, fetched.ToLocalTime().ToString("HH:mm", AppStrings.CultureFor(display)), stale), 10, "Muted"); updated.Margin = new W.Thickness(12, 4, 12, 4); updated.MinHeight = 26; updated.VerticalAlignment = W.VerticalAlignment.Center; list.Children.Add(updated);
         }
         var card = new C.Border { CornerRadius = new W.CornerRadius(10), Child = list, ClipToBounds = true, Margin = new W.Thickness(0, 0, 0, 8) };
         card.SetResourceReference(C.Border.BackgroundProperty, "Surface"); A.AutomationProperties.SetName(card, AppStrings.Format("Dashboard.AccountMetricsA11y", display, account.Label)); return card;
@@ -112,9 +113,10 @@ public sealed partial class DashboardView
 
     private W.UIElement MetricLine(Account account, UsageSnapshot snapshot, Metric metric, DateTimeOffset now, WeeklyPace? pace)
     {
-        var row = Columns(new W.GridLength(22), new W.GridLength(1, W.GridUnitType.Star), new W.GridLength(54), new W.GridLength(40), new W.GridLength(58), new W.GridLength(28), W.GridLength.Auto);
+        var row = Columns(W.GridLength.Auto, new W.GridLength(1, W.GridUnitType.Star), new W.GridLength(54), new W.GridLength(40), W.GridLength.Auto, W.GridLength.Auto, W.GridLength.Auto);
+        row.ColumnDefinitions[4].SharedSizeGroup = "MetricReset";
         var metricMenu = MetricMenu(account, snapshot, metric);
-        row.Height = 34; row.Margin = new W.Thickness(8, 0, 8, 0); row.ContextMenu = metricMenu;
+        row.MinHeight = 34; row.Margin = new W.Thickness(8, 5, 8, 5); row.ContextMenu = metricMenu;
         row.Children.Add(Favorite(account, snapshot, metric));
         var label = Text(metric.Label, 12, store.IsHidden(account, metric) ? "Muted" : "Foreground"); label.Margin = new W.Thickness(8, 0, 8, 0); Put(row, label, 1);
         if (metric.Text is null && metric.Unit == "percent" && MetricPresentation.Fill(metric, display) is double fill)
@@ -133,7 +135,7 @@ public sealed partial class DashboardView
             value.HorizontalAlignment = W.HorizontalAlignment.Right; C.Grid.SetColumnSpan(value, 2); Put(row, value, 2);
         }
         var reset = metric.Unit == "resets" ? AppStrings.Get("Metric.Window.Resets", display) : metric.ResetsAt is DateTimeOffset at ? display.Reset == ResetDisplay.Exact ? at.ToLocalTime().ToString("ddd HH:mm", AppStrings.CultureFor(display)) : AppStrings.Format("Metric.CompactIn", display, Compact(at, display, now)) : "";
-        var resetText = Text(reset, 10, "Muted"); resetText.HorizontalAlignment = W.HorizontalAlignment.Right; resetText.Margin = new W.Thickness(0, 0, 8, 0); Put(row, resetText, 4);
+        var resetText = Text(reset, 10, "Muted"); resetText.HorizontalAlignment = W.HorizontalAlignment.Right; resetText.MaxWidth = 110; resetText.Margin = new W.Thickness(8, 0, 8, 0); Put(row, resetText, 4);
         var show = new C.CheckBox { IsChecked = !store.IsHidden(account, metric), HorizontalAlignment = W.HorizontalAlignment.Right, VerticalAlignment = W.VerticalAlignment.Center };
         show.SetResourceReference(StyleProperty, "Switch"); A.AutomationProperties.SetName(show, AppStrings.Format("Dashboard.ShowMetricA11y", display, metric.Label));
         show.Checked += (_, _) => SetVisible(account, metric, true); show.Unchecked += (_, _) => SetVisible(account, metric, false); Put(row, show, 5);

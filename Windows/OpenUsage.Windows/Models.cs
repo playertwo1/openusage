@@ -20,7 +20,9 @@ public static class Providers
 {
     public static string Name(this ProviderKind kind) => kind switch
     {
-        ProviderKind.Codex => "ChatGPT", ProviderKind.Zai => "Z.ai", _ => kind.ToString()
+        ProviderKind.Codex => "ChatGPT",
+        ProviderKind.Zai => "Z.ai",
+        _ => kind.ToString()
     };
     public static bool UsesApiKey(this ProviderKind kind) => kind is ProviderKind.Capy or ProviderKind.Ollama or ProviderKind.OpenCode or ProviderKind.OpenRouter or ProviderKind.Zai;
     /// <summary>OpenCode accounts saved before the Console sign-in hold a bare Go API key; a Console sign-in always carries its workspace.</summary>
@@ -36,7 +38,8 @@ public static class Providers
         ProviderKind.Ollama => "https://ollama.com/settings/keys",
         ProviderKind.OpenCode => "https://opencode.ai/console",
         ProviderKind.OpenRouter => "https://openrouter.ai/settings/management-keys",
-        ProviderKind.Zai => "https://z.ai/manage-apikey/apikey-list", _ => null
+        ProviderKind.Zai => "https://z.ai/manage-apikey/apikey-list",
+        _ => null
     };
     // Keep the Swift descriptor defaults; these also determine the tray summary.
     public static bool Pinned(this ProviderKind kind, string label) => kind switch
@@ -46,9 +49,13 @@ public static class Providers
         ProviderKind.Amp => label is "Agent Usage" or "Amp Free",
         ProviderKind.Antigravity => label is "Gemini 5h" or "Gemini",
         ProviderKind.Capy => label == "Credits",
-        ProviderKind.Copilot => label == "Credits", ProviderKind.Grok => label == "Weekly",
-        ProviderKind.Ollama => label == "Monthly", ProviderKind.OpenCode => label == "Session",
-        ProviderKind.OpenRouter => label == "Balance", ProviderKind.Zai => label is "Session" or "Weekly", _ => false
+        ProviderKind.Copilot => label == "Credits",
+        ProviderKind.Grok => label == "Weekly",
+        ProviderKind.Ollama => label == "Monthly",
+        ProviderKind.OpenCode => label == "Session",
+        ProviderKind.OpenRouter => label == "Balance",
+        ProviderKind.Zai => label is "Session" or "Weekly",
+        _ => false
     };
 }
 

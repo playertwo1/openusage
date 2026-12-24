@@ -1,5 +1,11 @@
 # OpenUsage for Windows
 
+## 0.2.14
+
+- **Contas pausadas:** experiência corrigida no painel, nos anéis e no Mini Widget.
+- **Alertas e cache:** fila de alertas corrigida e gravação do cache de limites dedicada.
+- **CLI `openusage`:** tratamento do cache corrigido.
+
 ## 0.2.11
 
 - **Configurable refresh interval:** choose how often Windows refreshes usage in Settings; the polling timers follow it.

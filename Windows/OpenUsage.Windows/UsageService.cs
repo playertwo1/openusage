@@ -32,7 +32,8 @@ public sealed class UsageService(Api api, Func<DateTimeOffset>? clock = null)
     private DateTimeOffset Now() => clock?.Invoke() ?? DateTimeOffset.UtcNow;
     private static readonly Dictionary<string, string> ClaudeHeaders = new()
     {
-        ["anthropic-beta"] = "oauth-2025-04-20", ["User-Agent"] = "claude-cli/2.1.294 (external, cli)"
+        ["anthropic-beta"] = "oauth-2025-04-20",
+        ["User-Agent"] = "claude-cli/2.1.294 (external, cli)"
     };
     private static readonly Dictionary<string, string> ConnectHeaders = new() { ["Connect-Protocol-Version"] = "1" };
 
@@ -50,8 +51,10 @@ public sealed class UsageService(Api api, Func<DateTimeOffset>? clock = null)
             ProviderKind.Capy => await CapyUsage.FetchAsync(api, credential, ct),
             ProviderKind.Copilot => UsageMappers.Copilot(await api.GetAsync("https://api.github.com/copilot_internal/user", headers: new()
             {
-                ["Authorization"] = "token " + token, ["Editor-Version"] = "vscode/1.96.2",
-                ["Editor-Plugin-Version"] = "copilot-chat/0.26.7", ["User-Agent"] = "GitHubCopilotChat/0.26.7",
+                ["Authorization"] = "token " + token,
+                ["Editor-Version"] = "vscode/1.96.2",
+                ["Editor-Plugin-Version"] = "copilot-chat/0.26.7",
+                ["User-Agent"] = "GitHubCopilotChat/0.26.7",
                 ["X-Github-Api-Version"] = "2025-04-01"
             }, ct: ct)),
             ProviderKind.Grok => await Grok(credential, ct, accountId),

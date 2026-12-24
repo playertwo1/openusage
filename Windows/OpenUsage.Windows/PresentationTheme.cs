@@ -290,12 +290,13 @@ public static partial class PresentationTheme
             <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
               <Grid Background="Transparent">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                <ContentPresenter VerticalAlignment="Center" Margin="0,0,14,0" RecognizesAccessKey="True" />
+                <ContentPresenter x:Name="content" VerticalAlignment="Center" Margin="0,0,14,0" RecognizesAccessKey="True" />
                 <Border x:Name="track" Grid.Column="1" Width="28" Height="16" CornerRadius="8" Background="{DynamicResource Track}" VerticalAlignment="Center">
                   <Ellipse x:Name="thumb" Width="12" Height="12" Fill="White" HorizontalAlignment="Left" Margin="2,0,0,0" />
                 </Border>
               </Grid>
               <ControlTemplate.Triggers>
+                <Trigger Property="HasContent" Value="False"><Setter TargetName="content" Property="Visibility" Value="Collapsed" /></Trigger>
                 <Trigger Property="IsChecked" Value="True"><Setter TargetName="track" Property="Background" Value="{DynamicResource Accent}" /><Setter TargetName="thumb" Property="HorizontalAlignment" Value="Right" /><Setter TargetName="thumb" Property="Margin" Value="0,0,2,0" /></Trigger>
                 <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="track" Property="Opacity" Value="0.8" /></Trigger>
                 <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45" /></Trigger>
@@ -328,7 +329,10 @@ public static partial class PresentationTheme
               <Border x:Name="field" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" Padding="{TemplateBinding Padding}">
                 <ScrollViewer x:Name="PART_ContentHost" />
               </Border>
-              <ControlTemplate.Triggers><Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="field" Property="BorderBrush" Value="{DynamicResource Accent}" /></Trigger></ControlTemplate.Triggers>
+              <ControlTemplate.Triggers>
+                <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="field" Property="BorderBrush" Value="{DynamicResource Accent}" /></Trigger>
+                <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45" /></Trigger>
+              </ControlTemplate.Triggers>
             </ControlTemplate></Setter.Value></Setter>
           </Style>
           <Style TargetType="PasswordBox">
@@ -340,7 +344,38 @@ public static partial class PresentationTheme
               <Border x:Name="field" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" Padding="{TemplateBinding Padding}">
                 <ScrollViewer x:Name="PART_ContentHost" />
               </Border>
-              <ControlTemplate.Triggers><Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="field" Property="BorderBrush" Value="{DynamicResource Accent}" /></Trigger></ControlTemplate.Triggers>
+              <ControlTemplate.Triggers>
+                <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="field" Property="BorderBrush" Value="{DynamicResource Accent}" /></Trigger>
+                <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45" /></Trigger>
+              </ControlTemplate.Triggers>
+            </ControlTemplate></Setter.Value></Setter>
+          </Style>
+          <Style TargetType="RadioButton">
+            <Setter Property="Foreground" Value="{DynamicResource Foreground}" />
+            <Setter Property="Background" Value="{DynamicResource Raised}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource Border}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource FocusRing}" />
+            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton">
+              <StackPanel Orientation="Horizontal" Background="Transparent" VerticalAlignment="Center">
+                <Grid Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center">
+                  <Ellipse x:Name="ring" Fill="{TemplateBinding Background}" Stroke="{TemplateBinding BorderBrush}" StrokeThickness="1.5" />
+                  <Ellipse x:Name="dot" Width="8" Height="8" Fill="{DynamicResource Accent}" Visibility="Collapsed" />
+                </Grid>
+                <ContentPresenter VerticalAlignment="Center" RecognizesAccessKey="True" />
+              </StackPanel>
+              <ControlTemplate.Triggers>
+                <Trigger Property="IsChecked" Value="True">
+                  <Setter TargetName="ring" Property="Stroke" Value="{DynamicResource Accent}" />
+                  <Setter TargetName="dot" Property="Visibility" Value="Visible" />
+                </Trigger>
+                <Trigger Property="IsMouseOver" Value="True">
+                  <Setter TargetName="ring" Property="Stroke" Value="{DynamicResource Accent}" />
+                </Trigger>
+                <Trigger Property="IsEnabled" Value="False">
+                  <Setter Property="Opacity" Value="0.45" />
+                </Trigger>
+              </ControlTemplate.Triggers>
             </ControlTemplate></Setter.Value></Setter>
           </Style>
         </ResourceDictionary>

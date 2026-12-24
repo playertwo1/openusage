@@ -1,14 +1,22 @@
 # Command line
 
-OpenUsage ships a one-shot `openusage` command for scripts and agents. It prints the usage the app last
-fetched, as JSON, and exits. It never refreshes, signs in, or reads a credential: the app fetches on
+OpenUsage ships a one-shot `openusage` command for terminals, scripts, and agents. It prints the usage
+the app last fetched and exits. It never refreshes, signs in, or reads a credential: the app fetches on
 its own schedule (every 5 minutes while it runs, see [Refreshing](refreshing.md)) and saves each
 successful fetch, and the command reads that saved copy. Running it does not launch the app.
 
+On Windows, interactive terminals default to aligned plain-text output while redirected or piped stdout
+defaults to compact `openusage.limits.v1` JSON so existing scripts and agents keep working. Pass
+`--format text` or `--format json` to choose the output format explicitly, or `--pretty` for indented
+JSON (implies `--format json`; cannot be combined with `--format text`).
+
 ```sh
-openusage                  # every account
+openusage                  # every account (text in a Windows terminal, compact JSON when piped)
 openusage codex            # every ChatGPT account (the provider id stays codex)
 openusage codex@1a2b3c4d   # one account, by its id
+openusage --format text    # Windows: force human-readable plain-text output
+openusage --format json    # Windows: force compact openusage.limits.v1 JSON
+openusage --pretty         # Windows: print indented openusage.limits.v1 JSON
 openusage --refresh        # Windows: ask the running app to refresh first, then print
 openusage --refresh codex  # same, for one provider kind or account
 ```
@@ -50,8 +58,8 @@ snapshot cache at `%LOCALAPPDATA%\OpenUsage.Windows\limits-cache.json` and never
 | 0 | Printed. |
 | 2 | Invalid arguments, or a provider argument that names no account. |
 | 3 | `--refresh` could not reach the running app (not running, timed out, or the refresh failed). |
-| 4 | Nothing fetched yet for the named accounts: open OpenUsage and add or refresh an account. The empty envelope is still printed. |
-| 5 | Limits cache is corrupt or unreadable: open OpenUsage or run `openusage --refresh` to rebuild it. The empty envelope is still printed when the cache is corrupt. |
+| 4 | Nothing fetched yet for the named accounts: open OpenUsage and add or refresh an account. In JSON mode, the empty envelope is still printed; in text mode, stdout stays empty. |
+| 5 | Limits cache is corrupt or unreadable: open OpenUsage or run `openusage --refresh` to rebuild it. In JSON mode, the empty envelope is still printed; in text mode, stdout stays empty. |
 
 ## Output
 

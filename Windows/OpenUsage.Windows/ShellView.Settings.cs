@@ -25,12 +25,15 @@ public sealed partial class ShellView
         var pageToken = pageCts.Token;
         var pageUnloaded = false;
         Action? pageSyncDisplayState = null;
+        Action? pageSyncUpdateState = null;
         page.Unloaded += (_, _) =>
         {
             if (pageUnloaded) return;
             pageUnloaded = true;
             if (pageSyncDisplayState is not null && ReferenceEquals(syncSettingsDisplayState, pageSyncDisplayState))
                 syncSettingsDisplayState = null;
+            if (pageSyncUpdateState is not null && ReferenceEquals(syncSettingsUpdateState, pageSyncUpdateState))
+                syncSettingsUpdateState = null;
             pageCts.Cancel();
             pageCts.Dispose();
         };
@@ -125,6 +128,9 @@ public sealed partial class ShellView
         }
         AutomationProperties.SetName(shortcut, S("Settings.GlobalShortcut.A11y"));
         Row(general, S("Settings.GlobalShortcut"), S("Settings.GlobalShortcut.Hint"), shortcut);
+
+        pageSyncUpdateState = AddUpdatesGroup(page, display);
+        syncSettingsUpdateState = pageSyncUpdateState;
 
         var miniWidgetGroup = Group(page, S("Settings.Group.MiniWidget"));
         var miniWidgetStyle = Choice(S("Settings.MiniWidgetStyle"), new[] { false, true }, display.MiniCollapsed,

@@ -1,0 +1,164 @@
+name: Release Android Companion
+
+on:
+  push:
+    tags:
+      - 'android-companion-v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag to validate (defaults to android-companion-v<versionName>)
+        required: false
+        type: string
+      dry_run:
+        description: Build and verify without publishing a GitHub Release
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-android-companion-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build Android Companion Release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tag_name: ${{ steps.meta.outputs.tag_name }}
+      version: ${{ steps.meta.outputs.version }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      dry_run: ${{ steps.meta.outputs.dry_run }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Validate release tag and version
+        id: meta
+        run: |
+          set -euo pipefail
+          version=$(grep -E 'versionName\s*=\s*"[^"]+"' Android/app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          if [ -z "$version" ]; then
+            echo "ERROR: Could not extract versionName from Android/app/build.gradle.kts" >&2
+            exit 1
+          fi
+
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            dry_run="${{ inputs.dry_run }}"
+            tag="${{ inputs.tag }}"
+            if [ -z "$tag" ]; then
+              tag="android-companion-v${version}"
+            fi
+          else
+            dry_run="false"
+            tag="${{ github.ref_name }}"
+          fi
+
+          if [[ "$tag" != android-companion-v* ]]; then
+            echo "ERROR: Invalid Android Companion release tag '$tag'. Expected prefix 'android-companion-v'." >&2
+            exit 1
+          fi
+          tag_version="${tag#android-companion-v}"
+          if [ "$tag_version" != "$version" ]; then
+            echo "ERROR: Tag version '$tag_version' does not match Android/app/build.gradle.kts versionName '$version'." >&2
+            exit 1
+          fi
+
+          prerelease="false"
+          if [[ "$tag_version" == *-* ]]; then
+            prerelease="true"
+          fi
+
+          {
+            echo "tag_name=$tag"
+            echo "version=$version"
+            echo "prerelease=$prerelease"
+            echo "dry_run=$dry_run"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v5
+
+      - name: Cache Robolectric Maven artifacts
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: ${{ runner.os }}-robolectric-m2-${{ hashFiles('Android/gradle/libs.versions.toml', 'Android/app/build.gradle.kts') }}
+          restore-keys: |
+            ${{ runner.os }}-robolectric-m2-
+
+      - name: Decode release keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.OPENUSAGE_ANDROID_KEYSTORE_B64 }}
+          STORE_PASSWORD: ${{ secrets.OPENUSAGE_ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.OPENUSAGE_ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.OPENUSAGE_ANDROID_KEY_PASSWORD }}
+          DRY_RUN: ${{ steps.meta.outputs.dry_run }}
+        run: |
+          set -euo pipefail
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            keystore_path="$RUNNER_TEMP/companion-release.jks"
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$keystore_path"
+            echo "OPENUSAGE_ANDROID_STORE_FILE=$keystore_path" >> "$GITHUB_ENV"
+          elif [ "$DRY_RUN" != "true" ]; then
+            echo "ERROR: Missing Android Companion signing secrets (OPENUSAGE_ANDROID_KEYSTORE_B64 / STORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD)." >&2
+            exit 1
+          fi
+
+      - name: Test, Lint, and Assemble Release APK
+        working-directory: Android
+        env:
+          OPENUSAGE_ANDROID_STORE_PASSWORD: ${{ secrets.OPENUSAGE_ANDROID_STORE_PASSWORD }}
+          OPENUSAGE_ANDROID_KEY_ALIAS: ${{ secrets.OPENUSAGE_ANDROID_KEY_ALIAS }}
+          OPENUSAGE_ANDROID_KEY_PASSWORD: ${{ secrets.OPENUSAGE_ANDROID_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :AndroidSharedUI:lintDebug :app:assembleRelease
+
+      - name: Package release assets and SHA256SUMS.txt
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          DRY_RUN: ${{ steps.meta.outputs.dry_run }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-stage
+          apk=$(find Android/app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -n1)
+          if [ -z "$apk" ]; then
+            echo "ERROR: No release APK found under Android/app/build/outputs/apk/release" >&2
+            exit 1
+          fi
+          if [ "$DRY_RUN" != "true" ] && [[ "$apk" == *unsigned* ]]; then
+            echo "ERROR: Refusing to publish unsigned APK: $apk" >&2
+            exit 1
+          fi
+          cp "$apk" "release-stage/openusage-companion-v${VERSION}.apk"
+          (cd release-stage && sha256sum "openusage-companion-v${VERSION}.apk" > SHA256SUMS.txt)
+
+      - name: Upload release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-android-companion-assets
+          path: release-stage/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    uses: ./.github/workflows/reusable-publish-release.yml
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    with:
+      artifact_name: release-android-companion-assets
+      tag_name: ${{ needs.build.outputs.tag_name }}
+      release_name: OpenUsage Android Companion v${{ needs.build.outputs.version }}
+      prerelease: ${{ needs.build.outputs.prerelease == 'true' }}
+      dry_run: ${{ needs.build.outputs.dry_run == 'true' }}
