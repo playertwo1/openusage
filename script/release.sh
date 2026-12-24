@@ -17,6 +17,7 @@ set -euo pipefail
 #   FEED_URL              appcast URL baked into the app. Default: GitHub Pages project URL.
 #   NOTARY_APPLE_ID / NOTARY_APP_PASSWORD / NOTARY_TEAM_ID   Apple ID, app-specific password, and team
 #                         ID for notarytool. When all three are set, the app and DMG are notarized + stapled.
+#   NOTARY_TIMEOUT        Timeout passed to `xcrun notarytool submit --wait` (default: 20m).
 #   ALLOW_UNNOTARIZED=1   Skip notarization for a LOCAL dry run. Without it, missing notary creds is a
 #                         hard error so CI never publishes an un-notarized build.
 
@@ -68,9 +69,15 @@ else
   exit 1
 fi
 
+NOTARY_TIMEOUT="${NOTARY_TIMEOUT:-20m}"
+
 notarize() {  # $1: artifact to submit (.zip or .dmg)
   xcrun notarytool submit "$1" \
-    --apple-id "$NOTARY_APPLE_ID" --password "$NOTARY_APP_PASSWORD" --team-id "$NOTARY_TEAM_ID" --wait
+    --apple-id "$NOTARY_APPLE_ID" \
+    --password "$NOTARY_APP_PASSWORD" \
+    --team-id "$NOTARY_TEAM_ID" \
+    --wait \
+    --timeout "$NOTARY_TIMEOUT"
 }
 
 echo "==> building $APP_NAME $VERSION ($BUILD) — universal (arm64 + x86_64)"
