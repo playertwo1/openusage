@@ -113,8 +113,8 @@ public static class Recommender
         if (entries.Count == 0)
             return None("no_mapping", $"Nenhuma conta '{provider}' mapeada no ambiente '{req.Environment}'. Escolha a instância manualmente.", g: group);
 
-        var byAccount = snapshot.Accounts.ToDictionary(a => a.AccountId, StringComparer.Ordinal);
-        var catalog = req.Catalog?.ToDictionary(c => c.ProviderInstanceId, StringComparer.Ordinal);
+        var byAccount = FirstByKey(snapshot.Accounts, a => a.AccountId);
+        var catalog = req.Catalog is null ? null : FirstByKey(req.Catalog, c => c.ProviderInstanceId);
         var maxAge = TimeSpan.FromMinutes(config.MaxAgeMinutes);
         var reserve = config.ReservePercent;
         var horizon = TimeSpan.FromHours(config.DrainHorizonHours);
@@ -191,6 +191,17 @@ public static class Recommender
 
     public static string Hours(TimeSpan t) =>
         t.TotalHours >= 48 ? $"{t.TotalDays:0.#}d" : t.TotalHours >= 1 ? $"{t.TotalHours:0}h" : $"{Math.Max(0, t.TotalMinutes):0}min";
+
+    private static Dictionary<string, T> FirstByKey<T>(IEnumerable<T> items, Func<T, string> keySelector)
+    {
+        var dict = new Dictionary<string, T>(StringComparer.Ordinal);
+        foreach (var item in items)
+        {
+            var key = keySelector(item);
+            if (!string.IsNullOrEmpty(key)) dict.TryAdd(key, item);
+        }
+        return dict;
+    }
 
     /// <summary>Remaining % of one window, or null with the reason it is unknown. Absence is never 0% or 100%.</summary>
     private static (double Remaining, DateTimeOffset ObservedAt, DateTimeOffset? ResetsAt)? Window(SnapshotAccount account, string metricId, DateTimeOffset now, TimeSpan maxAge, out string? why)

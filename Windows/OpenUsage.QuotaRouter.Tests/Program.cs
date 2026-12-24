@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -38,8 +39,11 @@ SuggestResult Run(string provider, string model, string profile, Snapshot? snap 
 string Iso(DateTimeOffset d) => d.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss'Z'");
 JsonObject Lim(string id, double? used, DateTimeOffset? obs = null, string status = "current", DateTimeOffset? reset = null) => new()
 {
-    ["metricId"] = id, ["usedPercent"] = used, ["status"] = status,
-    ["observedAt"] = Iso(obs ?? now.AddMinutes(-2)), ["resetsAt"] = Iso(reset ?? now.AddHours(3))
+    ["metricId"] = id,
+    ["usedPercent"] = used,
+    ["status"] = status,
+    ["observedAt"] = Iso(obs ?? now.AddMinutes(-2)),
+    ["resetsAt"] = Iso(reset ?? now.AddHours(3))
 };
 Snapshot Snap(params (string Id, string Provider, JsonObject[] Limits)[] accounts)
 {
@@ -309,7 +313,7 @@ async Task<string> CannedAsync(string rawResponse, Func<BridgeClient, Task> act)
     {
         using var c = await listener.AcceptTcpClientAsync();
         var s = c.GetStream();
-        var buf = new byte[4096]; await s.ReadAsync(buf);
+        var buf = new byte[4096]; _ = await s.ReadAsync(buf);
         await s.WriteAsync(Encoding.ASCII.GetBytes(rawResponse));
     });
     try { using var client = new BridgeClient(new Uri($"http://127.0.0.1:{port}")); await act(client); return "no-error"; }
@@ -446,8 +450,12 @@ await Test("MCP stdio: initialize → tools/list → tools/call pelo executável
     Check(File.Exists(exe), "executável do roteador não encontrado ao lado dos testes");
     var psi = new ProcessStartInfo(exe)
     {
-        RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
-        StandardOutputEncoding = Encoding.UTF8, StandardInputEncoding = new UTF8Encoding(false)
+        RedirectStandardInput = true,
+        RedirectStandardOutput = true,
+        RedirectStandardError = true,
+        UseShellExecute = false,
+        StandardOutputEncoding = Encoding.UTF8,
+        StandardInputEncoding = new UTF8Encoding(false)
     };
     foreach (var a in new[] { "mcp", "--config", fixtureConfigPath, "--snapshot-file", Path.Combine(dir, "fixtures", "snapshot-5-accounts.json"), "--now", "2026-12-03T12:00:00Z" })
         psi.ArgumentList.Add(a);
@@ -481,6 +489,233 @@ await Test("Grok: só janela semanal, fora do catálogo do T3, aponta para grok_
     Check(low.Recommendation is null && Why(low, "grok").Contains("reserva"), Why(low, "grok"));
     Check(Run("grok", "gpt-6-luna", "short", snap: snap, cfg: cfg).NoRecommendationCode == "quota_group_unknown", "modelo não-Grok");
     await Task.CompletedTask;
+});
+
+// ---- Fault boundaries & safe JSON accessors ----
+await Test("McpServer.HandleAsync: tipos inválidos em method/params/name/protocolVersion retornam erro JSON-RPC sem lançar", async () =>
+{
+    var svc = new SuggestService(Cfg(), _ => Task.FromResult(Snapshot.Parse(fixtureSnapshot)), () => now, "fixture");
+    var server = new McpServer(svc);
+
+    var badRequests = new[]
+    {
+        """{"jsonrpc":"2.0","id":1,"method":123}""",
+        """{"jsonrpc":"2.0","id":2,"method":true}""",
+        """{"jsonrpc":"2.0","id":3,"method":"initialize","params":{"protocolVersion":20250618}}""",
+        """{"jsonrpc":"2.0","id":4,"method":"initialize","params":"not-an-object"}""",
+        """{"jsonrpc":"2.0","id":5,"method":"initialize","params":[1,2,3]}""",
+        """{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":999,"arguments":{}}}""",
+        """{"jsonrpc":"2.0","id":7,"method":"tools/call","params":"not-an-object"}""",
+        """{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"quota_suggest_target","arguments":"not-an-object"}}""",
+        """{"jsonrpc":"2.0","id":9,"method":"ping","params":42}""",
+    };
+
+    foreach (var req in badRequests)
+    {
+        var resp = await server.HandleAsync(req, CancellationToken.None);
+        Check(resp is not null && resp["error"] is JsonObject, $"esperado erro JSON-RPC para: {req}, veio: {resp?.ToJsonString()}");
+        Check(SafeJson.TryGetInt32(resp!["error"]!["code"], out var code) && code is -32600 or -32602, $"código inesperado {code} para: {req}");
+    }
+
+    // Notification with non-string method still does not throw and produces no reply.
+    Check(await server.HandleAsync("""{"jsonrpc":"2.0","method":123}""", CancellationToken.None) is null, "notificação malformada não deve responder nem lançar");
+});
+
+await Test("McpServer.RunAsync: sobrevive a exceções inesperadas (-32603) e respeita cancelamento", async () =>
+{
+    var calls = 0;
+    var svc = new SuggestService(Cfg(), _ =>
+    {
+        calls++;
+        if (calls == 1) throw new InvalidOperationException("segredo-interno-nao-vazar");
+        return Task.FromResult(Snapshot.Parse(fixtureSnapshot));
+    }, () => now, "fixture");
+    var server = new McpServer(svc);
+
+    var inputLines = string.Join("\n",
+        """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"quota_suggest_target","arguments":{"provider":"claude","model":"claude-sonnet-5-5","profile":"short"}}}""",
+        """{"jsonrpc":"2.0","id":2,"method":42}""",
+        """{invalid-json""",
+        """{"jsonrpc":"2.0","id":3,"method":"ping"}""",
+        """{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"quota_suggest_target","arguments":{"provider":"claude","model":"claude-sonnet-5-5","profile":"short"}}}""");
+
+    using var reader = new StringReader(inputLines);
+    using var writer = new StringWriter();
+    await server.RunAsync(reader, writer, CancellationToken.None);
+
+    var replies = writer.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => JsonNode.Parse(l)!.AsObject()).ToList();
+    Check(replies.Count == 5, $"esperadas 5 respostas, vieram {replies.Count}");
+    Check(SafeJson.TryGetInt32(replies[0]["error"]?["code"], out var c0) && c0 == -32603, $"esperado -32603, veio {replies[0].ToJsonString()}");
+    Check(!replies[0].ToJsonString().Contains("segredo-interno"), "erro interno não pode vazar detalhe da exceção");
+    Check(SafeJson.TryGetInt32(replies[1]["error"]?["code"], out var c1) && c1 == -32600, replies[1].ToJsonString());
+    Check(SafeJson.TryGetInt32(replies[2]["error"]?["code"], out var c2) && c2 == -32700, replies[2].ToJsonString());
+    Check(replies[3]["result"] is JsonObject, $"ping deveria funcionar após falhas: {replies[3].ToJsonString()}");
+    Check(replies[4]["result"]?["structuredContent"]?["recommendation"]?["providerInstanceId"]?.GetValue<string>() == "claudeAgent_x2", replies[4].ToJsonString());
+
+    // Cancellation stops RunAsync cleanly.
+    using var cts = new CancellationTokenSource();
+    cts.Cancel();
+    var canceled = false;
+    try { await server.RunAsync(new StringReader("""{"jsonrpc":"2.0","id":1,"method":"ping"}"""), new StringWriter(), cts.Token); }
+    catch (OperationCanceledException) { canceled = true; }
+    Check(canceled, "RunAsync deve propagar OperationCanceledException quando o token é cancelado");
+});
+
+await Test("McpServer.ParseRequest: aceita models mistos e ignora entradas primitivas ou com id não-string", async () =>
+{
+    var args = JsonNode.Parse("""
+    {
+      "provider": "antigravity",
+      "model": "gemini-4-neon",
+      "profile": "short",
+      "availableInstances": [
+        {
+          "providerInstanceId": "antigravity_y1",
+          "driverKind": "antigravity",
+          "models": ["gemini-4-neon", 123, true, null, ["nested"], {"id": 456}, {"id": false}, {"id": "claude-opus-5-5"}]
+        }
+      ]
+    }
+    """)!.AsObject();
+
+    var req = McpServer.ParseRequest(args);
+    Check(req.Catalog is { Count: 1 }, "esperada 1 instância no catálogo");
+    var models = req.Catalog![0].Models;
+    Check(models.Count == 2 && models[0] == "gemini-4-neon" && models[1] == "claude-opus-5-5", $"modelos inesperados: [{string.Join(", ", models)}]");
+    await Task.CompletedTask;
+});
+
+await Test("Recommender.Suggest: accountId ou providerInstanceId duplicados não lançam ArgumentException", async () =>
+{
+    var dupSnap = Snap(
+        ("acc_fx_c1", "claude", [Lim("session", 20), Lim("weekly", 20)]),
+        ("acc_fx_c1", "claude", [Lim("session", 99), Lim("weekly", 99)]),
+        ("acc_fx_c2", "claude", [Lim("session", 40), Lim("weekly", 40)]));
+    var dupCatalog = new List<CatalogInstance>
+    {
+        Inst("claudeAgent_x1", "claudeAgent", "claude-sonnet-5-5"),
+        Inst("claudeAgent_x1", "claudeAgent", "other-model"),
+        Inst("claudeAgent_x2", "claudeAgent", "claude-sonnet-5-5"),
+    };
+
+    var r = Run("claude", "claude-sonnet-5-5", "short", snap: dupSnap, catalog: dupCatalog);
+    Check(r.Recommendation?.ProviderInstanceId == "claudeAgent_x1", $"primeira entrada válida deveria vencer, veio {r.Recommendation?.ProviderInstanceId}: {r.Reason}");
+    await Task.CompletedTask;
+});
+
+await Test("LanBridgeClient: ok não-booleano ou error/iv/data não-string lançam RouterException(bridge_error)", async () =>
+{
+    var badPayloads = new[]
+    {
+        """{"ok":"true","iv":"AAAAAAAAAAAAAAAA","data":"AAAAAAAAAAAAAAAAAAAAAA=="}""",
+        """{"ok":1}""",
+        """{"ok":null}""",
+        """{"ok":false,"error":123}""",
+        """{"ok":false,"error":{"nested":true}}""",
+        """{"ok":true,"iv":123,"data":"AAAAAAAAAAAAAAAAAAAAAA=="}""",
+        """{"ok":true,"iv":"AAAAAAAAAAAAAAAA","data":456}""",
+    };
+
+    foreach (var payload in badPayloads)
+    {
+        var port = FreePort();
+        var listener = new TcpListener(IPAddress.Loopback, port);
+        listener.Start();
+        var serve = Task.Run(async () =>
+        {
+            using var c = await listener.AcceptTcpClientAsync();
+            var s = c.GetStream();
+            var reqLenBuf = new byte[4];
+            await s.ReadExactlyAsync(reqLenBuf);
+            var reqLen = BinaryPrimitives.ReadUInt32BigEndian(reqLenBuf);
+            var reqBuf = new byte[reqLen];
+            await s.ReadExactlyAsync(reqBuf);
+            var respBytes = Encoding.UTF8.GetBytes(payload);
+            var respLenBuf = new byte[4];
+            BinaryPrimitives.WriteUInt32BigEndian(respLenBuf, (uint)respBytes.Length);
+            await s.WriteAsync(respLenBuf);
+            await s.WriteAsync(respBytes);
+            await s.FlushAsync();
+        });
+
+        try
+        {
+            var lan = new LanBridgeClient(port, TimeSpan.FromSeconds(2));
+            string? code = null;
+            try { await lan.GetSnapshotJsonAsync("test-token", "host-1"); }
+            catch (RouterException ex) { code = ex.Code; }
+            Check(code == "bridge_error", $"payload {payload} deveria retornar bridge_error, veio {code ?? "sem erro"}");
+        }
+        finally
+        {
+            await serve.WaitAsync(TimeSpan.FromSeconds(3)).ContinueWith(_ => { });
+            listener.Stop();
+        }
+    }
+});
+
+await Test("Snapshot.Parse: schemaVersion ponto flutuante, fora da faixa ou não-numérico lança RouterException", async () =>
+{
+    var cases = new[]
+    {
+        """{"schemaVersion":1.5,"accounts":[]}""",
+        """{"schemaVersion":1.0,"accounts":[]}""",
+        """{"schemaVersion":9999999999999,"accounts":[]}""",
+        """{"schemaVersion":-9999999999999,"accounts":[]}""",
+        """{"schemaVersion":"1","accounts":[]}""",
+        """{"accounts":[]}""",
+    };
+
+    foreach (var json in cases)
+    {
+        string? code = null;
+        try { Snapshot.Parse(json); }
+        catch (RouterException ex) { code = ex.Code; }
+        Check(code is "snapshot_invalid" or "snapshot_unsupported", $"esperado snapshot_invalid/snapshot_unsupported para {json}, veio {code ?? "sem erro"}");
+    }
+    await Task.CompletedTask;
+});
+
+await Test("Recarga de isEnabled preserva último estado conhecido em IOException e UnauthorizedAccessException", async () =>
+{
+    var step = 0;
+    var probe = RouterConfig.CreateEnabledReloadProbe(() =>
+    {
+        step++;
+        return step switch
+        {
+            1 => throw new IOException("arquivo bloqueado temporariamente"),
+            2 => false,
+            3 => throw new IOException("arquivo bloqueado durante off"),
+            4 => throw new UnauthorizedAccessException("permissão temporária"),
+            5 => true,
+            _ => true
+        };
+    }, initialEnabled: true);
+
+    var svc = new SuggestService(Cfg(), _ => Task.FromResult(Snapshot.Parse(fixtureSnapshot)), () => now, "fixture", probe);
+    var server = new McpServer(svc);
+    const string callJson = """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"quota_suggest_target","arguments":{"provider":"claude","model":"claude-sonnet-5-5","profile":"short"}}}""";
+
+    // Step 1: transient IOException while lastKnown == true → stays enabled and recommends.
+    var r1 = await server.HandleAsync(callJson, CancellationToken.None);
+    Check(r1!["result"]!["structuredContent"]!["recommendation"]?["providerInstanceId"]?.GetValue<string>() == "claudeAgent_x2", $"passo 1: {r1.ToJsonString()}");
+
+    // Step 2: reloaded as false → router_off.
+    var r2 = await server.HandleAsync(callJson, CancellationToken.None);
+    Check(r2!["result"]!["structuredContent"]!["noRecommendation"]?["code"]?.GetValue<string>() == "router_off", $"passo 2: {r2.ToJsonString()}");
+
+    // Step 3: transient IOException while lastKnown == false → preserves false (router_off).
+    var r3 = await server.HandleAsync(callJson, CancellationToken.None);
+    Check(r3!["result"]!["structuredContent"]!["noRecommendation"]?["code"]?.GetValue<string>() == "router_off", $"passo 3: {r3.ToJsonString()}");
+
+    // Step 4: transient UnauthorizedAccessException while lastKnown == false → preserves false (router_off).
+    var r4 = await server.HandleAsync(callJson, CancellationToken.None);
+    Check(r4!["result"]!["structuredContent"]!["noRecommendation"]?["code"]?.GetValue<string>() == "router_off", $"passo 4: {r4.ToJsonString()}");
+
+    // Step 5: reloaded as true → resumes recommending.
+    var r5 = await server.HandleAsync(callJson, CancellationToken.None);
+    Check(r5!["result"]!["structuredContent"]!["recommendation"]?["providerInstanceId"]?.GetValue<string>() == "claudeAgent_x2", $"passo 5: {r5.ToJsonString()}");
 });
 
 Console.WriteLine($"\n{passed} passaram, {failures.Count} falharam.");

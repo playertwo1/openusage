@@ -1,0 +1,41 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+
+[*.{yml,yaml,json,xml,csproj,props,targets}]
+indent_size = 2
+
+[*.md]
+trim_trailing_whitespace = false
+
+[*.{ps1,iss}]
+end_of_line = lf
+
+[Windows/**/*.cs]
+csharp_preserve_single_line_blocks = true
+csharp_preserve_single_line_statements = true
+# Pre-existing style/design analyzer rules disabled to preserve existing Windows codebase conventions
+# while keeping correctness, nullability, disposal, and security analyzers at error severity.
+dotnet_diagnostic.CA1051.severity = none
+dotnet_diagnostic.CA1068.severity = none
+dotnet_diagnostic.CA1305.severity = none
+dotnet_diagnostic.CA1310.severity = none
+dotnet_diagnostic.CA1720.severity = none
+dotnet_diagnostic.CA1822.severity = none
+dotnet_diagnostic.CA1859.severity = none
+dotnet_diagnostic.CA1861.severity = none
+
+[Windows/*.Tests/**.cs]
+dotnet_diagnostic.CA1001.severity = none
+dotnet_diagnostic.CA1050.severity = none
+dotnet_diagnostic.CA1826.severity = none
+dotnet_diagnostic.CA1847.severity = none
+dotnet_diagnostic.CA1860.severity = none
+dotnet_diagnostic.CA1862.severity = none
+dotnet_diagnostic.CA2201.severity = none

@@ -164,7 +164,7 @@ class RemainingQuotaAlertTest {
 
     @Test
     fun exactEqualityOnFiveThresholdsWithoutRoundingAndIndependentAccountsWindows() {
-        val evaluator = AlertEvaluator()
+        val evaluator = StatefulAlertEvaluator()
         val host = "host-notebook-1"
         val prefs = AlertPreferences()
         val t0 = Instant.parse("2026-12-01T12:40:00Z")
@@ -206,7 +206,7 @@ class RemainingQuotaAlertTest {
 
     @Test
     fun jump63To18To9AndFirstLowSnapshotEmitOnlyMostCritical() {
-        val evaluator = AlertEvaluator()
+        val evaluator = StatefulAlertEvaluator()
         val host = "host-1"
         val prefs = AlertPreferences()
         val t0 = Instant.parse("2026-12-01T12:00:00Z")
@@ -257,7 +257,7 @@ class RemainingQuotaAlertTest {
 
     @Test
     fun recovery29To34To29ReAlertsWhileOutOfOrderAndDuplicatesDoNot() {
-        val evaluator = AlertEvaluator()
+        val evaluator = StatefulAlertEvaluator()
         val host = "host-1"
         val prefs = AlertPreferences()
         val t0 = Instant.parse("2026-12-01T12:00:00Z")
@@ -331,7 +331,7 @@ class RemainingQuotaAlertTest {
 
     @Test
     fun rejectsStaleOfflineUndefinedWindowAndMissingWindowId() {
-        val evaluator = AlertEvaluator()
+        val evaluator = StatefulAlertEvaluator()
         val host = "host-1"
         val prefs = AlertPreferences()
         val now = Instant.parse("2026-12-01T12:40:00Z")
@@ -777,7 +777,7 @@ class RemainingQuotaAlertTest {
 
     @Test
     fun resetNotificationsDepletedToRestoredAndOptInToggleEvenWithBandsOff() {
-        val evaluator = AlertEvaluator()
+        val evaluator = StatefulAlertEvaluator()
         val host = "host-reset-1"
         val t0 = Instant.parse("2026-12-01T12:00:00Z")
         val reset1 = Instant.parse("2026-12-01T15:00:00Z")
@@ -836,7 +836,7 @@ class RemainingQuotaAlertTest {
 
     @Test
     fun resetNotificationsWindowShiftJitterSuppressionAndStaleRejection() {
-        val evaluator = AlertEvaluator()
+        val evaluator = StatefulAlertEvaluator()
         val host = "host-reset-shift"
         val prefs = AlertPreferences(
             enabledRemainingBands = emptySet(),
@@ -1124,7 +1124,7 @@ class RemainingQuotaAlertTest {
 
     @Test
     fun resetNotificationsEmitWhenRemainingAlertsDisabledAndSuppressWhenBothDisabled() {
-        val evaluator = AlertEvaluator()
+        val evaluator = StatefulAlertEvaluator()
         val host = "host-reset-decoupled"
         val t0 = Instant.parse("2026-12-01T12:00:00Z")
         val reset1 = Instant.parse("2026-12-01T15:00:00Z")
@@ -1171,9 +1171,34 @@ class RemainingQuotaAlertTest {
         assertEquals(null, restored.single().band)
 
         // With both alertsEnabled=false and enableResetNotifications=false -> both threshold and reset are suppressed.
-        val evaluator2 = AlertEvaluator()
+        val evaluator2 = StatefulAlertEvaluator()
         assertTrue(evaluator2.evaluate(host, snapshotOf(10.0, t0), bothOffPrefs, t0.plusSeconds(10), true).isEmpty())
         assertTrue(evaluator2.evaluate(host, snapshotOf(100.0, t0.plusSeconds(60)), bothOffPrefs, t0.plusSeconds(65), true).isEmpty())
         assertTrue(evaluator2.evaluate(host, snapshotOf(0.0, t0.plusSeconds(120)), bothOffPrefs, t0.plusSeconds(125), true).isEmpty())
+    }
+
+    private class StatefulAlertEvaluator {
+        private val states = LinkedHashMap<com.openusage.companion.data.AlertWindowKey, com.openusage.companion.data.AlertWindowState>()
+
+        fun evaluate(
+            host: String,
+            snapshot: SnapshotV1,
+            prefs: AlertPreferences,
+            now: Instant,
+            connectionOnline: Boolean,
+            ttl: Duration? = snapshot.effectiveTtl(),
+        ): List<com.openusage.companion.data.LocalAlertRecord> {
+            val result = AlertEvaluator.evaluatePure(
+                host = host,
+                snapshot = snapshot,
+                prefs = prefs,
+                now = now,
+                connectionOnline = connectionOnline,
+                ttl = ttl,
+                existingStates = states,
+            )
+            states.putAll(result.updatedStates)
+            return result.emitted
+        }
     }
 }

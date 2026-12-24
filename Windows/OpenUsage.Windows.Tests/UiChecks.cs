@@ -84,14 +84,14 @@ public static class UiChecks
                 {
                     var args = new System.Windows.Input.MouseButtonEventArgs(
                         System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left)
-                        { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent };
+                    { RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent };
                     button.RaiseEvent(args);
                     Check(args.Handled, "Mouse Press On Collapsed Icon Pill Must Be Handled By Drag Handler");
                     return;
                 }
                 ((C.Border)view.Content).RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(
                     System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left)
-                    { RoutedEvent = UIElement.MouseLeftButtonDownEvent });
+                { RoutedEvent = UIElement.MouseLeftButtonDownEvent });
             }
             Press();
             Check(!toggleStore.State.Display.MiniCollapsed, "Clicking The Icon Pill Must Expand The Widget");
@@ -424,6 +424,7 @@ public static class UiChecks
         CheckOverviewFavoritesAndWindowPriority(directory);
         CheckSettingsDialogsAndMiniWidgetUx(directory);
         CheckMiniWidgetSeverityCues();
+        CheckDialogPolishAccountsLayoutAndOverviewRecovery(directory);
     }
 
     private static void CheckReauthenticationAndInlineRecovery(string directory, string? renderPath)
@@ -1934,6 +1935,132 @@ public static class UiChecks
         var ptCritPill = (C.Button)collapsed.Content;
         Check(AutomationProperties.GetName(ptCritPill).EndsWith(". Crítico") && Equals(ptCritPill.ToolTip, AutomationProperties.GetName(ptCritPill)),
             "Critical Collapsed Mini Pill Must Localize Status In pt-BR");
+    }
+
+    private static void CheckDialogPolishAccountsLayoutAndOverviewRecovery(string directory)
+    {
+        var enDisplay = new DisplayPreferences { Theme = ColorTheme.Dark, Language = AppLanguage.En };
+
+        // 1. Dark theme RadioButton style + FocusRing.
+        var radioHost = new C.StackPanel();
+        var radio = new C.RadioButton { Content = "Option A" };
+        radioHost.Children.Add(radio);
+        PresentationTheme.Apply(radioHost, enDisplay);
+        Render(radioHost, 200, 40, null);
+        Check(ReferenceEquals(radio.FocusVisualStyle, radioHost.TryFindResource("FocusRing")),
+            "Dark Theme RadioButton Must Use FocusRing FocusVisualStyle");
+
+        // 2. Rename dialog: ScrollViewer, blank-submit inline validation, IsCancel on Cancel.
+        var sampleAccount = new Account(Guid.NewGuid(), ProviderKind.Claude, "Work", new Credential("tok"));
+        var (renameDialog, renameInput) = MainForm.CreateRenameDialog(sampleAccount, enDisplay);
+        using (renameDialog)
+        {
+            var renameSurface = (FrameworkElement)renameDialog.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
+            Render(renameSurface, 390, 205, null);
+            Check(Descendants(renameSurface).OfType<C.ScrollViewer>().Any(), "Rename Dialog Must Wrap Content In ScrollViewer");
+            var saveBtn = Descendants(renameSurface).OfType<C.Button>().Single(b => Equals(b.Content, "Save"));
+            var cancelBtn = Descendants(renameSurface).OfType<C.Button>().Single(b => Equals(b.Content, "Cancel"));
+            Check(cancelBtn.IsCancel, "Rename Dialog Cancel Button Must Set IsCancel");
+            renameInput.Text = "   ";
+            Click(saveBtn);
+            Check(Descendants(renameSurface).OfType<C.TextBlock>().Any(t => t.Visibility == Visibility.Visible && t.Text == "Enter an account name."),
+                "Blank Rename Submit Must Show Inline Validation Error");
+            renameInput.Text = "Personal";
+            Check(!Descendants(renameSurface).OfType<C.TextBlock>().Any(t => t.Visibility == Visibility.Visible && t.Text == "Enter an account name."),
+                "Typing Non-Empty Name Must Clear Rename Validation Error");
+        }
+
+        // 3. LoginPromptForm: blank code submit inline validation + IsCancel on Cancel.
+        using (var cts = new CancellationTokenSource())
+        using (var prompt = new LoginPromptForm(new LoginPrompt("Paste code", AcceptsPastedCode: true), cts.Token, enDisplay))
+        {
+            var surface = (FrameworkElement)prompt.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
+            Render(surface, 550, 470, null);
+            var continueBtn = Descendants(surface).OfType<C.Button>().Single(b => Equals(b.Content, "Continue"));
+            var cancelBtn = Descendants(surface).OfType<C.Button>().Single(b => Equals(b.Content, "Cancel"));
+            Check(cancelBtn.IsCancel, "LoginPromptForm Cancel Button Must Set IsCancel");
+            Click(continueBtn);
+            Check(Descendants(surface).OfType<C.TextBlock>().Any(t => t.Visibility == Visibility.Visible && t.Text == "Paste the authorization code before continuing."),
+                "Blank LoginPromptForm Submit Must Show Inline Validation Error");
+            var codeBox = Descendants(surface).OfType<C.TextBox>().Single(t => AutomationProperties.GetName(t) == "Authorization Code");
+            codeBox.Text = "abc123";
+            Check(!Descendants(surface).OfType<C.TextBlock>().Any(t => t.Visibility == Visibility.Visible && t.Text == "Paste the authorization code before continuing."),
+                "Typing Code Must Clear LoginPromptForm Validation Error");
+            cts.Cancel();
+        }
+
+        // 4. Overview staleness badge + single-account Retry + unified recovery actions.
+        var overviewDir = Path.Combine(directory, "overview-recovery");
+        var overviewStore = new AccountStore(overviewDir);
+        overviewStore.Edit(s => { s.Display.Language = AppLanguage.En; s.Display.Theme = ColorTheme.Light; s.Display.RefreshInterval = RefreshInterval.FiveMinutes; });
+        var a1 = new Account(Guid.NewGuid(), ProviderKind.Claude, "Alpha", new Credential("tok-1"));
+        var a2 = new Account(Guid.NewGuid(), ProviderKind.Claude, "Beta", new Credential("tok-2"));
+        overviewStore.Add(a1);
+        var now = new DateTimeOffset(2026, 4, 20, 12, 0, 0, TimeSpan.Zero);
+        var overview = new DashboardView(manage: false);
+        PresentationTheme.Apply(overview, overviewStore.State.Display);
+        IReadOnlySet<Guid>? retriedIds = null;
+        overview.RefreshAccountsRequested += ids => retriedIds = ids;
+
+        var singleStatuses = new Dictionary<Guid, AccountStatus>
+        {
+            [a1.Id] = new()
+            {
+                Snapshot = new UsageSnapshot("Max", [new Metric("Session", 30, ResetsAt: now.AddHours(2))]),
+                FetchedAt = now.AddMinutes(-20),
+                Error = "Could not reach the provider.",
+                NeedsReauth = false
+            }
+        };
+        overview.Render(overviewStore, singleStatuses, now);
+        Render(overview, 440, 500, null);
+        Check(Descendants(overview).OfType<C.TextBlock>().Any(t => t.Text == "Out of date"),
+            "Stale Overview Account Must Render Out Of Date Badge");
+        var retryBtn = Descendants(overview).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Retry Alpha");
+        Click(retryBtn);
+        Check(retriedIds is not null && retriedIds.SetEquals([a1.Id]),
+            "Clicking Overview Retry Button Must Request Refresh For That Account");
+
+        // Unified card with 1 transient error -> Retry; 1 reauth -> direct Sign In Again; 2 reauth -> Open Accounts.
+        overviewStore.Add(a2);
+        overviewStore.Edit(s => s.Display.UnifyAccounts = true);
+        retriedIds = null;
+        var unifiedTransient = new Dictionary<Guid, AccountStatus>
+        {
+            [a1.Id] = new() { Snapshot = new UsageSnapshot("Max", [new Metric("Session", 20)]), FetchedAt = now.AddMinutes(-20) },
+            [a2.Id] = new() { Error = "timeout", NeedsReauth = false, FetchedAt = now.AddMinutes(-1) }
+        };
+        overview.Render(overviewStore, unifiedTransient, now);
+        Render(overview, 440, 500, null);
+        Check(Descendants(overview).OfType<C.TextBlock>().Any(t => t.Text == "Out of date"),
+            "Stale Unified Overview Card Must Render Out Of Date Badge");
+        Click(Descendants(overview).OfType<C.Button>().Single(b => Equals(b.Content, "Retry")));
+        Check(retriedIds is not null && retriedIds.SetEquals([a2.Id]),
+            "Unified Card Transient Error Retry Must Target Only Errored Account IDs");
+
+        Account? reauthed = null;
+        overview.SignInAgainRequested += acc => reauthed = acc;
+        var unifiedOneReauth = new Dictionary<Guid, AccountStatus>
+        {
+            [a1.Id] = new() { Snapshot = new UsageSnapshot("Max", [new Metric("Session", 20)]), FetchedAt = now },
+            [a2.Id] = new() { Error = "expired", NeedsReauth = true, FetchedAt = now }
+        };
+        overview.Render(overviewStore, unifiedOneReauth, now);
+        Render(overview, 440, 500, null);
+        Click(Descendants(overview).OfType<C.Button>().Single(b => Equals(b.Content, "Sign In Again")));
+        Check(reauthed?.Id == a2.Id, "Unified Card With One Reauth Error Must Invoke Direct SignInAgainRequested");
+
+        var manageOpened = false;
+        overview.ManageRequested += () => manageOpened = true;
+        var unifiedTwoReauth = new Dictionary<Guid, AccountStatus>
+        {
+            [a1.Id] = new() { Error = "expired", NeedsReauth = true, FetchedAt = now },
+            [a2.Id] = new() { Error = "expired", NeedsReauth = true, FetchedAt = now }
+        };
+        overview.Render(overviewStore, unifiedTwoReauth, now);
+        Render(overview, 440, 500, null);
+        Click(Descendants(overview).OfType<C.Button>().Single(b => Equals(b.Content, "Open Accounts")));
+        Check(manageOpened, "Unified Card With Multiple Reauth Errors Must Offer Open Accounts");
     }
 
     private static void Render(FrameworkElement element, double width, double height, string? path)

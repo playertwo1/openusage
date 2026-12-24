@@ -19,7 +19,7 @@ class SimulatedCompanionRepository(
     private val fixtureReader: (String) -> String,
     initialZoneId: ZoneId = CompanionUiState.DEFAULT_DISPLAY_ZONE,
 ) : CompanionRepository {
-    private val alertEvaluator = AlertEvaluator()
+    private val alertWindowStates = LinkedHashMap<AlertWindowKey, AlertWindowState>()
     private val _state = MutableStateFlow(CompanionUiState(zoneId = initialZoneId))
     override val state: StateFlow<CompanionUiState> = _state.asStateFlow()
 
@@ -36,7 +36,7 @@ class SimulatedCompanionRepository(
         }
         val online = scenario != SimulationScenario.OFFLINE_STALE
         if (scenario == SimulationScenario.VALID) {
-            alertEvaluator.clear()
+            alertWindowStates.clear()
         }
         _state.update {
             it.copy(
@@ -89,7 +89,7 @@ class SimulatedCompanionRepository(
                     preventTemporalRetraction(_state.value.snapshot, parsed.snapshot)
                 }
                 val current = _state.value
-                val newAlerts = alertEvaluator.evaluate(
+                val newAlerts = evaluateAlerts(
                     host = current.hostUrl,
                     snapshot = merged,
                     prefs = current.alertPrefs,
@@ -118,7 +118,7 @@ class SimulatedCompanionRepository(
             _state.update { it.copy(pairingError = validationError) }
             return false
         }
-        alertEvaluator.clear()
+        alertWindowStates.clear()
         val rawValid = fixtureReader(SimulationScenario.VALID.assetPath)
         _state.update {
             it.copy(
@@ -149,7 +149,7 @@ class SimulatedCompanionRepository(
     }
 
     override fun disconnectAndClearLocalData() {
-        alertEvaluator.clear()
+        alertWindowStates.clear()
         _state.update {
             it.copy(
                 isPaired = false,
@@ -268,7 +268,7 @@ class SimulatedCompanionRepository(
     private fun reevaluateCurrentAlerts() {
         val current = _state.value
         val snap = current.snapshot ?: return
-        val newAlerts = alertEvaluator.evaluate(
+        val newAlerts = evaluateAlerts(
             host = current.hostUrl,
             snapshot = snap,
             prefs = current.alertPrefs,
@@ -283,6 +283,27 @@ class SimulatedCompanionRepository(
                 )
             }
         }
+    }
+
+    private fun evaluateAlerts(
+        host: String,
+        snapshot: com.openusage.companion.model.SnapshotV1,
+        prefs: AlertPreferences,
+        now: Instant,
+        connectionOnline: Boolean,
+        ttl: java.time.Duration?,
+    ): List<LocalAlertRecord> {
+        val result = AlertEvaluator.evaluatePure(
+            host = host,
+            snapshot = snapshot,
+            prefs = prefs,
+            now = now,
+            connectionOnline = connectionOnline,
+            ttl = ttl,
+            existingStates = alertWindowStates,
+        )
+        alertWindowStates.putAll(result.updatedStates)
+        return result.emitted
     }
 
     private fun validatePairingInput(url: String, code: String): String? {

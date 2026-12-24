@@ -159,14 +159,14 @@ class M2M3M4IntegrationTest {
         assertEquals(1, reloaded.favorites.size)
         assertEquals(3, reloaded.alertHistory.size)
 
-        val evaluator2 = AlertEvaluator().apply { restoreStates(reloaded.windowStates) }
-        val repeatAlerts = evaluator2.evaluate(
+        val repeatAlerts = AlertEvaluator.evaluatePure(
             host = host,
             snapshot = snap,
             prefs = AlertPreferences(notificationsPermissionGranted = true),
             now = Instant.parse("2026-12-01T12:45:00Z"),
             connectionOnline = true,
-        )
+            existingStates = reloaded.windowStates,
+        ).emitted
         assertTrue("Persisted dedup key must prevent duplicate alert after restart", repeatAlerts.isEmpty())
 
         // Disconnect wipes both SQLite and Keystore token.

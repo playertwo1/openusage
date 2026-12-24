@@ -92,6 +92,9 @@ public static class AmpChecks
             Check(next.AccessToken == renewed && next.RefreshToken == "refresh-2", "WorkOS rotates the refresh token on every renewal");
             Check(next.ExpiresAt?.ToUnixTimeSeconds() == exp, "The expiry is the access token's exp");
             Check(next.Extras?["account_identity"] == "amp:user_1", "The account identity survives a renewal");
+            var renewedAt = DateTimeOffset.FromUnixTimeSeconds(exp).AddMinutes(-5);
+            Check(!ProviderLogin.NeedsRefresh(ProviderKind.Amp, next, renewedAt), "Freshly renewed 5-minute Amp token must not immediately need refresh");
+            Check(ProviderLogin.NeedsRefresh(ProviderKind.Amp, next, DateTimeOffset.FromUnixTimeSeconds(exp).AddMinutes(-1)), "Amp token at 1 minute before expiry must need refresh");
         }
 
         // A refused renewal asks to sign in again.

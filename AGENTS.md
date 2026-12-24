@@ -71,6 +71,7 @@ two defaults with the owner before choosing — never pick silently:
 ### macOS
 
 ```sh
+swift format lint --strict --recursive Sources Tests
 swift build
 script/test_quiet.sh [--filter <Suite>]
 ./script/build_and_run.sh verify
@@ -92,24 +93,53 @@ Requires Temurin Java 17 (matches `.github/workflows/android-companion.yml`):
 
 ```sh
 cd Android
-./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :AndroidSharedUI:lintDebug :app:assembleDebug
 ```
 
-Runs all Robolectric unit tests, strict Android lint, and debug APK assembly, writing Roborazzi
-screenshots under `Android/app/screenshots/`.
+Runs all Robolectric unit tests, strict Android lint (including `AndroidSharedUI`), and debug APK
+assembly, writing Roborazzi screenshots under `Android/app/screenshots/`.
 
-### Windows and QuotaRouter (`Windows/`)
+### Android Standalone (`AndroidStandalone/`)
+
+Requires Temurin Java 17 (matches `.github/workflows/android-mobile.yml`):
+
+```sh
+cd AndroidStandalone
+./gradlew --no-daemon :core:test :app:testDebugUnitTest :app:lintDebug :AndroidSharedUI:lintDebug :app:assembleDebug
+```
+
+Runs core JVM tests, Robolectric Compose tests, strict Android lint (including `AndroidSharedUI`),
+and debug APK assembly.
+
+### Windows, CLI, and QuotaRouter (`Windows/`)
 
 Requires the .NET 10 SDK on Windows (matches `.github/workflows/windows.yml`):
 
 ```powershell
 ./script/windows.ps1 build
+./script/windows.ps1 format
 ./script/windows.ps1 test
 ```
 
-`build` compiles both `OpenUsage.Windows` and `OpenUsage.QuotaRouter` in `Release` mode. `test` runs
-both `OpenUsage.Windows.Tests` and `OpenUsage.QuotaRouter.Tests` in `Release` mode, failing immediately
-if either project fails.
+`build` compiles `OpenUsage.Windows`, `OpenUsage.Cli`, and `OpenUsage.QuotaRouter` in `Release` mode
+with `Windows/Directory.Build.props` (`AnalysisLevel=latest-recommended`, `TreatWarningsAsErrors=true`).
+`format` verifies formatting across all six Windows projects. `test` runs `OpenUsage.Windows.Tests`,
+`OpenUsage.Cli.Tests`, and `OpenUsage.QuotaRouter.Tests` in `Release` mode, failing immediately if any
+project fails.
+
+### Repository Hygiene & Pre-Commit
+
+Run `python3 script/check_hygiene.py` locally (or install `.pre-commit-config.yaml` via `pre-commit install`)
+to enforce tracked file size limits and disallowed binary extensions before pushing.
+
+### Platform Release Workflows
+
+- macOS releases ship via `.github/workflows/release.yml` (tags `v0.7.x+`, Sparkle appcast on `gh-pages`).
+- Windows releases ship via `.github/workflows/release-windows.yml` (tags `windows-v*`).
+- Android Companion releases ship via `.github/workflows/release-android-companion.yml` (tags `android-companion-v*`).
+- Android Standalone releases ship via `.github/workflows/release-android-mobile.yml` (tags `android-mobile-v*`).
+- Windows and Android releases publish with `make_latest: false`, `SHA256SUMS.txt`, and SLSA build-provenance
+  attestations via `.github/workflows/reusable-publish-release.yml`.
 
 ## Pull Requests
 
