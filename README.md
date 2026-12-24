@@ -22,7 +22,10 @@ Session limits, weekly usage, pace projections, and reset times — in your syst
 
 This fork extends [Robin Ebers' OpenUsage](https://github.com/robinebers/openusage) with a native **Windows** desktop edition (C# / .NET 10 WinForms + WPF), a native **Android Companion** app (Kotlin / Jetpack Compose + Glance Widget), **multi-transport local & remote sync** (Same-Wi-Fi LAN, Bluetooth LE GATT, and Tailscale Serve), and an optional local **Quota Router** for AI coding agents.
 
-> **Latest Release — Windows v0.2.11:**
+> **Latest Release — Windows v0.2.14 & Android Companion v0.2.13:**
+> - Fixes for paused accounts, the usage alert queue, the limits cache and the `openusage` CLI on Windows; remaining-quota alert and Bluetooth pairing screen fixes on Android.
+>
+> **Previous — Windows v0.2.11:**
 > - **Configurable refresh interval:** choose how often Windows refreshes usage in Settings; the polling timers follow it.
 > - **Settings, dialog and Mini Widget UX:** fixes to the Windows Settings page, dialogs and the Mini Widget.
 > - **High Contrast and tooltips:** High Contrast Mini backgrounds, exact reset times, empty Favorites recovery and icon tooltips are fixed.
@@ -40,7 +43,7 @@ This fork extends [Robin Ebers' OpenUsage](https://github.com/robinebers/openusa
 > - **Automatic Same-Wi-Fi Connection (`openusage-lan-v1`):** Paired phones automatically discover and sync with the Windows PC on the same Wi-Fi network over port `18737`, authenticated with **HMAC-SHA256** and encrypted with **AES-256-GCM** (tokens never cross the network).
 > - **Smart Auto-Transport Priority:** Android `Auto` mode now tries **Same Wi-Fi → Bluetooth LE → Tailscale Serve** seamlessly, falling back to cached SQLite readings when offline.
 > - **Windows Lifecycle Hardening:** Added WPF `Dispatcher.UnhandledException` handling, multi-monitor sleep/wake guards in the Mini Widget, and structured lifecycle event logging (`Start`, `Exit`, `ProcessExit`, `SessionEnding`, `WpfDispatcher`) in `%LOCALAPPDATA%\OpenUsage.Windows\errors.log`.
-> - See releases: [Windows v0.2.11](https://github.com/playertwo1/openusage/releases/tag/windows-v0.2.11) · [Android v0.2.11](https://github.com/playertwo1/openusage/releases/tag/android-v0.2.11).
+> - See releases: [Windows v0.2.14](https://github.com/playertwo1/openusage/releases/tag/windows-v0.2.14) · [Android v0.2.13](https://github.com/playertwo1/openusage/releases/tag/android-v0.2.13).
 
 ---
 
@@ -48,7 +51,7 @@ This fork extends [Robin Ebers' OpenUsage](https://github.com/robinebers/openusa
 
 | | Windows | Android Companion | macOS |
 |---|---|---|---|
-| **Download** | [Installer x64 · v0.2.11](https://github.com/playertwo1/openusage/releases/download/windows-v0.2.11/OpenUsage-Setup-x64.exe) · [Portable](https://github.com/playertwo1/openusage/releases/download/windows-v0.2.11/OpenUsage-windows-x64-v0.2.11.exe) | [Signed APK · v0.2.11](https://github.com/playertwo1/openusage/releases/download/android-v0.2.11/OpenUsage-android-0.2.11.apk) | [Universal DMG](https://github.com/robinebers/openusage/releases/latest) |
+| **Download** | [Installer x64 · v0.2.14](https://github.com/playertwo1/openusage/releases/download/windows-v0.2.14/OpenUsage-Setup-x64.exe) · [Portable](https://github.com/playertwo1/openusage/releases/download/windows-v0.2.14/OpenUsage-windows-x64-v0.2.14.exe) | [Signed APK · v0.2.13](https://github.com/playertwo1/openusage/releases/download/android-v0.2.13/OpenUsage-android-0.2.13.apk) | [Universal DMG](https://github.com/robinebers/openusage/releases/latest) |
 | **Requirements** | Windows 10 or 11 (x64) | Android 10+ (API 29+) | macOS 15 Sequoia or later (Apple Silicon / Intel) |
 | **Install** | Run `OpenUsage-Setup-x64.exe`: installs for your user (no admin), adds a Start menu entry, an uninstaller in Apps and launch at sign-in. The portable `.exe` also runs without installing. No separate .NET runtime needed. | Install the signed APK and pair with OpenUsage Windows via QR Code, Bluetooth, or pairing code. | Open the DMG and drag OpenUsage to Applications (or `brew install --cask openusage`). |
 | **Updates** | Download a newer release and replace the `.exe`. | Install the newer signed APK over the existing app (preserves keystore & paired hosts). | Signed, notarized in-app Sparkle updates. |
