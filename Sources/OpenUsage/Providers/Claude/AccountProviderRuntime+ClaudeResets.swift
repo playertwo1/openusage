@@ -62,7 +62,8 @@ extension AccountProviderRuntime {
         // A claim whose answer never arrived may have landed. Retrying it under its original request id
         // lets Anthropic answer `already_used` instead of spending another reset from the same grant.
         let unsettled = session.resetGrants.unsettledClaim
-        let requestID = unsettled?.grantID == grantID ? unsettled?.requestID ?? redeemRequestID : redeemRequestID
+        let hadUnsettled = unsettled?.grantID == grantID
+        let requestID = hadUnsettled ? unsettled?.requestID ?? redeemRequestID : redeemRequestID
         guard Self.matches(grantID, Self.grantIDPattern), Self.matches(requestID, Self.requestIDPattern) else {
             AppLog.error(tag, "\(cardID) reset claim: refusing a malformed grant id or request id")
             return .failed(.refused)
@@ -80,6 +81,9 @@ extension AccountProviderRuntime {
             return .failed(ResetClaimFailure(error))
         }
 
+        // Remember the request id before anything leaves the machine: if the POST is cancelled or dies
+        // unexpectedly, the next attempt must replay it.
+        session.resetGrants.unsettledClaim = (grantID, requestID)
         let response: HTTPResponse
         do {
             response = try await ClaudeUsageClient(httpClient: http).claimResetGrant(
@@ -93,12 +97,19 @@ extension AccountProviderRuntime {
         }
         let succeeded = (200..<300).contains(response.statusCode)
         let body = succeeded ? ProviderParse.jsonObject(response.body) : nil
-        if body?["result"] != nil {
-            session.resetGrants.unsettledClaim = nil
-        } else if succeeded || response.statusCode >= 500 {
-            session.resetGrants.unsettledClaim = (grantID, requestID)
-        }
         let outcome = ClaudeUsageMapper.resetClaimOutcome(from: response)
+        let keepUnsettled: Bool = switch outcome {
+        case .success, .nothingToReset, .noCredit, .unavailableNow:
+            false
+        case .unconfirmed:
+            true
+        case .failed(let failure):
+            hadUnsettled
+                || response.statusCode == 408
+                || response.statusCode >= 500
+                || (succeeded && failure == .refused)
+        }
+        session.resetGrants.unsettledClaim = keepUnsettled ? (grantID, requestID) : nil
         if outcome == .success {
             AppLog.info(tag, "\(cardID) reset claim: claimed (HTTP \(response.statusCode))")
         } else {
