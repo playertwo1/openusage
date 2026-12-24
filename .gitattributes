@@ -1,0 +1,14 @@
+# Enforce LF line endings across all platforms (matches .editorconfig end_of_line = lf)
+# so Windows git checkouts with core.autocrlf=true do not rewrite text files to CRLF.
+* text=auto eol=lf
+
+# Binary files
+*.car binary
+*.gif binary
+*.icns binary
+*.ico binary
+*.jar binary
+*.jpeg binary
+*.jpg binary
+*.png binary
+*.webp binary
