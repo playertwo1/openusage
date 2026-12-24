@@ -22,7 +22,8 @@ internal sealed class ReauthenticateForm : Form
     public ReauthenticateForm(AccountStore store, Api api, Account account)
         : this(store, account, new ProviderLogin(api).SignInAsync,
             account.Kind == ProviderKind.Capy ? (key, ct) => UsageMappers.CapyBalanceBodyAsync(api, new Credential(key), ct)
-                : account.Kind.OffersConsoleSignIn() ? (key, ct) => new UsageService(api).FetchAsync(account.Kind, new Credential(key), ct) : null) { }
+                : account.Kind.OffersConsoleSignIn() ? (key, ct) => new UsageService(api).FetchAsync(account.Kind, new Credential(key), ct) : null)
+    { }
 
     internal ReauthenticateForm(
         AccountStore store,
@@ -145,7 +146,7 @@ internal sealed class ReauthenticateForm : Form
             Orientation = C.Orientation.Horizontal,
             HorizontalAlignment = W.HorizontalAlignment.Right
         };
-        var cancelButton = DialogSurface.Button(S("Main.Cancel"), Close);
+        var cancelButton = DialogSurface.Button(S("Main.Cancel"), Close, isCancel: true);
         cancelButton.Margin = new W.Thickness(0, 0, 8, 0);
         actionButton = DialogSurface.Button(S(usesApiKey ? "Reauth.ActionApiKey" : "Reauth.ActionOAuth"), () => _ = SubmitAsync(), primary: true, isDefault: true);
         actionButton.Margin = new W.Thickness(0);

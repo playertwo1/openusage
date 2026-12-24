@@ -43,7 +43,8 @@ public sealed class Api : IDisposable
                 HttpStatusCode.Forbidden => "The Provider Denied Access. Check The Account's Plan And Permissions.",
                 HttpStatusCode.TooManyRequests => "The Provider Is Rate Limiting Requests. Try Again Later.",
                 _ => $"The Provider Returned HTTP {(int)response.StatusCode}. Try Again Later."
-            }, (int)response.StatusCode, retryAfterDelay: RetryAfterDelay(response)) { ResponseBody = errorBody };
+            }, (int)response.StatusCode, retryAfterDelay: RetryAfterDelay(response))
+            { ResponseBody = errorBody };
         }
         try
         {

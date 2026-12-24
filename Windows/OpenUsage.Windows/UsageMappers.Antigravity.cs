@@ -54,7 +54,9 @@ public static partial class UsageMappers
         var idValue = F(paid, "id").Text();
         var plan = idValue switch
         {
-            "g1-pro-tier" => "Google AI Pro", "g1-ultra-tier" => "Google AI Ultra", "g1-ultra-lite-tier" => "Google AI Ultra Lite",
+            "g1-pro-tier" => "Google AI Pro",
+            "g1-ultra-tier" => "Google AI Ultra",
+            "g1-ultra-lite-tier" => "Google AI Ultra Lite",
             _ => F(paid, "name").Text() ?? F(F(assist, "currentTier"), "name").Text()
         };
         if (plan is not null)

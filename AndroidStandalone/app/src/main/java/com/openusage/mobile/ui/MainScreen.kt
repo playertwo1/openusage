@@ -27,11 +27,15 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -67,39 +71,52 @@ import com.openusage.ui.GroupItemDivider
 import com.openusage.ui.GroupedCard
 import com.openusage.ui.resolveProviderVisual
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainScreen(
     viewModel: MainViewModel,
     clock: () -> Long = System::currentTimeMillis,
 ) {
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
+    val isLoaded by viewModel.isLoaded.collectAsStateWithLifecycle()
+    val loadError by viewModel.loadError.collectAsStateWithLifecycle()
     val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
     val refreshingAccountIds by viewModel.refreshingAccountIds.collectAsStateWithLifecycle()
     val signIn by viewModel.signIn.collectAsStateWithLifecycle()
     var choosingProvider by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<Account?>(null) }
     var showingSettings by rememberSaveable { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(viewModel) {
+        viewModel.userMessages.collect { message ->
+            snackbarHostState.showSnackbar(message)
+        }
+    }
     NotificationPermissionRequest(hasAccounts = accounts.isNotEmpty())
-    val app = LocalContext.current.applicationContext as MobileApp
-    val savedOrder by app.providerOrder.order.collectAsStateWithLifecycle()
-    var notificationsAllowed by remember { mutableStateOf(app.notifier.systemAllows()) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { notificationsAllowed = app.notifier.systemAllows() }
+    val app = LocalContext.current.applicationContext as? MobileApp
+    val savedOrder by (app?.providerOrder?.order ?: remember { MutableStateFlow(emptyList<String>()) }).collectAsStateWithLifecycle()
+    var notificationsAllowed by remember { mutableStateOf(app?.notifier?.systemAllows() ?: true) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { notificationsAllowed = app?.notifier?.systemAllows() ?: true }
     if (showingSettings) {
         SettingsScreen(onBack = {
             showingSettings = false
-            notificationsAllowed = app.notifier.systemAllows()
+            notificationsAllowed = app?.notifier?.systemAllows() ?: true
         })
         return
     }
     val now by rememberStartedClockMillis(clock = clock)
 
-    Scaffold { padding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+    ) { padding ->
+        val content: @Composable () -> Unit = {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
                 item(key = "header") {
                     MainHeader(
                         refreshing = refreshing,
@@ -116,9 +133,20 @@ fun MainScreen(
                     }
                 }
 
-                if (accounts.isEmpty()) {
+                if (!isLoaded) {
+                    item(key = "loading") {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.semantics { contentDescription = "Carregando contas" },
+                            )
+                        }
+                    }
+                } else if (accounts.isEmpty()) {
                     item(key = "empty") {
-                        EmptyState(Modifier.fillMaxWidth().padding(vertical = 32.dp), viewModel.loadError) { choosingProvider = true }
+                        EmptyState(Modifier.fillMaxWidth().padding(vertical = 32.dp), loadError) { choosingProvider = true }
                     }
                 }
 
@@ -164,6 +192,18 @@ fun MainScreen(
                         }
                     }
                 }
+            }
+        }
+        if (accounts.isNotEmpty()) {
+            PullToRefreshBox(
+                isRefreshing = refreshing,
+                onRefresh = viewModel::refreshAll,
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                content()
+            }
+        } else {
+            content()
         }
     }
 
@@ -335,7 +375,7 @@ private fun EmptyState(modifier: Modifier, loadError: String?, onAdd: () -> Unit
 private fun NotificationPermissionRequest(hasAccounts: Boolean) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
     val context = LocalContext.current
-    val store = (context.applicationContext as MobileApp).notificationSettings
+    val store = (context.applicationContext as? MobileApp)?.notificationSettings ?: return
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     LaunchedEffect(hasAccounts) {
         val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED

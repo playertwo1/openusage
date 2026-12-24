@@ -127,6 +127,122 @@ public static class LoginChecks
         }, timeout.Token);
         Check(prompted && polls == 2 && login.Label == "test-user", "device polling survives authorization_pending");
         Check(login.Credential.Extras?["account_identity"] == "github:123", "device identity");
+
+        // slow_down backs off by +5s and still completes when access_token arrives.
+        var slowPolls = 0;
+        var pollTimes = new List<DateTimeOffset>();
+        using (var slowApi = new Api(new ReplyHandler(request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path == "/login/oauth/access_token") pollTimes.Add(DateTimeOffset.UtcNow);
+            var status = HttpStatusCode.OK;
+            var body = path switch
+            {
+                "/login/device/code" => "{\"device_code\":\"device\",\"user_code\":\"SLOW-1\",\"verification_uri\":\"https://github.com/login/device\",\"expires_in\":30,\"interval\":1}",
+                "/login/oauth/access_token" when ++slowPolls == 1 => "{\"error\":\"slow_down\"}",
+                "/login/oauth/access_token" => "{\"access_token\":\"authorized-slow\"}",
+                "/user" => "{\"login\":\"slow-user\",\"id\":456}",
+                _ => throw new Exception("Unexpected Slow Login Request")
+            };
+            if (body.Contains("slow_down")) status = HttpStatusCode.BadRequest;
+            return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body) });
+        })))
+        {
+            using var slowTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var slowLogin = await new ProviderLogin(slowApi).SignInAsync(ProviderKind.Copilot, async (_, token) =>
+            {
+                await Task.Delay(Timeout.Infinite, token);
+                return null;
+            }, slowTimeout.Token);
+            Check(slowPolls == 2 && slowLogin.Label == "slow-user", "device polling survives slow_down");
+            Check(pollTimes.Count == 2 && (pollTimes[1] - pollTimes[0]).TotalSeconds >= 5.0, "slow_down increases polling interval by 5 seconds");
+        }
+
+        // expired_token throws expected ProviderException.
+        using (var expiredApi = new Api(new ReplyHandler(request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            var body = path == "/login/device/code"
+                ? "{\"device_code\":\"device\",\"user_code\":\"EXP-1\",\"verification_uri\":\"https://github.com/login/device\",\"expires_in\":30,\"interval\":1}"
+                : "{\"error\":\"expired_token\"}";
+            return Task.FromResult(new HttpResponseMessage(path == "/login/device/code" ? HttpStatusCode.OK : HttpStatusCode.BadRequest) { Content = new StringContent(body) });
+        })))
+        {
+            try
+            {
+                await new ProviderLogin(expiredApi).SignInAsync(ProviderKind.Copilot, async (_, token) => { await Task.Delay(Timeout.Infinite, token); return null; }, CancellationToken.None);
+                Check(false, "expired_token must fail");
+            }
+            catch (ProviderException error)
+            {
+                Check(error.Message == "Device Sign-In Expired. Please Try Again.", "expired_token message mismatch: " + error.Message);
+            }
+        }
+
+        // Provider-specific access_denied messages for Copilot, OpenCode, and Amp.
+        foreach (var (kind, startPath, expectedDenied) in new[]
+        {
+            (ProviderKind.Copilot, "/login/device/code", "Device Sign-In Was Denied."),
+            (ProviderKind.OpenCode, "/console/auth/device/code", "OpenCode Device Sign-In Was Denied."),
+            (ProviderKind.Amp, "/user_management/authorize/device", "Amp Device Sign-In Was Denied.")
+        })
+        {
+            using var deniedApi = new Api(new ReplyHandler(request =>
+            {
+                var isStart = request.RequestUri!.AbsolutePath == startPath;
+                var body = isStart
+                    ? "{\"device_code\":\"device\",\"user_code\":\"DENY-1\",\"verification_uri\":\"https://example.com/device\",\"expires_in\":30,\"interval\":1}"
+                    : "{\"error\":\"access_denied\"}";
+                return Task.FromResult(new HttpResponseMessage(isStart ? HttpStatusCode.OK : HttpStatusCode.BadRequest) { Content = new StringContent(body) });
+            }));
+            try
+            {
+                await new ProviderLogin(deniedApi).SignInAsync(kind, async (_, token) => { await Task.Delay(Timeout.Infinite, token); return null; }, CancellationToken.None);
+                Check(false, $"{kind} access_denied must fail");
+            }
+            catch (ProviderException error)
+            {
+                Check(error.Message == expectedDenied, $"{kind} access_denied message mismatch: {error.Message}");
+            }
+        }
+
+        // Strict callers reject missing expires_in while Amp defaults to 300 seconds.
+        foreach (var (kind, startPath) in new[]
+        {
+            (ProviderKind.Copilot, "/login/device/code"),
+            (ProviderKind.OpenCode, "/console/auth/device/code")
+        })
+        {
+            using var missingExpiryApi = new Api(new ReplyHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("{\"device_code\":\"device\",\"user_code\":\"NOEXP-1\",\"verification_uri\":\"https://example.com/device\",\"interval\":1}")
+            })));
+            try
+            {
+                await new ProviderLogin(missingExpiryApi).SignInAsync(kind, async (_, token) => { await Task.Delay(Timeout.Infinite, token); return null; }, CancellationToken.None);
+                Check(false, $"{kind} missing expires_in must fail");
+            }
+            catch (ProviderException) { }
+        }
+        using (var ampDefaultExpiryApi = new Api(new ReplyHandler(request =>
+        {
+            var isStart = request.RequestUri!.AbsolutePath == "/user_management/authorize/device";
+            var body = isStart
+                ? "{\"device_code\":\"device\",\"user_code\":\"AMP-300\",\"verification_uri\":\"https://example.com/device\",\"interval\":1}"
+                : "{\"error\":\"access_denied\"}";
+            return Task.FromResult(new HttpResponseMessage(isStart ? HttpStatusCode.OK : HttpStatusCode.BadRequest) { Content = new StringContent(body) });
+        })))
+        {
+            try
+            {
+                await new ProviderLogin(ampDefaultExpiryApi).AmpAsync(async (_, token) => { await Task.Delay(Timeout.Infinite, token); return null; }, CancellationToken.None);
+                Check(false, "Amp default-300 test expected access_denied after start");
+            }
+            catch (ProviderException error)
+            {
+                Check(error.Message == "Amp Device Sign-In Was Denied.", "Amp missing expires_in must default to 300 and proceed to polling");
+            }
+        }
     }
 
     private static async Task RefreshChecksAsync()

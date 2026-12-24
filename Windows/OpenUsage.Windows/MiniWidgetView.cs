@@ -97,7 +97,8 @@ public sealed class MiniWidgetView : C.UserControl
             var pillAlert = HighestAlert(rows, display);
             var iconPill = new C.Button
             {
-                Tag = DockRadius(dockedEdges), BorderThickness = DockBorder(dockedEdges),
+                Tag = DockRadius(dockedEdges),
+                BorderThickness = DockBorder(dockedEdges),
                 Padding = iconPillVertical ? new W.Thickness(8, 12, 8, 12) : new W.Thickness(12, 8, 12, 8),
                 Content = icons
             };
@@ -123,8 +124,14 @@ public sealed class MiniWidgetView : C.UserControl
         grip.Margin = vertical ? new W.Thickness(0, 0, 0, 3) : new W.Thickness(0, 0, 5, 0); panel.Children.Add(grip);
         foreach (var row in rows) panel.Children.Add(Cell(row, display, vertical));
         if (rows.Count == 0) panel.Children.Add(MiniParts.Text(AppStrings.Get("Mini.NoUsageYet", display), 11, "Muted"));
-        var pill = new C.Border { CornerRadius = new W.CornerRadius(14), BorderThickness = new W.Thickness(1), Cursor = W.Input.Cursors.Arrow,
-            Padding = new W.Thickness(8, 5, 8, 5), Child = panel };
+        var pill = new C.Border
+        {
+            CornerRadius = new W.CornerRadius(14),
+            BorderThickness = new W.Thickness(1),
+            Cursor = W.Input.Cursors.Arrow,
+            Padding = new W.Thickness(8, 5, 8, 5),
+            Child = panel
+        };
         pill.SetResourceReference(C.Border.BackgroundProperty, "Surface");
         pill.SetResourceReference(C.Border.BorderBrushProperty, "Border");
         pill.MouseLeftButtonDown += (_, e) => { if (e.ChangedButton == W.Input.MouseButton.Left) PressStarted?.Invoke(); };

@@ -1560,7 +1560,7 @@ public static class RefreshConcurrencyChecks
         Check(cursorCalls == 7 && cursorSnap.Metrics.Any(m => m.Label == "Requests"), $"Expected 7 Cursor calls, saw {cursorCalls}");
         Check(swCursor.ElapsedMilliseconds < 450, $"Expected 2-wave Cursor refresh (<450ms), took {swCursor.ElapsedMilliseconds}ms");
 
-        // 10-account weekly persistence benchmark: per-account UI-thread RecordWeekly (before) vs off-UI-thread RecordWeeklyBatch (after)
+        // 10-account weekly persistence benchmark: per-account single-item UI-thread writes vs batched off-UI-thread writes
         const int weeklyAccountCount = 10;
         var benchNow = DateTimeOffset.Parse("2026-12-28T12:00:00Z");
         var weeklySnap = new UsageSnapshot("Pro", [new("Weekly", 20, ResetsAt: benchNow.AddDays(5))]);
@@ -1585,7 +1585,7 @@ public static class RefreshConcurrencyChecks
             };
             var swUi = Stopwatch.StartNew();
             foreach (var account in beforeAccounts)
-                beforeStore.RecordWeekly(account, weeklySnap, benchNow);
+                beforeStore.RecordWeeklyBatch([(account, weeklySnap, benchNow)]);
             swUi.Stop();
             baselineUiBlockMs = swUi.ElapsedMilliseconds;
             return Task.CompletedTask;

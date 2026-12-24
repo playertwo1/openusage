@@ -171,7 +171,7 @@ final class WidgetDataStore {
             for (index, entry) in eligible.enumerated() {
                 let provider = entry.provider
                 let snapshot = entry.snapshot
-                group.addTask { @MainActor in
+                group.addTask { [provider, snapshot] in
                     guard let updated = await provider.refreshHourlyReads(of: snapshot) else { return nil }
                     return (index, updated)
                 }

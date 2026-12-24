@@ -14,37 +14,12 @@ public sealed partial class ProviderLogin
     public async Task<LoginResult> AmpAsync(Func<LoginPrompt, CancellationToken, Task<string?>> prompt, CancellationToken ct)
     {
         var start = await api.SendAsync(HttpMethod.Post, AmpDeviceUrl, body: new Dictionary<string, string> { ["client_id"] = AmpClient }, ct: ct);
-        var code = Required(start, "device_code");
         var userCode = Required(start, "user_code");
         string? verification = null;
         foreach (var candidate in new[] { AmpVerificationPage + "?user_code=" + Uri.EscapeDataString(userCode), start["verification_uri_complete"].Text(), start["verification_uri"].Text() })
             if (Uri.TryCreate(candidate, UriKind.Absolute, out var uri) && uri.Scheme == "https" && !string.IsNullOrEmpty(uri.Host)) { verification = uri.AbsoluteUri; break; }
         if (verification is null) throw Json.Invalid();
-        var expiry = start["expires_in"].Number() ?? 300;
-        if (expiry is not > 0 or > 86400) throw Json.Invalid();
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(expiry));
-        var interval = PollInterval(start["interval"].Number(), 5);
-        var data = await PromptDuringAsync(new LoginPrompt("Enter This Code In Your Browser To Sign In.", verification, userCode), prompt, async token =>
-        {
-            while (true)
-            {
-                await Task.Delay(TimeSpan.FromSeconds(interval), token);
-                var response = await api.SendAsync(HttpMethod.Post, AmpAuthenticateUrl, body: new Dictionary<string, string>
-                {
-                    ["client_id"] = AmpClient, ["device_code"] = code, ["grant_type"] = "urn:ietf:params:oauth:grant-type:device_code"
-                }, ct: token, allowOAuthError: true);
-                if (!string.IsNullOrEmpty(response["access_token"].Text())) return response;
-                switch (response["error"].Text())
-                {
-                    case "authorization_pending": break;
-                    case "slow_down": interval += 5; break;
-                    case "expired_token": throw new ProviderException("Device Sign-In Expired. Please Try Again.");
-                    case "access_denied": throw new ProviderException("Amp Device Sign-In Was Denied.");
-                    default: throw new ProviderException("Device Sign-In Failed. Please Try Again.");
-                }
-            }
-        }, timeout.Token);
+        var data = await PollDeviceCodeAsync(start, AmpClient, AmpAuthenticateUrl, verification, "Amp Device Sign-In Was Denied.", prompt, ct, defaultExpirySeconds: 300);
         var credential = Token(data);
         var balance = await AmpUsage.FetchBodyAsync(api, credential, ct);
         var userId = Jwt(credential.AccessToken)?["sub"].Text();

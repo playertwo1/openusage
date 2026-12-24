@@ -135,6 +135,11 @@ fun AccountCard(
                         onClick = onReauthenticate,
                         modifier = Modifier.fillMaxWidth().padding(end = 12.dp, top = 4.dp),
                     )
+                } else if (!isRefreshing) {
+                    RetryButton(
+                        onClick = onRefresh,
+                        modifier = Modifier.fillMaxWidth().padding(end = 12.dp, top = 4.dp),
+                    )
                 }
                 if (hasQuotaLines) {
                     HorizontalDivider(
@@ -146,6 +151,14 @@ fun AccountCard(
             }
             sessionMetric?.let { QuotaLine("5h", it, providerVisual.accentColor) }
             weeklyMetric?.let { QuotaLine("Semanal", it, providerVisual.accentColor) }
+            if (!expanded) {
+                Text(
+                    text = updatedText(account.lastUpdatedMillis, now),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CompanionTokens.TextSecondary,
+                    modifier = Modifier.padding(end = 12.dp),
+                )
+            }
         }
 
         if (expanded) {
@@ -179,6 +192,27 @@ fun AccountCard(
                 Text(updatedText(account.lastUpdatedMillis, now), style = MaterialTheme.typography.labelSmall, color = CompanionTokens.TextSecondary)
             }
         }
+    }
+}
+
+@Composable
+private fun RetryButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    FilledTonalButton(
+        onClick = onClick,
+        modifier = modifier.defaultMinSize(minHeight = CompanionTokens.MinTouchTarget),
+        shape = CircleShape,
+        colors = ButtonDefaults.filledTonalButtonColors(
+            containerColor = CompanionTokens.ActionAccent.copy(alpha = 0.16f),
+            contentColor = CompanionTokens.ActionAccent,
+        ),
+    ) {
+        Text(
+            text = "Tentar novamente",
+            style = MaterialTheme.typography.labelLarge,
+        )
     }
 }
 

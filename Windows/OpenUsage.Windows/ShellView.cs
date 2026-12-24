@@ -68,7 +68,13 @@ public sealed partial class ShellView : WpfUserControl
             settings.Measure(new System.Windows.Size(width, double.PositiveInfinity)); content = settings.DesiredSize.Height;
         }
         else content = (currentPage == "Accounts" ? Accounts : Dashboard).MeasureContentHeight(width) + (currentPage == "Overview" ? 46 : 0);
-        return (content + 100) * scale;
+        double bannerHeight = 0;
+        if (updateBanner is { Visibility: Visibility.Visible })
+        {
+            updateBanner.Measure(new System.Windows.Size(width, double.PositiveInfinity));
+            bannerHeight = updateBanner.DesiredSize.Height;
+        }
+        return (content + bannerHeight + 100) * scale;
     }
 
     public ShellView(AccountStore store, bool launchAtLogin)
@@ -103,6 +109,8 @@ public sealed partial class ShellView : WpfUserControl
         settingsButton = IconButton("Settings", "Settings", () => Navigate("Settings"));
         navigation.Add("Settings", settingsButton); actions.Children.Add(settingsButton);
         Grid.SetColumn(actions, 1); header.Children.Add(actions); root.Children.Add(header);
+        var banner = CreateUpdateBanner();
+        Grid.SetRow(banner, 1); root.Children.Add(banner);
         Grid.SetRow(pageHost, 2); root.Children.Add(pageHost);
 
         var footer = new Grid { Margin = new Thickness(20, 9, 16, 14) };
@@ -163,12 +171,14 @@ public sealed partial class ShellView : WpfUserControl
         else if (page == "Accounts")
         {
             syncSettingsDisplayState = null;
+            syncSettingsUpdateState = null;
             pageHost.Content = Accounts;
             Accounts.Render(store, statuses);
         }
         else
         {
             syncSettingsDisplayState = null;
+            syncSettingsUpdateState = null;
             if (overviewPage is null)
             {
                 overviewPage = new Grid();
@@ -279,6 +289,7 @@ public sealed partial class ShellView : WpfUserControl
         var addLabel = AppStrings.Get("Footer.AddAccount", display);
         addButton.Content = IconLabel("Add", addLabel);
         AutomationProperties.SetName(addButton, addLabel);
+        SyncUpdateBanner();
     }
 
     private void EditDisplay(Action<DisplayPreferences> update)
