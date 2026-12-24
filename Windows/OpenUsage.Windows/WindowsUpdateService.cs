@@ -163,8 +163,7 @@ public sealed class WindowsUpdateService : IDisposable
             cleaned = cleaned[1..];
         var plus = cleaned.IndexOf('+');
         if (plus >= 0) cleaned = cleaned[..plus];
-        var dash = cleaned.IndexOf('-');
-        if (dash >= 0) return false;
+        if (cleaned.Contains('-')) return false;
         var parts = cleaned.Split('.');
         if (parts.Length is < 3 or > 4) return false;
         if (parts.Length == 4 && (!int.TryParse(parts[3], NumberStyles.None, CultureInfo.InvariantCulture, out var rev) || rev != 0))
