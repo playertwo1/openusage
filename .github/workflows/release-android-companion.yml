@@ -89,6 +89,14 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v5
 
+      - name: Cache Robolectric Maven artifacts
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: ${{ runner.os }}-robolectric-m2-${{ hashFiles('Android/gradle/libs.versions.toml', 'Android/app/build.gradle.kts') }}
+          restore-keys: |
+            ${{ runner.os }}-robolectric-m2-
+
       - name: Decode release keystore
         env:
           KEYSTORE_B64: ${{ secrets.OPENUSAGE_ANDROID_KEYSTORE_B64 }}

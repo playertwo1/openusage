@@ -2,6 +2,10 @@
 # so Windows git checkouts with core.autocrlf=true do not rewrite text files to CRLF.
 * text=auto eol=lf
 
+# Windows batch scripts require CRLF line endings
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
 # Binary files
 *.car binary
 *.gif binary

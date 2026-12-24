@@ -27,6 +27,13 @@ jobs:
           java-version: '17'
       # Caches Gradle dependencies between runs, so a Maven Central rate limit (HTTP 429) can't fail the build.
       - uses: gradle/actions/setup-gradle@v5
+      - name: Cache Robolectric Maven artifacts
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: ${{ runner.os }}-robolectric-m2-${{ hashFiles('Android/gradle/libs.versions.toml', 'Android/app/build.gradle.kts') }}
+          restore-keys: |
+            ${{ runner.os }}-robolectric-m2-
       - name: Test, Lint And Build
         working-directory: Android
         run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :AndroidSharedUI:lintDebug :app:assembleDebug
