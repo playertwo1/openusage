@@ -67,7 +67,8 @@ public enum UpdateInstallKind
 public sealed record UpdateInstallResult(
     UpdateInstallKind Kind,
     string? InstallerPath = null,
-    string? ErrorMessage = null);
+    string? ErrorMessage = null,
+    Task<int>? InstallerExitTask = null);
 
 public enum UpdateInstallStage
 {
@@ -100,7 +101,7 @@ public sealed class WindowsUpdateService : IDisposable
     private readonly string currentVersionString;
     private readonly SemVer currentVersion;
     private readonly string updatesDirectory;
-    private readonly Action<string, string> launchInstaller;
+    private readonly Func<string, string, CancellationToken, Task<int>?> launchInstaller;
     private readonly Lock cacheGate = new();
     private string? cachedEtag;
     private UpdateRelease? cachedLatestRelease;
@@ -112,7 +113,8 @@ public sealed class WindowsUpdateService : IDisposable
         HttpMessageHandler? handler = null,
         string? currentVersion = null,
         string? updatesDirectory = null,
-        Action<string, string>? launchInstaller = null)
+        Action<string, string>? launchInstaller = null,
+        Func<string, string, CancellationToken, Task<int>?>? launchInstallerAsync = null)
     {
         client = handler is null
             ? new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
@@ -127,7 +129,14 @@ public sealed class WindowsUpdateService : IDisposable
 
         client.DefaultRequestHeaders.UserAgent.ParseAdd($"OpenUsage/{currentVersionString}");
         this.updatesDirectory = updatesDirectory ?? Path.Combine(AccountStore.DataDirectory, "updates");
-        this.launchInstaller = launchInstaller ?? DefaultLaunchInstaller;
+        this.launchInstaller = launchInstallerAsync
+            ?? (launchInstaller is not null
+                ? (path, args, _) =>
+                {
+                    launchInstaller(path, args);
+                    return null;
+                }
+        : DefaultLaunchInstaller);
     }
 
     public static string ReadAssemblyVersion()
@@ -245,6 +254,7 @@ public sealed class WindowsUpdateService : IDisposable
     public async Task<UpdateCheckResult> CheckForUpdatesAsync(CancellationToken ct = default)
     {
         var now = DateTimeOffset.UtcNow;
+        CleanupOldFiles();
         try
         {
             string? etag;
@@ -442,9 +452,13 @@ public sealed class WindowsUpdateService : IDisposable
             onStageChanged?.Invoke(UpdateInstallStage.LaunchingInstaller);
             try
             {
-                launchInstaller(finalPath, SilentInstallerArguments);
+                var exitTask = launchInstaller(finalPath, SilentInstallerArguments, ct);
                 AppLog.Event($"UpdateInstallerLaunched tag={release.TagName}");
-                return new UpdateInstallResult(UpdateInstallKind.Launched, InstallerPath: finalPath);
+                return new UpdateInstallResult(UpdateInstallKind.Launched, InstallerPath: finalPath, InstallerExitTask: exitTask);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -537,9 +551,12 @@ public sealed class WindowsUpdateService : IDisposable
 
     private void CleanupOldFiles()
     {
+        if (!Directory.Exists(updatesDirectory)) return;
         try
         {
             foreach (var file in Directory.EnumerateFiles(updatesDirectory, "*.tmp"))
+                TryDeleteFile(file);
+            foreach (var file in Directory.EnumerateFiles(updatesDirectory, "OpenUsage-Setup-x64-*.exe"))
                 TryDeleteFile(file);
         }
         catch (IOException) { }
@@ -553,9 +570,31 @@ public sealed class WindowsUpdateService : IDisposable
         catch (UnauthorizedAccessException) { }
     }
 
-    private static void DefaultLaunchInstaller(string installerPath, string arguments)
+    internal static Task<int> DefaultLaunchInstaller(string installerPath, string arguments, CancellationToken ct)
+        => LaunchInstallerProcess(installerPath, arguments, ct, Process.Start);
+
+    internal static Task<int> LaunchInstallerProcess(
+        string installerPath,
+        string arguments,
+        CancellationToken ct,
+        Func<ProcessStartInfo, Process?> startProcess)
     {
-        Process.Start(new ProcessStartInfo(installerPath, arguments) { UseShellExecute = false });
+        var process = startProcess(new ProcessStartInfo(installerPath, arguments) { UseShellExecute = false })
+            ?? throw new InvalidOperationException("Installer process failed to start.");
+        return MonitorInstallerProcessAsync(process, ct);
+    }
+
+    private static async Task<int> MonitorInstallerProcessAsync(Process process, CancellationToken ct)
+    {
+        try
+        {
+            await process.WaitForExitAsync(ct).ConfigureAwait(false);
+            return process.ExitCode;
+        }
+        finally
+        {
+            process.Dispose();
+        }
     }
 
     public void Dispose() => client.Dispose();
