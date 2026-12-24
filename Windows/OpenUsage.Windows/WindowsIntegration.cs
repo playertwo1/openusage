@@ -10,6 +10,34 @@ internal static partial class WindowsIntegration
     // Settings → Apps → Startup and Task Manager record their on/off switch here, separately from Run.
     private const string StartupApprovedKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
     private const string RunValue = "OpenUsage.Windows";
+    internal const string InnoUninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\{8C3F2B6E-4E0B-4C59-9A0B-6F1D2E7A5B31}_is1";
+
+    public static bool IsInstalledViaInnoSetup()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(InnoUninstallKey);
+            if (key is null) return false;
+            var installLocation = key.GetValue("InstallLocation") as string;
+            return IsInstalledViaInnoSetup(uninstallKeyExists: true, installLocation, Environment.ProcessPath);
+        }
+        catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or IOException)
+        {
+            return false;
+        }
+    }
+
+    internal static bool IsInstalledViaInnoSetup(bool uninstallKeyExists, string? installLocation, string? processPath)
+    {
+        if (!uninstallKeyExists) return false;
+        if (string.IsNullOrWhiteSpace(installLocation) || string.IsNullOrWhiteSpace(processPath)) return true;
+        var processDir = Path.GetDirectoryName(processPath);
+        if (string.IsNullOrWhiteSpace(processDir)) return false;
+        return string.Equals(NormalizeDirectoryPath(processDir), NormalizeDirectoryPath(installLocation), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string NormalizeDirectoryPath(string path)
+        => path.Trim().Replace('/', '\\').TrimEnd('\\');
     public static bool LaunchAtLogin
     {
         get

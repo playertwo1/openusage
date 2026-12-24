@@ -181,6 +181,7 @@ public static class LocalizationChecks
         Check(texts.Contains("Ao entrar na sua conta do Windows, o OpenUsage fica na bandeja"), "Launch At Sign-In description must match spec");
         Check(texts.Contains("Idioma"), "Language row must be Idioma");
         Check(texts.Contains(AppStrings.Get("Settings.Group.MiniWidget", AppLanguage.PtBr)), "Mini Widget group must localize in pt-BR");
+        Check(texts.Contains(AppStrings.Get("Settings.Group.Updates", AppLanguage.PtBr)), "Updates group must localize in pt-BR");
         Check(texts.Contains(AppStrings.Get("Settings.Orientation.Hint", AppLanguage.PtBr)), "Orientation hint must render in pt-BR");
         Check(texts.Contains(AppStrings.Get("Settings.AlwaysOnTop.Hint", AppLanguage.PtBr)), "Always On Top hint must render in pt-BR");
         Check(texts.Contains(AppStrings.Get("Settings.LockPosition.Hint", AppLanguage.PtBr)), "Lock Position hint must render in pt-BR");
