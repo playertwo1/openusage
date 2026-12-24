@@ -77,6 +77,18 @@ script/test_quiet.sh [--filter <Suite>]
 ./script/build_and_run.sh verify
 ```
 
+Before code signing begins, `.github/workflows/release.yml` runs the macOS release pre-flight checks
+against the release tag. Run the same checks locally before tagging:
+
+```sh
+python3 script/check_hygiene.py
+swift test # or script/test_quiet.sh on an active Mac
+```
+
+`script/release.sh` bounds both `xcrun notarytool submit --wait` calls with `--timeout "${NOTARY_TIMEOUT:-20m}"`,
+and `.github/workflows/release.yml` validates `dist/SHA256SUMS.txt` via `shasum -a 256 -c SHA256SUMS.txt`
+in both `build` and `publish`.
+
 `script/test_quiet.sh` is the only way to run the tests on a Mac someone is using: the suite hosts real
 windows, and the script runs it niced, keeps it from taking the keyboard or the screen, and fails the
 run if a test process ever came to the front. The rename-focus tests need a key window, so they skip
