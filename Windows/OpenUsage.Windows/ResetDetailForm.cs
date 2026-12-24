@@ -45,7 +45,7 @@ internal sealed class ResetDetailForm : Form
         content.Children.Add(DialogSurface.Text(F("Resets.Subtitle", account.Kind.Name(), account.Label), 12, true));
         content.Children.Add(list);
         status.Margin = new W.Thickness(0, 12, 0, 12); content.Children.Add(status);
-        var buttons = new C.WrapPanel(); buttons.Children.Add(DialogSurface.Button(S("Resets.Close"), Close)); content.Children.Add(buttons);
+        var buttons = new C.WrapPanel(); buttons.Children.Add(DialogSurface.Button(S("Resets.Close"), Close, isCancel: true)); content.Children.Add(buttons);
         DialogSurface.Host(this, new C.ScrollViewer { Content = content, VerticalScrollBarVisibility = C.ScrollBarVisibility.Auto }, display);
         Render();
         FormClosing += (_, _) => lifetime.Cancel();
@@ -100,7 +100,11 @@ internal sealed class ResetDetailForm : Form
 
     private string TitleOf(ResetItem item) => !Portuguese ? item.Title : item.Kind switch
     {
-        ResetKind.Session => "Sessão", ResetKind.Weekly => "Semanal", ResetKind.Fable => "Fable", ResetKind.FullReset => "Reset completo", _ => "Outro"
+        ResetKind.Session => "Sessão",
+        ResetKind.Weekly => "Semanal",
+        ResetKind.Fable => "Fable",
+        ResetKind.FullReset => "Reset completo",
+        _ => "Outro"
     };
 
     /// <summary>The mappers describe a reset in English; in pt-BR the known phrasings are translated so the row never mixes languages.</summary>

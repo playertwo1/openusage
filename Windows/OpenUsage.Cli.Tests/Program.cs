@@ -257,6 +257,29 @@ try
         Check(code == 2, "Unknown account ID must exit 2");
     }
 
+    // 6f. amp and capy kinds (and account-scoped forms) return exit 4 on missing cache and exit 5 on corrupt cache
+    var corruptCache = Path.Combine(tempDir, "corrupt-amp-capy.json");
+    File.WriteAllText(corruptCache, "{not valid json");
+    foreach (var validFilter in new[] { "amp", "capy", "amp@1a2b3c4d", "capy@1a2b3c4d" })
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var missingCode = CliApp.Run([validFilter], stdout, stderr, missingCache, readNow);
+        Check(missingCode == 4, $"Missing cache for '{validFilter}' must exit 4, got {missingCode}");
+
+        stdout = new StringWriter();
+        stderr = new StringWriter();
+        var corruptCode = CliApp.Run([validFilter], stdout, stderr, corruptCache, readNow);
+        Check(corruptCode == 5, $"Corrupt cache for '{validFilter}' must exit 5, got {corruptCode}");
+    }
+    foreach (var badFilter in new[] { "amp@", "notaprovider@1a2b3c4d" })
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var badCode = CliApp.Run([badFilter], stdout, stderr, missingCache, readNow);
+        Check(badCode == 2, $"Malformed/unknown filter '{badFilter}' must exit 2, got {badCode}");
+    }
+
     // 7. --refresh
     Check(CliArguments.Parse(["--refresh"]) is { Refresh: true, ProviderId: null }, "--refresh parsing");
     {
@@ -312,6 +335,31 @@ try
     {
         var r = await Roundtrip("ERR boom", ["--refresh"], cachePath);
         Check(r.Code == 3 && r.Out.Contains("boom"), "ERR reply must exit 3");
+    }
+
+    // 7d. Stalled pipe server times out and returns exit 3
+    {
+        var name = "OpenUsage.Tests.Stall." + Guid.NewGuid().ToString("N");
+        Environment.SetEnvironmentVariable(pipeEnv, name);
+        using var server = new System.IO.Pipes.NamedPipeServerStream(
+            name, System.IO.Pipes.PipeDirection.InOut, 1,
+            System.IO.Pipes.PipeTransmissionMode.Byte,
+            System.IO.Pipes.PipeOptions.Asynchronous);
+        using var releaseServer = new CancellationTokenSource();
+        var serverTask = Task.Run(async () =>
+        {
+            await server.WaitForConnectionAsync(releaseServer.Token);
+            var b = new byte[64];
+            try { _ = await server.ReadAsync(b, releaseServer.Token); } catch (OperationCanceledException) { }
+            try { await Task.Delay(Timeout.Infinite, releaseServer.Token); } catch (OperationCanceledException) { }
+        });
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var code = await Task.Run(() => CliApp.Run(["--refresh"], stdout, stderr, cachePath, readNow, refreshTimeoutMs: 250));
+        releaseServer.Cancel();
+        try { await serverTask; } catch { }
+        Check(code == 3, $"Stalled pipe must exit 3, got {code}");
+        Check(stderr.ToString().Contains("timed out"), $"Stalled pipe must explain timeout on stderr, got: {stderr}");
     }
     Environment.SetEnvironmentVariable(pipeEnv, null);
 

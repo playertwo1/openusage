@@ -180,21 +180,6 @@ public sealed class AccountStore
         state.Accounts = kinds.SelectMany(k => state.Accounts.Where(a => a.Kind == k)).ToList();
     });
     // Weekly readings as the provider reported them, kept only for the current week so daily use can be shown.
-    public void RecordWeekly(Account account, UsageSnapshot snapshot, DateTimeOffset now)
-    {
-        if (MetricPresentation.Window(snapshot.Metrics, true, m => m.ResetsAt.HasValue) is not { } weekly || weekly.Percent is not { } percent) return;
-        var start = weekly.ResetsAt!.Value.AddDays(-7);
-        lock (gate)
-        {
-            if (!state.Accounts.Any(a => a.Id == account.Id)) return;
-            var existing = state.History.GetValueOrDefault(account.Id);
-            var current = existing?.Where(s => s.At >= start).ToList() ?? [];
-            var last = current.LastOrDefault();
-            if (last is not null && last.Percent == percent && now - last.At < TimeSpan.FromHours(6) && existing is not null && current.Count == existing.Count) return;
-            EditLocked(next => next.History[account.Id] = [.. current, new WeekSample(now, percent)]);
-        }
-    }
-
     public void RecordWeeklyBatch(IEnumerable<(Account Account, UsageSnapshot Snapshot, DateTimeOffset At)> entries)
     {
         var candidates = new List<(Guid AccountId, DateTimeOffset Start, DateTimeOffset At, double Percent)>();

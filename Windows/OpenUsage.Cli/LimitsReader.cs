@@ -20,7 +20,7 @@ public static class LimitsReader
     public static readonly HashSet<string> KnownKinds = new(StringComparer.OrdinalIgnoreCase)
     {
         "claude", "codex", "cursor", "antigravity", "copilot",
-        "grok", "ollama", "opencode", "openrouter", "zai"
+        "grok", "ollama", "opencode", "openrouter", "zai", "amp", "capy"
     };
 
     public static string DefaultCachePath =>

@@ -82,7 +82,21 @@ class ContractAndRepositoryTest {
 
     @Test
     fun alertDeduplicationFollowsRemainingBandsAndWindowRules() {
-        val evaluator = AlertEvaluator()
+        val windowStates = LinkedHashMap<com.openusage.companion.data.AlertWindowKey, com.openusage.companion.data.AlertWindowState>()
+        fun evaluate(
+            host: String,
+            snapshot: com.openusage.companion.model.SnapshotV1,
+            prefs: AlertPreferences,
+            now: Instant,
+            connectionOnline: Boolean,
+        ) = AlertEvaluator.evaluatePure(
+            host = host,
+            snapshot = snapshot,
+            prefs = prefs,
+            now = now,
+            connectionOnline = connectionOnline,
+            existingStates = windowStates,
+        ).also { windowStates.putAll(it.updatedStates) }.emitted
         val host = "https://pc.tailnet.ts.net"
         val prefs = AlertPreferences(notificationsPermissionGranted = true)
         val now = Instant.parse("2026-12-01T12:41:00Z")
@@ -120,25 +134,25 @@ class ContractAndRepositoryTest {
             """.trimIndent(),
         ) as SnapshotParseResult.Success).snapshot
 
-        assertTrue(evaluator.evaluate(host, snapshotWithPercent(49), prefs, now, connectionOnline = true).isEmpty())
+        assertTrue(evaluate(host, snapshotWithPercent(49), prefs, now, connectionOnline = true).isEmpty())
 
         // 84% used = 16% remaining -> emits REM_20 once.
-        val hit84 = evaluator.evaluate(host, snapshotWithPercent(84, observedAt = "2026-12-01T12:40:10Z"), prefs, now, connectionOnline = true)
+        val hit84 = evaluate(host, snapshotWithPercent(84, observedAt = "2026-12-01T12:40:10Z"), prefs, now, connectionOnline = true)
         assertEquals(1, hit84.size)
         assertEquals(AlertBand.REM_20, hit84.single().band)
 
         // 84 -> 86 (14% remaining) in same window does not emit duplicate 20% alert.
-        assertTrue(evaluator.evaluate(host, snapshotWithPercent(86, observedAt = "2026-12-01T12:40:20Z"), prefs, now, connectionOnline = true).isEmpty())
+        assertTrue(evaluate(host, snapshotWithPercent(86, observedAt = "2026-12-01T12:40:20Z"), prefs, now, connectionOnline = true).isEmpty())
 
         // 86 -> 91 (9% remaining) emits 10% alert once.
-        val hit91 = evaluator.evaluate(host, snapshotWithPercent(91, observedAt = "2026-12-01T12:40:30Z"), prefs, now, connectionOnline = true)
+        val hit91 = evaluate(host, snapshotWithPercent(91, observedAt = "2026-12-01T12:40:30Z"), prefs, now, connectionOnline = true)
         assertEquals(1, hit91.size)
         assertEquals(AlertBand.REM_10, hit91.single().band)
-        assertTrue(evaluator.evaluate(host, snapshotWithPercent(98, observedAt = "2026-12-01T12:40:40Z"), prefs, now, connectionOnline = true).isEmpty())
+        assertTrue(evaluate(host, snapshotWithPercent(98, observedAt = "2026-12-01T12:40:40Z"), prefs, now, connectionOnline = true).isEmpty())
 
         // Stale or null windowId never emits alerts.
         assertTrue(
-            evaluator.evaluate(
+            evaluate(
                 host,
                 snapshotWithPercent(97, windowId = "w-stale", status = "stale"),
                 prefs,
@@ -147,7 +161,7 @@ class ContractAndRepositoryTest {
             ).isEmpty(),
         )
         assertTrue(
-            evaluator.evaluate(
+            evaluate(
                 host,
                 snapshotWithPercent(97, windowId = null, status = "current"),
                 prefs,
@@ -157,7 +171,7 @@ class ContractAndRepositoryTest {
         )
 
         // First verifiable reading already at 97% used (3% remaining) in a new window emits ONLY 10% (not 50/40/30/20/10).
-        val jumpTo97 = evaluator.evaluate(
+        val jumpTo97 = evaluate(
             host,
             snapshotWithPercent(97, windowId = "w-2"),
             prefs,
@@ -168,7 +182,7 @@ class ContractAndRepositoryTest {
         assertEquals(AlertBand.REM_10, jumpTo97.single().band)
         // Subsequent reading at 92% used (8% remaining) in w-2 must not emit because REM_10 is already covered.
         assertTrue(
-            evaluator.evaluate(
+            evaluate(
                 host,
                 snapshotWithPercent(92, windowId = "w-2", observedAt = "2026-12-01T12:40:50Z"),
                 prefs,

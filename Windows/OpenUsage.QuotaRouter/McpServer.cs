@@ -15,7 +15,8 @@ public sealed class SuggestService(RouterConfig config, Func<CancellationToken, 
         if (!(isEnabled?.Invoke() ?? config.Enabled)) return NoRecommendation("router_off", OffReason);
         Snapshot snapshot;
         try { snapshot = await snapshotSource(ct); }
-        catch (RouterException ex) { return NoRecommendation(ex.Code, ex.Message + " Preserve a escolha manual."); }        var result = Recommender.Suggest(request, config, snapshot, clock());
+        catch (RouterException ex) { return NoRecommendation(ex.Code, ex.Message + " Preserve a escolha manual."); }
+        var result = Recommender.Suggest(request, config, snapshot, clock());
         return ToJson(result, sourceName, clock());
     }
 

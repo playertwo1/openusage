@@ -226,8 +226,12 @@ public static partial class CredentialStore
                 {
                     var cred = new CREDENTIAL
                     {
-                        Type = 1, TargetName = (IntPtr)target, UserName = (IntPtr)user, Persist = 2,
-                        CredentialBlob = blob, CredentialBlobSize = (uint)(token.Length * 2)
+                        Type = 1,
+                        TargetName = (IntPtr)target,
+                        UserName = (IntPtr)user,
+                        Persist = 2,
+                        CredentialBlob = blob,
+                        CredentialBlobSize = (uint)(token.Length * 2)
                     };
                     if (!CredWrite(&cred, 0)) throw new RouterException("credential_write_failed", "Não foi possível gravar no Credential Manager.");
                 }

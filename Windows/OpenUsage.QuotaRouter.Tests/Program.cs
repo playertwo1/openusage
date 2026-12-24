@@ -38,8 +38,11 @@ SuggestResult Run(string provider, string model, string profile, Snapshot? snap 
 string Iso(DateTimeOffset d) => d.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss'Z'");
 JsonObject Lim(string id, double? used, DateTimeOffset? obs = null, string status = "current", DateTimeOffset? reset = null) => new()
 {
-    ["metricId"] = id, ["usedPercent"] = used, ["status"] = status,
-    ["observedAt"] = Iso(obs ?? now.AddMinutes(-2)), ["resetsAt"] = Iso(reset ?? now.AddHours(3))
+    ["metricId"] = id,
+    ["usedPercent"] = used,
+    ["status"] = status,
+    ["observedAt"] = Iso(obs ?? now.AddMinutes(-2)),
+    ["resetsAt"] = Iso(reset ?? now.AddHours(3))
 };
 Snapshot Snap(params (string Id, string Provider, JsonObject[] Limits)[] accounts)
 {
@@ -309,7 +312,7 @@ async Task<string> CannedAsync(string rawResponse, Func<BridgeClient, Task> act)
     {
         using var c = await listener.AcceptTcpClientAsync();
         var s = c.GetStream();
-        var buf = new byte[4096]; await s.ReadAsync(buf);
+        var buf = new byte[4096]; _ = await s.ReadAsync(buf);
         await s.WriteAsync(Encoding.ASCII.GetBytes(rawResponse));
     });
     try { using var client = new BridgeClient(new Uri($"http://127.0.0.1:{port}")); await act(client); return "no-error"; }
@@ -446,8 +449,12 @@ await Test("MCP stdio: initialize → tools/list → tools/call pelo executável
     Check(File.Exists(exe), "executável do roteador não encontrado ao lado dos testes");
     var psi = new ProcessStartInfo(exe)
     {
-        RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
-        StandardOutputEncoding = Encoding.UTF8, StandardInputEncoding = new UTF8Encoding(false)
+        RedirectStandardInput = true,
+        RedirectStandardOutput = true,
+        RedirectStandardError = true,
+        UseShellExecute = false,
+        StandardOutputEncoding = Encoding.UTF8,
+        StandardInputEncoding = new UTF8Encoding(false)
     };
     foreach (var a in new[] { "mcp", "--config", fixtureConfigPath, "--snapshot-file", Path.Combine(dir, "fixtures", "snapshot-5-accounts.json"), "--now", "2026-12-03T12:00:00Z" })
         psi.ArgumentList.Add(a);

@@ -10,7 +10,9 @@ public static partial class UsageMappers
     private static JsonNode Object(JsonNode node) => node is JsonObject ? node : throw Json.Invalid();
     private static bool? LooseBool(JsonNode? node) => node.Bool() ?? node.Text()?.Trim().ToLowerInvariant() switch
     {
-        "true" or "1" => true, "false" or "0" => false, _ => node.Number() is double n ? n != 0 : null
+        "true" or "1" => true,
+        "false" or "0" => false,
+        _ => node.Number() is double n ? n != 0 : null
     };
     private static double Clamp(double value) => Math.Clamp(value, 0, 100);
     private static Metric Percent(string label, double value, DateTimeOffset? reset = null) => new(label, Clamp(value), ResetsAt: reset);
@@ -86,15 +88,22 @@ public static partial class UsageMappers
         var rawPlan = F(body, "plan_type").Text();
         var plan = rawPlan?.ToLowerInvariant() switch
         {
-            "prolite" => "Pro 100", "pro" => "Pro 200", "promax" => "Pro 500",
-            "self_serve_business_prolite" => "Business Premium", _ => Title(rawPlan)
+            "prolite" => "Pro 100",
+            "pro" => "Pro 200",
+            "promax" => "Pro 500",
+            "self_serve_business_prolite" => "Business Premium",
+            _ => Title(rawPlan)
         };
         return Result(plan, rows) with { Resets = CodexResets(resetCredits, now ?? DateTimeOffset.UtcNow) };
     }
 
     public static string ResetTitle(ResetKind kind) => kind switch
     {
-        ResetKind.Session => "Session", ResetKind.Weekly => "Weekly", ResetKind.Fable => "Fable", ResetKind.FullReset => "Full Reset", _ => "Other"
+        ResetKind.Session => "Session",
+        ResetKind.Weekly => "Weekly",
+        ResetKind.Fable => "Fable",
+        ResetKind.FullReset => "Full Reset",
+        _ => "Other"
     };
 
     private static IReadOnlyList<ResetItem> OrderResets(IEnumerable<ResetItem> items) => items
@@ -133,8 +142,11 @@ public static partial class UsageMappers
         if (names.Count == 0)
             return kind switch
             {
-                ResetKind.Session => "Refills your session limit", ResetKind.Weekly => "Refills your weekly limit",
-                ResetKind.Fable => "Refills your Fable limit", ResetKind.FullReset => "Refills all your limits", _ => "Refills your limits"
+                ResetKind.Session => "Refills your session limit",
+                ResetKind.Weekly => "Refills your weekly limit",
+                ResetKind.Fable => "Refills your Fable limit",
+                ResetKind.FullReset => "Refills all your limits",
+                _ => "Refills your limits"
             };
         var text = names.Count == 1 ? $"Refills your {names[0]} limit"
             : $"Refills your {string.Join(", ", names.Take(names.Count - 1))} and {names[^1]} limits";
@@ -275,7 +287,10 @@ public static partial class UsageMappers
     /// <summary>The plan by the names OpenCode's own pages give it; null when the Console names none we know.</summary>
     public static string? OpenCodePlan(JsonNode? goStatus) => F(goStatus, "product").Text() switch
     {
-        "go" => "Go", "go-plus" => "Go Plus", "go-teams" => "Go Teams", _ => null
+        "go" => "Go",
+        "go-plus" => "Go Plus",
+        "go-teams" => "Go Teams",
+        _ => null
     };
 
     public static string? OpenCodeErrorType(string? body)

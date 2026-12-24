@@ -29,7 +29,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
       - name: Test, Lint And Build
         working-directory: AndroidStandalone
-        run: ./gradlew --no-daemon :core:test :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+        run: ./gradlew --no-daemon :core:test :app:testDebugUnitTest :app:lintDebug :AndroidSharedUI:lintDebug :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: openusage-mobile-debug-apk

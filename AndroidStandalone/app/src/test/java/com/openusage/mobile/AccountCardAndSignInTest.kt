@@ -349,4 +349,52 @@ class AccountCardAndSignInTest {
         compose.onNodeWithText("Para interromper o login, use Cancelar.")
             .assertIsDisplayed()
     }
+
+    @Test
+    fun collapsedAccountCardShowsFreshnessAndInlineRetryForNonReauthErrors() {
+        val now = 1_765_550_000_000L
+        var refreshing by mutableStateOf(false)
+        var retryClicks = 0
+        val account = Account(
+            id = "claude-err",
+            provider = Provider.CLAUDE,
+            label = "dev@claude.ai",
+            credential = Credential("demo"),
+            lastSnapshot = UsageSnapshot(
+                plan = "Max",
+                metrics = listOf(Metric("Session", 42.0, resetsAtMillis = now + 3_600_000L)),
+            ),
+            lastUpdatedMillis = now - 5 * 60_000L,
+            lastError = "Sem conexão com o provedor.",
+            needsReauth = false,
+        )
+
+        compose.setContent {
+            MobileTheme {
+                GroupedCard(modifier = Modifier.fillMaxWidth()) {
+                    AccountCard(
+                        account = account,
+                        now = now,
+                        onRefresh = { retryClicks++ },
+                        onRemove = {},
+                        isRefreshing = refreshing,
+                    )
+                }
+            }
+        }
+
+        // Freshness timestamp is visible while collapsed.
+        compose.onNodeWithText("Atualizado há 5 min").assertIsDisplayed()
+
+        // Non-reauth error shows inline retry button that triggers onRefresh.
+        val retryBtn = compose.onNodeWithText("Tentar novamente")
+        retryBtn.assertIsDisplayed()
+        retryBtn.performClick()
+        assertEquals(1, retryClicks)
+
+        // While refreshing, retry button is hidden to avoid duplicate taps.
+        refreshing = true
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Tentar novamente").assertCountEquals(0)
+    }
 }
