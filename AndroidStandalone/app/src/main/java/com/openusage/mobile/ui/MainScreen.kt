@@ -71,6 +71,7 @@ import com.openusage.ui.GroupItemDivider
 import com.openusage.ui.GroupedCard
 import com.openusage.ui.resolveProviderVisual
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -79,6 +80,8 @@ fun MainScreen(
     clock: () -> Long = System::currentTimeMillis,
 ) {
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
+    val isLoaded by viewModel.isLoaded.collectAsStateWithLifecycle()
+    val loadError by viewModel.loadError.collectAsStateWithLifecycle()
     val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
     val refreshingAccountIds by viewModel.refreshingAccountIds.collectAsStateWithLifecycle()
     val signIn by viewModel.signIn.collectAsStateWithLifecycle()
@@ -92,14 +95,14 @@ fun MainScreen(
         }
     }
     NotificationPermissionRequest(hasAccounts = accounts.isNotEmpty())
-    val app = LocalContext.current.applicationContext as MobileApp
-    val savedOrder by app.providerOrder.order.collectAsStateWithLifecycle()
-    var notificationsAllowed by remember { mutableStateOf(app.notifier.systemAllows()) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { notificationsAllowed = app.notifier.systemAllows() }
+    val app = LocalContext.current.applicationContext as? MobileApp
+    val savedOrder by (app?.providerOrder?.order ?: remember { MutableStateFlow(emptyList<String>()) }).collectAsStateWithLifecycle()
+    var notificationsAllowed by remember { mutableStateOf(app?.notifier?.systemAllows() ?: true) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { notificationsAllowed = app?.notifier?.systemAllows() ?: true }
     if (showingSettings) {
         SettingsScreen(onBack = {
             showingSettings = false
-            notificationsAllowed = app.notifier.systemAllows()
+            notificationsAllowed = app?.notifier?.systemAllows() ?: true
         })
         return
     }
@@ -130,9 +133,20 @@ fun MainScreen(
                     }
                 }
 
-                if (accounts.isEmpty()) {
+                if (!isLoaded) {
+                    item(key = "loading") {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.semantics { contentDescription = "Carregando contas" },
+                            )
+                        }
+                    }
+                } else if (accounts.isEmpty()) {
                     item(key = "empty") {
-                        EmptyState(Modifier.fillMaxWidth().padding(vertical = 32.dp), viewModel.loadError) { choosingProvider = true }
+                        EmptyState(Modifier.fillMaxWidth().padding(vertical = 32.dp), loadError) { choosingProvider = true }
                     }
                 }
 
@@ -361,7 +375,7 @@ private fun EmptyState(modifier: Modifier, loadError: String?, onAdd: () -> Unit
 private fun NotificationPermissionRequest(hasAccounts: Boolean) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
     val context = LocalContext.current
-    val store = (context.applicationContext as MobileApp).notificationSettings
+    val store = (context.applicationContext as? MobileApp)?.notificationSettings ?: return
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     LaunchedEffect(hasAccounts) {
         val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED

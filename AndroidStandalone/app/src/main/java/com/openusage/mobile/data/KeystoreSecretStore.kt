@@ -17,8 +17,29 @@ import javax.crypto.spec.GCMParameterSpec
  * Keeps the account list (sign-ins included) as one AES-GCM blob. The key lives in the Android Keystore and never
  * leaves it, so the file is useless off this device. Stored in no-backup storage.
  */
-class KeystoreSecretStore(context: Context, fileName: String = "accounts.bin") : SecretStore {
-    private val file = AtomicFile(File(context.noBackupFilesDir, fileName))
+class KeystoreSecretStore internal constructor(
+    private val file: AtomicFile,
+    private val lookupKey: () -> SecretKey?,
+    private val createKey: () -> SecretKey,
+) : SecretStore {
+    constructor(context: Context, fileName: String = "accounts.bin") : this(
+        file = AtomicFile(File(context.noBackupFilesDir, fileName)),
+        lookupKey = {
+            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            (keyStore.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey
+        },
+        createKey = {
+            val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+            generator.init(
+                KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .build(),
+            )
+            generator.generateKey()
+        },
+    )
 
     override fun read(): String? {
         val bytes = try {
@@ -49,22 +70,12 @@ class KeystoreSecretStore(context: Context, fileName: String = "accounts.bin") :
         }
     }
 
-    @Synchronized
-    private fun key(): SecretKey {
-        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        (keyStore.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
-        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
-        generator.init(
-            KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256)
-                .build(),
-        )
-        return generator.generateKey()
+    private fun key(): SecretKey = synchronized(KEY_LOCK) {
+        lookupKey() ?: createKey()
     }
 
     private companion object {
+        val KEY_LOCK = Any()
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
         const val ALIAS = "openusage-mobile-accounts"
         const val TRANSFORMATION = "AES/GCM/NoPadding"

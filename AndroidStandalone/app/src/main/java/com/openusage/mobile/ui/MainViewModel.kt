@@ -18,11 +18,16 @@ import com.openusage.mobile.core.ProviderException
 import com.openusage.mobile.core.ProviderLogin
 import com.openusage.mobile.core.RefreshResult
 import com.openusage.mobile.core.SecretStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,6 +36,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
@@ -54,9 +61,11 @@ class MainViewModel(
     private val login: ProviderLogin,
     private val pendingStore: SecretStore = MemorySecretStore(),
     private val clock: () -> Long = System::currentTimeMillis,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
     val accounts: StateFlow<List<Account>> = repository.accounts
-    val loadError: String? = repository.loadError
+    val isLoaded: StateFlow<Boolean> = repository.isLoaded
+    val loadError: StateFlow<String?> = repository.loadError
 
     private val refreshingState = MutableStateFlow(false)
     val refreshing: StateFlow<Boolean> = refreshingState.asStateFlow()
@@ -70,6 +79,8 @@ class MainViewModel(
     private val userMessagesChannel = Channel<String>(Channel.BUFFERED)
     val userMessages: Flow<String> = userMessagesChannel.receiveAsFlow()
 
+    private val pendingStoreMutex = Mutex()
+    private var restorePendingJob: Job? = null
     private var signInJob: Job? = null
     private var pendingTargetAccountId: String? = null
     private var pastes = Channel<String>(Channel.CONFLATED)
@@ -103,9 +114,12 @@ class MainViewModel(
 
     /** On opening the app, refresh when the newest value is over a minute old. */
     fun refreshIfStale() {
-        viewModelScope.launch { repository.checkWeeklyRenewals() }
-        val now = clock()
-        if (accounts.value.any { now - (it.lastUpdatedMillis ?: 0L) > 60_000 }) refreshAll(manual = false)
+        viewModelScope.launch {
+            repository.ensureLoaded()
+            repository.checkWeeklyRenewals()
+            val now = clock()
+            if (accounts.value.any { now - (it.lastUpdatedMillis ?: 0L) > 60_000 }) refreshAll(manual = false)
+        }
     }
 
     fun refresh(account: Account) {
@@ -157,7 +171,14 @@ class MainViewModel(
 
     // After every property above is set, because a restored sign-in starts right away.
     init {
-        readPending()?.let { beginLogin(it.provider, device = false, targetAccountId = it.targetAccountId, pending = it) }
+        viewModelScope.launch { repository.ensureLoaded() }
+        restorePendingJob = viewModelScope.launch {
+            readPending()?.let { pending ->
+                if (signInJob == null && signInState.value == SignInState.Idle) {
+                    beginLogin(pending.provider, device = false, targetAccountId = pending.targetAccountId, pending = pending)
+                }
+            }
+        }
     }
 
     fun startSignIn(provider: Provider) = beginLogin(provider, device = login.supportsDevice(provider), targetAccountId = null)
@@ -204,31 +225,55 @@ class MainViewModel(
     }
 
     fun cancelSignIn() {
+        restorePendingJob?.cancel()
+        restorePendingJob = null
         signInJob?.cancel()
         signInJob = null
         pendingTargetAccountId = null
-        clearPending()
         signInState.value = SignInState.Idle
+        viewModelScope.launch { clearPending() }
     }
 
-    private fun readPending(): PendingBrowserSignIn? = try {
-        pendingStore.read()?.takeIf { it.isNotBlank() }?.let(PendingBrowserSignIn::decode)
-            ?.takeIf { it.isFresh(System.currentTimeMillis()) }
-    } catch (error: Exception) {
-        Log.w(MobileApp.TAG, "Saved sign-in could not be read (${error.javaClass.simpleName})")
-        null
-    }
-
-    private fun savePending(text: String) {
-        try {
-            pendingStore.write(text)
-        } catch (error: Exception) {
-            // The sign-in still works while the process lives.
-            Log.w(MobileApp.TAG, "Sign-in progress could not be saved (${error.javaClass.simpleName})")
+    private suspend fun readPending(): PendingBrowserSignIn? = pendingStoreMutex.withLock {
+        withContext(ioDispatcher) {
+            try {
+                pendingStore.read()?.takeIf { it.isNotBlank() }?.let(PendingBrowserSignIn::decode)
+                    ?.takeIf { it.isFresh(System.currentTimeMillis()) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.w(MobileApp.TAG, "Saved sign-in could not be read (${error.javaClass.simpleName})")
+                null
+            }
         }
     }
 
-    private fun clearPending() = savePending("")
+    private suspend fun savePending(text: String) {
+        currentCoroutineContext().ensureActive()
+        pendingStoreMutex.withLock {
+            currentCoroutineContext().ensureActive()
+            withContext(NonCancellable + ioDispatcher) {
+                try {
+                    pendingStore.write(text)
+                } catch (error: Exception) {
+                    // The sign-in still works while the process lives.
+                    Log.w(MobileApp.TAG, "Sign-in progress could not be saved (${error.javaClass.simpleName})")
+                }
+            }
+        }
+    }
+
+    private suspend fun clearPending() {
+        pendingStoreMutex.withLock {
+            withContext(NonCancellable + ioDispatcher) {
+                try {
+                    pendingStore.write("")
+                } catch (error: Exception) {
+                    Log.w(MobileApp.TAG, "Sign-in progress could not be cleared (${error.javaClass.simpleName})")
+                }
+            }
+        }
+    }
 
     private suspend fun browserSignIn(
         provider: Provider,
@@ -236,7 +281,7 @@ class MainViewModel(
         pending: PendingBrowserSignIn?,
     ): LoginResult {
         val signIn: BrowserSignIn = try {
-            withContext(Dispatchers.IO) {
+            withContext(ioDispatcher) {
                 if (pending != null) login.resumeBrowser(pending, RETURN_LINK) else login.startBrowser(provider, RETURN_LINK)
             }
         } catch (error: ProviderException) {
@@ -261,7 +306,7 @@ class MainViewModel(
             resumed.first { it }
             // The code works once, so an interrupted exchange can't be resumed.
             clearPending()
-            return withContext(Dispatchers.IO) { login.completeBrowser(signIn, code) }
+            return withContext(ioDispatcher) { login.completeBrowser(signIn, code) }
         } finally {
             signIn.loopback.close()
         }
@@ -300,9 +345,9 @@ class MainViewModel(
     }
 
     private suspend fun deviceSignIn(provider: Provider): LoginResult {
-        val device = withContext(Dispatchers.IO) { login.startDevice(provider) }
+        val device = withContext(ioDispatcher) { login.startDevice(provider) }
         signInState.value = SignInState.Device(provider, device.userCode, device.verificationUrl)
-        return withContext(Dispatchers.IO) { login.awaitDevice(device, beforePoll = { resumed.first { it } }) }
+        return withContext(ioDispatcher) { login.awaitDevice(device, beforePoll = { resumed.first { it } }) }
     }
 
     companion object {
