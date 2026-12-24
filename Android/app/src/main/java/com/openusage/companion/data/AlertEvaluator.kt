@@ -111,53 +111,18 @@ fun resolveAlertWindow(provider: String, limit: LimitSnapshot): AlertWindow? = w
  * - Recalculates on a new windowId or confirmed resetsAt shift (> 5 minutes).
  * - Skips stale, unavailable, offline, out-of-order, undefined window, or missing windowId.
  */
-class AlertEvaluator {
-    private val windowStates = LinkedHashMap<AlertWindowKey, AlertWindowState>()
+object AlertEvaluator {
+    private const val RESET_SHIFT_TOLERANCE_MS = 5 * 60_000L
 
-    fun stateSnapshot(): Map<AlertWindowKey, AlertWindowState> = windowStates.toMap()
-
-    fun restoreStates(states: Map<AlertWindowKey, AlertWindowState>) {
-        windowStates.clear()
-        windowStates.putAll(states)
-    }
-
-    fun clear() {
-        windowStates.clear()
-    }
-
-    fun evaluate(
+    fun evaluatePure(
         host: String,
         snapshot: SnapshotV1,
         prefs: AlertPreferences,
         now: Instant,
         connectionOnline: Boolean,
         ttl: Duration? = snapshot.effectiveTtl(),
-    ): List<LocalAlertRecord> {
-        val result = evaluatePure(
-            host = host,
-            snapshot = snapshot,
-            prefs = prefs,
-            now = now,
-            connectionOnline = connectionOnline,
-            ttl = ttl,
-            existingStates = windowStates,
-        )
-        windowStates.putAll(result.updatedStates)
-        return result.emitted
-    }
-
-    companion object {
-        private const val RESET_SHIFT_TOLERANCE_MS = 5 * 60_000L
-
-        fun evaluatePure(
-            host: String,
-            snapshot: SnapshotV1,
-            prefs: AlertPreferences,
-            now: Instant,
-            connectionOnline: Boolean,
-            ttl: Duration? = snapshot.effectiveTtl(),
-            existingStates: Map<AlertWindowKey, AlertWindowState>,
-        ): AlertEvaluationResult {
+        existingStates: Map<AlertWindowKey, AlertWindowState>,
+    ): AlertEvaluationResult {
             val remainingActive = prefs.alertsEnabled && prefs.enabledRemainingBands.isNotEmpty()
             val resetActive = prefs.enableResetNotifications
             if (!prefs.notificationsPermissionGranted ||
@@ -335,7 +300,6 @@ class AlertEvaluator {
                     consider(v)
                 }
             }
-            return best
-        }
+        return best
     }
 }

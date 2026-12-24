@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: windows-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -34,6 +34,9 @@ jobs:
       - name: Build
         shell: pwsh
         run: ./script/windows.ps1 build
+      - name: Format Check
+        shell: pwsh
+        run: ./script/windows.ps1 format
       - name: Regression Checks
         shell: pwsh
         run: ./script/windows.ps1 test

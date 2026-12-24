@@ -83,7 +83,8 @@ public static class LocalizationChecks
         Check(alerts[1].Body.Contains("Semanal: restam 30%", StringComparison.Ordinal), $"Weekly alert body mismatch: {alerts[1].Body}");
         Check(alerts[0].Title == "Claude · Trabalho", "Provider and user account alias must remain preserved in alerts");
         alertStore.Edit(s => s.ResetNotifications = true);
-        var ptResetAlerts = tracker.Evaluate(alertStore, acc, new UsageSnapshot("Max", [new("Session", 0, ResetsAt: now.AddHours(7)), new("Weekly", 0, ResetsAt: now.AddDays(10))]), now);
+        var afterBothResets = now.AddDays(3).AddMinutes(1);
+        var ptResetAlerts = tracker.Evaluate(alertStore, acc, new UsageSnapshot("Max", [new("Session", 0, ResetsAt: now.AddHours(7)), new("Weekly", 0, ResetsAt: now.AddDays(10))]), afterBothResets);
         Check(ptResetAlerts.Count == 2 && ptResetAlerts.All(a => !a.Critical && a.Severity == UsageAlertSeverity.Success), "pt-BR reset alerts must emit Success severity for both 5h and weekly windows");
         Check(ptResetAlerts[0].Body == "5 horas reiniciou · restam 100%", $"pt-BR 5h reset body mismatch: {ptResetAlerts[0].Body}");
         Check(ptResetAlerts[1].Body == "Semanal reiniciou · restam 100%", $"pt-BR weekly reset body mismatch: {ptResetAlerts[1].Body}");

@@ -160,11 +160,18 @@ try
     // Jitter under 5 minutes with higher remaining quota (not depleted) must remain suppressed.
     Check(resetTracker.Evaluate(resetStore, resetProfile, new UsageSnapshot("Pro", [new("Session", 60, ResetsAt: resetWin1)]), DateTimeOffset.UtcNow).Count == 0, "Usage Drop Must Not Emit Reset Alert");
     Check(resetTracker.Evaluate(resetStore, resetProfile, new UsageSnapshot("Pro", [new("Session", 20, ResetsAt: resetWin1.AddMinutes(3))]), DateTimeOffset.UtcNow).Count == 0, "Reset Jitter Under 5 Minutes Must Not Emit Reset Alert");
-    // Confirmed reset shift (>5 minutes) with higher remaining quota emits once and respects HideAccountNames.
+    // Backward shift (>5 minutes) or pre-expiry sliding forward shift with higher remaining quota must NOT emit a reset alert.
+    Check(resetTracker.Evaluate(resetStore, resetProfile, new UsageSnapshot("Pro", [new("Session", 10, ResetsAt: resetWin1.AddMinutes(-15))]), DateTimeOffset.UtcNow).Count == 0, "Backward Reset Shift Must Not Emit Reset Alert");
+    Check(resetTracker.Evaluate(resetStore, resetProfile, new UsageSnapshot("Pro", [new("Session", 60, ResetsAt: resetWin1)]), DateTimeOffset.UtcNow).Count == 0, "Resetting Baseline Before Pre-Expiry Shift Must Not Emit");
+    Check(resetTracker.Evaluate(resetStore, resetProfile, new UsageSnapshot("Pro", [new("Session", 10, ResetsAt: resetWin2)]), DateTimeOffset.UtcNow).Count == 0, "Pre-Expiry Sliding Forward Shift Must Not Emit Reset Alert");
+    // Reset baseline back to resetWin1 and advance clock past prior.ResetAt to verify genuine post-expiry rollover.
+    Check(resetTracker.Evaluate(resetStore, resetProfile, new UsageSnapshot("Pro", [new("Session", 60, ResetsAt: resetWin1)]), DateTimeOffset.UtcNow).Count == 0, "Baseline For Post-Expiry Rollover Must Not Emit");
+    // Confirmed post-expiry reset shift (>5 minutes) with higher remaining quota emits once and respects HideAccountNames.
     resetStore.Edit(s => s.Display.HideAccountNames = true);
-    var shiftAlerts = resetTracker.Evaluate(resetStore, resetProfile, new UsageSnapshot("Pro", [new("Session", 0, ResetsAt: resetWin2)]), DateTimeOffset.UtcNow);
+    var afterResetWin1 = resetWin1.AddMinutes(1);
+    var shiftAlerts = resetTracker.Evaluate(resetStore, resetProfile, new UsageSnapshot("Pro", [new("Session", 0, ResetsAt: resetWin2)]), afterResetWin1);
     Check(shiftAlerts.Count == 1 && !shiftAlerts[0].Critical && shiftAlerts[0].Title == "ChatGPT · Account 1" && shiftAlerts[0].Body == "Session reset · 100% left", "Confirmed Reset Shift Must Emit Privacy-Masked Reset Alert");
-    Check(resetTracker.Evaluate(resetStore, resetProfile, new UsageSnapshot("Pro", [new("Session", 0, ResetsAt: resetWin2)]), DateTimeOffset.UtcNow).Count == 0, "Repeated Poll In New Reset Window Must Deduplicate");
+    Check(resetTracker.Evaluate(resetStore, resetProfile, new UsageSnapshot("Pro", [new("Session", 0, ResetsAt: resetWin2)]), afterResetWin1.AddMinutes(1)).Count == 0, "Repeated Poll In New Reset Window Must Deduplicate");
     // Hidden metric and opt-in toggle disabled must suppress reset alerts.
     resetStore.Edit(s => s.Hidden.Add(AccountStore.MetricKey(resetProfile.Id, "Session")));
     Check(resetTracker.Evaluate(resetStore, resetProfile, new UsageSnapshot("Pro", [new("Session", 100, ResetsAt: resetWin2)]), DateTimeOffset.UtcNow).Count == 0, "Hidden Metric Depletion Must Not Emit");
@@ -194,12 +201,20 @@ try
     Check(!ProviderLogin.NeedsRefresh(ProviderKind.Codex, expiring, now), "Other Providers Must Keep Their Existing Renewal Margin");
     Check(!ProviderLogin.NeedsRefresh(ProviderKind.Cursor, expiring with { ExpiresAt = now.AddDays(8) }, now), "Cursor Must Not Renew Too Early");
     Check(ProviderLogin.NeedsRefresh(ProviderKind.Codex, expiring with { ExpiresAt = now.AddMinutes(4) }, now), "Normal Five-Minute Renewal Margin");
+    Check(!ProviderLogin.NeedsRefresh(ProviderKind.Amp, expiring with { ExpiresAt = now.AddMinutes(5) }, now), "Fresh Five-Minute Amp Token Must Not Renew Immediately");
+    Check(!ProviderLogin.NeedsRefresh(ProviderKind.Amp, expiring with { ExpiresAt = now.AddMinutes(2) }, now), "Amp Token Above One-Minute Lead Time Must Not Renew");
+    Check(ProviderLogin.NeedsRefresh(ProviderKind.Amp, expiring with { ExpiresAt = now.AddMinutes(1) }, now), "Amp Token At One-Minute Lead Time Must Renew");
+    Check(ProviderLogin.NeedsRefresh(ProviderKind.Amp, expiring with { ExpiresAt = now.AddSeconds(30) }, now), "Amp Token Below One-Minute Lead Time Must Renew");
     Check(JsonNode.Parse("\"NaN\"").Number() is null, "Reject Nonfinite Values");
     Check(new Metric("Usage", 25, 100, "usd").Percent == 25, "Dollar Utilization");
     var legacy = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
     {
-        Schema = 1, Accounts = store.State.Accounts, Pins = store.State.Pins,
-        Hidden = store.State.Hidden, MetricOrder = store.State.MetricOrder, RetryAfter = store.State.RetryAfter,
+        Schema = 1,
+        Accounts = store.State.Accounts,
+        Pins = store.State.Pins,
+        Hidden = store.State.Hidden,
+        MetricOrder = store.State.MetricOrder,
+        RetryAfter = store.State.RetryAfter,
         Notifications = store.State.Notifications
     });
     File.WriteAllBytes(Path.Combine(directory, "accounts.dat"), ProtectedData.Protect(legacy, null, DataProtectionScope.CurrentUser));
@@ -208,8 +223,12 @@ try
     Check(upgraded.State.Accounts.First(x => x.Id == c.Id).Credential.RefreshToken == "rotated-refresh", "Display Upgrade Must Preserve Saved Tokens");
     var legacyWithDisplay = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
     {
-        Schema = 1, Accounts = store.State.Accounts, Pins = store.State.Pins,
-        Hidden = store.State.Hidden, MetricOrder = store.State.MetricOrder, RetryAfter = store.State.RetryAfter,
+        Schema = 1,
+        Accounts = store.State.Accounts,
+        Pins = store.State.Pins,
+        Hidden = store.State.Hidden,
+        MetricOrder = store.State.MetricOrder,
+        RetryAfter = store.State.RetryAfter,
         Notifications = store.State.Notifications,
         Display = new { Theme = ColorTheme.Dark, TextSize = 110 }
     });
@@ -262,7 +281,7 @@ try
         {
             var sampleTime = weekStart.AddHours(i * 6);
             var snapshot = new UsageSnapshot("Pro", [new("Weekly", i * 4, ResetsAt: weekReset)]);
-            concurrentStore.RecordWeekly(weeklyAccount, snapshot, sampleTime);
+            concurrentStore.RecordWeeklyBatch([(weeklyAccount, snapshot, sampleTime)]);
         }
     }));
 
@@ -285,7 +304,7 @@ try
         startGate.Wait();
         var snapshot = new UsageSnapshot("Pro", [new("Weekly", 50, ResetsAt: weekReset)]);
         for (var i = 0; i < 10; i++)
-            concurrentStore.RecordWeekly(removedAccount, snapshot, weekStart.AddHours(i * 6));
+            concurrentStore.RecordWeeklyBatch([(removedAccount, snapshot, weekStart.AddHours(i * 6))]);
     }));
 
     startGate.Set();
@@ -300,8 +319,8 @@ try
         for (var i = 0; i < editsPerWorker; i++)
             Check(reloadedConcurrent.State.Hidden.Contains($"concurrent-{worker}/{i}"), $"Concurrent Edit Lost Key concurrent-{worker}/{i}");
     Check(reloadedConcurrent.State.History.TryGetValue(weeklyAccount.Id, out var recordedWeekly) && recordedWeekly.Count == weeklySamples,
-        $"Concurrent RecordWeekly Must Retain All {weeklySamples} Samples");
-    Check(!reloadedConcurrent.State.History.ContainsKey(removedAccount.Id), "RecordWeekly Must Not Re-Add History For Removed Accounts");
+        $"Concurrent RecordWeeklyBatch Must Retain All {weeklySamples} Samples");
+    Check(!reloadedConcurrent.State.History.ContainsKey(removedAccount.Id), "RecordWeeklyBatch Must Not Re-Add History For Removed Accounts");
     Check(reloadedConcurrent.State.Accounts.First(x => x.Id == replaceAccountA.Id).Credential.AccessToken == $"replace-a-{replaceIterations}",
         "Concurrent Replace Must Retain Final Account A Credential");
     Check(reloadedConcurrent.State.Accounts.First(x => x.Id == replaceAccountB.Id).Credential.AccessToken == $"replace-b-{replaceIterations}",

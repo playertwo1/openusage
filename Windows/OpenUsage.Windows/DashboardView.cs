@@ -26,6 +26,7 @@ public sealed partial class DashboardView : C.UserControl
     public event Action? AddRequested;
     public event Action? ShowAllRequested;
     public event Action? ManageRequested;
+    public event Action<IReadOnlySet<Guid>>? RefreshAccountsRequested;
     private readonly bool manage;
     private readonly C.StackPanel groups = new();
     private readonly C.ScrollViewer scroll;
@@ -204,21 +205,27 @@ public sealed partial class DashboardView : C.UserControl
 
     private W.UIElement ErrorNotice(Account account, string error, bool needsReauth, W.Thickness margin)
     {
-        if (!needsReauth)
-        {
-            var plain = Text(error, 11, "Danger");
-            plain.TextWrapping = W.TextWrapping.Wrap;
-            plain.Margin = margin;
-            return plain;
-        }
+        var actionLabel = needsReauth
+            ? ReauthActionLabel(account, display)
+            : AppStrings.Get("Dashboard.RetryAction", display);
+        var a11yName = needsReauth
+            ? AppStrings.Format("Dashboard.ReauthActionA11y", display, actionLabel, account.Label)
+            : AppStrings.Format("Dashboard.RetryActionA11y", display, account.Label);
+        Action onAction = needsReauth
+            ? () => SignInAgainRequested?.Invoke(account)
+            : () => RefreshAccountsRequested?.Invoke(new HashSet<Guid> { account.Id });
+        return NoticeBanner(error, actionLabel, a11yName, primary: needsReauth, onAction, margin);
+    }
+
+    private static W.UIElement NoticeBanner(string messageText, string actionLabel, string a11yName, bool primary, Action onAction, W.Thickness margin)
+    {
         var row = Columns(new W.GridLength(1, W.GridUnitType.Star), W.GridLength.Auto);
-        var message = Text(error, 11, "Danger");
+        var message = Text(messageText, 11, "Danger");
         message.TextWrapping = W.TextWrapping.Wrap;
         message.Margin = new W.Thickness(0, 0, 10, 0);
         row.Children.Add(message);
 
-        var actionLabel = ReauthActionLabel(account, display);
-        var recover = new C.Button
+        var action = new C.Button
         {
             Content = actionLabel,
             FontSize = 11,
@@ -226,10 +233,10 @@ public sealed partial class DashboardView : C.UserControl
             MinHeight = 26,
             VerticalAlignment = W.VerticalAlignment.Center
         };
-        recover.SetResourceReference(StyleProperty, "PrimaryButton");
-        A.AutomationProperties.SetName(recover, AppStrings.Format("Dashboard.ReauthActionA11y", display, actionLabel, account.Label));
-        recover.Click += (_, _) => SignInAgainRequested?.Invoke(account);
-        Put(row, recover, 1);
+        action.SetResourceReference(StyleProperty, primary ? "PrimaryButton" : "QuietButton");
+        A.AutomationProperties.SetName(action, a11yName);
+        action.Click += (_, _) => onAction();
+        Put(row, action, 1);
 
         var banner = new C.Border
         {

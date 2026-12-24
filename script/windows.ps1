@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('build', 'test', 'run', 'publish', 'installer')]
+    [ValidateSet('build', 'test', 'format', 'run', 'publish', 'installer')]
     [string]$Action = 'run',
     [ValidateSet('win-x64', 'win-arm64')]
     [string]$Runtime = 'win-x64'
@@ -43,6 +43,11 @@ switch ($Action) {
         Invoke-Dotnet @('run', '--project', $testProject, '--configuration', 'Release', '--nologo')
         Invoke-Dotnet @('run', '--project', $cliTestProject, '--configuration', 'Release', '--nologo')
         Invoke-Dotnet @('run', '--project', $quotaRouterTestProject, '--configuration', 'Release', '--nologo')
+    }
+    'format' {
+        foreach ($proj in @($appProject, $cliProject, $quotaRouterProject, $testProject, $cliTestProject, $quotaRouterTestProject)) {
+            Invoke-Dotnet @('format', 'whitespace', $proj, '--verify-no-changes')
+        }
     }
     'run' { Invoke-Dotnet @('run', '--project', $appProject, '--configuration', 'Release', '--no-launch-profile') }
     'publish' {

@@ -13,35 +13,9 @@ public sealed partial class ProviderLogin
         var start = await api.SendAsync(HttpMethod.Post,
             copilot ? "https://github.com/login/device/code" : "https://auth.x.ai/oauth2/device/code",
             body: new Dictionary<string, string> { ["client_id"] = client, ["scope"] = copilot ? "read:user" : "openid profile email offline_access grok-cli:access api:access" }, ct: ct);
-        var code = Required(start, "device_code");
-        var userCode = Required(start, "user_code");
         var verification = Required(start, "verification_uri");
         if (!Uri.TryCreate(verification, UriKind.Absolute, out var uri) || uri.Scheme != "https") throw Json.Invalid();
-        var expiry = start["expires_in"].Number();
-        if (expiry is not > 0 or > 86400) throw Json.Invalid();
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(expiry.Value));
-        var interval = PollInterval(start["interval"].Number(), 5);
-        var data = await PromptDuringAsync(new LoginPrompt("Enter This Code In Your Browser To Sign In.", verification, userCode), prompt, async token =>
-        {
-            while (true)
-            {
-                await Task.Delay(TimeSpan.FromSeconds(interval), token);
-                var response = await api.SendAsync(HttpMethod.Post, tokenUrl, body: new Dictionary<string, string>
-                {
-                    ["client_id"] = client, ["device_code"] = code, ["grant_type"] = "urn:ietf:params:oauth:grant-type:device_code"
-                }, ct: token, allowOAuthError: true);
-                if (!string.IsNullOrEmpty(response["access_token"].Text())) return response;
-                switch (response["error"].Text())
-                {
-                    case "authorization_pending": break;
-                    case "slow_down": interval += 5; break;
-                    case "expired_token": throw new ProviderException("Device Sign-In Expired. Please Try Again.");
-                    case "access_denied": throw new ProviderException("Device Sign-In Was Denied.");
-                    default: throw new ProviderException("Device Sign-In Failed. Please Try Again.");
-                }
-            }
-        }, timeout.Token);
+        var data = await PollDeviceCodeAsync(start, client, tokenUrl, verification, "Device Sign-In Was Denied.", prompt, ct);
         var credential = Token(data);
         if (copilot)
         {
@@ -61,39 +35,13 @@ public sealed partial class ProviderLogin
         const string startUrl = "https://opencode.ai/console/auth/device/code";
         var start = await api.SendAsync(HttpMethod.Post, startUrl,
             body: new Dictionary<string, string> { ["client_id"] = OpenCodeClient, ["supports_org_scope"] = "true" }, ct: ct);
-        var code = Required(start, "device_code");
-        var userCode = Required(start, "user_code");
         // The verification address may be relative to the start URL; only https is ever opened.
         Uri? verification = null;
         foreach (var candidate in new[] { start["verification_uri_complete"].Text(), start["verification_uri"].Text() })
             if (!string.IsNullOrWhiteSpace(candidate) && Uri.TryCreate(new Uri(startUrl), candidate, out var resolved) && resolved.Scheme == "https" && !string.IsNullOrEmpty(resolved.Host))
             { verification = resolved; break; }
         if (verification is null) throw Json.Invalid();
-        var expiry = start["expires_in"].Number();
-        if (expiry is not > 0 or > 86400) throw Json.Invalid();
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromSeconds(expiry.Value));
-        var interval = PollInterval(start["interval"].Number(), 5);
-        var data = await PromptDuringAsync(new LoginPrompt("Enter This Code In Your Browser To Sign In.", verification.AbsoluteUri, userCode), prompt, async token =>
-        {
-            while (true)
-            {
-                await Task.Delay(TimeSpan.FromSeconds(interval), token);
-                var response = await api.SendAsync(HttpMethod.Post, OpenCodeTokenUrl, body: new Dictionary<string, string>
-                {
-                    ["client_id"] = OpenCodeClient, ["device_code"] = code, ["grant_type"] = "urn:ietf:params:oauth:grant-type:device_code"
-                }, ct: token, allowOAuthError: true);
-                if (!string.IsNullOrEmpty(response["access_token"].Text())) return response;
-                switch (response["error"].Text())
-                {
-                    case "authorization_pending": break;
-                    case "slow_down": interval += 5; break;
-                    case "expired_token": throw new ProviderException("Device Sign-In Expired. Please Try Again.");
-                    case "access_denied": throw new ProviderException("OpenCode Device Sign-In Was Denied.");
-                    default: throw new ProviderException("Device Sign-In Failed. Please Try Again.");
-                }
-            }
-        }, timeout.Token);
+        var data = await PollDeviceCodeAsync(start, OpenCodeClient, OpenCodeTokenUrl, verification.AbsoluteUri, "OpenCode Device Sign-In Was Denied.", prompt, ct);
         var org = Required(data, "org_id");
         var credential = Token(data);
         var user = await api.GetAsync("https://opencode.ai/console/api/user", credential.AccessToken, new() { ["x-org-id"] = org }, ct);
@@ -104,13 +52,57 @@ public sealed partial class ProviderLogin
         return new(email, credential with { Extras = extras });
     }
 
+    private async Task<JsonNode> PollDeviceCodeAsync(
+        JsonNode start,
+        string clientId,
+        string tokenUrl,
+        string verificationUrl,
+        string deniedMessage,
+        Func<LoginPrompt, CancellationToken, Task<string?>> prompt,
+        CancellationToken ct,
+        double? defaultExpirySeconds = null)
+    {
+        var code = Required(start, "device_code");
+        var userCode = Required(start, "user_code");
+        var expiry = start["expires_in"].Number() ?? defaultExpirySeconds;
+        if (expiry is not > 0 or > 86400) throw Json.Invalid();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(expiry.Value));
+        var interval = PollInterval(start["interval"].Number(), 5);
+        return await PromptDuringAsync(new LoginPrompt("Enter This Code In Your Browser To Sign In.", verificationUrl, userCode), prompt, async token =>
+        {
+            while (true)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(interval), token);
+                var response = await api.SendAsync(HttpMethod.Post, tokenUrl, body: new Dictionary<string, string>
+                {
+                    ["client_id"] = clientId,
+                    ["device_code"] = code,
+                    ["grant_type"] = "urn:ietf:params:oauth:grant-type:device_code"
+                }, ct: token, allowOAuthError: true);
+                if (!string.IsNullOrEmpty(response["access_token"].Text())) return response;
+                switch (response["error"].Text())
+                {
+                    case "authorization_pending": break;
+                    case "slow_down": interval += 5; break;
+                    case "expired_token": throw new ProviderException("Device Sign-In Expired. Please Try Again.");
+                    case "access_denied": throw new ProviderException(deniedMessage);
+                    default: throw new ProviderException("Device Sign-In Failed. Please Try Again.");
+                }
+            }
+        }, timeout.Token);
+    }
+
     private async Task<LoginResult> CursorSignInAsync(Func<LoginPrompt, CancellationToken, Task<string?>> prompt, CancellationToken ct)
     {
         var verifier = Base64Url(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
         var uuid = Guid.NewGuid().ToString();
         var url = QueryUrl("https://cursor.com/loginDeepControl", new()
         {
-            ["challenge"] = Challenge(verifier), ["uuid"] = uuid, ["mode"] = "login", ["redirectTarget"] = "cli"
+            ["challenge"] = Challenge(verifier),
+            ["uuid"] = uuid,
+            ["mode"] = "login",
+            ["redirectTarget"] = "cli"
         });
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromMinutes(5));

@@ -156,6 +156,7 @@ public sealed class MainForm : Form
                 Render();
             };
             view.AccountEnabledChanged += (account, enabled) => { if (enabled) _ = RefreshAsync(force: true, onlyAccountId: account.Id); };
+            view.RefreshAccountsRequested += ids => _ = RefreshAsync(force: true, onlyAccountIds: ids);
         }
         timer.Tick += (_, _) => _ = RefreshAsync();
         secondaryTimer.Tick += (_, _) => _ = TriggerSecondaryTimerTickAsync();
@@ -266,15 +267,44 @@ public sealed class MainForm : Form
     }
     internal static (Form Dialog, System.Windows.Controls.TextBox Input) CreateRenameDialog(Account account, DisplayPreferences display)
     {
-        var dialog = new Form { Text = AppStrings.Get("Main.Rename.Title", display), ClientSize = new Size(390, 185), AutoScaleMode = AutoScaleMode.Dpi, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterParent };
+        var dialog = new Form { Text = AppStrings.Get("Main.Rename.Title", display), ClientSize = new Size(390, 205), AutoScaleMode = AutoScaleMode.Dpi, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterParent };
         var content = new System.Windows.Controls.StackPanel { Margin = new System.Windows.Thickness(24) };
         content.Children.Add(DialogSurface.Text(AppStrings.Get("Main.Rename.Label", display), 13));
-        var input = new System.Windows.Controls.TextBox { Text = account.Label, MaxLength = 100, Margin = new System.Windows.Thickness(0, 0, 0, 16) };
+        var input = new System.Windows.Controls.TextBox { Text = account.Label, MaxLength = 100, Margin = new System.Windows.Thickness(0, 0, 0, 8) };
         System.Windows.Automation.AutomationProperties.SetName(input, AppStrings.Get("Main.Rename.Label", display)); content.Children.Add(input);
+        var error = DialogSurface.Text("", 11);
+        error.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty, "Danger");
+        error.Margin = new System.Windows.Thickness(0, 0, 0, 12);
+        error.Visibility = System.Windows.Visibility.Collapsed;
+        content.Children.Add(error);
+        input.TextChanged += (_, _) =>
+        {
+            if (error.Visibility == System.Windows.Visibility.Visible && !string.IsNullOrWhiteSpace(input.Text))
+            {
+                error.Text = "";
+                error.Visibility = System.Windows.Visibility.Collapsed;
+            }
+        };
         var buttons = new System.Windows.Controls.WrapPanel();
-        buttons.Children.Add(DialogSurface.Button(AppStrings.Get("Main.Save", display), () => { if (!string.IsNullOrWhiteSpace(input.Text)) dialog.DialogResult = DialogResult.OK; }, primary: true, isDefault: true));
-        buttons.Children.Add(DialogSurface.Button(AppStrings.Get("Main.Cancel", display), dialog.Close)); content.Children.Add(buttons);
-        DialogSurface.Host(dialog, content, display);
+        buttons.Children.Add(DialogSurface.Button(AppStrings.Get("Main.Save", display), () =>
+        {
+            if (string.IsNullOrWhiteSpace(input.Text))
+            {
+                error.Text = AppStrings.Get("Main.Rename.EmptyError", display);
+                error.Visibility = System.Windows.Visibility.Visible;
+                input.Focus();
+                return;
+            }
+            dialog.DialogResult = DialogResult.OK;
+        }, primary: true, isDefault: true));
+        buttons.Children.Add(DialogSurface.Button(AppStrings.Get("Main.Cancel", display), dialog.Close, isCancel: true)); content.Children.Add(buttons);
+        var scroll = new System.Windows.Controls.ScrollViewer
+        {
+            Content = content,
+            VerticalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Disabled
+        };
+        DialogSurface.Host(dialog, scroll, display);
         return (dialog, input);
     }
     private void Rename(Account account)
@@ -580,9 +610,12 @@ public sealed class MainForm : Form
             var edge = Math.Max(4, DeviceDpi / 24);
             var left = point.X < edge; var right = point.X >= ClientSize.Width - edge;
             var top = point.Y < edge; var bottom = point.Y >= ClientSize.Height - edge;
-            if (top && left) m.Result = 13; else if (top && right) m.Result = 14;
-            else if (bottom && left) m.Result = 16; else if (bottom && right) m.Result = 17;
-            else if (left) m.Result = 10; else if (right) m.Result = 11;
+            if (top && left) m.Result = 13;
+            else if (top && right) m.Result = 14;
+            else if (bottom && left) m.Result = 16;
+            else if (bottom && right) m.Result = 17;
+            else if (left) m.Result = 10;
+            else if (right) m.Result = 11;
             else if (top) m.Result = 12; else if (bottom) m.Result = 15;
         }
     }

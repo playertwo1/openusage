@@ -155,9 +155,12 @@ public sealed class LanBridgeClient(int port = 18737, TimeSpan? timeout = null)
         try { root = JsonNode.Parse(replyBytes) as JsonObject ?? throw new RouterException("bridge_error", "Resposta da ponte LAN inválida."); }
         catch (JsonException) { throw new RouterException("bridge_error", "Resposta da ponte LAN não é JSON válido."); }
 
-        if (root["ok"]?.GetValue<bool>() != true)
+        if (!SafeJson.TryGetBool(root["ok"], out var ok))
+            throw new RouterException("bridge_error", "Resposta da ponte LAN inválida.");
+
+        if (!ok)
         {
-            var err = root["error"]?.GetValue<string>() ?? "unknown";
+            var err = SafeJson.GetString(root["error"]) ?? "unknown";
             throw err switch
             {
                 "disabled" => new RouterException("bridge_disabled", "Ponte LAN desligada no OpenUsage."),
@@ -167,8 +170,8 @@ public sealed class LanBridgeClient(int port = 18737, TimeSpan? timeout = null)
             };
         }
 
-        var ivText = root["iv"]?.GetValue<string>();
-        var dataText = root["data"]?.GetValue<string>();
+        var ivText = SafeJson.GetString(root["iv"]);
+        var dataText = SafeJson.GetString(root["data"]);
         if (string.IsNullOrEmpty(ivText) || string.IsNullOrEmpty(dataText))
             throw new RouterException("bridge_error", "Resposta criptografada da ponte LAN incompleta.");
 
@@ -226,8 +229,12 @@ public static partial class CredentialStore
                 {
                     var cred = new CREDENTIAL
                     {
-                        Type = 1, TargetName = (IntPtr)target, UserName = (IntPtr)user, Persist = 2,
-                        CredentialBlob = blob, CredentialBlobSize = (uint)(token.Length * 2)
+                        Type = 1,
+                        TargetName = (IntPtr)target,
+                        UserName = (IntPtr)user,
+                        Persist = 2,
+                        CredentialBlob = blob,
+                        CredentialBlobSize = (uint)(token.Length * 2)
                     };
                     if (!CredWrite(&cred, 0)) throw new RouterException("credential_write_failed", "Não foi possível gravar no Credential Manager.");
                 }

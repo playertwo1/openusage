@@ -68,6 +68,22 @@ public static class UnifiedAccountsChecks
         var loading = Build(on, (a, Ok("Max", new Metric("Session", 40))), (b, null))!;
         Check(loading.LoadingCount == 1 && loading.Count == 2, "Loading account must stay counted");
 
+        // Errors, reauth, and staleness metadata stay tracked for unified recovery.
+        var now = new DateTimeOffset(2026, 4, 20, 12, 0, 0, TimeSpan.Zero);
+        var staleGroup = UnifiedAccounts.Build(
+            [a, b],
+            acc => acc.Id == a.Id
+                ? new AccountStatus { Snapshot = new UsageSnapshot("Max", [new Metric("Session", 40)]), FetchedAt = now.AddMinutes(-20) }
+                : new AccountStatus { Error = "expired", NeedsReauth = true, FetchedAt = now.AddMinutes(-2) },
+            on,
+            now: now)!;
+        Check(staleGroup.ErrorCount == 1 && staleGroup.ErroredAccounts.Count == 1 && staleGroup.ErroredAccounts[0].Id == b.Id,
+            "ErroredAccounts must capture errored accounts");
+        Check(staleGroup.NeedsReauthCount == 1 && staleGroup.NeedsReauthAccounts[0].Id == b.Id,
+            "NeedsReauthAccounts must capture reauth accounts");
+        Check(staleGroup.OldestFetchedAt == now.AddMinutes(-20) && staleGroup.StaleCount == 1,
+            "OldestFetchedAt and StaleCount must reflect stale accounts");
+
         // Setting persists in AccountStore.
         store.Edit(s => s.Display.UnifyAccounts = true);
         Check(new AccountStore(dir).State.Display.UnifyAccounts, "UnifyAccounts must persist");
