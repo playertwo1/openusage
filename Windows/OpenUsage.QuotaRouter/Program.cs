@@ -46,7 +46,7 @@ try
                 if (Opt("--catalog") is string catalogFile)
                 {
                     var cat = JsonNode.Parse(File.ReadAllText(catalogFile));
-                    a["availableInstances"] = (cat?["providers"] ?? cat)?.DeepClone();
+                    a["availableInstances"] = (cat is JsonObject catObj && catObj["providers"] is JsonNode providers ? providers : cat)?.DeepClone();
                 }
                 var result = await service.SuggestAsync(McpServer.ParseRequest(a), CancellationToken.None);
                 Console.WriteLine(result.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
@@ -126,6 +126,16 @@ catch (RouterException ex)
     Console.Error.WriteLine($"[{ex.Code}] {ex.Message}");
     return 1;
 }
+catch (OperationCanceledException)
+{
+    return 0;
+}
+catch (Exception ex)
+{
+    // Concise fallback; never log credentials, tokens, prompts or raw payloads.
+    Console.Error.WriteLine($"[internal_error] Erro inesperado ({ex.GetType().Name}).");
+    return 1;
+}
 
 SuggestService BuildService()
 {
@@ -143,5 +153,5 @@ SuggestService BuildService()
         return Snapshot.Parse(await BridgeClient.FetchSnapshotWithFallbackAsync(config, token, ct));
     }, () => DateTimeOffset.UtcNow, "bridge",
     // Re-read the switch on every call so on/off takes effect without restarting the MCP server.
-    () => { try { return RouterConfig.Load(configPath).Enabled; } catch (RouterException) { return true; } });
+    RouterConfig.CreateEnabledReloadProbe(configPath, config.Enabled));
 }

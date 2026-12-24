@@ -45,6 +45,27 @@ public sealed partial class RouterConfig
         catch (JsonException) { throw new RouterException("config_invalid", "Configuração do roteador não é JSON válido."); }
     }
 
+    /// <summary>Creates an enabled-state probe that preserves the last known value on transient config read errors.</summary>
+    public static Func<bool> CreateEnabledReloadProbe(string path, bool initialEnabled) =>
+        CreateEnabledReloadProbe(() => Load(path).Enabled, initialEnabled);
+
+    public static Func<bool> CreateEnabledReloadProbe(Func<bool> loadEnabled, bool initialEnabled)
+    {
+        var lastKnown = initialEnabled;
+        return () =>
+        {
+            try
+            {
+                lastKnown = loadEnabled();
+                return lastKnown;
+            }
+            catch (Exception ex) when (ex is RouterException or IOException or UnauthorizedAccessException)
+            {
+                return lastKnown;
+            }
+        };
+    }
+
     public void Save(string path)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
