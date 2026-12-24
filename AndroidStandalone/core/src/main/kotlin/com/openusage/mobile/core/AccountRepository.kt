@@ -35,6 +35,15 @@ class MemorySecretStore(var value: String? = null) : SecretStore {
 @Serializable
 private data class StoredAccounts(val version: Int = 1, val accounts: List<Account> = emptyList())
 
+sealed interface RefreshResult {
+    val accountId: String
+
+    data class Refreshed(override val accountId: String) : RefreshResult
+    data class Failed(override val accountId: String, val message: String) : RefreshResult
+    data class RateLimited(override val accountId: String, val retryAfterMillis: Long) : RefreshResult
+    data class NotFound(override val accountId: String) : RefreshResult
+}
+
 /**
  * Keeps the user's accounts in the order they added them, refreshes tokens before they expire, and stores the
  * last usage snapshot so the app opens with values while a refresh runs.
@@ -162,9 +171,9 @@ class AccountRepository(
     }
 
     /** Refreshes every account in parallel; one account's failure shows on its card only. */
-    suspend fun refreshAll() {
+    suspend fun refreshAll(): List<RefreshResult> {
         ensureLoaded()
-        coroutineScope {
+        return coroutineScope {
             state.value.map { account -> async { refresh(account.id) } }.awaitAll()
         }
     }
@@ -173,9 +182,8 @@ class AccountRepository(
      * Reads one account. Runs one at a time per account, so the app and the background refresh never spend the
      * same single-use refresh token twice.
      */
-    suspend fun refresh(id: String) {
+    suspend fun refresh(id: String): RefreshResult =
         refreshLocks.getOrPut(id) { Mutex() }.withLock { refreshLocked(id) }
-    }
 
     /** Evaluates saved weekly reset times and notifies without making a provider request. */
     suspend fun checkWeeklyRenewals() {
@@ -194,17 +202,18 @@ class AccountRepository(
         callbacks.forEach { (account, reminders) -> onWeeklyRenewals(account, reminders) }
     }
 
-    private suspend fun refreshLocked(id: String) {
+    private suspend fun refreshLocked(id: String): RefreshResult {
         val (account, generation) = mutex.withLock {
             ensureLoadedLocked()
-            val current = state.value.firstOrNull { it.id == id } ?: return
+            val current = state.value.firstOrNull { it.id == id } ?: return RefreshResult.NotFound(id)
             val retryAfter = current.retryAfterMillis
-            if (retryAfter != null && retryAfter > clock()) return
+            if (retryAfter != null && retryAfter > clock()) return RefreshResult.RateLimited(id, retryAfter)
             current to (credentialGenerations[id] ?: 0L)
         }
         val outcome = withContext(ioDispatcher) { read(account) }
         var alerts: Pair<Account, List<QuotaAlert>>? = null
         var weeklyAlerts: Pair<Account, List<WeeklyRenewalReminder>>? = null
+        var committed = false
         mutex.withLock {
             val current = state.value.firstOrNull { it.id == id } ?: return@withLock
             if ((credentialGenerations[id] ?: 0L) != generation || current.credential != account.credential) {
@@ -238,9 +247,15 @@ class AccountRepository(
                 )
             }
             save(state.value.map { if (it.id == id) updated else it })
+            committed = true
         }
         alerts?.let { (account, fired) -> onAlerts(account, fired) }
         weeklyAlerts?.let { (account, reminders) -> onWeeklyRenewals(account, reminders) }
+        if (!committed) return RefreshResult.NotFound(id)
+        return when (outcome) {
+            is Outcome.Success -> RefreshResult.Refreshed(id)
+            is Outcome.Failure -> RefreshResult.Failed(id, outcome.message)
+        }
     }
 
     private sealed interface Outcome {

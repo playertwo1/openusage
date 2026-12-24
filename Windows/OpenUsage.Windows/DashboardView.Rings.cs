@@ -50,7 +50,7 @@ public sealed partial class DashboardView
                 if (UnifiedAccounts.ShouldUnify(display, siblings.Count))
                 {
                     if (!unified.Add(account.Kind)) continue;
-                    var group = UnifiedAccounts.Build(siblings, a => statuses.GetValueOrDefault(a.Id), display, IsOverviewVisible);
+                    var group = UnifiedAccounts.Build(siblings, a => statuses.GetValueOrDefault(a.Id), display, IsOverviewVisible, now);
                     if (group is not null && (!display.FavoritesOnly || group.Metrics.Count > 0)) rows.Add(UnifiedItem(group, now));
                     continue;
                 }
@@ -94,11 +94,15 @@ public sealed partial class DashboardView
         names.Children.Add(Text(account.Kind.Name(), 15, "Foreground", true));
         var label = Text(shown, 12, "Muted"); label.TextWrapping = W.TextWrapping.Wrap; label.TextTrimming = W.TextTrimming.None;
         names.Children.Add(label); Put(title, names, 1); row.Children.Add(title);
+        var badges = new C.StackPanel { Orientation = C.Orientation.Horizontal, VerticalAlignment = W.VerticalAlignment.Center };
+        if (status?.FetchedAt is DateTimeOffset fetched && display.IsStale(fetched, now))
+            badges.Children.Add(StaleBadge(fetched));
         if (snapshot?.Plan is string plan)
         {
-            var badge = new C.Border { CornerRadius = new W.CornerRadius(4), Padding = new W.Thickness(6, 2, 6, 2), VerticalAlignment = W.VerticalAlignment.Center, Child = Text(plan, 9, "Accent", true) };
-            badge.SetResourceReference(C.Border.BackgroundProperty, "AccentSoft"); Put(row, badge, 1);
+            var badge = new C.Border { CornerRadius = new W.CornerRadius(4), Padding = new W.Thickness(6, 2, 6, 2), VerticalAlignment = W.VerticalAlignment.Center, Margin = new W.Thickness(badges.Children.Count > 0 ? 6 : 0, 0, 0, 0), Child = Text(plan, 9, "Accent", true) };
+            badge.SetResourceReference(C.Border.BackgroundProperty, "AccentSoft"); badges.Children.Add(badge);
         }
+        if (badges.Children.Count > 0) Put(row, badges, 1);
         var chevron = PresentationTheme.Icon(open ? "Up" : "Down", 16); chevron.Margin = new W.Thickness(8, 0, 0, 0); Put(row, chevron, 2);
         var head = new C.Button { Content = row, ContextMenu = RowMenu(account) };
         head.SetResourceReference(StyleProperty, "HeaderButton");
@@ -160,11 +164,15 @@ public sealed partial class DashboardView
         names.Children.Add(Text(group.Kind.Name(), 15, "Foreground", true));
         names.Children.Add(Text(AppStrings.Format("Dashboard.UnifiedAccountsCount", display, group.Count), 12, "Muted"));
         Put(title, names, 1); row.Children.Add(title);
+        var badges = new C.StackPanel { Orientation = C.Orientation.Horizontal, VerticalAlignment = W.VerticalAlignment.Center };
+        if (group.StaleCount > 0 && group.OldestFetchedAt is DateTimeOffset oldest)
+            badges.Children.Add(StaleBadge(oldest));
         if (group.Plan is string plan)
         {
-            var badge = new C.Border { CornerRadius = new W.CornerRadius(4), Padding = new W.Thickness(6, 2, 6, 2), VerticalAlignment = W.VerticalAlignment.Center, Child = Text(plan, 9, "Accent", true) };
-            badge.SetResourceReference(C.Border.BackgroundProperty, "AccentSoft"); Put(row, badge, 1);
+            var badge = new C.Border { CornerRadius = new W.CornerRadius(4), Padding = new W.Thickness(6, 2, 6, 2), VerticalAlignment = W.VerticalAlignment.Center, Margin = new W.Thickness(badges.Children.Count > 0 ? 6 : 0, 0, 0, 0), Child = Text(plan, 9, "Accent", true) };
+            badge.SetResourceReference(C.Border.BackgroundProperty, "AccentSoft"); badges.Children.Add(badge);
         }
+        if (badges.Children.Count > 0) Put(row, badges, 1);
         item.Children.Add(row);
         A.AutomationProperties.SetName(item, $"{group.Kind.Name()} {AppStrings.Format("Dashboard.UnifiedAccountsCount", display, group.Count)}");
         foreach (var (metric, caption) in new[] { (session, AppStrings.Get("Metric.Window.5h", display)), (weekly, AppStrings.Get("Metric.Window.Week", display)) })
@@ -183,13 +191,56 @@ public sealed partial class DashboardView
         var notes = new List<string>();
         if (group.ErrorCount > 0) notes.Add(AppStrings.Format("Dashboard.UnifiedErrors", display, group.ErrorCount));
         if (group.LoadingCount > 0) notes.Add(AppStrings.Format("Dashboard.UnifiedLoading", display, group.LoadingCount));
-        if (notes.Count > 0)
+        if (group.ErrorCount > 0)
         {
-            var note = Text(string.Join(" · ", notes), 11, group.ErrorCount > 0 ? "Danger" : "Muted");
+            var summary = string.Join(" · ", notes);
+            if (group.NeedsReauthCount == 1)
+            {
+                var reauthAccount = group.NeedsReauthAccounts[0];
+                var actionLabel = ReauthActionLabel(reauthAccount, display);
+                var a11y = AppStrings.Format("Dashboard.ReauthActionA11y", display, actionLabel, reauthAccount.Label);
+                item.Children.Add(NoticeBanner(summary, actionLabel, a11y, primary: true, () => SignInAgainRequested?.Invoke(reauthAccount), new W.Thickness(0, 4, 0, 0)));
+            }
+            else if (group.NeedsReauthCount > 1)
+            {
+                var actionLabel = AppStrings.Get("Dashboard.UnifiedOpenAccounts", display);
+                var a11y = AppStrings.Format("Dashboard.UnifiedOpenAccountsA11y", display, group.Kind.Name());
+                item.Children.Add(NoticeBanner(summary, actionLabel, a11y, primary: true, () => ManageRequested?.Invoke(), new W.Thickness(0, 4, 0, 0)));
+            }
+            else
+            {
+                var ids = group.ErroredAccounts.Select(a => a.Id).ToHashSet();
+                var actionLabel = AppStrings.Get("Dashboard.RetryAction", display);
+                var a11y = AppStrings.Format("Dashboard.UnifiedRetryA11y", display, group.Kind.Name());
+                item.Children.Add(NoticeBanner(summary, actionLabel, a11y, primary: false, () => RefreshAccountsRequested?.Invoke(ids), new W.Thickness(0, 4, 0, 0)));
+            }
+        }
+        else if (notes.Count > 0)
+        {
+            var note = Text(string.Join(" · ", notes), 11, "Muted");
             note.TextWrapping = W.TextWrapping.Wrap; note.Margin = new W.Thickness(0, 4, 0, 0); item.Children.Add(note);
         }
         else if (group.Metrics.Count == 0) item.Children.Add(Text(AppStrings.Get("Dashboard.WaitingProviderData", display), 12, "Muted"));
         return item;
+    }
+
+    private C.Border StaleBadge(DateTimeOffset fetchedAt)
+    {
+        var stamp = fetchedAt.ToLocalTime().ToString("HH:mm", AppStrings.CultureFor(display));
+        var detail = AppStrings.Format("Dashboard.StaleAt", display, stamp);
+        var badge = new C.Border
+        {
+            CornerRadius = new W.CornerRadius(4),
+            BorderThickness = new W.Thickness(1),
+            Padding = new W.Thickness(6, 2, 6, 2),
+            VerticalAlignment = W.VerticalAlignment.Center,
+            ToolTip = detail,
+            Child = Text(AppStrings.Get("Dashboard.StaleBadge", display), 9, "Warning", true)
+        };
+        badge.SetResourceReference(C.Border.BackgroundProperty, "Raised");
+        badge.SetResourceReference(C.Border.BorderBrushProperty, "Border");
+        A.AutomationProperties.SetName(badge, detail);
+        return badge;
     }
 
     private string AccountName(Account account) => MetricPresentation.AccountName(account, store.State.Accounts, display.HideAccountNames, display);

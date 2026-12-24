@@ -1,0 +1,144 @@
+name: Release Windows
+
+on:
+  push:
+    tags:
+      - 'windows-v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag to validate (defaults to windows-v<Version>)
+        required: false
+        type: string
+      dry_run:
+        description: Build and verify without publishing a GitHub Release
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-windows-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build Windows Release
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    outputs:
+      tag_name: ${{ steps.meta.outputs.tag_name }}
+      version: ${{ steps.meta.outputs.version }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      dry_run: ${{ steps.meta.outputs.dry_run }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Validate release tag and version
+        id: meta
+        shell: pwsh
+        run: |
+          $csproj = [xml](Get-Content -LiteralPath 'Windows\OpenUsage.Windows\OpenUsage.Windows.csproj' -Raw)
+          $version = ($csproj.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1).Trim()
+          if (-not $version) { throw 'Could not read <Version> from Windows\OpenUsage.Windows\OpenUsage.Windows.csproj' }
+
+          $dryRun = if ('${{ github.event_name }}' -eq 'workflow_dispatch') { '${{ inputs.dry_run }}' -eq 'true' } else { $false }
+          $tag = if ('${{ github.event_name }}' -eq 'push') {
+              '${{ github.ref_name }}'
+          } elseif ('${{ inputs.tag }}') {
+              '${{ inputs.tag }}'
+          } else {
+              "windows-v$version"
+          }
+
+          if (-not $tag.StartsWith('windows-v')) {
+              throw "Invalid Windows release tag '$tag'. Expected prefix 'windows-v'."
+          }
+          $tagVersion = $tag.Substring('windows-v'.Length)
+          if ($tagVersion -ne $version) {
+              throw "Tag version '$tagVersion' does not match OpenUsage.Windows.csproj <Version> '$version'."
+          }
+
+          $prerelease = $tagVersion.Contains('-')
+          "tag_name=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "prerelease=$($prerelease.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "dry_run=$($dryRun.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('Windows/**/*.csproj') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+
+      - name: Check formatting
+        shell: pwsh
+        run: ./script/windows.ps1 format
+
+      - name: Build and Test
+        shell: pwsh
+        run: |
+          ./script/windows.ps1 build
+          ./script/windows.ps1 test
+
+      - name: Publish Portable (x64 & arm64) and Installer (x64)
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+              choco install innosetup -y --no-progress
+          }
+          ./script/windows.ps1 installer -Runtime win-x64
+          ./script/windows.ps1 publish -Runtime win-arm64
+
+      - name: Package release assets and SHA256SUMS.txt
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          $stage = Join-Path $PWD 'release-stage'
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          $x64Zip = Join-Path $stage "OpenUsage-Windows-x64-v$env:VERSION.zip"
+          $arm64Zip = Join-Path $stage "OpenUsage-Windows-arm64-v$env:VERSION.zip"
+          $setupExe = Join-Path $stage "OpenUsage-Setup-x64-v$env:VERSION.exe"
+
+          Compress-Archive -Path 'dist\windows\win-x64\*' -DestinationPath $x64Zip -Force
+          Compress-Archive -Path 'dist\windows\win-arm64\*' -DestinationPath $arm64Zip -Force
+          Copy-Item -LiteralPath 'dist\windows\OpenUsage-Setup-x64.exe' -Destination $setupExe -Force
+
+          $sums = Get-ChildItem -LiteralPath $stage -File | Sort-Object Name | ForEach-Object {
+              $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+              "$hash  $($_.Name)"
+          }
+          [System.IO.File]::WriteAllLines((Join-Path $stage 'SHA256SUMS.txt'), $sums, (New-Object System.Text.UTF8Encoding($false)))
+
+      - name: Upload release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-assets
+          path: release-stage/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    uses: ./.github/workflows/reusable-publish-release.yml
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    with:
+      artifact_name: release-windows-assets
+      tag_name: ${{ needs.build.outputs.tag_name }}
+      release_name: OpenUsage Windows v${{ needs.build.outputs.version }}
+      prerelease: ${{ needs.build.outputs.prerelease == 'true' }}
+      dry_run: ${{ needs.build.outputs.dry_run == 'true' }}

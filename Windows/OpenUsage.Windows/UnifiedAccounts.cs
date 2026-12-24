@@ -7,9 +7,16 @@ public sealed record UnifiedAccountGroup(
     string? Plan,
     IReadOnlyList<Metric> Metrics,
     int ErrorCount,
-    int LoadingCount)
+    int LoadingCount,
+    IReadOnlyList<Account>? ErrorAccounts = null,
+    IReadOnlyList<Account>? ReauthAccounts = null,
+    DateTimeOffset? OldestFetchedAt = null,
+    int StaleCount = 0)
 {
     public int Count => Accounts.Count;
+    public IReadOnlyList<Account> ErroredAccounts => ErrorAccounts ?? [];
+    public IReadOnlyList<Account> NeedsReauthAccounts => ReauthAccounts ?? [];
+    public int NeedsReauthCount => NeedsReauthAccounts.Count;
 }
 
 /// <summary>Pure aggregation of several accounts of one provider (Unify Accounts).</summary>
@@ -27,24 +34,48 @@ public static class UnifiedAccounts
         IReadOnlyList<Account> accounts,
         Func<Account, AccountStatus?> statusOf,
         DisplayPreferences display,
-        Func<Account, Metric, bool>? visible = null)
+        Func<Account, Metric, bool>? visible = null,
+        DateTimeOffset? now = null)
     {
         if (!ShouldUnify(display, accounts.Count)) return null;
         var perAccount = new List<IReadOnlyList<Metric>>();
         var plans = new List<string?>();
-        int errors = 0, loading = 0;
+        var errorAccounts = new List<Account>();
+        var reauthAccounts = new List<Account>();
+        DateTimeOffset? oldestFetched = null;
+        int errors = 0, loading = 0, stale = 0;
         foreach (var account in accounts)
         {
             var status = statusOf(account);
-            if (status?.Error is not null) errors++;
+            if (status?.Error is not null)
+            {
+                errors++;
+                errorAccounts.Add(account);
+                if (status.NeedsReauth) reauthAccounts.Add(account);
+            }
             else if (status?.Snapshot is null) loading++;
+            if (status?.FetchedAt is DateTimeOffset fetched)
+            {
+                if (oldestFetched is null || fetched < oldestFetched) oldestFetched = fetched;
+                if (now is DateTimeOffset current && display.IsStale(fetched, current)) stale++;
+            }
             if (status?.Snapshot is UsageSnapshot snapshot)
             {
                 plans.Add(snapshot.Plan);
                 perAccount.Add(snapshot.Metrics.Where(m => visible?.Invoke(account, m) ?? true).ToList());
             }
         }
-        return new UnifiedAccountGroup(accounts[0].Kind, accounts, SharedPlan(plans), Pool(perAccount), errors, loading);
+        return new UnifiedAccountGroup(
+            accounts[0].Kind,
+            accounts,
+            SharedPlan(plans),
+            Pool(perAccount),
+            errors,
+            loading,
+            errorAccounts,
+            reauthAccounts,
+            oldestFetched,
+            stale);
     }
 
     /// <summary>The plan every reporting account shares, or null when they differ or none is known.</summary>

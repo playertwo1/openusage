@@ -11,8 +11,17 @@ namespace OpenUsage.Windows;
 public sealed partial class ProviderLogin(Api api)
 {
     // Cursor's JWT is also its refresh token; renew before a week-long sleep can expire it.
-    internal static bool NeedsRefresh(ProviderKind kind, Credential credential, DateTimeOffset now) =>
-        credential.RefreshToken is not null && credential.ExpiresAt <= now.Add(kind == ProviderKind.Cursor ? TimeSpan.FromDays(7) : TimeSpan.FromMinutes(5));
+    // Amp's WorkOS access tokens expire 5 minutes after issuance, so use a 1-minute lead time.
+    internal static bool NeedsRefresh(ProviderKind kind, Credential credential, DateTimeOffset now)
+    {
+        var leadTime = kind switch
+        {
+            ProviderKind.Cursor => TimeSpan.FromDays(7),
+            ProviderKind.Amp => TimeSpan.FromMinutes(1),
+            _ => TimeSpan.FromMinutes(5)
+        };
+        return credential.RefreshToken is not null && credential.ExpiresAt <= now.Add(leadTime);
+    }
 
     /// <summary>Spending a reset needs user:inference besides the user:profile the usage reads use; a sign-in from before it renews with the profile scope alone.</summary>
     internal const string ClaudeScopes = "user:profile user:inference";
@@ -60,7 +69,8 @@ public sealed partial class ProviderLogin(Api api)
         if (kind == ProviderKind.Amp) return await RefreshAmpAsync(credential, ct);
         var fields = new Dictionary<string, string>
         {
-            ["grant_type"] = "refresh_token", ["refresh_token"] = credential.RefreshToken
+            ["grant_type"] = "refresh_token",
+            ["refresh_token"] = credential.RefreshToken
         };
         string url;
         object body;
@@ -123,8 +133,13 @@ public sealed partial class ProviderLogin(Api api)
             var scope = kind == ProviderKind.Claude ? ClaudeScopes : kind == ProviderKind.Codex ? "openid profile email offline_access" : "https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/userinfo.email";
             var query = new Dictionary<string, string>
             {
-                ["client_id"] = client, ["response_type"] = "code", ["redirect_uri"] = callback.RedirectUri,
-                ["scope"] = scope, ["code_challenge"] = Challenge(verifier), ["code_challenge_method"] = "S256", ["state"] = state
+                ["client_id"] = client,
+                ["response_type"] = "code",
+                ["redirect_uri"] = callback.RedirectUri,
+                ["scope"] = scope,
+                ["code_challenge"] = Challenge(verifier),
+                ["code_challenge_method"] = "S256",
+                ["state"] = state
             };
             if (kind == ProviderKind.Claude) query["code"] = "true";
             if (kind == ProviderKind.Codex)
@@ -145,8 +160,11 @@ public sealed partial class ProviderLogin(Api api)
             if (kind == ProviderKind.Codex) return await ExchangeCodexAsync(code, verifier, callback.RedirectUri, ct);
             var fields = new Dictionary<string, string>
             {
-                ["client_id"] = client, ["grant_type"] = "authorization_code", ["code"] = code,
-                ["redirect_uri"] = callback.RedirectUri, ["code_verifier"] = verifier
+                ["client_id"] = client,
+                ["grant_type"] = "authorization_code",
+                ["code"] = code,
+                ["redirect_uri"] = callback.RedirectUri,
+                ["code_verifier"] = verifier
             };
             JsonNode data;
             if (kind == ProviderKind.Claude)
@@ -178,8 +196,11 @@ public sealed partial class ProviderLogin(Api api)
     {
         var data = await api.SendAsync(HttpMethod.Post, CodexTokenUrl, body: new Dictionary<string, string>
         {
-            ["grant_type"] = "authorization_code", ["client_id"] = CodexClient, ["code"] = code,
-            ["code_verifier"] = verifier, ["redirect_uri"] = redirectUri
+            ["grant_type"] = "authorization_code",
+            ["client_id"] = CodexClient,
+            ["code"] = code,
+            ["code_verifier"] = verifier,
+            ["redirect_uri"] = redirectUri
         }, ct: ct);
         var credential = Token(data);
         var accountId = Jwt(credential.AccessToken)?["https://api.openai.com/auth"]?["chatgpt_account_id"].Text();

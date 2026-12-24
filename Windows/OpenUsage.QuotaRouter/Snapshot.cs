@@ -19,7 +19,8 @@ public sealed record Snapshot(int SchemaVersion, IReadOnlyList<SnapshotAccount> 
         try { root = JsonNode.Parse(json) as JsonObject ?? throw new RouterException("snapshot_invalid", "Snapshot da ponte não é um objeto JSON."); }
         catch (System.Text.Json.JsonException) { throw new RouterException("snapshot_invalid", "Snapshot da ponte não é JSON válido."); }
 
-        var version = root["schemaVersion"]?.GetValueKind() == System.Text.Json.JsonValueKind.Number ? root["schemaVersion"]!.GetValue<int>() : -1;
+        if (!SafeJson.TryGetInt32(root["schemaVersion"], out var version))
+            throw new RouterException("snapshot_invalid", $"schemaVersion inválido (esperado inteiro {SupportedSchemaVersion}).");
         if (version != SupportedSchemaVersion)
             throw new RouterException("snapshot_unsupported", $"schemaVersion {version} não suportado (esperado {SupportedSchemaVersion}).");
 
@@ -27,27 +28,25 @@ public sealed record Snapshot(int SchemaVersion, IReadOnlyList<SnapshotAccount> 
         foreach (var node in root["accounts"] as JsonArray ?? [])
         {
             if (node is not JsonObject a) continue;
-            var id = Str(a["accountId"]);
-            var provider = Str(a["provider"]);
+            var id = SafeJson.GetString(a["accountId"]);
+            var provider = SafeJson.GetString(a["provider"]);
             if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(provider)) continue;
             var limits = new List<Limit>();
             foreach (var ln in a["limits"] as JsonArray ?? [])
             {
                 if (ln is not JsonObject l) continue;
-                var metricId = Str(l["metricId"]);
+                var metricId = SafeJson.GetString(l["metricId"]);
                 if (string.IsNullOrWhiteSpace(metricId)) continue;
-                double? used = l["usedPercent"]?.GetValueKind() == System.Text.Json.JsonValueKind.Number ? l["usedPercent"]!.GetValue<double>() : null;
-                limits.Add(new Limit(metricId, used, Date(l["observedAt"]), Date(l["resetsAt"]), Str(l["status"]) ?? "unknown"));
+                double? used = SafeJson.TryGetDouble(l["usedPercent"], out var u) ? u : null;
+                limits.Add(new Limit(metricId, used, Date(l["observedAt"]), Date(l["resetsAt"]), SafeJson.GetString(l["status"]) ?? "unknown"));
             }
             accounts.Add(new SnapshotAccount(id, provider.ToLowerInvariant(), limits));
         }
         return new Snapshot(version, accounts);
     }
 
-    private static string? Str(JsonNode? n) => n?.GetValueKind() == System.Text.Json.JsonValueKind.String ? n.GetValue<string>() : null;
-
     private static DateTimeOffset? Date(JsonNode? n) =>
-        Str(n) is string s && DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var d) ? d : null;
+        SafeJson.GetString(n) is string s && DateTimeOffset.TryParse(s, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var d) ? d : null;
 }
 
 public sealed class RouterException(string code, string message) : Exception(message)

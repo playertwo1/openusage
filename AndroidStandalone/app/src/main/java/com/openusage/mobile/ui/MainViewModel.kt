@@ -16,6 +16,7 @@ import com.openusage.mobile.core.PendingBrowserSignIn
 import com.openusage.mobile.core.Provider
 import com.openusage.mobile.core.ProviderException
 import com.openusage.mobile.core.ProviderLogin
+import com.openusage.mobile.core.RefreshResult
 import com.openusage.mobile.core.SecretStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -27,10 +28,12 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -57,6 +60,7 @@ class MainViewModel(
     private val repository: AccountRepository,
     private val login: ProviderLogin,
     private val pendingStore: SecretStore = MemorySecretStore(),
+    private val clock: () -> Long = System::currentTimeMillis,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
     val accounts: StateFlow<List<Account>> = repository.accounts
@@ -72,18 +76,36 @@ class MainViewModel(
     private val signInState = MutableStateFlow<SignInState>(SignInState.Idle)
     val signIn: StateFlow<SignInState> = signInState.asStateFlow()
 
+    private val userMessagesChannel = Channel<String>(Channel.BUFFERED)
+    val userMessages: Flow<String> = userMessagesChannel.receiveAsFlow()
+
     private val pendingStoreMutex = Mutex()
     private var restorePendingJob: Job? = null
     private var signInJob: Job? = null
     private var pendingTargetAccountId: String? = null
     private var pastes = Channel<String>(Channel.CONFLATED)
 
-    fun refreshAll() {
+    fun refreshAll() = refreshAll(manual = true)
+
+    private fun refreshAll(manual: Boolean) {
         if (refreshingState.value) return
         viewModelScope.launch {
             refreshingState.value = true
             try {
-                repository.refreshAll()
+                val results = repository.refreshAll()
+                if (manual) {
+                    val limited = results.filterIsInstance<RefreshResult.RateLimited>()
+                    if (limited.isNotEmpty()) {
+                        val maxRetryAfter = limited.maxOf { it.retryAfterMillis }
+                        val waitText = formatCooldownRemaining(maxRetryAfter - clock())
+                        val message = if (limited.size == 1) {
+                            "Aguardando limite de requisições (tente novamente em $waitText)."
+                        } else {
+                            "${limited.size} contas aguardando limite de requisições (tente novamente em $waitText)."
+                        }
+                        userMessagesChannel.trySend(message)
+                    }
+                }
             } finally {
                 refreshingState.value = false
             }
@@ -95,8 +117,8 @@ class MainViewModel(
         viewModelScope.launch {
             repository.ensureLoaded()
             repository.checkWeeklyRenewals()
-            val now = System.currentTimeMillis()
-            if (accounts.value.any { now - (it.lastUpdatedMillis ?: 0L) > 60_000 }) refreshAll()
+            val now = clock()
+            if (accounts.value.any { now - (it.lastUpdatedMillis ?: 0L) > 60_000 }) refreshAll(manual = false)
         }
     }
 
@@ -113,10 +135,27 @@ class MainViewModel(
         if (!added) return
         viewModelScope.launch {
             try {
-                repository.refresh(account.id)
+                val result = repository.refresh(account.id)
+                if (result is RefreshResult.RateLimited) {
+                    val waitText = formatCooldownRemaining(result.retryAfterMillis - clock())
+                    userMessagesChannel.trySend(
+                        "${account.label}: aguardando limite de requisições (tente novamente em $waitText).",
+                    )
+                }
             } finally {
                 refreshingAccountIdsState.update { it - account.id }
             }
+        }
+    }
+
+    private fun formatCooldownRemaining(remainingMillis: Long): String {
+        val minutes = ((remainingMillis.coerceAtLeast(1_000L) + 59_999L) / 60_000L).coerceAtLeast(1L)
+        return if (minutes >= 60L) {
+            val hours = minutes / 60L
+            val remMinutes = minutes % 60L
+            if (remMinutes > 0L) "${hours}h $remMinutes min" else "${hours}h"
+        } else {
+            "$minutes min"
         }
     }
 

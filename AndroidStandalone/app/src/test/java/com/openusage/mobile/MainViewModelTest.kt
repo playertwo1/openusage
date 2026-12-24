@@ -14,6 +14,7 @@ import com.openusage.mobile.core.UsageService
 import com.openusage.mobile.ui.MainViewModel
 import com.openusage.mobile.ui.SignInState
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -246,6 +247,44 @@ class MainViewModelTest {
         viewModel.submitPastedCode("code#$state")
         waitUntil { viewModel.signIn.value is SignInState.Failed }
         assertTrue(viewModel.accounts.value.isEmpty())
+    }
+
+    @Test
+    fun manualRefreshEmitsCooldownMessageWhileRefreshIfStaleStaysSilent() {
+        val now = 1_765_550_000_000L
+        val http = HttpClient { HttpResponse(429, "") }
+        val api = ProviderApi(http)
+        val login = ProviderLogin(api) { now }
+        val repository = AccountRepository(MemorySecretStore(), login, UsageService(api) { now }, clock = { now })
+        val account = runBlocking {
+            val added = repository.add(Provider.CODEX, LoginResult("voce@exemplo.com", Credential("token")))
+            // Trigger 429 once so account enters 15-minute cooldown.
+            repository.refresh(added.id)
+            repository.accounts.value.single()
+        }
+        val viewModel = MainViewModel(repository, login, clock = { now })
+        val messages = mutableListOf<String>()
+        val collector = kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.Unconfined) {
+            viewModel.userMessages.collect { messages += it }
+        }
+        try {
+            // Automatic refreshIfStale must stay silent even when account is in cooldown.
+            viewModel.refreshIfStale()
+            waitUntil { !viewModel.refreshing.value }
+            assertTrue("refreshIfStale must not emit cooldown snackbar", messages.isEmpty())
+
+            // Manual single-account refresh must emit pt-BR cooldown message.
+            viewModel.refresh(account)
+            waitUntil { account.id !in viewModel.refreshingAccountIds.value && messages.size == 1 }
+            assertTrue(messages[0].contains("voce@exemplo.com") && messages[0].contains("15 min"))
+
+            // Manual refreshAll must emit pt-BR cooldown message.
+            viewModel.refreshAll()
+            waitUntil { !viewModel.refreshing.value && messages.size == 2 }
+            assertTrue(messages[1].contains("aguardando limite de requisições", ignoreCase = true))
+        } finally {
+            collector.cancel()
+        }
     }
 
     @Test

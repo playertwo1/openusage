@@ -14,7 +14,8 @@ public sealed partial class ResetClaimService(Api api, UsageService usage, Provi
 {
     private static readonly Dictionary<string, string> ClaudeHeaders = new()
     {
-        ["anthropic-beta"] = "oauth-2025-04-20", ["User-Agent"] = "claude-cli/2.1.294 (external, cli)"
+        ["anthropic-beta"] = "oauth-2025-04-20",
+        ["User-Agent"] = "claude-cli/2.1.294 (external, cli)"
     };
 
     /// <summary>The request id of each claim whose answer never arrived, by account and reset, so a retry replays the same claim.</summary>

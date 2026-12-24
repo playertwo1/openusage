@@ -15,7 +15,8 @@ public sealed class SuggestService(RouterConfig config, Func<CancellationToken, 
         if (!(isEnabled?.Invoke() ?? config.Enabled)) return NoRecommendation("router_off", OffReason);
         Snapshot snapshot;
         try { snapshot = await snapshotSource(ct); }
-        catch (RouterException ex) { return NoRecommendation(ex.Code, ex.Message + " Preserve a escolha manual."); }        var result = Recommender.Suggest(request, config, snapshot, clock());
+        catch (RouterException ex) { return NoRecommendation(ex.Code, ex.Message + " Preserve a escolha manual."); }
+        var result = Recommender.Suggest(request, config, snapshot, clock());
         return ToJson(result, sourceName, clock());
     }
 
@@ -77,7 +78,10 @@ public sealed class McpServer(SuggestService service)
         while ((line = await input.ReadLineAsync(ct)) is not null)
         {
             if (string.IsNullOrWhiteSpace(line)) continue;
-            var reply = await HandleAsync(line, ct);
+            JsonObject? reply;
+            try { reply = await HandleAsync(line, ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception) { reply = Error(null, -32603, "Internal error"); }
             if (reply is null) continue;
             await output.WriteLineAsync(reply.ToJsonString());
             await output.FlushAsync(ct);
@@ -91,52 +95,72 @@ public sealed class McpServer(SuggestService service)
         catch (JsonException) { return Error(null, -32700, "Parse error"); }
 
         var id = msg["id"]?.DeepClone();
-        var method = msg["method"]?.GetValue<string>();
         if (id is null) return null; // notification (e.g. notifications/initialized)
 
-        switch (method)
+        try
         {
-            case "initialize":
-                var requested = msg["params"]?["protocolVersion"]?.GetValue<string>() ?? FallbackProtocol;
-                return Result(id, new JsonObject
-                {
-                    ["protocolVersion"] = requested,
-                    ["capabilities"] = new JsonObject { ["tools"] = new JsonObject { ["listChanged"] = false } },
-                    ["serverInfo"] = new JsonObject { ["name"] = "openusage-quota-router", ["version"] = "0.1.0" },
-                    ["instructions"] = "Antes de delegar_task a Claude, Antigravity ou Codex, chame quota_suggest_target com provider, model, profile e o array 'providers' de orchestrator_capabilities em availableInstances. Para Grok, use provider grok e model grok-4.7 antes de chamar grok_ask. Ela só sugere; nunca delega nem recebe o prompt da tarefa."
-                });
-            case "ping":
-                return Result(id, new JsonObject());
-            case "tools/list":
-                return Result(id, new JsonObject { ["tools"] = new JsonArray(ToolDefinition()) });
-            case "tools/call":
-                var p = msg["params"] as JsonObject;
-                if (p?["name"]?.GetValue<string>() != ToolName) return Error(id, -32602, "Unknown tool");
-                JsonObject payload;
-                bool isError = false;
-                try { payload = await service.SuggestAsync(ParseRequest(p["arguments"] as JsonObject ?? []), ct); }
-                catch (RouterException ex)
-                {
-                    isError = true;
-                    payload = new JsonObject { ["recommendation"] = null, ["noRecommendation"] = new JsonObject { ["code"] = ex.Code, ["reason"] = ex.Message } };
-                }
-                return Result(id, new JsonObject
-                {
-                    ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = payload.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) }),
-                    ["structuredContent"] = payload,
-                    ["isError"] = isError
-                });
-            default:
-                return Error(id, -32601, "Method not found");
+            if (!SafeJson.TryGetString(msg["method"], out var method))
+                return Error(id, -32600, "Invalid Request");
+
+            var paramsNode = msg["params"];
+            if (paramsNode is not null and not JsonObject)
+                return Error(id, -32602, "Invalid params");
+            var paramsObj = paramsNode as JsonObject;
+
+            switch (method)
+            {
+                case "initialize":
+                    var requested = FallbackProtocol;
+                    if (paramsObj?["protocolVersion"] is JsonNode pvNode)
+                    {
+                        if (!SafeJson.TryGetString(pvNode, out var pv)) return Error(id, -32602, "Invalid params");
+                        requested = pv;
+                    }
+                    return Result(id, new JsonObject
+                    {
+                        ["protocolVersion"] = requested,
+                        ["capabilities"] = new JsonObject { ["tools"] = new JsonObject { ["listChanged"] = false } },
+                        ["serverInfo"] = new JsonObject { ["name"] = "openusage-quota-router", ["version"] = "0.1.0" },
+                        ["instructions"] = "Antes de delegar_task a Claude, Antigravity ou Codex, chame quota_suggest_target com provider, model, profile e o array 'providers' de orchestrator_capabilities em availableInstances. Para Grok, use provider grok e model grok-4.7 antes de chamar grok_ask. Ela só sugere; nunca delega nem recebe o prompt da tarefa."
+                    });
+                case "ping":
+                    return Result(id, new JsonObject());
+                case "tools/list":
+                    return Result(id, new JsonObject { ["tools"] = new JsonArray(ToolDefinition()) });
+                case "tools/call":
+                    if (paramsObj is null) return Error(id, -32602, "Invalid params");
+                    if (!SafeJson.TryGetString(paramsObj["name"], out var toolName)) return Error(id, -32602, "Invalid params");
+                    if (toolName != ToolName) return Error(id, -32602, "Unknown tool");
+                    var argsNode = paramsObj["arguments"];
+                    if (argsNode is not null and not JsonObject) return Error(id, -32602, "Invalid params");
+                    JsonObject payload;
+                    bool isError = false;
+                    try { payload = await service.SuggestAsync(ParseRequest(argsNode as JsonObject ?? []), ct); }
+                    catch (RouterException ex)
+                    {
+                        isError = true;
+                        payload = new JsonObject { ["recommendation"] = null, ["noRecommendation"] = new JsonObject { ["code"] = ex.Code, ["reason"] = ex.Message } };
+                    }
+                    return Result(id, new JsonObject
+                    {
+                        ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = payload.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) }),
+                        ["structuredContent"] = payload,
+                        ["isError"] = isError
+                    });
+                default:
+                    return Error(id, -32601, "Method not found");
+            }
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception) { return Error(id, -32603, "Internal error"); }
     }
 
     public static SuggestRequest ParseRequest(JsonObject a)
     {
         static string Req(JsonObject a, string k) =>
-            a[k]?.GetValueKind() == JsonValueKind.String && a[k]!.GetValue<string>() is { Length: > 0 } s
+            SafeJson.GetString(a[k]) is { Length: > 0 } s
                 ? s : throw new RouterException("argument_missing", $"Argumento obrigatório ausente: {k}.");
-        static string? Opt(JsonObject a, string k) => a[k]?.GetValueKind() == JsonValueKind.String ? a[k]!.GetValue<string>() : null;
+        static string? Opt(JsonObject a, string k) => SafeJson.GetString(a[k]);
 
         List<CatalogInstance>? catalog = null;
         if (a["availableInstances"] is JsonArray arr)
@@ -146,9 +170,11 @@ public sealed class McpServer(SuggestService service)
             {
                 var instanceId = Opt(n, "providerInstanceId");
                 if (string.IsNullOrEmpty(instanceId)) continue;
-                var models = (n["models"] as JsonArray ?? []).Select(m => m?.GetValueKind() == JsonValueKind.String
-                    ? m.GetValue<string>() : m?["id"]?.GetValue<string>()).OfType<string>().ToList();
-                var canRun = n["canRunChildTask"]?.GetValueKind() is not JsonValueKind.False;
+                var models = (n["models"] as JsonArray ?? [])
+                    .Select(m => SafeJson.GetString(m) ?? (m is JsonObject mo ? SafeJson.GetString(mo["id"]) : null))
+                    .OfType<string>()
+                    .ToList();
+                var canRun = SafeJson.GetBool(n["canRunChildTask"]) ?? true;
                 catalog.Add(new CatalogInstance(instanceId, Opt(n, "driverKind") ?? "", models, canRun));
             }
         }

@@ -102,11 +102,16 @@ class AccountRepositoryTest {
         val api = ProviderApi(http)
         val repo = AccountRepository(MemorySecretStore(), ProviderLogin(api) { now }, UsageService(api) { now }, clock = { now })
         val account = repo.add(Provider.CODEX, LoginResult("c", Credential("t")))
-        repo.refresh(account.id)
-        repo.refresh(account.id)
+        val first = repo.refresh(account.id)
+        assertTrue(first is RefreshResult.Failed)
+        val skipped = repo.refresh(account.id)
+        assertTrue(skipped is RefreshResult.RateLimited)
+        assertEquals(now + 15 * 60_000L, (skipped as RefreshResult.RateLimited).retryAfterMillis)
         assertEquals(1, reads)
+        assertTrue(repo.refresh("missing-id") is RefreshResult.NotFound)
         now += 16 * 60_000
-        repo.refresh(account.id)
+        val afterCooldown = repo.refresh(account.id)
+        assertTrue(afterCooldown is RefreshResult.Failed)
         assertEquals(2, reads)
     }
 

@@ -41,15 +41,38 @@ internal sealed class LoginPromptForm : Form
         if (prompt.AcceptsPastedCode)
         {
             content.Children.Add(DialogSurface.Text(S("LoginPrompt.AuthorizationCode"), 12));
-            var code = new C.TextBox { MaxLength = 16384, Margin = new W.Thickness(0, 0, 0, 12) }; System.Windows.Automation.AutomationProperties.SetName(code, S("LoginPrompt.AuthorizationCode")); content.Children.Add(code);
+            var code = new C.TextBox { MaxLength = 16384, Margin = new W.Thickness(0, 0, 0, 8) }; System.Windows.Automation.AutomationProperties.SetName(code, S("LoginPrompt.AuthorizationCode")); content.Children.Add(code);
+            var validation = DialogSurface.Text("", 11);
+            validation.SetResourceReference(C.TextBlock.ForegroundProperty, "Danger");
+            validation.Visibility = W.Visibility.Collapsed;
+            validation.Margin = new W.Thickness(0, 0, 0, 12);
+            content.Children.Add(validation);
+            code.TextChanged += (_, _) =>
+            {
+                if (validation.Visibility == W.Visibility.Visible)
+                {
+                    validation.Text = "";
+                    validation.Visibility = W.Visibility.Collapsed;
+                }
+            };
             var buttons = new C.WrapPanel();
-            buttons.Children.Add(DialogSurface.Button(S("LoginPrompt.Continue"), () => { if (string.IsNullOrWhiteSpace(code.Text)) return; result.TrySetResult(code.Text.Trim()); Close(); }, primary: true, isDefault: true));
-            buttons.Children.Add(DialogSurface.Button(S("Main.Cancel"), Close)); content.Children.Add(buttons);
+            buttons.Children.Add(DialogSurface.Button(S("LoginPrompt.Continue"), () =>
+            {
+                if (string.IsNullOrWhiteSpace(code.Text))
+                {
+                    validation.Text = S("LoginPrompt.CodeRequired");
+                    validation.Visibility = W.Visibility.Visible;
+                    return;
+                }
+                result.TrySetResult(code.Text.Trim());
+                Close();
+            }, primary: true, isDefault: true));
+            buttons.Children.Add(DialogSurface.Button(S("Main.Cancel"), Close, isCancel: true)); content.Children.Add(buttons);
         }
         else
         {
             content.Children.Add(DialogSurface.Text(S("LoginPrompt.WaitingBrowser"), 12, true));
-            content.Children.Add(DialogSurface.Button(S("Main.Cancel"), Close));
+            content.Children.Add(DialogSurface.Button(S("Main.Cancel"), Close, isCancel: true));
         }
         DialogSurface.Host(this, new C.ScrollViewer { Content = content, VerticalScrollBarVisibility = C.ScrollBarVisibility.Auto }, this.display);
         FormClosed += (_, _) => result.TrySetResult(null);

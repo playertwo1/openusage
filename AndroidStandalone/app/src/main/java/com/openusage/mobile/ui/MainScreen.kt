@@ -27,11 +27,15 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
@@ -69,6 +73,7 @@ import com.openusage.ui.resolveProviderVisual
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainScreen(
     viewModel: MainViewModel,
@@ -83,6 +88,12 @@ fun MainScreen(
     var choosingProvider by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<Account?>(null) }
     var showingSettings by rememberSaveable { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(viewModel) {
+        viewModel.userMessages.collect { message ->
+            snackbarHostState.showSnackbar(message)
+        }
+    }
     NotificationPermissionRequest(hasAccounts = accounts.isNotEmpty())
     val app = LocalContext.current.applicationContext as? MobileApp
     val savedOrder by (app?.providerOrder?.order ?: remember { MutableStateFlow(emptyList<String>()) }).collectAsStateWithLifecycle()
@@ -97,12 +108,15 @@ fun MainScreen(
     }
     val now by rememberStartedClockMillis(clock = clock)
 
-    Scaffold { padding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+    ) { padding ->
+        val content: @Composable () -> Unit = {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
                 item(key = "header") {
                     MainHeader(
                         refreshing = refreshing,
@@ -178,6 +192,18 @@ fun MainScreen(
                         }
                     }
                 }
+            }
+        }
+        if (accounts.isNotEmpty()) {
+            PullToRefreshBox(
+                isRefreshing = refreshing,
+                onRefresh = viewModel::refreshAll,
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                content()
+            }
+        } else {
+            content()
         }
     }
 
