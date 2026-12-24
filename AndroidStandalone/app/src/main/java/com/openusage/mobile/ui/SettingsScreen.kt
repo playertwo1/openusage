@@ -156,6 +156,13 @@ fun SettingsScreen(onBack: () -> Unit) {
                         store.update { it.copy(weekly = on) }
                     }
                     GroupItemDivider()
+                    val anyWindowEnabled = settings.fiveHour || settings.weekly
+                    val alertWarning = when {
+                        !settings.enabled -> null
+                        !anyWindowEnabled -> "Nenhuma janela ativa. Ative Sessão de 5 horas ou Semanal para receber alertas de cota."
+                        settings.thresholds.isEmpty() -> "Nenhum limite selecionado. Escolha ao menos um percentual para receber alertas de cota."
+                        else -> null
+                    }
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Avisar quando restar", style = MaterialTheme.typography.bodyLarge, color = CompanionTokens.TextPrimary)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -163,7 +170,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                                 val selected = threshold in settings.thresholds
                                 FilterChip(
                                     selected = selected,
-                                    enabled = settings.enabled,
+                                    enabled = settings.enabled && anyWindowEnabled,
                                     onClick = {
                                         store.update {
                                             it.copy(thresholds = if (selected) it.thresholds - threshold else it.thresholds + threshold)
@@ -172,6 +179,14 @@ fun SettingsScreen(onBack: () -> Unit) {
                                     label = { Text("$threshold%") },
                                 )
                             }
+                        }
+                        alertWarning?.let { warning ->
+                            Text(
+                                text = warning,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CompanionTokens.WarningAccent,
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            )
                         }
                     }
                 }

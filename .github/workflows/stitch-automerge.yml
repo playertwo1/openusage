@@ -1,73 +1,24 @@
 name: Stitch Loops Auto-Merge
+
 on:
-  pull_request:
-    branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_run:
+    workflows: ["PR CI"]
+    types: [completed]
+
 permissions:
   contents: read
   pull-requests: read
+
 concurrency:
-  group: gate-${{ github.event.pull_request.number }}
+  group: automerge-${{ github.event.workflow_run.head_sha }}
   cancel-in-progress: true
+
 jobs:
-  paths:
-    runs-on: ubuntu-latest
-    outputs:
-      companion: ${{ steps.plan.outputs.companion }}
-      mobile: ${{ steps.plan.outputs.mobile }}
-      windows: ${{ steps.plan.outputs.windows }}
-      automatic: ${{ steps.plan.outputs.automatic }}
-    steps:
-      - uses: actions/github-script@v7
-        id: plan
-        with:
-          script: |
-            const pr = context.payload.pull_request
-            const files = await github.paginate(github.rest.pulls.listFiles, {...context.repo, pull_number: pr.number, per_page: 100})
-            if (!files.length || files.length !== pr.changed_files) throw Error('Incomplete diff')
-            const paths = files.flatMap(f => [f.filename, f.previous_filename].filter(Boolean))
-            const touches = (...prefixes) => paths.some(p => prefixes.some(x => p.startsWith(x)))
-            const shared = touches('.github/workflows/', 'assets/', 'script/ci/', '.github/actions/')
-            const companion = shared || touches('Android/', 'AndroidSharedUI/')
-            const mobile = shared || touches('AndroidStandalone/', 'AndroidSharedUI/')
-            const windows = shared || touches('Windows/', 'script/windows.ps1')
-            const automatic = paths.every(p => /^(Android|AndroidStandalone|AndroidSharedUI|Windows)\//.test(p) || p === 'script/windows.ps1')
-            for (const [key,value] of Object.entries({companion,mobile,windows,automatic})) core.setOutput(key,String(value))
-  hygiene:
-    uses: ./.github/workflows/hygiene.yml
-  companion:
-    needs: paths
-    if: needs.paths.outputs.companion == 'true'
-    uses: ./.github/workflows/android-companion.yml
-  mobile:
-    needs: paths
-    if: needs.paths.outputs.mobile == 'true'
-    uses: ./.github/workflows/android-mobile.yml
-  windows:
-    needs: paths
-    if: needs.paths.outputs.windows == 'true'
-    uses: ./.github/workflows/windows.yml
-  gate:
-    name: CI Gate
-    needs: [paths, hygiene, companion, mobile, windows]
-    if: always()
-    runs-on: ubuntu-latest
-    steps:
-      - env:
-          RESULTS: ${{ toJSON(needs) }}
-        run: |
-          jq -e '. as $r | .paths.result == "success" and .hygiene.result == "success" and
-            all(["companion","mobile","windows"][];
-              . as $k | ($r.paths.outputs[$k] == "true" and $r[$k].result == "success") or
-              ($r.paths.outputs[$k] == "false" and $r[$k].result == "skipped"))' <<< "$RESULTS"
   automerge:
     name: Auto-merge Stitch PR
-    needs: [paths, gate]
     if: >-
-      always() && !cancelled() && needs.gate.result == 'success' &&
-      needs.paths.outputs.automatic == 'true' && !github.event.pull_request.draft &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.user.login == 'google-labs-stitch[bot]'
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success'
     timeout-minutes: 35
     permissions:
       contents: write
@@ -76,10 +27,64 @@ jobs:
       statuses: read
     runs-on: ubuntu-latest
     steps:
-      - env:
+      - name: Verify Stitch PR eligibility
+        id: pr
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const run = context.payload.workflow_run
+            const headSha = run.head_sha
+            const prs = await github.paginate(github.rest.pulls.list, {
+              ...context.repo,
+              state: 'open',
+              per_page: 100,
+            })
+            const match = prs.find(p => p.head && p.head.sha === headSha && p.base && p.base.ref === 'main')
+            if (!match) {
+              core.info(`No open PR targeting main found for head SHA ${headSha}. Skipping auto-merge.`)
+              core.setOutput('eligible', 'false')
+              return
+            }
+            if (match.draft) {
+              core.info(`PR #${match.number} is a draft. Skipping auto-merge.`)
+              core.setOutput('eligible', 'false')
+              return
+            }
+            if (!match.head.repo || match.head.repo.full_name !== `${context.repo.owner}/${context.repo.repo}`) {
+              core.info(`PR #${match.number} is from a fork. Skipping auto-merge.`)
+              core.setOutput('eligible', 'false')
+              return
+            }
+            if (!match.user || match.user.login !== 'google-labs-stitch[bot]') {
+              core.info(`PR #${match.number} author is ${match.user?.login}. Skipping auto-merge.`)
+              core.setOutput('eligible', 'false')
+              return
+            }
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              ...context.repo,
+              pull_number: match.number,
+              per_page: 100,
+            })
+            if (!files.length || files.length !== match.changed_files) {
+              throw Error('Incomplete diff')
+            }
+            const paths = files.flatMap(f => [f.filename, f.previous_filename].filter(Boolean))
+            const automatic = paths.every(p => /^(Android|AndroidStandalone|AndroidSharedUI|Windows)\//.test(p) || p === 'script/windows.ps1')
+            if (!automatic) {
+              core.info(`PR #${match.number} touches paths outside auto-merge scope. Skipping auto-merge.`)
+              core.setOutput('eligible', 'false')
+              return
+            }
+            core.setOutput('eligible', 'true')
+            core.setOutput('number', String(match.number))
+            core.setOutput('head_sha', headSha)
+
+      - name: Wait for checks and merge
+        if: steps.pr.outputs.eligible == 'true'
+        env:
           GH_TOKEN: ${{ github.token }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ steps.pr.outputs.head_sha }}
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
         run: |
           set -euo pipefail
           repo="$GITHUB_REPOSITORY"

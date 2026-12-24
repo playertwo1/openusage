@@ -34,7 +34,8 @@ public static class Program
         TextWriter stderr,
         string? cachePath = null,
         DateTimeOffset? now = null,
-        bool isInteractive = false)
+        bool isInteractive = false,
+        int? refreshTimeoutMs = null)
     {
         try
         {
@@ -53,7 +54,7 @@ public static class Program
 
             if (parsed.Refresh)
             {
-                var error = RequestRefresh(parsed.ProviderId);
+                var error = RequestRefresh(parsed.ProviderId, refreshTimeoutMs ?? RefreshTimeoutMs);
                 if (error is not null)
                 {
                     stderr.WriteLine($"openusage: {error}");
@@ -123,20 +124,21 @@ public static class Program
     }
 
     /// <summary>Returns null on success, otherwise a user-facing error.</summary>
-    private static string? RequestRefresh(string? providerId)
+    private static string? RequestRefresh(string? providerId, int timeoutMs)
     {
         const string notRunning = "OpenUsage is not running; start the app and try again";
         try
         {
             using var client = new System.IO.Pipes.NamedPipeClientStream(
-                ".", RefreshPipeName(), System.IO.Pipes.PipeDirection.InOut, System.IO.Pipes.PipeOptions.CurrentUserOnly);
+                ".", RefreshPipeName(), System.IO.Pipes.PipeDirection.InOut,
+                System.IO.Pipes.PipeOptions.CurrentUserOnly | System.IO.Pipes.PipeOptions.Asynchronous);
             client.Connect(2_000);
+            using var cts = new CancellationTokenSource(timeoutMs);
             var command = providerId is null ? "refresh\n" : $"refresh {providerId}\n";
             var bytes = System.Text.Encoding.UTF8.GetBytes(command);
-            client.Write(bytes, 0, bytes.Length);
-            client.Flush();
+            client.WriteAsync(bytes, cts.Token).AsTask().GetAwaiter().GetResult();
+            client.FlushAsync(cts.Token).GetAwaiter().GetResult();
 
-            using var cts = new CancellationTokenSource(RefreshTimeoutMs);
             var response = ReadLine(client, cts.Token).Trim();
             if (response == "OK") return null;
             return response.StartsWith("ERR", StringComparison.Ordinal)

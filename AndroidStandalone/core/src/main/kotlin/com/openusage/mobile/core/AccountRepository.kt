@@ -1,5 +1,6 @@
 package com.openusage.mobile.core
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -34,6 +35,15 @@ class MemorySecretStore(var value: String? = null) : SecretStore {
 @Serializable
 private data class StoredAccounts(val version: Int = 1, val accounts: List<Account> = emptyList())
 
+sealed interface RefreshResult {
+    val accountId: String
+
+    data class Refreshed(override val accountId: String) : RefreshResult
+    data class Failed(override val accountId: String, val message: String) : RefreshResult
+    data class RateLimited(override val accountId: String, val retryAfterMillis: Long) : RefreshResult
+    data class NotFound(override val accountId: String) : RefreshResult
+}
+
 /**
  * Keeps the user's accounts in the order they added them, refreshes tokens before they expire, and stores the
  * last usage snapshot so the app opens with values while a refresh runs.
@@ -54,19 +64,42 @@ class AccountRepository(
     private val credentialGenerations = mutableMapOf<String, Long>()
 
     /** Set when the saved accounts could not be decrypted or read; the list starts empty and the user signs in again. */
-    var loadError: String? = null
-        private set
+    private val loadErrorState = MutableStateFlow<String?>(null)
+    val loadError: StateFlow<String?> = loadErrorState.asStateFlow()
 
-    private val state = MutableStateFlow(load())
+    private val loadedState = MutableStateFlow(false)
+    val isLoaded: StateFlow<Boolean> = loadedState.asStateFlow()
+
+    private val state = MutableStateFlow<List<Account>>(emptyList())
     val accounts: StateFlow<List<Account>> = state.asStateFlow()
 
-    private fun load(): List<Account> = try {
-        val text = store.read()
-        if (text == null) emptyList() else LenientJson.decodeFromString(StoredAccounts.serializer(), text).accounts
-    } catch (error: Exception) {
-        log("Stored accounts could not be read", error)
-        loadError = "Não foi possível ler as contas salvas neste aparelho. Adicione as contas de novo."
-        emptyList()
+    /** Loads persisted accounts once on [ioDispatcher]. Safe to call repeatedly or concurrently. */
+    suspend fun ensureLoaded() {
+        if (loadedState.value) return
+        mutex.withLock { ensureLoadedLocked() }
+    }
+
+    private suspend fun ensureLoadedLocked() {
+        if (loadedState.value) return
+        val (loadedAccounts, error) = withContext(ioDispatcher) {
+            try {
+                val text = store.read()
+                val parsed = if (text == null) {
+                    emptyList()
+                } else {
+                    LenientJson.decodeFromString(StoredAccounts.serializer(), text).accounts
+                }
+                parsed to null
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                log("Stored accounts could not be read", error)
+                emptyList<Account>() to "Não foi possível ler as contas salvas neste aparelho. Adicione as contas de novo."
+            }
+        }
+        state.value = loadedAccounts
+        loadErrorState.value = error
+        loadedState.value = true
     }
 
     private suspend fun save(accounts: List<Account>, onCommitted: () -> Unit = {}) {
@@ -75,6 +108,7 @@ class AccountRepository(
         withContext(NonCancellable) {
             withContext(ioDispatcher) { store.write(encoded) }
             state.value = accounts
+            loadErrorState.value = null
             onCommitted()
         }
         currentCoroutineContext().ensureActive()
@@ -82,6 +116,7 @@ class AccountRepository(
 
     /** Adds a signed-in account at the bottom. Signing in to an account already in the list replaces its sign-in. */
     suspend fun add(provider: Provider, result: LoginResult, targetAccountId: String? = null): Account = mutex.withLock {
+        ensureLoadedLocked()
         val identity = result.credential.identity()
         val current = state.value
         val existing = identity?.let { id ->
@@ -119,6 +154,7 @@ class AccountRepository(
     private fun Credential.identity(): String? = extras[Credential.IDENTITY]?.takeIf { it.isNotBlank() }
 
     suspend fun remove(id: String) = mutex.withLock {
+        ensureLoadedLocked()
         val current = state.value
         val updated = current.filterNot { it.id == id }
         save(
@@ -135,23 +171,25 @@ class AccountRepository(
     }
 
     /** Refreshes every account in parallel; one account's failure shows on its card only. */
-    suspend fun refreshAll() = coroutineScope {
-        state.value.map { account -> async { refresh(account.id) } }.awaitAll()
-        Unit
+    suspend fun refreshAll(): List<RefreshResult> {
+        ensureLoaded()
+        return coroutineScope {
+            state.value.map { account -> async { refresh(account.id) } }.awaitAll()
+        }
     }
 
     /**
      * Reads one account. Runs one at a time per account, so the app and the background refresh never spend the
      * same single-use refresh token twice.
      */
-    suspend fun refresh(id: String) {
+    suspend fun refresh(id: String): RefreshResult =
         refreshLocks.getOrPut(id) { Mutex() }.withLock { refreshLocked(id) }
-    }
 
     /** Evaluates saved weekly reset times and notifies without making a provider request. */
     suspend fun checkWeeklyRenewals() {
         val callbacks = mutableListOf<Pair<Account, List<WeeklyRenewalReminder>>>()
         mutex.withLock {
+            ensureLoadedLocked()
             val now = clock()
             val updated = state.value.map { account ->
                 val snapshot = account.lastSnapshot ?: return@map account
@@ -164,16 +202,18 @@ class AccountRepository(
         callbacks.forEach { (account, reminders) -> onWeeklyRenewals(account, reminders) }
     }
 
-    private suspend fun refreshLocked(id: String) {
+    private suspend fun refreshLocked(id: String): RefreshResult {
         val (account, generation) = mutex.withLock {
-            val current = state.value.firstOrNull { it.id == id } ?: return
+            ensureLoadedLocked()
+            val current = state.value.firstOrNull { it.id == id } ?: return RefreshResult.NotFound(id)
             val retryAfter = current.retryAfterMillis
-            if (retryAfter != null && retryAfter > clock()) return
+            if (retryAfter != null && retryAfter > clock()) return RefreshResult.RateLimited(id, retryAfter)
             current to (credentialGenerations[id] ?: 0L)
         }
         val outcome = withContext(ioDispatcher) { read(account) }
         var alerts: Pair<Account, List<QuotaAlert>>? = null
         var weeklyAlerts: Pair<Account, List<WeeklyRenewalReminder>>? = null
+        var committed = false
         mutex.withLock {
             val current = state.value.firstOrNull { it.id == id } ?: return@withLock
             if ((credentialGenerations[id] ?: 0L) != generation || current.credential != account.credential) {
@@ -207,9 +247,15 @@ class AccountRepository(
                 )
             }
             save(state.value.map { if (it.id == id) updated else it })
+            committed = true
         }
         alerts?.let { (account, fired) -> onAlerts(account, fired) }
         weeklyAlerts?.let { (account, reminders) -> onWeeklyRenewals(account, reminders) }
+        if (!committed) return RefreshResult.NotFound(id)
+        return when (outcome) {
+            is Outcome.Success -> RefreshResult.Refreshed(id)
+            is Outcome.Failure -> RefreshResult.Failed(id, outcome.message)
+        }
     }
 
     private sealed interface Outcome {

@@ -18,6 +18,16 @@ public sealed class AppState
     public DisplayPreferences Display { get; set; } = new();
     public Dictionary<Guid, List<WeekSample>> History { get; set; } = [];
     public CompanionSettings Companion { get; set; } = new();
+    public UpdatePreferences Updates { get; set; } = new();
+}
+
+public sealed class UpdatePreferences
+{
+    public bool AutoCheck { get; set; } = true;
+    public DateTimeOffset? LastCheckedAt { get; set; }
+    public string? SnoozedTag { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsValid => SnoozedTag is null || (SnoozedTag.Length <= 128 && !SnoozedTag.Any(char.IsControl));
 }
 
 public sealed record WeekSample(DateTimeOffset At, double Percent);
@@ -53,6 +63,7 @@ public sealed class AccountStore
         if (state.Schema != 1 || state.Accounts is null || state.Pins is null || state.Hidden is null || state.Disabled is null || state.MetricOrder is null || state.RetryAfter is null
             || state.History is null || state.Display is null || !state.Display.IsValid
             || state.Companion is null || !state.Companion.IsValid
+            || state.Updates is null || !state.Updates.IsValid
             || state.Accounts.Select(a => a.Id).Distinct().Count() != state.Accounts.Count
             || state.Accounts.Any(a => a.Id == Guid.Empty || !Enum.IsDefined(a.Kind) || string.IsNullOrWhiteSpace(a.Label)
                 || a.Credential is null || !ValidSecret(a.Credential.AccessToken)))
@@ -180,21 +191,6 @@ public sealed class AccountStore
         state.Accounts = kinds.SelectMany(k => state.Accounts.Where(a => a.Kind == k)).ToList();
     });
     // Weekly readings as the provider reported them, kept only for the current week so daily use can be shown.
-    public void RecordWeekly(Account account, UsageSnapshot snapshot, DateTimeOffset now)
-    {
-        if (MetricPresentation.Window(snapshot.Metrics, true, m => m.ResetsAt.HasValue) is not { } weekly || weekly.Percent is not { } percent) return;
-        var start = weekly.ResetsAt!.Value.AddDays(-7);
-        lock (gate)
-        {
-            if (!state.Accounts.Any(a => a.Id == account.Id)) return;
-            var existing = state.History.GetValueOrDefault(account.Id);
-            var current = existing?.Where(s => s.At >= start).ToList() ?? [];
-            var last = current.LastOrDefault();
-            if (last is not null && last.Percent == percent && now - last.At < TimeSpan.FromHours(6) && existing is not null && current.Count == existing.Count) return;
-            EditLocked(next => next.History[account.Id] = [.. current, new WeekSample(now, percent)]);
-        }
-    }
-
     public void RecordWeeklyBatch(IEnumerable<(Account Account, UsageSnapshot Snapshot, DateTimeOffset At)> entries)
     {
         var candidates = new List<(Guid AccountId, DateTimeOffset Start, DateTimeOffset At, double Percent)>();

@@ -259,6 +259,160 @@ try
         Check(code == 2, "Unknown account ID must exit 2");
     }
 
+    // 6f. Amp and Capy filters across missing, corrupt, and populated caches
+    foreach (var filter in new[] { "amp", "capy", "amp@1a2b3c4d", "capy@deadbeef" })
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var code = CliApp.Run([filter], stdout, stderr, missingCache, readNow);
+        Check(code == 4, $"Filter '{filter}' with missing cache must exit 4");
+        var doc = JsonNode.Parse(stdout.ToString())!.AsObject();
+        Check(doc["schema"]?.GetValue<string>() == "openusage.limits.v1", $"Filter '{filter}' missing cache must print valid envelope");
+        Check(doc["providers"]!.AsObject().Count == 0, $"Filter '{filter}' missing cache must have empty providers");
+    }
+
+    foreach (var malformed in new[] { "amp@", "capy@a@b", "notaprovider@1a2b3c4d" })
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var code = CliApp.Run([malformed], stdout, stderr, missingCache, readNow);
+        Check(code == 2 && stdout.ToString().Length == 0, $"Malformed filter '{malformed}' on missing cache must exit 2");
+    }
+
+    var corruptAmpCapyPath = Path.Combine(tempDir, "corrupt-amp-capy.json");
+    File.WriteAllText(corruptAmpCapyPath, "{\"schema\":\"openusage.limits.v1\",\"providers\":{");
+    foreach (var filter in new[] { "amp", "capy", "amp@1a2b3c4d", "capy@deadbeef" })
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var code = CliApp.Run([filter], stdout, stderr, corruptAmpCapyPath, readNow);
+        Check(code == 5, $"Filter '{filter}' with corrupt cache must exit 5");
+        var doc = JsonNode.Parse(stdout.ToString())!.AsObject();
+        Check(doc["schema"]?.GetValue<string>() == "openusage.limits.v1", $"Filter '{filter}' corrupt cache must print valid envelope");
+        Check(doc["providers"]!.AsObject().Count == 0, $"Filter '{filter}' corrupt cache must have empty providers");
+    }
+
+    foreach (var malformed in new[] { "amp@", "capy@a@b", "notaprovider@1a2b3c4d" })
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var code = CliApp.Run([malformed], stdout, stderr, corruptAmpCapyPath, readNow);
+        Check(code == 2 && stdout.ToString().Length == 0, $"Malformed filter '{malformed}' on corrupt cache must exit 2");
+    }
+
+    // Known kinds amp/capy missing from a populated cache -> exit 4 (not exit 2)
+    foreach (var kind in new[] { "amp", "capy" })
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var code = CliApp.Run([kind], stdout, stderr, cachePath, readNow);
+        Check(code == 4, $"Known kind '{kind}' absent from populated cache must exit 4");
+        Check(JsonNode.Parse(stdout.ToString())!["providers"]!.AsObject().Count == 0, $"Absent '{kind}' must print empty providers");
+    }
+
+    var ampCapyCachePath = Path.Combine(tempDir, "limits-cache-amp-capy.json");
+    File.WriteAllText(ampCapyCachePath, """
+        {
+          "schema": "openusage.limits.v1",
+          "generatedAt": "2026-07-13T01:40:00.000Z",
+          "providers": {
+            "amp@1a2b3c4d": {
+              "displayName": "Amp",
+              "fetchedAt": "2026-07-13T01:39:30.000Z",
+              "expiresAt": "2026-07-13T01:44:30.000Z",
+              "stale": false,
+              "resources": {}
+            },
+            "capy@deadbeef": {
+              "displayName": "Capy",
+              "fetchedAt": "2026-07-13T01:39:30.000Z",
+              "expiresAt": "2026-07-13T01:44:30.000Z",
+              "stale": false,
+              "resources": {}
+            }
+          },
+          "errors": []
+        }
+        """);
+
+    foreach (var (filter, expectedKey) in new[]
+    {
+        ("amp", "amp@1a2b3c4d"),
+        ("amp@1a2b3c4d", "amp@1a2b3c4d"),
+        ("capy", "capy@deadbeef"),
+        ("capy@deadbeef", "capy@deadbeef")
+    })
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var code = CliApp.Run([filter], stdout, stderr, ampCapyCachePath, readNow);
+        Check(code == 0 && stderr.ToString().Length == 0, $"Populated cache filter '{filter}' must exit 0");
+        var providers = JsonNode.Parse(stdout.ToString())!["providers"]!.AsObject();
+        Check(providers.Select(kv => kv.Key).SequenceEqual([expectedKey]), $"Populated cache filter '{filter}' must return '{expectedKey}'");
+    }
+
+    // 6g. Non-string expiresAt values mark only the affected entry stale without crashing
+    var malformedExpiresPath = Path.Combine(tempDir, "limits-cache-malformed-expires.json");
+    File.WriteAllText(malformedExpiresPath, """
+        {
+          "schema": "openusage.limits.v1",
+          "generatedAt": "2026-07-13T01:40:00.000Z",
+          "providers": {
+            "codex@valid001": {
+              "displayName": "ChatGPT",
+              "fetchedAt": "2026-07-13T01:39:30.000Z",
+              "expiresAt": "2026-07-13T01:44:30.000Z",
+              "stale": false,
+              "resources": {}
+            },
+            "amp@num00001": {
+              "displayName": "Amp",
+              "fetchedAt": "2026-07-13T01:39:30.000Z",
+              "expiresAt": 1783907070,
+              "stale": false,
+              "resources": {}
+            },
+            "capy@bool0001": {
+              "displayName": "Capy",
+              "fetchedAt": "2026-07-13T01:39:30.000Z",
+              "expiresAt": false,
+              "stale": false,
+              "resources": {}
+            },
+            "claude@obj00001": {
+              "displayName": "Claude",
+              "fetchedAt": "2026-07-13T01:39:30.000Z",
+              "expiresAt": { "at": "2026-07-13T01:44:30.000Z" },
+              "stale": false,
+              "resources": {}
+            },
+            "cursor@arr00001": {
+              "displayName": "Cursor",
+              "fetchedAt": "2026-07-13T01:39:30.000Z",
+              "expiresAt": ["2026-07-13T01:44:30.000Z"],
+              "stale": false,
+              "resources": {}
+            }
+          },
+          "errors": []
+        }
+        """);
+
+    {
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var code = CliApp.Run([], stdout, stderr, malformedExpiresPath, readNow);
+        Check(code == 0 && stderr.ToString().Length == 0, "Non-string expiresAt must return exit 0 with empty stderr");
+        var doc = JsonNode.Parse(stdout.ToString())!.AsObject();
+        Check(doc["schema"]?.GetValue<string>() == "openusage.limits.v1", "Non-string expiresAt must emit valid envelope");
+        var providers = doc["providers"]!.AsObject();
+        Check(providers["codex@valid001"]!["stale"]?.GetValue<bool>() == false, "Valid sibling provider must stay stale=false");
+        Check(providers["amp@num00001"]!["stale"]?.GetValue<bool>() == true, "Numeric expiresAt must mark entry stale=true");
+        Check(providers["capy@bool0001"]!["stale"]?.GetValue<bool>() == true, "Boolean expiresAt must mark entry stale=true");
+        Check(providers["claude@obj00001"]!["stale"]?.GetValue<bool>() == true, "Object expiresAt must mark entry stale=true");
+        Check(providers["cursor@arr00001"]!["stale"]?.GetValue<bool>() == true, "Array expiresAt must mark entry stale=true");
+    }
+
     // 7. --refresh
     Check(CliArguments.Parse(["--refresh"]) is { Refresh: true, ProviderId: null }, "--refresh parsing");
     {
@@ -314,6 +468,31 @@ try
     {
         var r = await Roundtrip("ERR boom", ["--refresh"], cachePath);
         Check(r.Code == 3 && r.Out.Contains("boom"), "ERR reply must exit 3");
+    }
+
+    // 7d. Stalled pipe server times out and returns exit 3
+    {
+        var name = "OpenUsage.Tests.Stall." + Guid.NewGuid().ToString("N");
+        Environment.SetEnvironmentVariable(pipeEnv, name);
+        using var server = new System.IO.Pipes.NamedPipeServerStream(
+            name, System.IO.Pipes.PipeDirection.InOut, 1,
+            System.IO.Pipes.PipeTransmissionMode.Byte,
+            System.IO.Pipes.PipeOptions.Asynchronous);
+        using var releaseServer = new CancellationTokenSource();
+        var serverTask = Task.Run(async () =>
+        {
+            await server.WaitForConnectionAsync(releaseServer.Token);
+            var b = new byte[64];
+            try { _ = await server.ReadAsync(b, releaseServer.Token); } catch (OperationCanceledException) { }
+            try { await Task.Delay(Timeout.Infinite, releaseServer.Token); } catch (OperationCanceledException) { }
+        });
+        var stdout = new StringWriter();
+        var stderr = new StringWriter();
+        var code = await Task.Run(() => CliApp.Run(["--refresh"], stdout, stderr, cachePath, readNow, refreshTimeoutMs: 250));
+        releaseServer.Cancel();
+        try { await serverTask; } catch { }
+        Check(code == 3, $"Stalled pipe must exit 3, got {code}");
+        Check(stderr.ToString().Contains("timed out"), $"Stalled pipe must explain timeout on stderr, got: {stderr}");
     }
     Environment.SetEnvironmentVariable(pipeEnv, null);
 

@@ -19,9 +19,14 @@ import com.openusage.mobile.data.ProviderOrderStore
 import com.openusage.mobile.data.QuotaNotifier
 import com.openusage.mobile.data.RefreshWorker
 import com.openusage.mobile.data.WeeklyRenewalWorker
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 
 class MobileApp : Application() {
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     lateinit var login: ProviderLogin
         private set
     lateinit var pendingSignIn: SecretStore
@@ -53,7 +58,10 @@ class MobileApp : Application() {
             onWeeklyRenewals = notifier::postWeeklyRenewals,
             onAccountCountChanged = { count -> syncBackgroundWorkers(count > 0) },
         )
-        syncBackgroundWorkers(repository.accounts.value.isNotEmpty())
+        appScope.launch {
+            repository.ensureLoaded()
+            syncBackgroundWorkers(repository.accounts.value.isNotEmpty())
+        }
     }
 
     private fun syncBackgroundWorkers(hasAccounts: Boolean) {

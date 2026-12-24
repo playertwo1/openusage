@@ -18,8 +18,9 @@ From PowerShell in the repository:
 
 `publish` creates `dist/windows/win-x64/OpenUsage.exe` and the read-only CLI at
 `dist/windows/win-x64/bin/openusage.exe`, both portable executables that include their .NET
-runtime. Use `-Runtime win-arm64` for Windows on Arm. `installer` publishes x64 and builds
-`dist/windows/OpenUsage-Setup-x64.exe` with Inno Setup 6: a per-user install in
+runtime. Use `-Runtime win-arm64` for Windows on Arm. `installer` publishes x64, builds
+`dist/windows/OpenUsage-Setup-x64.exe` with Inno Setup 6, and writes `dist/windows/SHA256SUMS.txt`
+covering the installer and portable binaries: a per-user install in
 `%LOCALAPPDATA%\Programs\OpenUsage` with a Start menu entry, an uninstaller in Settings → Apps, an
 optional (on by default) launch at sign-in, and an optional (on by default) user `PATH` entry for
 `{app}\bin` so `openusage` is available in new terminals. Uninstalling removes the binary and `PATH`
@@ -120,9 +121,13 @@ Regression checks cover protected storage, ordering, OAuth grants/callbacks and 
 for all ten providers without real accounts. Real sign-in and quotas require manual verification
 with accounts the user adds. OAuth providers may restrict client or operating-system behavior.
 
-This Windows implementation covers sign-in, consumption, tray favorites, basic settings, and the
-read-only `openusage` CLI/cache export. It does not yet include screenshot sharing, spending a limit
-reset, or automatic application updates. Provider-reported reset counts can
+This Windows implementation covers sign-in, consumption, tray favorites, basic settings, in-app
+updates, and the read-only `openusage` CLI/cache export. Installed copies check `playertwo1/openusage`
+GitHub Releases (`windows-v*` tags) automatically every 6 hours and on demand in **Settings → Updates**
+(or from the tray menu), verify `OpenUsage-Setup-x64.exe` against `SHA256SUMS.txt` over HTTPS, and run
+the per-user Inno Setup installer silently without UAC prompts; portable copies open the GitHub
+Releases page instead. It does not yet include screenshot sharing or spending a limit
+reset. Provider-reported reset counts can
 be shown; the Windows app does not spend them. The macOS release workflow does not publish Windows.
 
 Overview keeps accounts in saved order with a separate heading and two metric lines per account.
