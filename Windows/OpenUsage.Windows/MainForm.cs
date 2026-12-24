@@ -19,9 +19,11 @@ public sealed class MainForm : Form
     private readonly LimitsCacheWriter limitsCache = new();
     private readonly AccountRefreshCoordinator refreshCoordinator;
     private readonly CoalescedRenderScheduler renderScheduler;
+    private static readonly TimeSpan DefaultInstallerExitTimeout = TimeSpan.FromSeconds(30);
     private readonly WindowsUpdateService updateService;
     private readonly bool ownsUpdateService;
     private readonly bool isInstalledCopy;
+    private readonly TimeSpan installerExitTimeout;
     private readonly ShellView shell;
     private DashboardView dashboard => shell.Dashboard;
     private DashboardView accounts => shell.Accounts;
@@ -59,13 +61,16 @@ public sealed class MainForm : Form
     internal int TrayMenuRebuildCount { get; private set; }
     internal MiniWidgetForm? MiniWidget => mini;
     internal ConcurrentDictionary<Guid, AccountStatus> Statuses => statuses;
+    internal UpdateUiState UpdateUiState => updateUiState;
+    internal ShellView Shell => shell;
 
-    public MainForm(AccountStore store, Api api, bool background = false, WindowsUpdateService? updateService = null, bool? isInstalledCopy = null)
+    public MainForm(AccountStore store, Api api, bool background = false, WindowsUpdateService? updateService = null, bool? isInstalledCopy = null, TimeSpan? installerExitTimeout = null)
     {
         this.store = store; this.api = api; this.background = background;
         this.updateService = updateService ?? new WindowsUpdateService();
         ownsUpdateService = updateService is null;
         this.isInstalledCopy = isInstalledCopy ?? WindowsIntegration.IsInstalledViaInnoSetup();
+        this.installerExitTimeout = installerExitTimeout ?? DefaultInstallerExitTimeout;
         updateUiState = new UpdateUiState(UpdateUiStatus.Idle, this.updateService.CurrentVersion, this.isInstalledCopy);
         activeRefreshInterval = store.State.Display.RefreshInterval;
         lastCacheAccountState = CaptureCacheAccountState();
@@ -849,6 +854,7 @@ public sealed class MainForm : Form
                 release,
                 stage =>
                 {
+                    if (IsDisposed || lifetime.IsCancellationRequested) return;
                     var uiStage = stage switch
                     {
                         UpdateInstallStage.DownloadingChecksums => UpdateUiStatus.DownloadingChecksums,
@@ -862,15 +868,48 @@ public sealed class MainForm : Form
 
             if (IsDisposed || lifetime.IsCancellationRequested) return;
 
-            var finalStatus = result.Kind switch
+            if (result.Kind != UpdateInstallKind.Launched)
             {
-                UpdateInstallKind.Launched => UpdateUiStatus.LaunchingInstaller,
-                UpdateInstallKind.ChecksumMismatch => UpdateUiStatus.ChecksumMismatch,
-                UpdateInstallKind.MissingChecksum => UpdateUiStatus.MissingChecksum,
-                UpdateInstallKind.LaunchFailed => UpdateUiStatus.LaunchFailed,
-                _ => UpdateUiStatus.Error
-            };
-            PublishUpdateState(new UpdateUiState(finalStatus, updateService.CurrentVersion, isInstalledCopy, release));
+                var finalStatus = result.Kind switch
+                {
+                    UpdateInstallKind.ChecksumMismatch => UpdateUiStatus.ChecksumMismatch,
+                    UpdateInstallKind.MissingChecksum => UpdateUiStatus.MissingChecksum,
+                    UpdateInstallKind.LaunchFailed => UpdateUiStatus.LaunchFailed,
+                    _ => UpdateUiStatus.Error
+                };
+                PublishUpdateState(new UpdateUiState(finalStatus, updateService.CurrentVersion, isInstalledCopy, release));
+                return;
+            }
+
+            PublishUpdateState(new UpdateUiState(UpdateUiStatus.LaunchingInstaller, updateService.CurrentVersion, isInstalledCopy, release));
+            if (result.InstallerExitTask is not { } exitTask)
+                return;
+
+            try
+            {
+                var exitCode = await exitTask.WaitAsync(installerExitTimeout, lifetime.Token);
+                if (IsDisposed || lifetime.IsCancellationRequested) return;
+                AppLog.Event($"UpdateInstallerExited tag={release.TagName} code={exitCode}");
+                var recoveredStatus = exitCode == 0 ? UpdateUiStatus.UpdateAvailable : UpdateUiStatus.LaunchFailed;
+                PublishUpdateState(new UpdateUiState(recoveredStatus, updateService.CurrentVersion, isInstalledCopy, release));
+            }
+            catch (TimeoutException)
+            {
+                ObserveInstallerExitFault(exitTask);
+                if (IsDisposed || lifetime.IsCancellationRequested) return;
+                AppLog.Event($"UpdateInstallerTimedOut tag={release.TagName}");
+                PublishUpdateState(new UpdateUiState(UpdateUiStatus.LaunchFailed, updateService.CurrentVersion, isInstalledCopy, release));
+            }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception error)
+            {
+                AppLog.Error("UpdateInstallerExit", error);
+                if (!IsDisposed && !lifetime.IsCancellationRequested)
+                    PublishUpdateState(new UpdateUiState(UpdateUiStatus.LaunchFailed, updateService.CurrentVersion, isInstalledCopy, release));
+            }
         }
         catch (OperationCanceledException) { }
         catch (Exception error)
@@ -883,6 +922,19 @@ public sealed class MainForm : Form
         {
             installingUpdate = false;
         }
+    }
+
+    private static void ObserveInstallerExitFault(Task<int> exitTask)
+    {
+        _ = exitTask.ContinueWith(
+            static task =>
+            {
+                if (task.IsFaulted && task.Exception is { } error)
+                    AppLog.Error("UpdateInstallerExit", error.GetBaseException());
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 
     private void OpenUpdateReleasePage(string url)
@@ -901,8 +953,8 @@ public sealed class MainForm : Form
 
     private void PublishUpdateState(UpdateUiState next)
     {
-        updateUiState = next;
         if (IsDisposed) return;
+        updateUiState = next;
         if (InvokeRequired && IsHandleCreated)
             BeginInvoke(() => { if (!IsDisposed) shell.SetUpdateState(next); });
         else
