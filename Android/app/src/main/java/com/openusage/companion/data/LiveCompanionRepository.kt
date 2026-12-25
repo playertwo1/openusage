@@ -66,6 +66,7 @@ class LiveCompanionRepository(
         lanClient = lanClient,
         bluetoothClient = bluetoothClient,
         isWifiConnected = isWifiConnected,
+        ioDispatcher = ioDispatcher,
     )
     private val _state: MutableStateFlow<CompanionUiState>
     override val state: StateFlow<CompanionUiState>
