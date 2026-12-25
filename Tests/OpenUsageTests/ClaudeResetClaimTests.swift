@@ -219,6 +219,158 @@ final class ClaudeResetClaimTests: XCTestCase {
         XCTAssertEqual(try claims.map(requestID), ["first-confirm", "first-confirm"])
     }
 
+    func testUnconfirmedResetPreservesRequestIDAcrossPopoverReopen() async throws {
+        let answer = TestSwitch("unconfirmed")
+        let http = makeHTTP(claim: { _ in
+            answer.value == "unconfirmed"
+                ? Self.json(#"{"result":"reset_unconfirmed"}"#)
+                : Self.json(#"{"result":"already_used"}"#)
+        })
+        let runtime = try makeRuntime(http: http)
+        await prime(runtime)
+
+        let first = await runtime.claimClaudeResetGrant(redeemRequestID: "first-confirm")
+        XCTAssertEqual(first, .unconfirmed)
+        XCTAssertEqual(runtime.claude.session?.resetGrants.unsettledClaim?.grantID, "opus55-launch-promax-20260921")
+        XCTAssertEqual(runtime.claude.session?.resetGrants.unsettledClaim?.requestID, "first-confirm")
+
+        answer.value = "landed"
+        let retry = await runtime.claimClaudeResetGrant(redeemRequestID: "reopened-popover")
+        XCTAssertEqual(retry, .success)
+        let claims = http.requests.filter { $0.url.path.hasSuffix("/reset_rate_limits") }
+        XCTAssertEqual(try claims.map(requestID), ["first-confirm", "first-confirm"])
+        XCTAssertNil(runtime.claude.session?.resetGrants.unsettledClaim)
+    }
+
+    func testStampIndeterminatePreservesRequestIDAcrossPopoverReopen() async throws {
+        let answer = TestSwitch("indeterminate")
+        let http = makeHTTP(claim: { _ in
+            answer.value == "indeterminate"
+                ? Self.json(#"{"result":"unavailable","reason":"stamp_indeterminate"}"#)
+                : Self.json(#"{"result":"already_used"}"#)
+        })
+        let runtime = try makeRuntime(http: http)
+        await prime(runtime)
+
+        let first = await runtime.claimClaudeResetGrant(redeemRequestID: "first-confirm")
+        XCTAssertEqual(first, .unconfirmed)
+        XCTAssertEqual(runtime.claude.session?.resetGrants.unsettledClaim?.requestID, "first-confirm")
+
+        answer.value = "landed"
+        let retry = await runtime.claimClaudeResetGrant(redeemRequestID: "reopened-popover")
+        XCTAssertEqual(retry, .success)
+        let claims = http.requests.filter { $0.url.path.hasSuffix("/reset_rate_limits") }
+        XCTAssertEqual(try claims.map(requestID), ["first-confirm", "first-confirm"])
+        XCTAssertNil(runtime.claude.session?.resetGrants.unsettledClaim)
+    }
+
+    func testUnknown2xxPayloadPreservesRequestIDAcrossPopoverReopen() async throws {
+        let answer = TestSwitch("unknown-result")
+        let http = makeHTTP(claim: { _ in
+            switch answer.value {
+            case "unknown-result": Self.json(#"{"result":"something_new"}"#)
+            case "not-json": HTTPResponse(statusCode: 200, headers: [:], body: Data("not json".utf8))
+            default: Self.json(#"{"result":"already_used"}"#)
+            }
+        })
+        let runtime = try makeRuntime(http: http)
+        await prime(runtime)
+
+        let first = await runtime.claimClaudeResetGrant(redeemRequestID: "first-confirm")
+        XCTAssertEqual(first, .failed(.refused))
+        XCTAssertEqual(runtime.claude.session?.resetGrants.unsettledClaim?.requestID, "first-confirm")
+
+        answer.value = "not-json"
+        let second = await runtime.claimClaudeResetGrant(redeemRequestID: "reopened-once")
+        XCTAssertEqual(second, .failed(.refused))
+        XCTAssertEqual(runtime.claude.session?.resetGrants.unsettledClaim?.requestID, "first-confirm")
+
+        answer.value = "landed"
+        let retry = await runtime.claimClaudeResetGrant(redeemRequestID: "reopened-twice")
+        XCTAssertEqual(retry, .success)
+        let claims = http.requests.filter { $0.url.path.hasSuffix("/reset_rate_limits") }
+        XCTAssertEqual(try claims.map(requestID), ["first-confirm", "first-confirm", "first-confirm"])
+        XCTAssertNil(runtime.claude.session?.resetGrants.unsettledClaim)
+    }
+
+    func testHTTP408TimeoutPreservesRequestIDAcrossPopoverReopen() async throws {
+        let answer = TestSwitch("timeout")
+        let http = makeHTTP(claim: { _ in
+            answer.value == "timeout"
+                ? HTTPResponse(statusCode: 408, headers: [:], body: Data())
+                : Self.json(#"{"result":"already_used"}"#)
+        })
+        let runtime = try makeRuntime(http: http)
+        await prime(runtime)
+
+        let first = await runtime.claimClaudeResetGrant(redeemRequestID: "first-confirm")
+        XCTAssertEqual(first, .failed(.refused))
+        XCTAssertEqual(runtime.claude.session?.resetGrants.unsettledClaim?.requestID, "first-confirm")
+
+        answer.value = "landed"
+        let retry = await runtime.claimClaudeResetGrant(redeemRequestID: "reopened-popover")
+        XCTAssertEqual(retry, .success)
+        let claims = http.requests.filter { $0.url.path.hasSuffix("/reset_rate_limits") }
+        XCTAssertEqual(try claims.map(requestID), ["first-confirm", "first-confirm"])
+        XCTAssertNil(runtime.claude.session?.resetGrants.unsettledClaim)
+    }
+
+    func testCancelledClaimPreservesRequestIDForRetry() async throws {
+        let cancelled = TestSwitch(true)
+        let http = makeHTTP(claim: { _ in
+            if cancelled.value { throw CancellationError() }
+            return Self.json(#"{"result":"already_used"}"#)
+        })
+        let runtime = try makeRuntime(http: http)
+        await prime(runtime)
+
+        let first = await runtime.claimClaudeResetGrant(redeemRequestID: "first-confirm")
+        XCTAssertEqual(first, .failed(.refused))
+        XCTAssertEqual(runtime.claude.session?.resetGrants.unsettledClaim?.requestID, "first-confirm")
+
+        cancelled.value = false
+        let retry = await runtime.claimClaudeResetGrant(redeemRequestID: "reopened-popover")
+        XCTAssertEqual(retry, .success)
+        let claims = http.requests.filter { $0.url.path.hasSuffix("/reset_rate_limits") }
+        XCTAssertEqual(try claims.map(requestID), ["first-confirm", "first-confirm"])
+        XCTAssertNil(runtime.claude.session?.resetGrants.unsettledClaim)
+    }
+
+    func testNewGrantIDIgnoresStaleUnsettledClaim() async throws {
+        let http = makeHTTP(claim: { _ in Self.json(#"{"result":"reset","resets_left":0}"#) })
+        let runtime = try makeRuntime(http: http)
+        await prime(runtime)
+        runtime.claude.session?.resetGrants.unsettledClaim = ("older-grant-20260801", "stale-request")
+
+        let outcome = await runtime.claimClaudeResetGrant(redeemRequestID: "fresh-request")
+        XCTAssertEqual(outcome, .success)
+        let claims = http.requests.filter { $0.url.path.hasSuffix("/reset_rate_limits") }
+        XCTAssertEqual(try claims.map(requestID), ["fresh-request"])
+        XCTAssertNil(runtime.claude.session?.resetGrants.unsettledClaim)
+    }
+
+    func testDefinitiveOutcomesClearPriorUnsettledClaim() async throws {
+        let answer = TestSwitch(#"{"result":"not_limited"}"#)
+        let http = makeHTTP(claim: { _ in Self.json(answer.value) })
+        let runtime = try makeRuntime(http: http)
+        await prime(runtime)
+
+        let cases: [(String, ResetClaimOutcome)] = [
+            (#"{"result":"not_limited"}"#, .nothingToReset),
+            (#"{"result":"unavailable","reason":"no_grant"}"#, .noCredit),
+            (#"{"result":"unavailable","reason":"paused"}"#, .unavailableNow(until: nil))
+        ]
+        for (payload, expected) in cases {
+            runtime.claude.session?.resetGrants.unsettledClaim = ("opus55-launch-promax-20260921", "prior-request")
+            answer.value = payload
+            let outcome = await runtime.claimClaudeResetGrant(redeemRequestID: "new-request")
+            XCTAssertEqual(outcome, expected)
+            XCTAssertNil(runtime.claude.session?.resetGrants.unsettledClaim)
+        }
+        let claims = http.requests.filter { $0.url.path.hasSuffix("/reset_rate_limits") }
+        XCTAssertEqual(try claims.map(requestID), ["prior-request", "prior-request", "prior-request"])
+    }
+
     func testNoClaimWithoutAClaimableGrant() async throws {
         let http = makeHTTP(grants: #"{"eligible":false,"ineligible_reason":"tier","grants":[]}"#, claim: { _ in
             XCTFail("must not claim")

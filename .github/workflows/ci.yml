@@ -11,23 +11,14 @@ on:
       - 'script/windows.ps1'
       - 'docs/**'
       - '**.md'
-  pull_request:
-    branches: [main]
-    paths-ignore:
-      - 'Windows/**'
-      - 'Android/**'
-      - 'AndroidStandalone/**'
-      - 'AndroidSharedUI/**'
-      - 'script/windows.ps1'
-      - 'docs/**'
-      - '**.md'
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: swift-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

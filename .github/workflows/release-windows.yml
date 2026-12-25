@@ -42,25 +42,38 @@ jobs:
       - name: Validate release tag and version
         id: meta
         shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           $csproj = [xml](Get-Content -LiteralPath 'Windows\OpenUsage.Windows\OpenUsage.Windows.csproj' -Raw)
-          $version = ($csproj.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1).Trim()
+          $version = ($csproj.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1)
+          if ($null -ne $version) { $version = $version.Trim() }
           if (-not $version) { throw 'Could not read <Version> from Windows\OpenUsage.Windows\OpenUsage.Windows.csproj' }
 
-          $dryRun = if ('${{ github.event_name }}' -eq 'workflow_dispatch') { '${{ inputs.dry_run }}' -eq 'true' } else { $false }
-          $tag = if ('${{ github.event_name }}' -eq 'push') {
-              '${{ github.ref_name }}'
-          } elseif ('${{ inputs.tag }}') {
-              '${{ inputs.tag }}'
+          $versionRegex = '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$'
+          $tagRegex = '^windows-v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$'
+          if ($version -match '[\r\n]' -or $version -cnotmatch $versionRegex) {
+              throw "Invalid <Version> '$version' in Windows\OpenUsage.Windows\OpenUsage.Windows.csproj. Expected SemVer (MAJOR.MINOR.PATCH[-PRERELEASE])."
+          }
+
+          $dryRun = if ($env:EVENT_NAME -eq 'workflow_dispatch') { $env:INPUT_DRY_RUN -eq 'true' } else { $false }
+          $tag = if ($env:EVENT_NAME -eq 'push') {
+              $env:REF_NAME
+          } elseif (-not [string]::IsNullOrEmpty($env:INPUT_TAG)) {
+              $env:INPUT_TAG
           } else {
               "windows-v$version"
           }
 
-          if (-not $tag.StartsWith('windows-v')) {
-              throw "Invalid Windows release tag '$tag'. Expected prefix 'windows-v'."
+          if ($null -eq $tag -or $tag -match '[\r\n]' -or $tag -cnotmatch $tagRegex) {
+              throw "Invalid Windows release tag '$tag'. Expected windows-vMAJOR.MINOR.PATCH or windows-vMAJOR.MINOR.PATCH-PRERELEASE."
           }
+
           $tagVersion = $tag.Substring('windows-v'.Length)
-          if ($tagVersion -ne $version) {
+          if ($tagVersion -cne $version) {
               throw "Tag version '$tagVersion' does not match OpenUsage.Windows.csproj <Version> '$version'."
           }
 

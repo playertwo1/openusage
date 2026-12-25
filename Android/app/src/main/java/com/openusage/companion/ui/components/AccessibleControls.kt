@@ -43,23 +43,24 @@ fun CompanionSwitchRow(
     minHeight: Dp = 60.dp,
 ) {
     Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = minHeight.coerceAtLeast(CompanionTokens.MinTouchTarget))
-            .toggleable(
-                value = checked,
-                enabled = enabled,
-                role = Role.Switch,
-                onValueChange = onCheckedChange,
-            )
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = minHeight.coerceAtLeast(CompanionTokens.MinTouchTarget))
+                .toggleable(
+                    value = checked,
+                    enabled = enabled,
+                    role = Role.Switch,
+                    onValueChange = onCheckedChange,
+                ).padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(end = 12.dp),
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .padding(end = 12.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(
@@ -79,10 +80,11 @@ fun CompanionSwitchRow(
             checked = checked,
             onCheckedChange = null,
             enabled = enabled,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = CompanionTokens.TextPrimary,
-                checkedTrackColor = CompanionTokens.ConnectedAccent,
-            ),
+            colors =
+                SwitchDefaults.colors(
+                    checkedThumbColor = CompanionTokens.TextPrimary,
+                    checkedTrackColor = CompanionTokens.ConnectedAccent,
+                ),
         )
     }
 }
@@ -93,9 +95,10 @@ fun CompanionRadioGroup(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .selectableGroup(),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .selectableGroup(),
         content = content,
     )
 }
@@ -110,31 +113,33 @@ fun CompanionRadioRow(
     enabled: Boolean = true,
     minHeight: Dp = 52.dp,
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-    titleStyle: TextStyle = if (subtitle != null) {
-        MaterialTheme.typography.bodyLarge
-    } else {
-        MaterialTheme.typography.bodyMedium
-    },
+    titleStyle: TextStyle =
+        if (subtitle != null) {
+            MaterialTheme.typography.bodyLarge
+        } else {
+            MaterialTheme.typography.bodyMedium
+        },
 ) {
     Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = minHeight.coerceAtLeast(CompanionTokens.MinTouchTarget))
-            .selectable(
-                selected = selected,
-                enabled = enabled,
-                role = Role.RadioButton,
-                onClick = onClick,
-            )
-            .padding(contentPadding),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = minHeight.coerceAtLeast(CompanionTokens.MinTouchTarget))
+                .selectable(
+                    selected = selected,
+                    enabled = enabled,
+                    role = Role.RadioButton,
+                    onClick = onClick,
+                ).padding(contentPadding),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (subtitle != null) {
             Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 12.dp),
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .padding(end = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
@@ -176,13 +181,13 @@ fun CompanionIconAction(
 ) {
     val color = if (enabled) tint else disabledTint
     Box(
-        modifier = modifier
-            .defaultMinSize(
-                minWidth = CompanionTokens.MinTouchTarget,
-                minHeight = CompanionTokens.MinTouchTarget,
-            )
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .semantics { this.contentDescription = contentDescription },
+        modifier =
+            modifier
+                .defaultMinSize(
+                    minWidth = CompanionTokens.MinTouchTarget,
+                    minHeight = CompanionTokens.MinTouchTarget,
+                ).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                .semantics { this.contentDescription = contentDescription },
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -206,13 +211,13 @@ fun CompanionTextAction(
     contentPadding: PaddingValues = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
 ) {
     Box(
-        modifier = modifier
-            .defaultMinSize(
-                minWidth = CompanionTokens.MinTouchTarget,
-                minHeight = CompanionTokens.MinTouchTarget,
-            )
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(contentPadding),
+        modifier =
+            modifier
+                .defaultMinSize(
+                    minWidth = CompanionTokens.MinTouchTarget,
+                    minHeight = CompanionTokens.MinTouchTarget,
+                ).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                .padding(contentPadding),
         contentAlignment = Alignment.Center,
     ) {
         Text(

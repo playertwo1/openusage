@@ -3,7 +3,7 @@ name: Android Companion
 on:
   push:
     branches: [main]
-    paths: ['Android/**', 'AndroidSharedUI/**', '.github/workflows/android-companion.yml']
+    paths: ['Android/**', 'AndroidSharedUI/**', 'AndroidBuildLogic/**', 'config/detekt/**', '.editorconfig', '.github/workflows/android-companion.yml']
   workflow_call:
   workflow_dispatch:
 
@@ -34,9 +34,9 @@ jobs:
           key: ${{ runner.os }}-robolectric-m2-${{ hashFiles('Android/gradle/libs.versions.toml', 'Android/app/build.gradle.kts') }}
           restore-keys: |
             ${{ runner.os }}-robolectric-m2-
-      - name: Test, Lint And Build
+      - name: Format, Static Analysis, Test, Lint And Build
         working-directory: Android
-        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :AndroidSharedUI:lintDebug :app:assembleDebug
+        run: ./gradlew --no-daemon :app:spotlessCheck :AndroidSharedUI:spotlessCheck :app:detekt :AndroidSharedUI:detekt :app:testDebugUnitTest :app:lintDebug :AndroidSharedUI:lintDebug :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: openusage-companion-debug-apk

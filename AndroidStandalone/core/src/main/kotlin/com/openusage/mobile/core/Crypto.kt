@@ -4,7 +4,10 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
 
-data class Pkce(val verifier: String, val challenge: String) {
+data class Pkce(
+    val verifier: String,
+    val challenge: String,
+) {
     companion object {
         fun generate(random: SecureRandom = SecureRandom()): Pkce {
             val bytes = ByteArray(32).also(random::nextBytes)
@@ -12,8 +15,7 @@ data class Pkce(val verifier: String, val challenge: String) {
             return Pkce(verifier, challenge(verifier))
         }
 
-        fun challenge(verifier: String): String =
-            base64Url(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII)))
+        fun challenge(verifier: String): String = base64Url(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII)))
     }
 }
 

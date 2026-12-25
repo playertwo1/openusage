@@ -29,12 +29,14 @@ import java.time.Instant
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class ContractAndRepositoryTest {
-
     private val context: Context
         get() = ApplicationProvider.getApplicationContext()
 
     private fun readBundledAsset(path: String): String =
-        context.assets.open(path).bufferedReader(Charsets.UTF_8).use { it.readText() }
+        context.assets
+            .open(path)
+            .bufferedReader(Charsets.UTF_8)
+            .use { it.readText() }
 
     @Test
     fun bundledFixturesMatchContractAndInvalidFixtureIsRejected() {
@@ -54,9 +56,10 @@ class ContractAndRepositoryTest {
         assertTrue(emptyResult is SnapshotParseResult.Success)
         assertTrue((emptyResult as SnapshotParseResult.Success).snapshot.accounts.isEmpty())
 
-        val invalidRaw = checkNotNull(
-            javaClass.classLoader?.getResourceAsStream("fixtures/snapshot-invalid.json"),
-        ).bufferedReader(Charsets.UTF_8).use { it.readText() }
+        val invalidRaw =
+            checkNotNull(
+                javaClass.classLoader?.getResourceAsStream("fixtures/snapshot-invalid.json"),
+            ).bufferedReader(Charsets.UTF_8).use { it.readText() }
         val invalidResult = SnapshotParser.parse(invalidRaw)
         assertTrue(invalidResult is SnapshotParseResult.Invalid)
     }
@@ -64,39 +67,61 @@ class ContractAndRepositoryTest {
     @Test
     fun invalidOrFutureSchemaPreservesCachedSnapshotWithoutEmittingAlerts() {
         val repo = SimulatedCompanionRepository.fromContext(context)
-        val initialAccounts = repo.state.value.snapshot?.accounts?.size
+        val initialAccounts =
+            repo.state.value.snapshot
+                ?.accounts
+                ?.size
         assertEquals(6, initialAccounts)
 
-        val invalidRaw = checkNotNull(
-            javaClass.classLoader?.getResourceAsStream("fixtures/snapshot-invalid.json"),
-        ).bufferedReader(Charsets.UTF_8).use { it.readText() }
+        val invalidRaw =
+            checkNotNull(
+                javaClass.classLoader?.getResourceAsStream("fixtures/snapshot-invalid.json"),
+            ).bufferedReader(Charsets.UTF_8).use { it.readText() }
         repo.applySnapshotJson(invalidRaw)
-        assertEquals(6, repo.state.value.snapshot?.accounts?.size)
+        assertEquals(
+            6,
+            repo.state.value.snapshot
+                ?.accounts
+                ?.size,
+        )
         assertNotNull(repo.state.value.schemaWarning)
 
         val futureVersionJson = """{"schemaVersion":2,"generatedAt":"2026-12-01T12:45:00Z","accounts":[]}"""
         repo.applySnapshotJson(futureVersionJson)
-        assertEquals(6, repo.state.value.snapshot?.accounts?.size)
-        assertTrue(repo.state.value.schemaWarning.orEmpty().contains("v2"))
+        assertEquals(
+            6,
+            repo.state.value.snapshot
+                ?.accounts
+                ?.size,
+        )
+        assertTrue(
+            repo.state.value.schemaWarning
+                .orEmpty()
+                .contains("v2"),
+        )
     }
 
     @Test
     fun alertDeduplicationFollowsRemainingBandsAndWindowRules() {
-        val windowStates = LinkedHashMap<com.openusage.companion.data.AlertWindowKey, com.openusage.companion.data.AlertWindowState>()
+        val windowStates =
+            LinkedHashMap<com.openusage.companion.data.AlertWindowKey, com.openusage.companion.data.AlertWindowState>()
+
         fun evaluate(
             host: String,
             snapshot: com.openusage.companion.model.SnapshotV1,
             prefs: AlertPreferences,
             now: Instant,
             connectionOnline: Boolean,
-        ) = AlertEvaluator.evaluatePure(
-            host = host,
-            snapshot = snapshot,
-            prefs = prefs,
-            now = now,
-            connectionOnline = connectionOnline,
-            existingStates = windowStates,
-        ).also { windowStates.putAll(it.updatedStates) }.emitted
+        ) = AlertEvaluator
+            .evaluatePure(
+                host = host,
+                snapshot = snapshot,
+                prefs = prefs,
+                now = now,
+                connectionOnline = connectionOnline,
+                existingStates = windowStates,
+            ).also { windowStates.putAll(it.updatedStates) }
+            .emitted
         val host = "https://pc.tailnet.ts.net"
         val prefs = AlertPreferences(notificationsPermissionGranted = true)
         val now = Instant.parse("2026-12-01T12:41:00Z")
@@ -106,49 +131,81 @@ class ContractAndRepositoryTest {
             windowId: String? = "w-1",
             status: String = "current",
             observedAt: String = "2026-12-01T12:40:00Z",
-        ) = (SnapshotParser.parse(
-            """
-            {
-              "schemaVersion": 1,
-              "generatedAt": "2026-12-01T12:41:00Z",
-              "accounts": [
+        ) = (
+            SnapshotParser.parse(
+                """
                 {
-                  "accountId": "acc-1",
-                  "provider": "claude",
-                  "label": "Conta 1",
-                  "limits": [
+                  "schemaVersion": 1,
+                  "generatedAt": "2026-12-01T12:41:00Z",
+                  "accounts": [
                     {
-                      "metricId": "5h",
-                      "kind": "session",
-                      "label": "Janela de 5 h",
-                      "usedPercent": $percent,
-                      "observedAt": "$observedAt",
-                      "resetsAt": "2026-12-01T14:40:00Z",
-                      "windowId": ${if (windowId == null) "null" else "\"$windowId\""},
-                      "status": "$status"
+                      "accountId": "acc-1",
+                      "provider": "claude",
+                      "label": "Conta 1",
+                      "limits": [
+                        {
+                          "metricId": "5h",
+                          "kind": "session",
+                          "label": "Janela de 5 h",
+                          "usedPercent": $percent,
+                          "observedAt": "$observedAt",
+                          "resetsAt": "2026-12-01T14:40:00Z",
+                          "windowId": ${if (windowId == null) "null" else "\"$windowId\""},
+                          "status": "$status"
+                        }
+                      ]
                     }
                   ]
                 }
-              ]
-            }
-            """.trimIndent(),
-        ) as SnapshotParseResult.Success).snapshot
+                """.trimIndent(),
+            ) as SnapshotParseResult.Success
+        ).snapshot
 
         assertTrue(evaluate(host, snapshotWithPercent(49), prefs, now, connectionOnline = true).isEmpty())
 
         // 84% used = 16% remaining -> emits REM_20 once.
-        val hit84 = evaluate(host, snapshotWithPercent(84, observedAt = "2026-12-01T12:40:10Z"), prefs, now, connectionOnline = true)
+        val hit84 =
+            evaluate(
+                host,
+                snapshotWithPercent(84, observedAt = "2026-12-01T12:40:10Z"),
+                prefs,
+                now,
+                connectionOnline = true,
+            )
         assertEquals(1, hit84.size)
         assertEquals(AlertBand.REM_20, hit84.single().band)
 
         // 84 -> 86 (14% remaining) in same window does not emit duplicate 20% alert.
-        assertTrue(evaluate(host, snapshotWithPercent(86, observedAt = "2026-12-01T12:40:20Z"), prefs, now, connectionOnline = true).isEmpty())
+        assertTrue(
+            evaluate(
+                host,
+                snapshotWithPercent(86, observedAt = "2026-12-01T12:40:20Z"),
+                prefs,
+                now,
+                connectionOnline = true,
+            ).isEmpty(),
+        )
 
         // 86 -> 91 (9% remaining) emits 10% alert once.
-        val hit91 = evaluate(host, snapshotWithPercent(91, observedAt = "2026-12-01T12:40:30Z"), prefs, now, connectionOnline = true)
+        val hit91 =
+            evaluate(
+                host,
+                snapshotWithPercent(91, observedAt = "2026-12-01T12:40:30Z"),
+                prefs,
+                now,
+                connectionOnline = true,
+            )
         assertEquals(1, hit91.size)
         assertEquals(AlertBand.REM_10, hit91.single().band)
-        assertTrue(evaluate(host, snapshotWithPercent(98, observedAt = "2026-12-01T12:40:40Z"), prefs, now, connectionOnline = true).isEmpty())
+        assertTrue(
+            evaluate(
+                host,
+                snapshotWithPercent(98, observedAt = "2026-12-01T12:40:40Z"),
+                prefs,
+                now,
+                connectionOnline = true,
+            ).isEmpty(),
+        )
 
         // Stale or null windowId never emits alerts.
         assertTrue(
@@ -171,13 +228,14 @@ class ContractAndRepositoryTest {
         )
 
         // First verifiable reading already at 97% used (3% remaining) in a new window emits ONLY 10% (not 50/40/30/20/10).
-        val jumpTo97 = evaluate(
-            host,
-            snapshotWithPercent(97, windowId = "w-2"),
-            prefs,
-            now,
-            connectionOnline = true,
-        )
+        val jumpTo97 =
+            evaluate(
+                host,
+                snapshotWithPercent(97, windowId = "w-2"),
+                prefs,
+                now,
+                connectionOnline = true,
+            )
         assertEquals(1, jumpTo97.size)
         assertEquals(AlertBand.REM_10, jumpTo97.single().band)
         // Subsequent reading at 92% used (8% remaining) in w-2 must not emit because REM_10 is already covered.
@@ -208,7 +266,10 @@ class ContractAndRepositoryTest {
         // Adding without replaceIndex when full keeps size at 3.
         repo.addOrReplaceFavorite(extra)
         assertEquals(3, repo.state.value.favorites.size)
-        assertFalse(repo.state.value.favorites.contains(extra))
+        assertFalse(
+            repo.state.value.favorites
+                .contains(extra),
+        )
 
         // Replacing slot 1 swaps that exact position.
         repo.addOrReplaceFavorite(extra, replaceIndex = 1)
@@ -222,7 +283,10 @@ class ContractAndRepositoryTest {
         repo.disconnectAndClearLocalData()
         assertFalse(repo.state.value.isPaired)
         assertNull(repo.state.value.snapshot)
-        assertTrue(repo.state.value.favorites.isEmpty())
+        assertTrue(
+            repo.state.value.favorites
+                .isEmpty(),
+        )
 
         repo.selectScenario(SimulationScenario.OFFLINE_STALE)
         assertFalse(repo.state.value.connectionOnline)
@@ -230,49 +294,52 @@ class ContractAndRepositoryTest {
 
     @Test
     fun serializeRoundTripsStrictV1WithCurrentStaleAndUnavailableLimits() {
-        val original = SnapshotV1(
-            schemaVersion = 1,
-            generatedAt = Instant.parse("2026-12-01T12:41:00Z"),
-            accounts = listOf(
-                AccountSnapshot(
-                    accountId = "acc-1",
-                    provider = "claude",
-                    label = "Conta Principal",
-                    limits = listOf(
-                        LimitSnapshot(
-                            metricId = "5h",
-                            kind = LimitKind.SESSION,
-                            label = "Janela de 5 h",
-                            usedPercent = 72.5,
-                            observedAt = Instant.parse("2026-12-01T12:40:00Z"),
-                            resetsAt = Instant.parse("2026-12-01T17:40:00Z"),
-                            windowId = "win-5h-1",
-                            status = LimitStatus.CURRENT,
-                        ),
-                        LimitSnapshot(
-                            metricId = "weekly",
-                            kind = LimitKind.WEEKLY,
-                            label = "Semanal",
-                            usedPercent = 40.0,
-                            observedAt = Instant.parse("2026-12-01T12:00:00Z"),
-                            resetsAt = null,
-                            windowId = null,
-                            status = LimitStatus.STALE,
-                        ),
-                        LimitSnapshot(
-                            metricId = "extra",
-                            kind = LimitKind.OTHER,
-                            label = "Extra",
-                            usedPercent = null,
-                            observedAt = null,
-                            resetsAt = null,
-                            windowId = null,
-                            status = LimitStatus.UNAVAILABLE,
+        val original =
+            SnapshotV1(
+                schemaVersion = 1,
+                generatedAt = Instant.parse("2026-12-01T12:41:00Z"),
+                accounts =
+                    listOf(
+                        AccountSnapshot(
+                            accountId = "acc-1",
+                            provider = "claude",
+                            label = "Conta Principal",
+                            limits =
+                                listOf(
+                                    LimitSnapshot(
+                                        metricId = "5h",
+                                        kind = LimitKind.SESSION,
+                                        label = "Janela de 5 h",
+                                        usedPercent = 72.5,
+                                        observedAt = Instant.parse("2026-12-01T12:40:00Z"),
+                                        resetsAt = Instant.parse("2026-12-01T17:40:00Z"),
+                                        windowId = "win-5h-1",
+                                        status = LimitStatus.CURRENT,
+                                    ),
+                                    LimitSnapshot(
+                                        metricId = "weekly",
+                                        kind = LimitKind.WEEKLY,
+                                        label = "Semanal",
+                                        usedPercent = 40.0,
+                                        observedAt = Instant.parse("2026-12-01T12:00:00Z"),
+                                        resetsAt = null,
+                                        windowId = null,
+                                        status = LimitStatus.STALE,
+                                    ),
+                                    LimitSnapshot(
+                                        metricId = "extra",
+                                        kind = LimitKind.OTHER,
+                                        label = "Extra",
+                                        usedPercent = null,
+                                        observedAt = null,
+                                        resetsAt = null,
+                                        windowId = null,
+                                        status = LimitStatus.UNAVAILABLE,
+                                    ),
+                                ),
                         ),
                     ),
-                ),
-            ),
-        )
+            )
 
         val serialized = SnapshotParser.serialize(original)
         val parsed = SnapshotParser.parse(serialized, strictFields = true)

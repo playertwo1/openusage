@@ -5,7 +5,9 @@ import androidx.annotation.VisibleForTesting
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -35,7 +37,6 @@ class CompanionRefreshWorker(
     appContext: Context,
     params: WorkerParameters,
 ) : CoroutineWorker(appContext, params) {
-
     internal data class Dependencies(
         val store: CompanionSqliteStore,
         val fetcher: CompanionSnapshotFetcher,
@@ -53,17 +54,25 @@ class CompanionRefreshWorker(
                 return Result.success()
             }
 
-            val outcome = deps.fetcher.fetch(
-                SnapshotFetchRequest(
-                    hostUrl = persisted.hostUrl,
-                    hostId = persisted.hostId,
-                    bluetoothDeviceAddress = persisted.bluetoothDeviceAddress,
-                    transportMode = persisted.transportMode,
-                    allowBluetooth = false,
-                    preferredChannel = persisted.lastReachableChannel,
-                ),
-            )
+            val outcome =
+                deps.fetcher.fetch(
+                    SnapshotFetchRequest(
+                        hostUrl = persisted.hostUrl,
+                        hostId = persisted.hostId,
+                        bluetoothDeviceAddress = persisted.bluetoothDeviceAddress,
+                        transportMode = persisted.transportMode,
+                        allowBluetooth = false,
+                        preferredChannel = persisted.lastReachableChannel,
+                    ),
+                )
+            val now = deps.clock()
             if (outcome !is SnapshotFetchOutcome.Success) {
+                val failure = outcome as? SnapshotFetchOutcome.Failure
+                deps.store.saveSyncHealth(
+                    online = false,
+                    syncedAt = now,
+                    issue = failure?.issue,
+                )
                 deps.updateWidgets()
                 return Result.success()
             }
@@ -74,16 +83,16 @@ class CompanionRefreshWorker(
                 return Result.success()
             }
 
-            val now = deps.clock()
-            val commit = deps.store.evaluateAndCommitSnapshot(
-                host = persisted.hostId.ifBlank { persisted.hostUrl },
-                incomingSnapshot = parsed.snapshot,
-                now = now,
-                connectionOnline = true,
-                ttl = parsed.snapshot.effectiveTtl(),
-                notificationsPermissionGranted = deps.hasNotificationPermission(),
-                includeAlertHistory = false,
-            )
+            val commit =
+                deps.store.evaluateAndCommitSnapshot(
+                    host = persisted.hostId.ifBlank { persisted.hostUrl },
+                    incomingSnapshot = parsed.snapshot,
+                    now = now,
+                    connectionOnline = true,
+                    ttl = parsed.snapshot.effectiveTtl(),
+                    notificationsPermissionGranted = deps.hasNotificationPermission(),
+                    includeAlertHistory = false,
+                )
             deps.store.saveLastReachableChannel(outcome.channel)
             deps.postAlerts(commit.newAlerts, now)
             deps.updateWidgets()
@@ -95,6 +104,7 @@ class CompanionRefreshWorker(
 
     companion object {
         private const val WORK_NAME = "openusage_companion_periodic_refresh"
+        internal const val IMMEDIATE_WORK_NAME = "openusage_companion_immediate_refresh"
 
         @VisibleForTesting
         internal var dependencyProvider: (Context) -> Dependencies = ::defaultDependencies
@@ -108,16 +118,18 @@ class CompanionRefreshWorker(
             val store = CompanionSqliteStore(app)
             return Dependencies(
                 store = store,
-                fetcher = CompanionSnapshotFetcher(
-                    vault = KeystoreSecretVault(app),
-                    api = CompanionApiClient(),
-                    lanClient = LanCompanionClient(
-                        loadCachedAddress = store::loadLastLanHostAddress,
-                        saveCachedAddress = store::saveLastLanHostAddress,
+                fetcher =
+                    CompanionSnapshotFetcher(
+                        vault = KeystoreSecretVault(app),
+                        api = CompanionApiClient(),
+                        lanClient =
+                            LanCompanionClient(
+                                loadCachedAddress = store::loadLastLanHostAddress,
+                                saveCachedAddress = store::saveLastLanHostAddress,
+                            ),
+                        bluetoothClient = null,
+                        isWifiConnected = { isWifiTransportActive(app) },
                     ),
-                    bluetoothClient = null,
-                    isWifiConnected = { isWifiTransportActive(app) },
-                ),
                 clock = { Instant.now() },
                 hasNotificationPermission = { CompanionNotificationHelper.hasPermission(app) },
                 postAlerts = { alerts, now -> CompanionNotificationHelper.postAlerts(app, alerts, now = now) },
@@ -126,12 +138,15 @@ class CompanionRefreshWorker(
         }
 
         fun schedule(context: Context) {
-            val constraints = Constraints.Builder()
-                .setRequiredNetworkType(NetworkType.CONNECTED)
-                .build()
-            val request = PeriodicWorkRequestBuilder<CompanionRefreshWorker>(15, TimeUnit.MINUTES)
-                .setConstraints(constraints)
-                .build()
+            val constraints =
+                Constraints
+                    .Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build()
+            val request =
+                PeriodicWorkRequestBuilder<CompanionRefreshWorker>(15, TimeUnit.MINUTES)
+                    .setConstraints(constraints)
+                    .build()
             WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
                 WORK_NAME,
                 ExistingPeriodicWorkPolicy.KEEP,
@@ -139,8 +154,18 @@ class CompanionRefreshWorker(
             )
         }
 
+        fun enqueueImmediate(context: Context) {
+            val request = OneTimeWorkRequestBuilder<CompanionRefreshWorker>().build()
+            WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+                IMMEDIATE_WORK_NAME,
+                ExistingWorkPolicy.KEEP,
+                request,
+            )
+        }
+
         fun cancel(context: Context) {
             WorkManager.getInstance(context.applicationContext).cancelUniqueWork(WORK_NAME)
+            WorkManager.getInstance(context.applicationContext).cancelUniqueWork(IMMEDIATE_WORK_NAME)
         }
     }
 }

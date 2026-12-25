@@ -30,13 +30,23 @@ object LanCompanionProtocol {
 
     fun key(token: String): ByteArray = MessageDigest.getInstance("SHA-256").digest(token.toByteArray(Charsets.UTF_8))
 
-    fun mac(key: ByteArray, hostId: String, ts: Long, nonce: String): String {
+    fun mac(
+        key: ByteArray,
+        hostId: String,
+        ts: Long,
+        nonce: String,
+    ): String {
         val hmac = Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(key, "HmacSHA256")) }
         val message = "$PROTOCOL|snapshot|$hostId|$ts|$nonce".toByteArray(Charsets.UTF_8)
         return Base64.getEncoder().encodeToString(hmac.doFinal(message))
     }
 
-    fun open(key: ByteArray, nonce: String, ivB64: String, dataB64: String): String {
+    fun open(
+        key: ByteArray,
+        nonce: String,
+        ivB64: String,
+        dataB64: String,
+    ): String {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, Base64.getDecoder().decode(ivB64)))
         cipher.updateAAD("$PROTOCOL|snapshot|$nonce".toByteArray(Charsets.UTF_8))
@@ -46,31 +56,48 @@ object LanCompanionProtocol {
 
 interface LanTransport {
     /** Broadcasts a discovery probe; returns the PC's IPv4 address or null. */
-    fun discover(hostId: String, timeoutMs: Int): String?
+    fun discover(
+        hostId: String,
+        timeoutMs: Int,
+    ): String?
 
     /** Sends one length-prefixed JSON request and returns the reply body. */
-    fun exchange(address: String, request: ByteArray, timeoutMs: Int): ByteArray
+    fun exchange(
+        address: String,
+        request: ByteArray,
+        timeoutMs: Int,
+    ): ByteArray
 }
 
 class SocketLanTransport : LanTransport {
-    override fun discover(hostId: String, timeoutMs: Int): String? {
-        val probe = JSONObject().put("op", "discover").put("v", 1).put("hostId", hostId).toString().toByteArray(Charsets.UTF_8)
+    override fun discover(
+        hostId: String,
+        timeoutMs: Int,
+    ): String? {
+        val probe =
+            JSONObject()
+                .put("op", "discover")
+                .put("v", 1)
+                .put("hostId", hostId)
+                .toString()
+                .toByteArray(Charsets.UTF_8)
         DatagramSocket().use { socket ->
             socket.broadcast = true
             socket.soTimeout = timeoutMs
-            val targets = buildSet {
-                add(InetAddress.getByName("255.255.255.255"))
-                runCatching {
-                    val interfaces = NetworkInterface.getNetworkInterfaces()
-                    while (interfaces.hasMoreElements()) {
-                        val iface = interfaces.nextElement()
-                        if (!iface.isUp || iface.isLoopback) continue
-                        iface.interfaceAddresses.forEach { addr ->
-                            addr.broadcast?.let { add(it) }
+            val targets =
+                buildSet {
+                    add(InetAddress.getByName("255.255.255.255"))
+                    runCatching {
+                        val interfaces = NetworkInterface.getNetworkInterfaces()
+                        while (interfaces.hasMoreElements()) {
+                            val iface = interfaces.nextElement()
+                            if (!iface.isUp || iface.isLoopback) continue
+                            iface.interfaceAddresses.forEach { addr ->
+                                addr.broadcast?.let { add(it) }
+                            }
                         }
                     }
                 }
-            }
             targets.forEach { target ->
                 runCatching {
                     socket.send(DatagramPacket(probe, probe.size, target, LanCompanionProtocol.PORT))
@@ -94,7 +121,11 @@ class SocketLanTransport : LanTransport {
         return null
     }
 
-    override fun exchange(address: String, request: ByteArray, timeoutMs: Int): ByteArray {
+    override fun exchange(
+        address: String,
+        request: ByteArray,
+        timeoutMs: Int,
+    ): ByteArray {
         Socket().use { socket ->
             socket.connect(InetSocketAddress(address, LanCompanionProtocol.PORT), timeoutMs)
             socket.soTimeout = timeoutMs
@@ -111,11 +142,20 @@ class SocketLanTransport : LanTransport {
 }
 
 sealed interface LanSnapshotResult {
-    data class Success(val rawJson: String, val address: String) : LanSnapshotResult
+    data class Success(
+        val rawJson: String,
+        val address: String,
+    ) : LanSnapshotResult
+
     data object NotFound : LanSnapshotResult
+
     data object Unauthorized : LanSnapshotResult
+
     data object WarmingUp : LanSnapshotResult
-    data class Error(val message: String) : LanSnapshotResult
+
+    data class Error(
+        val message: String,
+    ) : LanSnapshotResult
 }
 
 class LanCompanionClient(
@@ -132,7 +172,10 @@ class LanCompanionClient(
     )
 
     private sealed interface FetchAttempt {
-        data class Resolved(val result: LanSnapshotResult) : FetchAttempt
+        data class Resolved(
+            val result: LanSnapshotResult,
+        ) : FetchAttempt
+
         data object HostMismatch : FetchAttempt
     }
 
@@ -140,13 +183,17 @@ class LanCompanionClient(
     private var cachedHost: CachedHostAddress? = null
 
     /** Tries the last known address for this host, then discovery, with each paired token until one is accepted. */
-    fun fetchSnapshot(hostId: String, tokens: List<String>): LanSnapshotResult {
+    fun fetchSnapshot(
+        hostId: String,
+        tokens: List<String>,
+    ): LanSnapshotResult {
         if (hostId.isBlank() || tokens.isEmpty()) return LanSnapshotResult.NotFound
         val inMemory = cachedHost?.takeIf { it.hostId == hostId }
-        val cachedAddress = inMemory?.address ?: runCatching { loadCachedAddress(hostId) }
-            .getOrNull()
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
+        val cachedAddress =
+            inMemory?.address ?: runCatching { loadCachedAddress(hostId) }
+                .getOrNull()
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
         if (cachedAddress != null) {
             val attempt = runCatching { fetchFrom(cachedAddress, hostId, tokens, persistOnSuccess = false) }.getOrNull()
             if (attempt is FetchAttempt.Resolved) return attempt.result
@@ -178,11 +225,16 @@ class LanCompanionClient(
             val key = LanCompanionProtocol.key(token)
             val nonce = Base64.getEncoder().encodeToString(ByteArray(16).also(random::nextBytes))
             val ts = clock().epochSecond
-            val request = JSONObject()
-                .put("op", "snapshot").put("v", 1).put("hostId", hostId)
-                .put("ts", ts).put("nonce", nonce)
-                .put("mac", LanCompanionProtocol.mac(key, hostId, ts, nonce))
-                .toString().toByteArray(Charsets.UTF_8)
+            val request =
+                JSONObject()
+                    .put("op", "snapshot")
+                    .put("v", 1)
+                    .put("hostId", hostId)
+                    .put("ts", ts)
+                    .put("nonce", nonce)
+                    .put("mac", LanCompanionProtocol.mac(key, hostId, ts, nonce))
+                    .toString()
+                    .toByteArray(Charsets.UTF_8)
             val reply = JSONObject(String(transport.exchange(address, request, timeoutMs), Charsets.UTF_8))
             if (reply.optBoolean("ok")) {
                 // A forged reply cannot pass GCM authentication without K.
@@ -193,14 +245,15 @@ class LanCompanionClient(
                 }
                 return FetchAttempt.Resolved(LanSnapshotResult.Success(json, address))
             }
-            last = when (reply.optString("error")) {
-                "host_mismatch" -> return FetchAttempt.HostMismatch
-                "unauthorized" -> LanSnapshotResult.Unauthorized
-                "initializing" -> return FetchAttempt.Resolved(LanSnapshotResult.WarmingUp)
-                "stale" -> return FetchAttempt.Resolved(LanSnapshotResult.Error("Relógio do celular e do PC divergem."))
-                "disabled" -> return FetchAttempt.Resolved(LanSnapshotResult.Error("Wi-Fi local desligado no OpenUsage Windows."))
-                else -> return FetchAttempt.Resolved(LanSnapshotResult.Error("PC recusou a leitura pelo Wi-Fi."))
-            }
+            last =
+                when (reply.optString("error")) {
+                    "host_mismatch" -> return FetchAttempt.HostMismatch
+                    "unauthorized" -> LanSnapshotResult.Unauthorized
+                    "initializing" -> return FetchAttempt.Resolved(LanSnapshotResult.WarmingUp)
+                    "stale" -> return FetchAttempt.Resolved(LanSnapshotResult.Error("Relógio do celular e do PC divergem."))
+                    "disabled" -> return FetchAttempt.Resolved(LanSnapshotResult.Error("Wi-Fi local desligado no OpenUsage Windows."))
+                    else -> return FetchAttempt.Resolved(LanSnapshotResult.Error("PC recusou a leitura pelo Wi-Fi."))
+                }
         }
         return FetchAttempt.Resolved(last)
     }
