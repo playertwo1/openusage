@@ -50,6 +50,8 @@ public sealed class MainForm : Form
     private bool pendingRender;
     private bool needsFit = true;
     private string? trayMenuSignature;
+    private Icon? dynamicTrayIcon;
+    private string? trayIconSignature;
     internal bool HasPendingRender => pendingRender;
     internal bool PrimaryTimerEnabled => timer.Enabled;
     internal bool SecondaryTimerEnabled => secondaryTimer.Enabled;
@@ -59,6 +61,8 @@ public sealed class MainForm : Form
     internal bool IsReauthenticating => reauthenticating;
     internal ContextMenuStrip TrayMenu => trayMenu;
     internal int TrayMenuRebuildCount { get; private set; }
+    internal int TrayIconUpdateCount { get; private set; }
+    internal Icon? CurrentTrayIcon => tray.Icon;
     internal MiniWidgetForm? MiniWidget => mini;
     internal ConcurrentDictionary<Guid, AccountStatus> Statuses => statuses;
     internal UpdateUiState UpdateUiState => updateUiState;
@@ -495,6 +499,36 @@ public sealed class MainForm : Form
         var summary = favorites.Count == 0 ? "OpenUsage" : string.Join(" | ", favorites);
         var trayText = summary.Length > 63 ? summary[..60] + "…" : summary;
         if (tray.Text != trayText) tray.Text = trayText;
+        UpdateTrayIcon();
+    }
+
+    private void UpdateTrayIcon()
+    {
+        if (IsDisposed) return;
+        var iconSize = SystemInformation.SmallIconSize;
+        var lightTaskbar = TrayIconRenderer.IsLightTaskbar();
+        var highContrast = TrayIconRenderer.IsHighContrast();
+        var model = TrayIconRenderer.BuildModel(store, statuses, iconSize);
+        var signature = TrayIconRenderer.BuildSignature(model, store.State.Display.Usage, iconSize, lightTaskbar, highContrast);
+        if (signature == trayIconSignature) return;
+
+        var previous = dynamicTrayIcon;
+        if (model is null)
+        {
+            dynamicTrayIcon = null;
+            if (!ReferenceEquals(tray.Icon, Icon)) tray.Icon = Icon;
+            previous?.Dispose();
+            trayIconSignature = signature;
+            TrayIconUpdateCount++;
+            return;
+        }
+
+        var next = TrayIconRenderer.RenderIcon(model.Value, iconSize, lightTaskbar, highContrast);
+        dynamicTrayIcon = next;
+        tray.Icon = next;
+        previous?.Dispose();
+        trayIconSignature = signature;
+        TrayIconUpdateCount++;
     }
 
     private static string BuildTraySignature(DisplayPreferences display, IReadOnlyList<string> favorites)
@@ -557,11 +591,13 @@ public sealed class MainForm : Form
     {
         shell.InvalidateSignatures();
         trayMenuSignature = null;
+        trayIconSignature = null;
         mini?.InvalidateSignatures();
     }
     private void OnUserPreferenceChanged(object? sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
     {
         PresentationTheme.InvalidateSystemThemeCache();
+        TrayIconRenderer.InvalidateThemeCache();
         if (IsDisposed) return;
         InvalidateSignatures();
         if (!IsHandleCreated) { pendingRender = true; return; }
@@ -579,6 +615,7 @@ public sealed class MainForm : Form
                 pendingRender = true;
             }
             SyncMini();
+            UpdateTrayIcon();
         });
     }
     protected override void OnDpiChanged(DpiChangedEventArgs e)
@@ -597,6 +634,7 @@ public sealed class MainForm : Form
             needsFit = true;
         }
         SyncMini();
+        UpdateTrayIcon();
     }
     protected override void OnHandleCreated(EventArgs e)
     {
@@ -980,7 +1018,7 @@ public sealed class MainForm : Form
             if (ownsUpdateService) updateService.Dispose();
             if (hotkeyRegistered) WindowsIntegration.UnregisterHotKey(Handle, 1);
             mini?.Dispose();
-            tray.Visible = false; tray.Dispose(); trayMenu.Dispose(); lifetime.Dispose();
+            tray.Visible = false; tray.Dispose(); dynamicTrayIcon?.Dispose(); dynamicTrayIcon = null; trayMenu.Dispose(); lifetime.Dispose();
         }
         base.Dispose(disposing);
     }
