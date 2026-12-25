@@ -425,6 +425,7 @@ public static class UiChecks
         CheckSettingsDialogsAndMiniWidgetUx(directory);
         CheckMiniWidgetSeverityCues();
         CheckDialogPolishAccountsLayoutAndOverviewRecovery(directory);
+        CheckAmbientHealthAndFlyoutRecovery(directory);
     }
 
     private static void CheckReauthenticationAndInlineRecovery(string directory, string? renderPath)
@@ -2061,6 +2062,114 @@ public static class UiChecks
         Render(overview, 440, 500, null);
         Click(Descendants(overview).OfType<C.Button>().Single(b => Equals(b.Content, "Open Accounts")));
         Check(manageOpened, "Unified Card With Multiple Reauth Errors Must Offer Open Accounts");
+    }
+
+    private static void CheckAmbientHealthAndFlyoutRecovery(string directory)
+    {
+        var dir = Path.Combine(directory, "ambient-ui");
+        var store = new AccountStore(dir);
+        store.Edit(s =>
+        {
+            s.Display.Language = AppLanguage.En;
+            s.Display.RefreshInterval = RefreshInterval.FiveMinutes;
+            s.Display.MiniCollapsed = false;
+        });
+
+        var now = new DateTimeOffset(2026, 12, 20, 12, 0, 0, TimeSpan.Zero);
+        var staleAcct = new Account(Guid.NewGuid(), ProviderKind.Claude, "Stale Work", new Credential("tok-1"));
+        var freshAcct = new Account(Guid.NewGuid(), ProviderKind.Codex, "Fresh Personal", new Credential("tok-2"));
+        var reauthAcct = new Account(Guid.NewGuid(), ProviderKind.OpenRouter, "Router Key", new Credential("sk-or-1"));
+        var failedAcct = new Account(Guid.NewGuid(), ProviderKind.Cursor, "Cursor Error", new Credential("tok-3"));
+        store.Add(staleAcct);
+        store.Add(freshAcct);
+        store.Add(reauthAcct);
+        store.Add(failedAcct);
+
+        var statuses = new Dictionary<Guid, AccountStatus>
+        {
+            [staleAcct.Id] = new()
+            {
+                Snapshot = new UsageSnapshot("Max", [new Metric("Session", 30), new Metric("Weekly", 40)]),
+                FetchedAt = now.AddMinutes(-15)
+            },
+            [freshAcct.Id] = new()
+            {
+                Snapshot = new UsageSnapshot("Pro", [new Metric("Session", 20), new Metric("Weekly", 25)]),
+                FetchedAt = now.AddMinutes(-1)
+            },
+            [reauthAcct.Id] = new()
+            {
+                Snapshot = null,
+                Error = "Your API key was rejected.",
+                NeedsReauth = true
+            },
+            [failedAcct.Id] = new()
+            {
+                Snapshot = null,
+                Error = "Could not reach the provider.",
+                NeedsReauth = false
+            }
+        };
+
+        var rows = AmbientProjection.BuildRows(store, statuses, now);
+        Check(rows.Count == 4, "Ambient projection must include stale, fresh, reauth, and failed accounts");
+
+        // 1. Expanded Mini Widget renders health/staleness cues without ellipses.
+        var mini = new MiniWidgetView();
+        mini.Render(rows, store.State.Display);
+        Render(mini, 620, 64, null);
+        Check(!Descendants(mini).OfType<System.Windows.Shapes.Ellipse>().Any(), "Expanded Mini Widget must never draw alert dots");
+        var miniTexts = Descendants(mini).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
+        Check(miniTexts.Contains("Out of date"), "Expanded Mini Widget must show Out of date cue for stale account");
+        Check(miniTexts.Contains("Update key"), "Expanded Mini Widget must show Update key cue for API key reauth account");
+        Check(miniTexts.Contains("Error"), "Expanded Mini Widget must show Error cue for failed account");
+        Check(!miniTexts.Contains("No usage yet"), "Expanded Mini Widget must not fall back to No usage yet when accounts have errors");
+
+        // 2. Collapsed Mini Widget keeps icon-only chrome and exposes health cues in AutomationProperties.Name and ToolTip.
+        var collapsedDisplay = new DisplayPreferences { Language = AppLanguage.En, MiniCollapsed = true };
+        mini.Render(rows, collapsedDisplay, MiniDockEdges.Top);
+        mini.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+        Render(mini, mini.DesiredSize.Width, mini.DesiredSize.Height, null);
+        var pillBtn = (C.Button)mini.Content;
+        var pillName = AutomationProperties.GetName(pillBtn);
+        Check(!Descendants(pillBtn).OfType<C.TextBlock>().Any() && !Descendants(pillBtn).OfType<System.Windows.Shapes.Ellipse>().Any(),
+            "Collapsed Mini Widget with health issues must remain icon-only without ellipses");
+        Check(pillName.Contains("Sign in required") && pillName.Contains("Out of date") && Equals(pillBtn.ToolTip, pillName),
+            $"Collapsed Mini Widget must expose health and staleness cues in a11y name and tooltip, got: {pillName}");
+
+        // 3. Hover flyout shows per-row Out of date badge and inline recovery buttons wired to callbacks.
+        var flyout = new MiniFlyoutView();
+        Account? reauthClicked = null;
+        IReadOnlySet<Guid>? retryClicked = null;
+        flyout.SignInAgainRequested += acc => reauthClicked = acc;
+        flyout.RefreshAccountsRequested += ids => retryClicked = ids;
+        flyout.Render(store, rows, now.AddMinutes(-1), "Refreshes every 5 minutes");
+        Render(flyout, 420, 420, null);
+        var flyoutTexts = Descendants(flyout).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
+        Check(flyoutTexts.Contains("Week · 1 out of date"), "Flyout header must show stale count summary");
+        Check(flyoutTexts.Count(t => t == "Out of date") == 1, "Flyout must show Out of date badge only on stale row");
+        Check(flyoutTexts.Contains("Your API key was rejected.") && flyoutTexts.Contains("Could not reach the provider."),
+            "Flyout must show plain-language error messages inline");
+
+        Click(Descendants(flyout).OfType<C.Button>().Single(b => Equals(b.Content, "Update API Key")));
+        Check(reauthClicked?.Id == reauthAcct.Id, "Clicking Update API Key in flyout must invoke SignInAgainRequested");
+        Click(Descendants(flyout).OfType<C.Button>().Single(b => Equals(b.Content, "Retry")));
+        Check(retryClicked is not null && retryClicked.SetEquals([failedAcct.Id]), "Clicking Retry in flyout must invoke RefreshAccountsRequested");
+
+        // 4. Unified multi-reauth row in flyout offers Open Accounts.
+        var claude2 = new Account(Guid.NewGuid(), ProviderKind.Claude, "Claude Second", new Credential("tok-c2"));
+        store.Add(claude2);
+        store.Edit(s => s.Display.UnifyAccounts = true);
+        statuses[staleAcct.Id].Error = "expired";
+        statuses[staleAcct.Id].NeedsReauth = true;
+        statuses[claude2.Id] = new() { Error = "expired", NeedsReauth = true };
+        var unifiedRows = AmbientProjection.BuildRows(store, statuses, now);
+        var manageClicked = false;
+        flyout.ManageRequested += () => manageClicked = true;
+        flyout.Render(store, unifiedRows, now, "Refreshes every 5 minutes");
+        Render(flyout, 420, 420, null);
+        Click(Descendants(flyout).OfType<C.Button>().Single(b => Equals(b.Content, "Open Accounts")));
+        Check(manageClicked, "Unified multi-reauth row in flyout must invoke ManageRequested via Open Accounts");
     }
 
     private static void Render(FrameworkElement element, double width, double height, string? path)

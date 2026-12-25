@@ -36,6 +36,9 @@ public sealed class MiniWidgetForm : Form
     public event Action? RefreshRequested;
     public event Action? HideRequested;
     public event Action<Action<DisplayPreferences>>? PreferenceChanged;
+    public event Action<Account>? SignInAgainRequested;
+    public event Action<IReadOnlySet<Guid>>? RefreshAccountsRequested;
+    public event Action? ManageRequested;
 
     public MiniWidgetForm(AccountStore store)
     {
@@ -48,6 +51,9 @@ public sealed class MiniWidgetForm : Form
         alert.Clicked += () => { ClearAlertQueue(); alert.Hide(); OpenRequested?.Invoke(); };
         alert.Expired += OnAlertExpired;
         flyout.OpenRequested += () => { flyout.Hide(); OpenRequested?.Invoke(); };
+        flyout.SignInAgainRequested += account => { flyout.Hide(); SignInAgainRequested?.Invoke(account); };
+        flyout.RefreshAccountsRequested += ids => { flyout.Hide(); RefreshAccountsRequested?.Invoke(ids); };
+        flyout.ManageRequested += () => { flyout.Hide(); ManageRequested?.Invoke(); };
         flyout.ContentChanged += () => { if (flyout.Visible) PositionFlyout(); };
         flyout.VisibleChanged += (_, _) => { if (flyout.Visible) leave.Start(); else leave.Stop(); };
         view.PressStarted += BeginDrag;
@@ -86,14 +92,16 @@ public sealed class MiniWidgetForm : Form
     }
 
     public void Render(IReadOnlyDictionary<Guid, AccountStatus> statuses, string statusText)
+        => Render(statuses, statusText, DateTimeOffset.UtcNow);
+
+    internal void Render(IReadOnlyDictionary<Guid, AccountStatus> statuses, string statusText, DateTimeOffset now)
     {
         var display = store.State.Display;
         var opacity = display.SoftTransparency && !System.Windows.SystemParameters.HighContrast ? .90 : 1;
         if (Opacity != opacity) Opacity = opacity;
-        rows = MiniRow.Build(store, statuses);
-        updated = store.State.Accounts
-            .Where(a => store.IsEnabled(a.Id))
-            .Select(a => statuses.GetValueOrDefault(a.Id)?.FetchedAt)
+        rows = AmbientProjection.BuildRows(store, statuses, now);
+        updated = rows
+            .Select(r => r.FetchedAt)
             .Where(t => t.HasValue)
             .DefaultIfEmpty(null)
             .Max();
@@ -165,16 +173,21 @@ public sealed class MiniWidgetForm : Form
         DisplayPreferences display, Screen? screen, int dpi) =>
         (display.MiniMonitor, display.MiniX, display.MiniY, display.MiniCollapsed, display.MiniWidget, dpi, screen?.DeviceName, screen?.WorkingArea ?? Rectangle.Empty);
 
-    private static string BuildContentSignature(IReadOnlyList<MiniRow> rows, DisplayPreferences display, MiniDockEdges dockedEdges, int dpi)
+    internal static string BuildContentSignature(IReadOnlyList<MiniRow> rows, DisplayPreferences display, MiniDockEdges dockedEdges, int dpi)
     {
         const char field = '\u001f';
         const char record = '\u001e';
+        var culture = AppStrings.CultureFor(display);
         var sb = new StringBuilder(256);
         sb.Append(AppStrings.ResolveLanguage(display.Language)).Append(field)
           .Append((int)display.Usage).Append(field)
           .Append(display.TextSize).Append(field)
           .Append(display.MiniCollapsed ? '1' : '0').Append(field)
           .Append(display.MiniVertical ? '1' : '0').Append(field)
+          .Append(display.FavoritesOnly ? '1' : '0').Append(field)
+          .Append(display.UnifyAccounts ? '1' : '0').Append(field)
+          .Append(display.HideAccountNames ? '1' : '0').Append(field)
+          .Append((int)display.RefreshInterval).Append(field)
           .Append(display.WarningLeft).Append(field)
           .Append(display.CriticalLeft).Append(field)
           .Append((int)dockedEdges).Append(field)
@@ -202,7 +215,15 @@ public sealed class MiniWidgetForm : Form
               .Append((int)row.Account.Kind).Append(field)
               .Append(row.Short).Append(field)
               .Append(row.Alert).Append(field)
-              .Append(row.Pace?.RunsOut == true ? '1' : '0').Append(field);
+              .Append(row.Pace?.RunsOut == true ? '1' : '0').Append(field)
+              .Append(row.Error ?? "").Append(field)
+              .Append(row.NeedsReauth ? '1' : '0').Append(field)
+              .Append(row.IsStale ? '1' : '0').Append(field)
+              .Append(row.FetchedAt is DateTimeOffset fetched ? fetched.ToLocalTime().ToString("HH:mm", culture) : "").Append(field)
+              .Append(row.Unified?.Count ?? 0).Append(field)
+              .Append(row.ErrorCount).Append(field)
+              .Append(row.NeedsReauthCount).Append(field)
+              .Append(row.StaleCount).Append(field);
             AppendMetric(sb, row.Session, display);
             sb.Append(field);
             AppendMetric(sb, row.Weekly, display);
@@ -362,7 +383,13 @@ public sealed class MiniWidgetForm : Form
     {
         ClearAlertQueue();
         alert.Hide();
-        flyout.Render(rows, updated, status);
+        var now = DateTimeOffset.UtcNow;
+        var display = store.State.Display;
+        var currentRows = rows.Select(r =>
+            r.FetchedAt is DateTimeOffset fetched
+                ? r with { IsStale = r.IsStale || display.IsStale(fetched, now) }
+                : r).ToList();
+        flyout.Render(currentRows, updated, status);
         PositionFlyout();
         flyout.Show();
         leave.Start();
@@ -477,6 +504,9 @@ public sealed class MiniWidgetForm : Form
         private readonly MiniFlyoutView content = new();
         public event Action? OpenRequested;
         public event Action? ContentChanged;
+        public event Action<Account>? SignInAgainRequested;
+        public event Action<IReadOnlySet<Guid>>? RefreshAccountsRequested;
+        public event Action? ManageRequested;
         public FlyoutForm(AccountStore store)
         {
             this.store = store;
@@ -484,6 +514,9 @@ public sealed class MiniWidgetForm : Form
             BackColor = Color.FromArgb(0x20, 0x20, 0x20);
             Controls.Add(new ElementHost { Dock = DockStyle.Fill, Child = content, BackColor = BackColor });
             content.OpenRequested += () => OpenRequested?.Invoke();
+            content.SignInAgainRequested += account => SignInAgainRequested?.Invoke(account);
+            content.RefreshAccountsRequested += ids => RefreshAccountsRequested?.Invoke(ids);
+            content.ManageRequested += () => ManageRequested?.Invoke();
             content.ContentChanged += () => { FitContent(); ContentChanged?.Invoke(); };
         }
         protected override bool ShowWithoutActivation => true;

@@ -380,6 +380,7 @@ try
     OpenCodeChecks.Run();
     ResetClaimChecks.Run();
     UnifiedAccountsChecks.Run();
+    AmbientProjectionChecks.Run(directory);
     AmpChecks.Run();
     CapyChecks.Run();
     LegacyMigrationChecks.Run();
