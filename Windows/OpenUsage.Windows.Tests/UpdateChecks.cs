@@ -794,7 +794,7 @@ public static class UpdateChecks
                 store.Edit(s => s.Display.Language = AppLanguage.En);
                 using var api = CreateNoopApi();
                 var launched = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                var ctCanceled = false;
+                var ctCanceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 using var service = new WindowsUpdateService(
                     CreateDownloadHandler(expectedHex, payload),
                     currentVersion: "0.2.13",
@@ -802,14 +802,15 @@ public static class UpdateChecks
                     launchInstallerAsync: (_, _, ct) =>
                     {
                         launched.TrySetResult();
-                        return WaitUntilCanceledAsync(ct, () => ctCanceled = true);
+                        return WaitUntilCanceledAsync(ct, () => ctCanceled.TrySetResult());
                     });
                 var form = new MainForm(store, api, background: true, updateService: service, isInstalledCopy: true, installerExitTimeout: TimeSpan.FromSeconds(30));
                 var installTask = form.InstallUpdateAsync(release);
                 await launched.Task.WaitAsync(TimeSpan.FromSeconds(5));
                 form.Dispose();
                 await installTask.WaitAsync(TimeSpan.FromSeconds(5));
-                Check(ctCanceled, "Disposing MainForm must cancel installer monitoring token");
+                await ctCanceled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                Check(ctCanceled.Task.IsCompletedSuccessfully, "Disposing MainForm must cancel installer monitoring token");
             }
         }).GetAwaiter().GetResult();
     }

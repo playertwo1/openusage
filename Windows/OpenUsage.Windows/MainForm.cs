@@ -997,6 +997,8 @@ public sealed class MainForm : Form
         updateUiState = next;
         if (InvokeRequired && IsHandleCreated)
             BeginInvoke(() => { if (!IsDisposed) shell.SetUpdateState(next); });
+        else if (!shell.Dispatcher.CheckAccess())
+            shell.Dispatcher.BeginInvoke(() => { if (!IsDisposed) shell.SetUpdateState(next); });
         else
             shell.SetUpdateState(next);
     }
