@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics;
 using System.Globalization;
 using System.Net;
@@ -463,6 +464,7 @@ public sealed class WindowsUpdateService : IDisposable
         try
         {
             onStageChanged?.Invoke(UpdateInstallStage.DownloadingInstaller);
+            byte[] actualHash;
             using (var installerResponse = await SendTrustedGetAsync(
                 release.InstallerDownloadUrl,
                 accept: "application/octet-stream",
@@ -475,16 +477,26 @@ public sealed class WindowsUpdateService : IDisposable
 
                 await using var networkStream = await installerResponse.Content.ReadAsStreamAsync(ct);
                 await using var fileStream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true);
-                await networkStream.CopyToAsync(fileStream, ct);
+                using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                var buffer = ArrayPool<byte>.Shared.Rent(81920);
+                try
+                {
+                    int bytesRead;
+                    while ((bytesRead = await networkStream.ReadAsync(buffer.AsMemory(0, 81920), ct)) > 0)
+                    {
+                        hasher.AppendData(buffer, 0, bytesRead);
+                        await fileStream.WriteAsync(buffer.AsMemory(0, bytesRead), ct);
+                    }
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(buffer);
+                }
                 await fileStream.FlushAsync(ct);
+                actualHash = hasher.GetHashAndReset();
             }
 
             onStageChanged?.Invoke(UpdateInstallStage.VerifyingChecksum);
-            byte[] actualHash;
-            await using (var verifyStream = new FileStream(tempPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true))
-            {
-                actualHash = await SHA256.HashDataAsync(verifyStream, ct);
-            }
 
             if (!CryptographicOperations.FixedTimeEquals(actualHash, expectedHash))
             {
@@ -594,7 +606,7 @@ public sealed class WindowsUpdateService : IDisposable
         return null;
     }
 
-    private void CleanupOldFiles()
+    public void CleanupOldFiles()
     {
         if (!Directory.Exists(updatesDirectory)) return;
         try
