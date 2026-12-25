@@ -41,7 +41,7 @@ public sealed record MiniRow(Account Account, string Short, Metric? Session, Met
                         rows.Add(new MiniRow(account, ShortName(account, store.State.Accounts), null, null, null, store.State.Display, status!.Error, status.NeedsReauth));
                     continue;
                 }
-                var pace = weekly is null ? null : WeeklyPace.From(weekly, store.State.History.GetValueOrDefault(account.Id) ?? [], DateTimeOffset.UtcNow);
+                var pace = weekly is null ? null : WeeklyPace.From(weekly, store.State.History.GetValueOrDefault(account.Id) ?? [], DateTimeOffset.UtcNow, store.State.Display);
                 rows.Add(new MiniRow(account, ShortName(account, store.State.Accounts), session, weekly, pace, store.State.Display, status.Error, status.NeedsReauth));
                 continue;
             }
