@@ -185,7 +185,7 @@ public static class LocalizationChecks
         var shell = new ShellView(store, launchAtLogin: true);
         shell.LaunchAtLoginChanged += _ => launchAtLoginChangedCount++;
         shell.Navigate("Settings");
-        shell.Measure(new System.Windows.Size(440, 800));
+        Layout(shell);
 
         var texts = Descendants(shell).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
         Check(shell.CurrentSettingsTab == SettingsTab.General, "Fresh Settings navigation must open the General tab");
@@ -212,7 +212,7 @@ public static class LocalizationChecks
         Check(store.State.Display.RefreshInterval == RefreshInterval.FifteenMinutes, "Selecting 15 min must persist RefreshInterval.FifteenMinutes");
 
         shell.Navigate("Settings", SettingsTab.Display);
-        shell.Measure(new System.Windows.Size(440, 800));
+        Layout(shell);
         var ptDisplayTexts = Descendants(shell).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
         Check(ptDisplayTexts.Contains(AppStrings.Get("Settings.Group.MiniWidget", AppLanguage.PtBr)), "Mini Widget group must localize in pt-BR");
         Check(ptDisplayTexts.Contains(AppStrings.Get("Settings.Orientation.Hint", AppLanguage.PtBr)), "Orientation hint must render in pt-BR");
@@ -220,17 +220,16 @@ public static class LocalizationChecks
         Check(ptDisplayTexts.Contains(AppStrings.Get("Settings.LockPosition.Hint", AppLanguage.PtBr)), "Lock Position hint must render in pt-BR");
 
         shell.Navigate("Settings", SettingsTab.Updates);
-        shell.Measure(new System.Windows.Size(440, 800));
+        Layout(shell);
         var ptUpdateTexts = Descendants(shell).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
         Check(ptUpdateTexts.Contains(AppStrings.Get("Settings.Group.Updates", AppLanguage.PtBr)), "Updates group must localize in pt-BR");
 
         // Switch back to General, change to English via UI ComboBox, and verify General reloads in place without firing LaunchAtLoginChanged.
         shell.Navigate("Settings", SettingsTab.General);
-        shell.Measure(new System.Windows.Size(440, 800));
+        Layout(shell);
         languageBox = Descendants(shell).OfType<C.ComboBox>().Single(c => AutomationProperties.GetName(c) == "Idioma");
         languageBox.SelectedIndex = 2; // English
-        shell.Measure(new System.Windows.Size(440, 800));
-        shell.UpdateLayout();
+        Layout(shell);
         Check(store.State.Display.Language == AppLanguage.En, "Selecting English in Idioma must persist AppLanguage.En");
         Check(shell.CurrentSettingsTab == SettingsTab.General, "Switching language must reload General tab in place");
         Check(launchAtLoginChangedCount == 0, "Changing language must never toggle or alter LaunchAtSignIn");
@@ -241,7 +240,7 @@ public static class LocalizationChecks
         Check(enOptions.SequenceEqual(["Automatic (Windows)", "Português (Brasil)", "English"]), "English language options must display Automatic (Windows)");
 
         shell.Navigate("Settings", SettingsTab.Display);
-        shell.Measure(new System.Windows.Size(440, 800));
+        Layout(shell);
         var enDisplayTexts = Descendants(shell).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
         Check(enDisplayTexts.Contains(AppStrings.Get("Settings.Group.MiniWidget", AppLanguage.En)), "Mini Widget group must update live to English");
         Check(enDisplayTexts.Contains(AppStrings.Get("Settings.Orientation.Hint", AppLanguage.En)), "Orientation hint must update live to English");
@@ -252,6 +251,13 @@ public static class LocalizationChecks
             var button = Descendants(shell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == expectedEnTip);
             Check(Equals(button.ToolTip, expectedEnTip), $"Header button '{expectedEnTip}' must update ToolTip to English");
         }
+    }
+
+    private static void Layout(FrameworkElement element)
+    {
+        element.Measure(new System.Windows.Size(440, 800));
+        element.Arrange(new Rect(0, 0, 440, 800));
+        element.UpdateLayout();
     }
 
     private static IEnumerable<DependencyObject> Descendants(DependencyObject root)

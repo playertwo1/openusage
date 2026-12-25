@@ -715,8 +715,9 @@ public static class UpdateChecks
                         return exitTcs.Task;
                     });
                 using var form = new MainForm(store, api, background: true, updateService: service, isInstalledCopy: true, installerExitTimeout: TimeSpan.FromSeconds(5));
-                form.Shell.Navigate("Settings");
+                form.Shell.Navigate("Settings", SettingsTab.Updates);
                 form.Shell.Measure(new System.Windows.Size(440, 900));
+                form.Shell.Arrange(new Rect(0, 0, 440, 900));
                 form.Shell.UpdateLayout();
 
                 var installTask = form.InstallUpdateAsync(release);
@@ -749,8 +750,9 @@ public static class UpdateChecks
                     updatesDirectory: Path.Combine(directory, "mainform-zero-updates"),
                     launchInstallerAsync: (_, _, _) => exitTcs.Task);
                 using var form = new MainForm(store, api, background: true, updateService: service, isInstalledCopy: true, installerExitTimeout: TimeSpan.FromSeconds(5));
-                form.Shell.Navigate("Settings");
+                form.Shell.Navigate("Settings", SettingsTab.Updates);
                 form.Shell.Measure(new System.Windows.Size(440, 900));
+                form.Shell.Arrange(new Rect(0, 0, 440, 900));
                 form.Shell.UpdateLayout();
 
                 exitTcs.TrySetResult(0);
@@ -775,8 +777,9 @@ public static class UpdateChecks
                     updatesDirectory: Path.Combine(directory, "mainform-timeout-updates"),
                     launchInstallerAsync: (_, _, _) => neverExits.Task);
                 using var form = new MainForm(store, api, background: true, updateService: service, isInstalledCopy: true, installerExitTimeout: TimeSpan.FromMilliseconds(80));
-                form.Shell.Navigate("Settings");
+                form.Shell.Navigate("Settings", SettingsTab.Updates);
                 form.Shell.Measure(new System.Windows.Size(440, 900));
+                form.Shell.Arrange(new Rect(0, 0, 440, 900));
                 form.Shell.UpdateLayout();
 
                 await form.InstallUpdateAsync(release);
