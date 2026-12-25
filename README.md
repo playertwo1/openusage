@@ -131,7 +131,7 @@ sequenceDiagram
 
 ### Android Automatic Channel Selection (`TransportMode.AUTO`)
 
-In `TransportMode.AUTO`, the companion remembers the last reachable channel (`Wi-Fi local`, `Bluetooth`, or `Tailscale`) and tries it first on subsequent foreground and 15-minute background refreshes. When the device has no active Wi-Fi transport (`NetworkCapabilities.TRANSPORT_WIFI`), local LAN discovery is skipped automatically. If the preferred channel fails, the fetcher falls back sequentially through the remaining eligible channels in `Wi-Fi → Bluetooth → Tailscale` order.
+In `TransportMode.AUTO`, the companion remembers the last reachable channel (`Wi-Fi local`, `Bluetooth`, or `Tailscale`) and tries it first on subsequent foreground and 15-minute background refreshes. When the device has no active Wi-Fi transport (`NetworkCapabilities.TRANSPORT_WIFI`), local LAN discovery is skipped automatically. If the primary channel fails early or does not respond within a short head-start window (default 350 ms), the fetcher launches the remaining eligible channels concurrently in `Wi-Fi → Bluetooth → Tailscale` order, accepts the first successful snapshot, and cancels losing channel probes.
 
 ```mermaid
 flowchart TD

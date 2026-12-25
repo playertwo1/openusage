@@ -27,6 +27,7 @@ import com.openusage.companion.network.LanCompanionProtocol
 import com.openusage.companion.network.LanTransport
 import com.openusage.companion.security.SecretVault
 import com.openusage.companion.work.CompanionRefreshWorker
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -47,6 +48,10 @@ import java.io.IOException
 import java.security.SecureRandom
 import java.time.Instant
 import java.util.Base64
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -190,7 +195,7 @@ class PreferredChannelAndWifiGatingTest {
 
     @Test
     fun autoModeFallsBackInStandardOrderAndPreservesRevocationPrecedenceWhenPreferredFails() = runBlocking {
-        val calls = mutableListOf<ActiveChannel>()
+        val calls = Collections.synchronizedList(mutableListOf<ActiveChannel>())
         val vault = InMemoryVault()
 
         val lan = LanCompanionClient(object : LanTransport {
@@ -235,10 +240,13 @@ class PreferredChannelAndWifiGatingTest {
             ),
         )
 
+        val recordedCalls = synchronized(calls) { calls.toList() }
+        assertEquals(ActiveChannel.TAILSCALE, recordedCalls.firstOrNull())
         assertEquals(
-            listOf(ActiveChannel.TAILSCALE, ActiveChannel.WIFI, ActiveChannel.BLUETOOTH),
-            calls,
+            setOf(ActiveChannel.TAILSCALE, ActiveChannel.WIFI, ActiveChannel.BLUETOOTH),
+            recordedCalls.toSet(),
         )
+        assertEquals(3, recordedCalls.size)
         assertTrue(outcome is SnapshotFetchOutcome.Failure)
         val failure = outcome as SnapshotFetchOutcome.Failure
         assertEquals(ConnectionIssue.Revoked(ActiveChannel.TAILSCALE), failure.issue)
@@ -248,7 +256,7 @@ class PreferredChannelAndWifiGatingTest {
     @Test
     fun preferredChannelIsIgnoredForExplicitModesLastReadingAndDisallowedBluetooth() = runBlocking {
         val validJson = readAsset("fixtures/snapshot-valid.json")
-        val calls = mutableListOf<ActiveChannel>()
+        val calls = Collections.synchronizedList(mutableListOf<ActiveChannel>())
         val vault = InMemoryVault()
 
         val lan = LanCompanionClient(object : LanTransport {
@@ -295,9 +303,9 @@ class PreferredChannelAndWifiGatingTest {
             ),
         )
         assertTrue(wifiOnly is SnapshotFetchOutcome.Failure)
-        assertEquals(listOf(ActiveChannel.WIFI), calls)
+        assertEquals(listOf(ActiveChannel.WIFI), synchronized(calls) { calls.toList() })
 
-        // LAST_READING preferredChannel uses standard [WIFI, BLUETOOTH, TAILSCALE] order
+        // LAST_READING preferredChannel starts with WIFI and hedges to BLUETOOTH/TAILSCALE
         calls.clear()
         val lastReadingPref = fetcher.fetch(
             SnapshotFetchRequest(
@@ -310,7 +318,9 @@ class PreferredChannelAndWifiGatingTest {
             ),
         )
         assertTrue(lastReadingPref is SnapshotFetchOutcome.Success)
-        assertEquals(listOf(ActiveChannel.WIFI, ActiveChannel.BLUETOOTH, ActiveChannel.TAILSCALE), calls)
+        val lastReadingCalls = synchronized(calls) { calls.toList() }
+        assertEquals(ActiveChannel.WIFI, lastReadingCalls.firstOrNull())
+        assertTrue(ActiveChannel.TAILSCALE in lastReadingCalls)
 
         // BLUETOOTH preferredChannel with allowBluetooth = false skips BLE and uses [WIFI, TAILSCALE]
         calls.clear()
@@ -325,7 +335,7 @@ class PreferredChannelAndWifiGatingTest {
             ),
         )
         assertTrue(bgNoBle is SnapshotFetchOutcome.Success)
-        assertEquals(listOf(ActiveChannel.WIFI, ActiveChannel.TAILSCALE), calls)
+        assertEquals(listOf(ActiveChannel.WIFI, ActiveChannel.TAILSCALE), synchronized(calls) { calls.toList() })
     }
 
     @Test
@@ -599,6 +609,7 @@ class PreferredChannelAndWifiGatingTest {
             lanClient = slowLan,
             bluetoothClient = slowBle,
             isWifiConnected = { true },
+            hedgeDelayMs = 100L,
         )
 
         val coldStart = System.nanoTime()
@@ -628,8 +639,181 @@ class PreferredChannelAndWifiGatingTest {
         val warmElapsedMs = (System.nanoTime() - warmStart) / 1_000_000L
 
         assertTrue(coldOutcome is SnapshotFetchOutcome.Success)
+        assertEquals(ActiveChannel.TAILSCALE, (coldOutcome as SnapshotFetchOutcome.Success).channel)
         assertTrue(warmOutcome is SnapshotFetchOutcome.Success)
-        assertTrue("Cold waterfall should pay LAN + BLE delays (was ${coldElapsedMs}ms)", coldElapsedMs >= 550L)
+        assertEquals(ActiveChannel.TAILSCALE, (warmOutcome as SnapshotFetchOutcome.Success).channel)
+        assertTrue("Hedged cold failover should beat LAN + BLE sequential timeouts (was ${coldElapsedMs}ms)", coldElapsedMs < 250L)
         assertTrue("Preferred Tailscale should avoid LAN + BLE delays (was ${warmElapsedMs}ms)", warmElapsedMs < 200L)
+    }
+
+    @Test
+    fun timingRegressionStalledPreferredTailscaleFailsOverToLanViaHedge() = runBlocking {
+        val validJson = readAsset("fixtures/snapshot-valid.json")
+        val bleToken = "bluetooth-token-0123456789"
+        val vault = InMemoryVault(bluetoothToken = bleToken)
+
+        val fastLan = LanCompanionClient(object : LanTransport {
+            override fun discover(hostId: String, timeoutMs: Int): String {
+                Thread.sleep(15)
+                return "192.168.1.50"
+            }
+
+            override fun exchange(address: String, request: ByteArray, timeoutMs: Int): ByteArray {
+                val req = JSONObject(String(request, Charsets.UTF_8))
+                return sealLanReply(bleToken, req.getString("nonce"), validJson)
+            }
+        })
+        val slowBle = BluetoothCompanionClient(object : BluetoothGattTransport {
+            override suspend fun scanForHosts(timeoutMs: Long) = emptyList<DiscoveredBluetoothHost>()
+            override suspend fun exchange(deviceAddress: String, controlWrite: ByteArray, timeoutMs: Long): BluetoothControlExchange {
+                delay(1_200)
+                throw IOException("BLE timeout")
+            }
+        })
+        val stalledTailscale = CompanionApiClient(object : CompanionTransport {
+            override fun execute(method: String, url: String, bearerToken: String?, jsonBody: String?): HttpResponseData {
+                Thread.sleep(1_200)
+                throw IOException("Tailscale timeout")
+            }
+        })
+
+        val fetcher = CompanionSnapshotFetcher(
+            vault = vault,
+            api = stalledTailscale,
+            lanClient = fastLan,
+            bluetoothClient = slowBle,
+            isWifiConnected = { true },
+            hedgeDelayMs = 100L,
+        )
+
+        val start = System.nanoTime()
+        val outcome = fetcher.fetch(
+            SnapshotFetchRequest(
+                hostUrl = "https://pc.tailnet.ts.net",
+                hostId = "host-1",
+                bluetoothDeviceAddress = "AA:BB:CC:DD:EE:FF",
+                transportMode = TransportMode.AUTO,
+                allowBluetooth = true,
+                preferredChannel = ActiveChannel.TAILSCALE,
+            ),
+        )
+        val elapsedMs = (System.nanoTime() - start) / 1_000_000L
+
+        assertTrue(outcome is SnapshotFetchOutcome.Success)
+        assertEquals(ActiveChannel.WIFI, (outcome as SnapshotFetchOutcome.Success).channel)
+        assertTrue(
+            "Hedged failover from stalled Tailscale to LAN should complete under 300ms (was ${elapsedMs}ms)",
+            elapsedMs < 300L,
+        )
+    }
+
+    @Test
+    fun hedgedFailoverCancelsSlowBluetoothGattWhenTailscaleWins() = runBlocking {
+        val validJson = readAsset("fixtures/snapshot-valid.json")
+        val vault = InMemoryVault()
+        val bleStarted = CountDownLatch(1)
+        val bleCancelled = AtomicBoolean(false)
+        val bleCancelledLatch = CountDownLatch(1)
+
+        val failingLan = LanCompanionClient(object : LanTransport {
+            override fun discover(hostId: String, timeoutMs: Int): String? = null
+            override fun exchange(address: String, request: ByteArray, timeoutMs: Int): ByteArray =
+                throw IOException("unreachable")
+        })
+        val slowBle = BluetoothCompanionClient(object : BluetoothGattTransport {
+            override suspend fun scanForHosts(timeoutMs: Long) = emptyList<DiscoveredBluetoothHost>()
+            override suspend fun exchange(deviceAddress: String, controlWrite: ByteArray, timeoutMs: Long): BluetoothControlExchange {
+                bleStarted.countDown()
+                try {
+                    delay(5_000)
+                    throw IOException("BLE timeout")
+                } catch (e: CancellationException) {
+                    bleCancelled.set(true)
+                    bleCancelledLatch.countDown()
+                    throw e
+                }
+            }
+        })
+        val winningTailscale = CompanionApiClient(object : CompanionTransport {
+            override fun execute(method: String, url: String, bearerToken: String?, jsonBody: String?): HttpResponseData {
+                bleStarted.await(1, TimeUnit.SECONDS)
+                return HttpResponseData(200, validJson)
+            }
+        })
+
+        val fetcher = CompanionSnapshotFetcher(
+            vault = vault,
+            api = winningTailscale,
+            lanClient = failingLan,
+            bluetoothClient = slowBle,
+            isWifiConnected = { true },
+            hedgeDelayMs = 100L,
+        )
+
+        val outcome = fetcher.fetch(
+            SnapshotFetchRequest(
+                hostUrl = "https://pc.tailnet.ts.net",
+                hostId = "host-1",
+                bluetoothDeviceAddress = "AA:BB:CC:DD:EE:FF",
+                transportMode = TransportMode.AUTO,
+                allowBluetooth = true,
+                preferredChannel = ActiveChannel.WIFI,
+            ),
+        )
+
+        assertTrue(outcome is SnapshotFetchOutcome.Success)
+        assertEquals(ActiveChannel.TAILSCALE, (outcome as SnapshotFetchOutcome.Success).channel)
+        assertTrue("BLE GATT exchange should have started before Tailscale won", bleStarted.count == 0L)
+        assertTrue(
+            "Slow BLE GATT coroutine should receive CancellationException when Tailscale wins",
+            bleCancelledLatch.await(1, TimeUnit.SECONDS) && bleCancelled.get(),
+        )
+    }
+
+    @Test
+    fun earlyPrimaryFailureLaunchesFallbacksWithoutWaitingForHedgeDelay() = runBlocking {
+        val validJson = readAsset("fixtures/snapshot-valid.json")
+        val vault = InMemoryVault()
+
+        val immediateFailLan = LanCompanionClient(object : LanTransport {
+            override fun discover(hostId: String, timeoutMs: Int): String? = null
+            override fun exchange(address: String, request: ByteArray, timeoutMs: Int): ByteArray =
+                throw IOException("unreachable")
+        })
+        val fastTailscale = CompanionApiClient(object : CompanionTransport {
+            override fun execute(method: String, url: String, bearerToken: String?, jsonBody: String?): HttpResponseData {
+                Thread.sleep(10)
+                return HttpResponseData(200, validJson)
+            }
+        })
+
+        val fetcher = CompanionSnapshotFetcher(
+            vault = vault,
+            api = fastTailscale,
+            lanClient = immediateFailLan,
+            bluetoothClient = null,
+            isWifiConnected = { true },
+            hedgeDelayMs = 2_000L,
+        )
+
+        val start = System.nanoTime()
+        val outcome = fetcher.fetch(
+            SnapshotFetchRequest(
+                hostUrl = "https://pc.tailnet.ts.net",
+                hostId = "host-1",
+                bluetoothDeviceAddress = "",
+                transportMode = TransportMode.AUTO,
+                allowBluetooth = false,
+                preferredChannel = ActiveChannel.WIFI,
+            ),
+        )
+        val elapsedMs = (System.nanoTime() - start) / 1_000_000L
+
+        assertTrue(outcome is SnapshotFetchOutcome.Success)
+        assertEquals(ActiveChannel.TAILSCALE, (outcome as SnapshotFetchOutcome.Success).channel)
+        assertTrue(
+            "Early primary failure should launch fallbacks immediately without waiting for 2000ms hedgeDelayMs (was ${elapsedMs}ms)",
+            elapsedMs < 300L,
+        )
     }
 }
