@@ -15,28 +15,36 @@ class UsageService(
 ) {
     private val hourly = ConcurrentHashMap<String, Pair<Long, JsonElement?>>()
 
-    fun fetch(provider: Provider, credential: Credential, accountId: String? = null): UsageSnapshot {
+    fun fetch(
+        provider: Provider,
+        credential: Credential,
+        accountId: String? = null,
+    ): UsageSnapshot {
         val token = credential.accessToken
         if (token.isBlank()) throw ProviderException("Entre nesta conta de novo.")
         return when (provider) {
             Provider.CLAUDE -> {
                 val usage = api.get("https://api.anthropic.com/api/oauth/usage", token, ProviderLogin.CLAUDE_HEADERS)
-                val profile = hourly(provider, credential, "profile", accountId) {
-                    api.get(ProviderLogin.CLAUDE_PROFILE, token, ProviderLogin.CLAUDE_HEADERS)
-                }
+                val profile =
+                    hourly(provider, credential, "profile", accountId) {
+                        api.get(ProviderLogin.CLAUDE_PROFILE, token, ProviderLogin.CLAUDE_HEADERS)
+                    }
                 UsageMappers.claude(usage, profile)
             }
             Provider.CODEX -> {
-                val headers = credential.extras[Credential.CHATGPT_ACCOUNT_ID]?.takeIf { it.isNotEmpty() }
-                    ?.let { mapOf("ChatGPT-Account-Id" to it) } ?: emptyMap()
+                val headers =
+                    credential.extras[Credential.CHATGPT_ACCOUNT_ID]
+                        ?.takeIf { it.isNotEmpty() }
+                        ?.let { mapOf("ChatGPT-Account-Id" to it) } ?: emptyMap()
                 UsageMappers.codex(api.get("https://chatgpt.com/backend-api/wham/usage", token, headers), clock())
             }
             Provider.GROK -> {
                 val headers = mapOf("X-XAI-Token-Auth" to "xai-grok-cli")
                 val usage = api.get("https://cli-chat-proxy.grok.com/v1/billing?format=credits", token, headers)
-                val settings = hourly(provider, credential, "plan", accountId) {
-                    api.get("https://cli-chat-proxy.grok.com/v1/settings", token, headers)
-                }
+                val settings =
+                    hourly(provider, credential, "plan", accountId) {
+                        api.get("https://cli-chat-proxy.grok.com/v1/settings", token, headers)
+                    }
                 UsageMappers.grok(usage, settings)
             }
             Provider.ANTIGRAVITY -> antigravity(credential, accountId)
@@ -55,28 +63,37 @@ class UsageService(
     internal val hourlyCacheSize: Int
         get() = hourly.size
 
-    private fun antigravity(credential: Credential, accountId: String?): UsageSnapshot {
+    private fun antigravity(
+        credential: Credential,
+        accountId: String?,
+    ): UsageSnapshot {
         val token = credential.accessToken
         // Cloud Code gates the Gemini buckets on the hub identity; the bare client identity returns only 3P quotas.
         val headers = mapOf("User-Agent" to "antigravity/hub/2.24.0 (aidev_client; os_type=windows; arch=amd64)")
-        val assist = hourly(Provider.ANTIGRAVITY, credential, "plan", accountId) {
-            var failure: ProviderException? = null
-            for (host in listOf(CLOUD_CODE, DAILY_CLOUD_CODE)) {
-                try {
-                    return@hourly api.postJson("$host/v1internal:loadCodeAssist", buildJsonObject {
-                        putJsonObject("metadata") {
-                            put("ideType", "ANTIGRAVITY")
-                            put("platform", "PLATFORM_UNSPECIFIED")
-                            put("pluginType", "GEMINI")
-                        }
-                    }, token, headers)
-                } catch (error: ProviderException) {
-                    if (error.statusCode == 401 || error.statusCode == 403) throw error
-                    failure = error
+        val assist =
+            hourly(Provider.ANTIGRAVITY, credential, "plan", accountId) {
+                var failure: ProviderException? = null
+                for (host in listOf(CLOUD_CODE, DAILY_CLOUD_CODE)) {
+                    try {
+                        return@hourly api.postJson(
+                            "$host/v1internal:loadCodeAssist",
+                            buildJsonObject {
+                                putJsonObject("metadata") {
+                                    put("ideType", "ANTIGRAVITY")
+                                    put("platform", "PLATFORM_UNSPECIFIED")
+                                    put("pluginType", "GEMINI")
+                                }
+                            },
+                            token,
+                            headers,
+                        )
+                    } catch (error: ProviderException) {
+                        if (error.statusCode == 401 || error.statusCode == 403) throw error
+                        failure = error
+                    }
                 }
+                throw failure ?: invalid()
             }
-            throw failure ?: invalid()
-        }
         val project = (assist as? JsonObject)?.get("cloudaicompanionProject").text()?.takeIf { it.isNotEmpty() }
         val body = buildJsonObject { if (project != null) put("project", project) }
         val bodies = mutableListOf<JsonElement>()
@@ -94,7 +111,12 @@ class UsageService(
         return UsageMappers.antigravity(bodies, assist)
     }
 
-    private fun cacheKey(provider: Provider, credential: Credential, name: String, accountId: String?): String {
+    private fun cacheKey(
+        provider: Provider,
+        credential: Credential,
+        name: String,
+        accountId: String?,
+    ): String {
         val id = accountId?.takeIf { it.isNotBlank() }
         if (id != null) return "${provider.name}:$name:acct:$id"
         val identity = credential.extras[Credential.IDENTITY]?.takeIf { it.isNotEmpty() }
@@ -124,20 +146,20 @@ class UsageService(
         val now = clock()
         val cached = hourly[key]
         if (cached != null && now - cached.first < HOURLY_TTL_MILLIS) return cached.second
-        val body = try {
-            request()
-        } catch (error: ProviderException) {
-            if (error.statusCode == 401) throw error
-            null
-        }
+        val body =
+            try {
+                request()
+            } catch (error: ProviderException) {
+                if (error.statusCode == 401) throw error
+                null
+            }
         val kept = body ?: cached?.second
         pruneExpired(now)
         hourly[key] = now to kept
         return kept
     }
 
-    private fun sha256(text: String): String =
-        MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
+    private fun sha256(text: String): String = MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
 
     private companion object {
         const val HOURLY_TTL_MILLIS = 3_600_000L

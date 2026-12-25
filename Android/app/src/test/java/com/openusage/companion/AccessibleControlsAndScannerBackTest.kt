@@ -2,14 +2,10 @@ package com.openusage.companion
 
 import android.Manifest
 import androidx.activity.ComponentActivity
+import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.camera.lifecycle.ProcessCameraProvider
-import com.google.common.util.concurrent.ListenableFuture
-import java.util.concurrent.ExecutionException
-import java.util.concurrent.Executor
-import java.util.concurrent.TimeUnit
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -35,6 +31,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.google.common.util.concurrent.ListenableFuture
 import com.openusage.companion.data.ActiveChannel
 import com.openusage.companion.data.AlertBand
 import com.openusage.companion.data.AlertPreferences
@@ -66,6 +63,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -73,15 +73,12 @@ import kotlin.math.pow
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w412dp-h915dp-xxhdpi")
 class AccessibleControlsAndScannerBackTest {
-
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
-    private fun hasRole(role: Role): SemanticsMatcher =
-        SemanticsMatcher.expectValue(SemanticsProperties.Role, role)
+    private fun hasRole(role: Role): SemanticsMatcher = SemanticsMatcher.expectValue(SemanticsProperties.Role, role)
 
-    private fun isSelectableGroup(): SemanticsMatcher =
-        SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup)
+    private fun isSelectableGroup(): SemanticsMatcher = SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup)
 
     @Test
     fun alertsScreenSwitchesExposeToggleableStateAndSwitchRole() {
@@ -100,22 +97,26 @@ class AccessibleControlsAndScannerBackTest {
             }
         }
 
-        composeRule.onNodeWithTag("card-alert-permission")
+        composeRule
+            .onNodeWithTag("card-alert-permission")
             .assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-alert-permission-action")
+        composeRule
+            .onNodeWithTag("btn-alert-permission-action")
             .assertIsDisplayed()
             .assert(hasRole(Role.Button))
             .assertHeightIsAtLeast(48.dp)
 
-        val allSwitchTags = listOf(
-            "switch-alerts-enabled",
-            "switch-window-5h",
-            "switch-window-weekly",
-        ) + AlertBand.entries.map { "switch-band-${it.remainingPercent}" }
+        val allSwitchTags =
+            listOf(
+                "switch-alerts-enabled",
+                "switch-window-5h",
+                "switch-window-weekly",
+            ) + AlertBand.entries.map { "switch-band-${it.remainingPercent}" }
 
         for (tag in allSwitchTags) {
             composeRule.onNodeWithTag("screen-alerts").performScrollToNode(hasTestTag(tag))
-            composeRule.onNodeWithTag(tag)
+            composeRule
+                .onNodeWithTag(tag)
                 .assertIsDisplayed()
                 .assert(hasRole(Role.Switch))
                 .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.ToggleableState))
@@ -123,12 +124,14 @@ class AccessibleControlsAndScannerBackTest {
 
         // Verify toggling updates ToggleableState between On and Off.
         composeRule.onNodeWithTag("screen-alerts").performScrollToNode(hasTestTag("switch-alerts-enabled"))
-        composeRule.onNodeWithTag("switch-alerts-enabled")
+        composeRule
+            .onNodeWithTag("switch-alerts-enabled")
             .assertIsOn()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.On))
             .performClick()
 
-        composeRule.onNodeWithTag("switch-alerts-enabled")
+        composeRule
+            .onNodeWithTag("switch-alerts-enabled")
             .assertIsOff()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Off))
     }
@@ -157,7 +160,8 @@ class AccessibleControlsAndScannerBackTest {
         for (mode in TransportMode.entries) {
             val tag = "transport-${mode.name}"
             composeRule.onNodeWithTag("screen-settings").performScrollToNode(hasTestTag(tag))
-            composeRule.onNodeWithTag(tag)
+            composeRule
+                .onNodeWithTag(tag)
                 .assertIsDisplayed()
                 .assert(hasRole(Role.RadioButton))
                 .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected))
@@ -170,21 +174,25 @@ class AccessibleControlsAndScannerBackTest {
         composeRule.onNodeWithTag("transport-${TransportMode.AUTO.name}").assertIsNotSelected()
 
         // Settings alerts switch semantics (On -> Off)
-        composeRule.onNodeWithTag("screen-settings")
+        composeRule
+            .onNodeWithTag("screen-settings")
             .performScrollToNode(hasTestTag("settings-switch-alerts-enabled"))
-        composeRule.onNodeWithTag("settings-switch-alerts-enabled")
+        composeRule
+            .onNodeWithTag("settings-switch-alerts-enabled")
             .assertIsDisplayed()
             .assert(hasRole(Role.Switch))
             .assertIsOn()
             .performClick()
-        composeRule.onNodeWithTag("settings-switch-alerts-enabled")
+        composeRule
+            .onNodeWithTag("settings-switch-alerts-enabled")
             .assertIsOff()
 
         // SimulationScenario radio group semantics
         for (scenario in SimulationScenario.entries) {
             val tag = "scenario-${scenario.name}"
             composeRule.onNodeWithTag("screen-settings").performScrollToNode(hasTestTag(tag))
-            composeRule.onNodeWithTag(tag)
+            composeRule
+                .onNodeWithTag(tag)
                 .assertIsDisplayed()
                 .assert(hasRole(Role.RadioButton))
                 .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected))
@@ -200,15 +208,17 @@ class AccessibleControlsAndScannerBackTest {
     @Test
     fun bluetoothPairingHostsExposeSelectableGroupAndRadioSemantics() {
         val repo = SimulatedCompanionRepository.fromContext(composeRule.activity)
-        val hosts = listOf(
-            DiscoveredBluetoothHost(address = "AA:BB:CC:DD:EE:01", displayName = "Notebook Escritório"),
-            DiscoveredBluetoothHost(address = "AA:BB:CC:DD:EE:02", displayName = "Desktop Casa"),
-        )
-        val stateWithHosts = repo.state.value.copy(
-            bluetoothDeviceAddress = hosts.first().address,
-            bluetoothHostLabel = hosts.first().displayName,
-            discoveredBluetoothHosts = hosts,
-        )
+        val hosts =
+            listOf(
+                DiscoveredBluetoothHost(address = "AA:BB:CC:DD:EE:01", displayName = "Notebook Escritório"),
+                DiscoveredBluetoothHost(address = "AA:BB:CC:DD:EE:02", displayName = "Desktop Casa"),
+            )
+        val stateWithHosts =
+            repo.state.value.copy(
+                bluetoothDeviceAddress = hosts.first().address,
+                bluetoothHostLabel = hosts.first().displayName,
+                discoveredBluetoothHosts = hosts,
+            )
 
         composeRule.setContent {
             CompanionTheme {
@@ -221,13 +231,15 @@ class AccessibleControlsAndScannerBackTest {
             }
         }
 
-        composeRule.onNodeWithText("Notebook Escritório")
+        composeRule
+            .onNodeWithText("Notebook Escritório")
             .assertIsDisplayed()
             .assert(hasRole(Role.RadioButton))
             .assertIsSelected()
             .assert(hasAnyAncestor(isSelectableGroup()))
 
-        composeRule.onNodeWithText("Desktop Casa")
+        composeRule
+            .onNodeWithText("Desktop Casa")
             .assertIsDisplayed()
             .assert(hasRole(Role.RadioButton))
             .assertIsNotSelected()
@@ -256,7 +268,8 @@ class AccessibleControlsAndScannerBackTest {
             }
         }
 
-        composeRule.onNodeWithTag("btn-refresh-now")
+        composeRule
+            .onNodeWithTag("btn-refresh-now")
             .assertIsDisplayed()
             .assert(hasRole(Role.Button))
             .assertIsEnabled()
@@ -282,29 +295,33 @@ class AccessibleControlsAndScannerBackTest {
             }
         }
 
-        composeRule.onNodeWithTag("fav-up-0")
+        composeRule
+            .onNodeWithTag("fav-up-0")
             .assertIsDisplayed()
             .assert(hasRole(Role.Button))
             .assertIsNotEnabled()
             .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
 
-        composeRule.onNodeWithTag("fav-down-$lastIndex")
+        composeRule
+            .onNodeWithTag("fav-down-$lastIndex")
             .assertIsDisplayed()
             .assert(hasRole(Role.Button))
             .assertIsNotEnabled()
             .assertWidthIsAtLeast(48.dp)
             .assertHeightIsAtLeast(48.dp)
 
-        composeRule.onNodeWithTag("fav-down-0")
+        composeRule
+            .onNodeWithTag("fav-down-0")
             .assertIsDisplayed()
             .assert(hasRole(Role.Button))
             .assertIsEnabled()
 
-        val contrastRatio = wcagContrastRatio(
-            foreground = CompanionTokens.DisabledAction,
-            background = CompanionTokens.SurfaceGrouped,
-        )
+        val contrastRatio =
+            wcagContrastRatio(
+                foreground = CompanionTokens.DisabledAction,
+                background = CompanionTokens.SurfaceGrouped,
+            )
         assertTrue(
             "Expected DisabledAction contrast >= 3.0:1 on SurfaceGrouped, got $contrastRatio",
             contrastRatio >= 3.0,
@@ -376,7 +393,8 @@ class AccessibleControlsAndScannerBackTest {
             }
         }
 
-        composeRule.onNodeWithTag("btn-refresh-now")
+        composeRule
+            .onNodeWithTag("btn-refresh-now")
             .assertIsDisplayed()
             .assertIsEnabled()
             .assertHeightIsAtLeast(48.dp)
@@ -396,10 +414,11 @@ class AccessibleControlsAndScannerBackTest {
                 isPaired = true,
                 demoMode = false,
                 connectionOnline = false,
-                connectionIssue = ConnectionIssue.TransportError(
-                    channel = ActiveChannel.TAILSCALE,
-                    message = "Sem resposta do PC.",
-                ),
+                connectionIssue =
+                    ConnectionIssue.TransportError(
+                        channel = ActiveChannel.TAILSCALE,
+                        message = "Sem resposta do PC.",
+                    ),
                 isRefreshing = false,
             ),
         )
@@ -417,7 +436,8 @@ class AccessibleControlsAndScannerBackTest {
             }
         }
 
-        composeRule.onNodeWithTag("btn-retry-connection")
+        composeRule
+            .onNodeWithTag("btn-retry-connection")
             .assertIsDisplayed()
             .assertIsEnabled()
             .assertHeightIsAtLeast(48.dp)
@@ -428,7 +448,8 @@ class AccessibleControlsAndScannerBackTest {
         uiState = uiState.copy(isRefreshing = true)
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("btn-retry-connection")
+        composeRule
+            .onNodeWithTag("btn-retry-connection")
             .assertIsDisplayed()
             .assertIsNotEnabled()
             .performClick()
@@ -440,12 +461,13 @@ class AccessibleControlsAndScannerBackTest {
     @Test
     fun cotasTransientNoticeRowMeets48dpMinimumTouchTargetAndDismissesOnClick() {
         val events = mutableListOf<CompanionEvent>()
-        val uiState = CompanionUiState(
-            isPaired = true,
-            demoMode = false,
-            connectionOnline = true,
-            transientNotice = "Aviso",
-        )
+        val uiState =
+            CompanionUiState(
+                isPaired = true,
+                demoMode = false,
+                connectionOnline = true,
+                transientNotice = "Aviso",
+            )
 
         composeRule.setContent {
             CompanionTheme {
@@ -460,7 +482,8 @@ class AccessibleControlsAndScannerBackTest {
             }
         }
 
-        composeRule.onNodeWithTag("banner-transient-notice")
+        composeRule
+            .onNodeWithTag("banner-transient-notice")
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
             .performClick()
@@ -469,9 +492,10 @@ class AccessibleControlsAndScannerBackTest {
 
     @Test
     fun qrScannerCancelButtonMeets48dpAndShowsErrorOnCameraProviderFailure() {
-        val failingFuture = ImmediateListenableFuture<ProcessCameraProvider>(
-            failure = ExecutionException(IllegalStateException("CameraX init failed")),
-        )
+        val failingFuture =
+            ImmediateListenableFuture<ProcessCameraProvider>(
+                failure = ExecutionException(IllegalStateException("CameraX init failed")),
+            )
 
         composeRule.setContent {
             CompanionTheme {
@@ -487,7 +511,8 @@ class AccessibleControlsAndScannerBackTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("qr-scanner-error").assertIsDisplayed()
         composeRule.onNodeWithText(CAMERA_INIT_ERROR_MESSAGE).assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-close-qr-scanner")
+        composeRule
+            .onNodeWithTag("btn-close-qr-scanner")
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
     }
@@ -498,16 +523,28 @@ class AccessibleControlsAndScannerBackTest {
 
         var showOverlay by mutableStateOf(true)
         var delayedListener: Runnable? = null
-        val delayedFailingFuture = object : ListenableFuture<ProcessCameraProvider> {
-            override fun addListener(listener: Runnable, executor: Executor) {
-                delayedListener = listener
+        val delayedFailingFuture =
+            object : ListenableFuture<ProcessCameraProvider> {
+                override fun addListener(
+                    listener: Runnable,
+                    executor: Executor,
+                ) {
+                    delayedListener = listener
+                }
+
+                override fun cancel(mayInterruptIfRunning: Boolean): Boolean = false
+
+                override fun isCancelled(): Boolean = false
+
+                override fun isDone(): Boolean = true
+
+                override fun get(): ProcessCameraProvider = throw ExecutionException(IllegalStateException("Late failure"))
+
+                override fun get(
+                    timeout: Long,
+                    unit: TimeUnit,
+                ): ProcessCameraProvider = get()
             }
-            override fun cancel(mayInterruptIfRunning: Boolean): Boolean = false
-            override fun isCancelled(): Boolean = false
-            override fun isDone(): Boolean = true
-            override fun get(): ProcessCameraProvider = throw ExecutionException(IllegalStateException("Late failure"))
-            override fun get(timeout: Long, unit: TimeUnit): ProcessCameraProvider = get()
-        }
 
         var useDelayedFuture by mutableStateOf(false)
 
@@ -525,7 +562,7 @@ class AccessibleControlsAndScannerBackTest {
                             if (useDelayedFuture) {
                                 future.get()
                             }
-                            throw IllegalStateException("bindToLifecycle failed")
+                            error("bindToLifecycle failed")
                         },
                     )
                 }
@@ -653,25 +690,28 @@ class AccessibleControlsAndScannerBackTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Nenhuma janela ativa — nenhum alerta será emitido").assertIsDisplayed()
 
-        alertPrefs = alertPrefs.copy(
-            enable5hWindow = true,
-            enableWeeklyWindow = true,
-            enableResetNotifications = true,
-            enabledRemainingBands = AlertBand.entries.toSet(),
-        )
+        alertPrefs =
+            alertPrefs.copy(
+                enable5hWindow = true,
+                enableWeeklyWindow = true,
+                enableResetNotifications = true,
+                enabledRemainingBands = AlertBand.entries.toSet(),
+            )
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Restantes: 50%, 40%, 30%, 20%, 10% · Reinício ativado · Janelas: 5 h e semanal")
+        composeRule
+            .onNodeWithText("Restantes: 50%, 40%, 30%, 20%, 10% · Reinício ativado · Janelas: 5 h e semanal")
             .assertIsDisplayed()
     }
 
     @Test
     fun bluetoothPairingScreenShowsPrerequisiteHintAndPortugueseCopy() {
         val host = DiscoveredBluetoothHost(address = "AA:BB:CC:DD:EE:01", displayName = "Notebook")
-        val stateWithHost = CompanionUiState(
-            bluetoothDeviceAddress = host.address,
-            bluetoothHostLabel = host.displayName,
-            discoveredBluetoothHosts = listOf(host),
-        )
+        val stateWithHost =
+            CompanionUiState(
+                bluetoothDeviceAddress = host.address,
+                bluetoothHostLabel = host.displayName,
+                discoveredBluetoothHosts = listOf(host),
+            )
 
         composeRule.setContent {
             CompanionTheme {
@@ -716,23 +756,34 @@ class AccessibleControlsAndScannerBackTest {
     private class ImmediateListenableFuture<T>(
         private val failure: Throwable?,
     ) : ListenableFuture<T> {
-        override fun addListener(listener: Runnable, executor: Executor) {
+        override fun addListener(
+            listener: Runnable,
+            executor: Executor,
+        ) {
             executor.execute(listener)
         }
 
         override fun cancel(mayInterruptIfRunning: Boolean): Boolean = false
+
         override fun isCancelled(): Boolean = false
+
         override fun isDone(): Boolean = true
 
         override fun get(): T {
             if (failure != null) throw failure
-            throw IllegalStateException("No value provided")
+            error("No value provided")
         }
 
-        override fun get(timeout: Long, unit: TimeUnit): T = get()
+        override fun get(
+            timeout: Long,
+            unit: TimeUnit,
+        ): T = get()
     }
 
-    private fun wcagContrastRatio(foreground: Color, background: Color): Double {
+    private fun wcagContrastRatio(
+        foreground: Color,
+        background: Color,
+    ): Double {
         val l1 = relativeLuminance(foreground)
         val l2 = relativeLuminance(background)
         val lighter = max(l1, l2)

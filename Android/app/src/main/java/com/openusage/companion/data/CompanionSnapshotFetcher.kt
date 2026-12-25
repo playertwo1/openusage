@@ -76,16 +76,18 @@ class CompanionSnapshotFetcher(
         val tailscaleToken = vault.readToken()?.takeIf { it.isNotBlank() }
         val bluetoothToken = vault.readBluetoothToken()?.takeIf { it.isNotBlank() }
         val lanTokens = listOfNotNull(bluetoothToken, tailscaleToken).distinct()
-        val credentials = CredentialAvailability(
-            hasTailscaleToken = tailscaleToken != null,
-            hasBluetoothToken = bluetoothToken != null,
-            hasLanToken = lanTokens.isNotEmpty(),
-        )
+        val credentials =
+            CredentialAvailability(
+                hasTailscaleToken = tailscaleToken != null,
+                hasBluetoothToken = bluetoothToken != null,
+                hasLanToken = lanTokens.isNotEmpty(),
+            )
 
-        val hasBle = request.allowBluetooth &&
-            request.bluetoothDeviceAddress.isNotBlank() &&
-            bluetoothClient != null &&
-            bluetoothToken != null
+        val hasBle =
+            request.allowBluetooth &&
+                request.bluetoothDeviceAddress.isNotBlank() &&
+                bluetoothClient != null &&
+                bluetoothToken != null
         val hasTailscale = request.hostUrl.isNotBlank() && tailscaleToken != null
         val hasLan = lanClient != null && request.hostId.isNotBlank() && lanTokens.isNotEmpty()
 
@@ -96,36 +98,40 @@ class CompanionSnapshotFetcher(
             )
         }
 
-        val channels = when (request.transportMode) {
-            TransportMode.AUTO -> {
-                val baseChannels = listOfNotNull(
-                    ActiveChannel.WIFI.takeIf { hasLan && isWifiConnected() },
-                    ActiveChannel.BLUETOOTH.takeIf { hasBle },
-                    ActiveChannel.TAILSCALE.takeIf { hasTailscale },
-                )
-                val preferred = request.preferredChannel?.takeIf {
-                    it != ActiveChannel.LAST_READING && it in baseChannels
+        val channels =
+            when (request.transportMode) {
+                TransportMode.AUTO -> {
+                    val baseChannels =
+                        listOfNotNull(
+                            ActiveChannel.WIFI.takeIf { hasLan && isWifiConnected() },
+                            ActiveChannel.BLUETOOTH.takeIf { hasBle },
+                            ActiveChannel.TAILSCALE.takeIf { hasTailscale },
+                        )
+                    val preferred =
+                        request.preferredChannel?.takeIf {
+                            it != ActiveChannel.LAST_READING && it in baseChannels
+                        }
+                    if (preferred != null) {
+                        listOf(preferred) + baseChannels.filterNot { it == preferred }
+                    } else {
+                        baseChannels
+                    }
                 }
-                if (preferred != null) {
-                    listOf(preferred) + baseChannels.filterNot { it == preferred }
-                } else {
-                    baseChannels
-                }
+                TransportMode.BLUETOOTH -> listOfNotNull(ActiveChannel.BLUETOOTH.takeIf { hasBle })
+                TransportMode.TAILSCALE -> listOfNotNull(ActiveChannel.TAILSCALE.takeIf { hasTailscale })
+                TransportMode.WIFI -> listOfNotNull(ActiveChannel.WIFI.takeIf { hasLan })
             }
-            TransportMode.BLUETOOTH -> listOfNotNull(ActiveChannel.BLUETOOTH.takeIf { hasBle })
-            TransportMode.TAILSCALE -> listOfNotNull(ActiveChannel.TAILSCALE.takeIf { hasTailscale })
-            TransportMode.WIFI -> listOfNotNull(ActiveChannel.WIFI.takeIf { hasLan })
-        }
 
         if (channels.isEmpty()) {
-            val issue = if (request.transportMode == TransportMode.AUTO && hasLan) {
-                ConnectionIssue.TransportError(
-                    ActiveChannel.WIFI,
-                    "Wi-Fi local indisponível neste aparelho.",
-                )
-            } else {
-                ConnectionIssue.UnpairedTransportMode(request.transportMode)
-            }
+            val issue =
+                if (request.transportMode == TransportMode.AUTO && hasLan) {
+                    ConnectionIssue.TransportError(
+                        ActiveChannel.WIFI,
+                        "Wi-Fi local indisponível neste aparelho.",
+                    )
+                } else {
+                    ConnectionIssue.UnpairedTransportMode(request.transportMode)
+                }
             return SnapshotFetchOutcome.Failure(
                 issue = issue,
                 credentials = credentials,
@@ -156,27 +162,30 @@ class CompanionSnapshotFetcher(
                             transportError = ConnectionIssue.TransportError(ActiveChannel.WIFI, lanRes.message)
                         }
                         LanSnapshotResult.NotFound -> {
-                            transportError = ConnectionIssue.TransportError(
-                                ActiveChannel.WIFI,
-                                "PC não encontrado na rede Wi-Fi local.",
-                            )
+                            transportError =
+                                ConnectionIssue.TransportError(
+                                    ActiveChannel.WIFI,
+                                    "PC não encontrado na rede Wi-Fi local.",
+                                )
                         }
                         LanSnapshotResult.Unauthorized -> {
-                            transportError = ConnectionIssue.TransportError(
-                                ActiveChannel.WIFI,
-                                "Acesso Wi-Fi local recusado pelo PC.",
-                            )
+                            transportError =
+                                ConnectionIssue.TransportError(
+                                    ActiveChannel.WIFI,
+                                    "Acesso Wi-Fi local recusado pelo PC.",
+                                )
                         }
                     }
                 }
 
                 ActiveChannel.BLUETOOTH -> {
                     when (
-                        val bleRes = bluetoothClient!!.fetchSnapshot(
-                            request.bluetoothDeviceAddress,
-                            bluetoothToken!!,
-                            request.hostId,
-                        )
+                        val bleRes =
+                            bluetoothClient!!.fetchSnapshot(
+                                request.bluetoothDeviceAddress,
+                                bluetoothToken!!,
+                                request.hostId,
+                            )
                     ) {
                         is BluetoothSnapshotResult.Success -> {
                             return SnapshotFetchOutcome.Success(

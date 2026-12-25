@@ -2,11 +2,11 @@ package com.openusage.companion.widget
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.LocalContext
@@ -102,13 +102,17 @@ object CompanionWidgetStateMapper {
  * 4x2 Glance widget reading only the local SQLite cache (never calls the network directly).
  */
 class CompanionGlanceWidget : GlanceAppWidget() {
-    override suspend fun provideGlance(context: Context, id: GlanceId) {
+    override suspend fun provideGlance(
+        context: Context,
+        id: GlanceId,
+    ) {
         val store = CompanionSqliteStore(context)
-        val persisted = try {
-            store.load(includeWindowStates = false, includeAlertHistory = false)
-        } finally {
-            store.close()
-        }
+        val persisted =
+            try {
+                store.load(includeWindowStates = false, includeAlertHistory = false)
+            } finally {
+                store.close()
+            }
         val parsed = persisted.lastSnapshotJson?.let { SnapshotParser.parse(it) } as? SnapshotParseResult.Success
         val now = Instant.now()
         val entries = CompanionWidgetStateMapper.buildEntries(parsed?.snapshot, persisted.favorites, now)
@@ -130,39 +134,44 @@ class CompanionGlanceWidget : GlanceAppWidget() {
         entries: List<WidgetFavoriteEntry>,
     ) {
         val context = LocalContext.current
-        val homeIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-        }
+        val homeIntent =
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
 
         Column(
-            modifier = GlanceModifier
-                .fillMaxSize()
-                .background(ColorProvider(CompanionTokens.Background))
-                .cornerRadius(16.dp)
-                .padding(12.dp),
+            modifier =
+                GlanceModifier
+                    .fillMaxSize()
+                    .background(ColorProvider(CompanionTokens.Background))
+                    .cornerRadius(16.dp)
+                    .padding(12.dp),
         ) {
             Row(
-                modifier = GlanceModifier
-                    .fillMaxWidth()
-                    .clickable(actionStartActivity(homeIntent)),
+                modifier =
+                    GlanceModifier
+                        .fillMaxWidth()
+                        .clickable(actionStartActivity(homeIntent)),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = "OpenUsage",
-                    style = TextStyle(
-                        color = ColorProvider(CompanionTokens.TextPrimary),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                    ),
+                    style =
+                        TextStyle(
+                            color = ColorProvider(CompanionTokens.TextPrimary),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
                     modifier = GlanceModifier.defaultWeight(),
                 )
                 if (isAnyStale) {
                     Text(
                         text = "Desatualizado",
-                        style = TextStyle(
-                            color = ColorProvider(CompanionTokens.WarningAccent),
-                            fontSize = 11.sp,
-                        ),
+                        style =
+                            TextStyle(
+                                color = ColorProvider(CompanionTokens.WarningAccent),
+                                fontSize = 11.sp,
+                            ),
                     )
                 }
             }
@@ -171,12 +180,13 @@ class CompanionGlanceWidget : GlanceAppWidget() {
 
             if (!isPaired) {
                 Box(
-                    modifier = GlanceModifier
-                        .fillMaxSize()
-                        .background(ColorProvider(CompanionTokens.SurfaceGrouped))
-                        .cornerRadius(12.dp)
-                        .clickable(actionStartActivity(homeIntent))
-                        .padding(10.dp),
+                    modifier =
+                        GlanceModifier
+                            .fillMaxSize()
+                            .background(ColorProvider(CompanionTokens.SurfaceGrouped))
+                            .cornerRadius(12.dp)
+                            .clickable(actionStartActivity(homeIntent))
+                            .padding(10.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     Text(
@@ -186,12 +196,13 @@ class CompanionGlanceWidget : GlanceAppWidget() {
                 }
             } else if (entries.isEmpty()) {
                 Box(
-                    modifier = GlanceModifier
-                        .fillMaxSize()
-                        .background(ColorProvider(CompanionTokens.SurfaceGrouped))
-                        .cornerRadius(12.dp)
-                        .clickable(actionStartActivity(homeIntent))
-                        .padding(10.dp),
+                    modifier =
+                        GlanceModifier
+                            .fillMaxSize()
+                            .background(ColorProvider(CompanionTokens.SurfaceGrouped))
+                            .cornerRadius(12.dp)
+                            .clickable(actionStartActivity(homeIntent))
+                            .padding(10.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     Text(
@@ -201,38 +212,46 @@ class CompanionGlanceWidget : GlanceAppWidget() {
                 }
             } else {
                 Column(
-                    modifier = GlanceModifier
-                        .fillMaxSize()
-                        .background(ColorProvider(CompanionTokens.SurfaceGrouped))
-                        .cornerRadius(12.dp)
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    modifier =
+                        GlanceModifier
+                            .fillMaxSize()
+                            .background(ColorProvider(CompanionTokens.SurfaceGrouped))
+                            .cornerRadius(12.dp)
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
                 ) {
                     entries.forEach { entry ->
-                        val accountIntent = Intent(context, MainActivity::class.java).apply {
-                            data = Uri.parse("openusage://account/${entry.accountId}")
-                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                            putExtra(CompanionNotificationHelper.EXTRA_ACCOUNT_ID, entry.accountId)
-                        }
+                        val accountIntent =
+                            Intent(context, MainActivity::class.java).apply {
+                                data = "openusage://account/${entry.accountId}".toUri()
+                                flags =
+                                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+                                putExtra(CompanionNotificationHelper.EXTRA_ACCOUNT_ID, entry.accountId)
+                            }
                         Row(
-                            modifier = GlanceModifier
-                                .fillMaxWidth()
-                                .defaultWeight()
-                                .clickable(actionStartActivity(accountIntent)),
+                            modifier =
+                                GlanceModifier
+                                    .fillMaxWidth()
+                                    .defaultWeight()
+                                    .clickable(actionStartActivity(accountIntent)),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Box(
-                                modifier = GlanceModifier
-                                    .size(7.dp)
-                                    .cornerRadius(4.dp)
-                                    .background(ColorProvider(entry.accentColor)),
+                                modifier =
+                                    GlanceModifier
+                                        .size(7.dp)
+                                        .cornerRadius(4.dp)
+                                        .background(ColorProvider(entry.accentColor)),
                             ) {}
                             Spacer(modifier = GlanceModifier.width(7.dp))
                             Text(
-                                text = if (entry.accountLabel.isNotBlank()) {
-                                    "${entry.providerName} ${entry.accountLabel} · ${entry.metricLabel}"
-                                } else {
-                                    entry.providerName
-                                },
+                                text =
+                                    if (entry.accountLabel.isNotBlank()) {
+                                        "${entry.providerName} ${entry.accountLabel} · ${entry.metricLabel}"
+                                    } else {
+                                        entry.providerName
+                                    },
                                 style = TextStyle(color = ColorProvider(CompanionTokens.TextPrimary), fontSize = 12.sp),
                                 maxLines = 1,
                                 modifier = GlanceModifier.defaultWeight(),
@@ -244,12 +263,13 @@ class CompanionGlanceWidget : GlanceAppWidget() {
                                     for (i in 0 until 10) {
                                         val active = i < filled
                                         Box(
-                                            modifier = GlanceModifier
-                                                .size(4.dp)
-                                                .cornerRadius(2.dp)
-                                                .background(
-                                                    ColorProvider(if (active) entry.accentColor else CompanionTokens.DotTrack),
-                                                ),
+                                            modifier =
+                                                GlanceModifier
+                                                    .size(4.dp)
+                                                    .cornerRadius(2.dp)
+                                                    .background(
+                                                        ColorProvider(if (active) entry.accentColor else CompanionTokens.DotTrack),
+                                                    ),
                                         ) {}
                                         if (i < 9) Spacer(modifier = GlanceModifier.width(1.5.dp))
                                     }
@@ -257,14 +277,19 @@ class CompanionGlanceWidget : GlanceAppWidget() {
                                 Spacer(modifier = GlanceModifier.width(6.dp))
                                 Text(
                                     text = SnapshotFormatting.formatPercentExact(entry.usedPercent),
-                                    style = TextStyle(
-                                        color = ColorProvider(
-                                            if (entry.usedPercent >= 80.0) CompanionTokens.WarningAccent
-                                            else CompanionTokens.TextPrimary,
+                                    style =
+                                        TextStyle(
+                                            color =
+                                                ColorProvider(
+                                                    if (entry.usedPercent >= 80.0) {
+                                                        CompanionTokens.WarningAccent
+                                                    } else {
+                                                        CompanionTokens.TextPrimary
+                                                    },
+                                                ),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
                                         ),
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                    ),
                                 )
                             } else {
                                 Text(

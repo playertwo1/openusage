@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import androidx.core.content.edit
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -12,10 +13,15 @@ import javax.crypto.spec.GCMParameterSpec
 
 interface SecretVault {
     fun saveToken(token: String)
+
     fun readToken(): String?
+
     fun saveBluetoothToken(token: String) {}
+
     fun readBluetoothToken(): String? = null
+
     fun clearBluetoothToken() {}
+
     fun clear()
 }
 
@@ -24,7 +30,9 @@ interface SecretVault {
  * Never stores provider credentials or plaintext fallback tokens; fails closed when
  * AndroidKeyStore encryption is unavailable.
  */
-class KeystoreSecretVault(context: Context) : SecretVault {
+class KeystoreSecretVault(
+    context: Context,
+) : SecretVault {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     override fun saveToken(token: String) = saveSecret(KEY_CIPHER_TOKEN, KEY_FALLBACK_TOKEN, token)
@@ -36,24 +44,37 @@ class KeystoreSecretVault(context: Context) : SecretVault {
     override fun readBluetoothToken(): String? = readSecret(KEY_CIPHER_BLE_TOKEN, KEY_FALLBACK_BLE_TOKEN)
 
     override fun clearBluetoothToken() {
-        prefs.edit().remove(KEY_CIPHER_BLE_TOKEN).remove(KEY_FALLBACK_BLE_TOKEN).apply()
+        prefs.edit {
+            remove(KEY_CIPHER_BLE_TOKEN)
+            remove(KEY_FALLBACK_BLE_TOKEN)
+        }
     }
 
-    private fun saveSecret(cipherKey: String, fallbackKey: String, token: String) {
+    private fun saveSecret(
+        cipherKey: String,
+        fallbackKey: String,
+        token: String,
+    ) {
         val encoded = encryptWithKeystore(token)
-        prefs.edit().putString(cipherKey, encoded).remove(fallbackKey).apply()
+        prefs.edit {
+            putString(cipherKey, encoded)
+            remove(fallbackKey)
+        }
     }
 
-    private fun readSecret(cipherKey: String, fallbackKey: String): String? {
+    private fun readSecret(
+        cipherKey: String,
+        fallbackKey: String,
+    ): String? {
         if (prefs.contains(fallbackKey)) {
-            prefs.edit().remove(fallbackKey).apply()
+            prefs.edit { remove(fallbackKey) }
         }
         val cipherText = prefs.getString(cipherKey, null) ?: return null
         return runCatching { decryptWithKeystore(cipherText) }.getOrNull()
     }
 
     override fun clear() {
-        prefs.edit().clear().apply()
+        prefs.edit { clear() }
         runCatching {
             val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
             if (ks.containsAlias(KEY_ALIAS)) {
@@ -66,14 +87,15 @@ class KeystoreSecretVault(context: Context) : SecretVault {
         val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         (ks.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
-        val spec = KeyGenParameterSpec.Builder(
-            KEY_ALIAS,
-            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-        )
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(256)
-            .build()
+        val spec =
+            KeyGenParameterSpec
+                .Builder(
+                    KEY_ALIAS,
+                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+                ).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
         generator.init(spec)
         return generator.generateKey()
     }

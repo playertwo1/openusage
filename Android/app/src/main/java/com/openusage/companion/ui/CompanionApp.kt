@@ -22,23 +22,32 @@ import com.openusage.companion.ui.settings.SettingsScreen
 
 sealed interface CompanionRoute {
     data object Cotas : CompanionRoute
-    data class AccountDetail(val accountId: String) : CompanionRoute
+
+    data class AccountDetail(
+        val accountId: String,
+    ) : CompanionRoute
+
     data object Alerts : CompanionRoute
+
     data object Settings : CompanionRoute
+
     data object Pairing : CompanionRoute
+
     data object BluetoothPairing : CompanionRoute
+
     data object Favorites : CompanionRoute
 }
 
-internal fun CompanionRoute.navigationLabel(): String = when (this) {
-    CompanionRoute.Cotas -> "Cotas"
-    is CompanionRoute.AccountDetail -> "Detalhes"
-    CompanionRoute.Alerts -> "Alertas"
-    CompanionRoute.Settings -> "Ajustes"
-    CompanionRoute.Pairing -> "Conectar ao PC"
-    CompanionRoute.BluetoothPairing -> "Bluetooth"
-    CompanionRoute.Favorites -> "Favoritos"
-}
+internal fun CompanionRoute.navigationLabel(): String =
+    when (this) {
+        CompanionRoute.Cotas -> "Cotas"
+        is CompanionRoute.AccountDetail -> "Detalhes"
+        CompanionRoute.Alerts -> "Alertas"
+        CompanionRoute.Settings -> "Ajustes"
+        CompanionRoute.Pairing -> "Conectar ao PC"
+        CompanionRoute.BluetoothPairing -> "Bluetooth"
+        CompanionRoute.Favorites -> "Favoritos"
+    }
 
 private const val ROUTE_COTAS = "cotas"
 private const val ROUTE_ACCOUNT_DETAIL_PREFIX = "account_detail:"
@@ -48,40 +57,43 @@ private const val ROUTE_PAIRING = "pairing"
 private const val ROUTE_BLUETOOTH_PAIRING = "bluetooth_pairing"
 private const val ROUTE_FAVORITES = "favorites"
 
-private fun CompanionRoute.encodeRoute(): String = when (this) {
-    CompanionRoute.Cotas -> ROUTE_COTAS
-    is CompanionRoute.AccountDetail -> "$ROUTE_ACCOUNT_DETAIL_PREFIX$accountId"
-    CompanionRoute.Alerts -> ROUTE_ALERTS
-    CompanionRoute.Settings -> ROUTE_SETTINGS
-    CompanionRoute.Pairing -> ROUTE_PAIRING
-    CompanionRoute.BluetoothPairing -> ROUTE_BLUETOOTH_PAIRING
-    CompanionRoute.Favorites -> ROUTE_FAVORITES
-}
+private fun CompanionRoute.encodeRoute(): String =
+    when (this) {
+        CompanionRoute.Cotas -> ROUTE_COTAS
+        is CompanionRoute.AccountDetail -> "$ROUTE_ACCOUNT_DETAIL_PREFIX$accountId"
+        CompanionRoute.Alerts -> ROUTE_ALERTS
+        CompanionRoute.Settings -> ROUTE_SETTINGS
+        CompanionRoute.Pairing -> ROUTE_PAIRING
+        CompanionRoute.BluetoothPairing -> ROUTE_BLUETOOTH_PAIRING
+        CompanionRoute.Favorites -> ROUTE_FAVORITES
+    }
 
-private fun decodeRoute(encoded: String): CompanionRoute = when {
-    encoded == ROUTE_COTAS -> CompanionRoute.Cotas
-    encoded.startsWith(ROUTE_ACCOUNT_DETAIL_PREFIX) ->
-        CompanionRoute.AccountDetail(encoded.removePrefix(ROUTE_ACCOUNT_DETAIL_PREFIX))
-    encoded == ROUTE_ALERTS -> CompanionRoute.Alerts
-    encoded == ROUTE_SETTINGS -> CompanionRoute.Settings
-    encoded == ROUTE_PAIRING -> CompanionRoute.Pairing
-    encoded == ROUTE_BLUETOOTH_PAIRING -> CompanionRoute.BluetoothPairing
-    encoded == ROUTE_FAVORITES -> CompanionRoute.Favorites
-    else -> CompanionRoute.Cotas
-}
+private fun decodeRoute(encoded: String): CompanionRoute =
+    when {
+        encoded == ROUTE_COTAS -> CompanionRoute.Cotas
+        encoded.startsWith(ROUTE_ACCOUNT_DETAIL_PREFIX) ->
+            CompanionRoute.AccountDetail(encoded.removePrefix(ROUTE_ACCOUNT_DETAIL_PREFIX))
+        encoded == ROUTE_ALERTS -> CompanionRoute.Alerts
+        encoded == ROUTE_SETTINGS -> CompanionRoute.Settings
+        encoded == ROUTE_PAIRING -> CompanionRoute.Pairing
+        encoded == ROUTE_BLUETOOTH_PAIRING -> CompanionRoute.BluetoothPairing
+        encoded == ROUTE_FAVORITES -> CompanionRoute.Favorites
+        else -> CompanionRoute.Cotas
+    }
 
-private val CompanionBackStackSaver = listSaver<SnapshotStateList<CompanionRoute>, String>(
-    save = { stack -> stack.map { it.encodeRoute() } },
-    restore = { encodedRoutes ->
-        mutableStateListOf<CompanionRoute>().apply {
-            if (encodedRoutes.isEmpty()) {
-                add(CompanionRoute.Cotas)
-            } else {
-                addAll(encodedRoutes.map(::decodeRoute))
+private val CompanionBackStackSaver =
+    listSaver<SnapshotStateList<CompanionRoute>, String>(
+        save = { stack -> stack.map { it.encodeRoute() } },
+        restore = { encodedRoutes ->
+            mutableStateListOf<CompanionRoute>().apply {
+                if (encodedRoutes.isEmpty()) {
+                    add(CompanionRoute.Cotas)
+                } else {
+                    addAll(encodedRoutes.map(::decodeRoute))
+                }
             }
-        }
-    },
-)
+        },
+    )
 
 @Composable
 fun CompanionRouteRoot(
@@ -117,9 +129,10 @@ fun CompanionApp(
     externalNavigationToken: Long = 0L,
     onExternalNavigationHandled: () -> Unit = {},
 ) {
-    val backStack = rememberSaveable(initialRoute, saver = CompanionBackStackSaver) {
-        mutableStateListOf(initialRoute)
-    }
+    val backStack =
+        rememberSaveable(initialRoute, saver = CompanionBackStackSaver) {
+            mutableStateListOf(initialRoute)
+        }
     val currentRoute = backStack.lastOrNull() ?: CompanionRoute.Cotas
     val previousRoute = backStack.getOrNull(backStack.lastIndex - 1)
 
