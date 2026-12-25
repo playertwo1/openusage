@@ -201,6 +201,8 @@ public static class LimitsCacheChecks
         Check(ResourceKeys(providers["openrouter@88888888"]).SequenceEqual(["balance"]), "OpenRouter must omit spend period metrics");
         Check(ResourceKeys(providers["zai@99999999"]).SequenceEqual(["session", "weekly", "webSearches"]), "Z.ai resource keys");
 
+        RunCapyChecks(writer, display, fetchedAt, generatedAt);
+
         // Verify pruning when an account is removed.
         accounts.Remove(codex);
         statuses.TryRemove(codex.Id, out _);
@@ -237,6 +239,158 @@ public static class LimitsCacheChecks
         canceledWriter.ScheduleWrite(() => (latestAccounts.ToArray(), latestStatuses, latestDisplay, null), canceledCts.Token);
         canceledWriter.WaitForIdleAsync().GetAwaiter().GetResult();
         Check(!File.Exists(canceledWriter.CachePath), "Canceled background write must not write cache file");
+    }
+
+    private static void RunCapyChecks(LimitsCacheWriter writer, DisplayPreferences display, DateTimeOffset fetchedAt, DateTimeOffset generatedAt)
+    {
+        var bounded = new Account(Guid.Parse("c1111111-0000-0000-0000-000000000001"), ProviderKind.Capy, "Capy Bounded", new Credential("secret-capy-1"));
+        var unbounded = new Account(Guid.Parse("c2222222-0000-0000-0000-000000000002"), ProviderKind.Capy, "Capy Unbounded", new Credential("secret-capy-2"));
+        var overGrant = new Account(Guid.Parse("c3333333-0000-0000-0000-000000000003"), ProviderKind.Capy, "Capy OverGrant", new Credential("secret-capy-3"));
+        var overdrawn = new Account(Guid.Parse("c4444444-0000-0000-0000-000000000004"), ProviderKind.Capy, "Capy Overdrawn", new Credential("secret-capy-4"));
+        var unlimited = new Account(Guid.Parse("c5555555-0000-0000-0000-000000000005"), ProviderKind.Capy, "Capy Unlimited", new Credential("secret-capy-5"));
+        var unlimitedWithIncluded = new Account(Guid.Parse("c6666666-0000-0000-0000-000000000006"), ProviderKind.Capy, "Capy Unlimited Included", new Credential("secret-capy-6"));
+        var fallbackUnits = new Account(Guid.Parse("c7777777-0000-0000-0000-000000000007"), ProviderKind.Capy, "Capy Fallback Units", new Credential("secret-capy-7"));
+
+        var capyAccounts = new List<Account> { bounded, unbounded, overGrant, overdrawn, unlimited, unlimitedWithIncluded, fallbackUnits };
+        var capyStatuses = new Dictionary<Guid, AccountStatus>
+        {
+            [bounded.Id] = new AccountStatus
+            {
+                FetchedAt = fetchedAt,
+                Snapshot = CapyUsage.MapBalance(JsonNode.Parse("""
+                    {"organization":{"id":"org_1","name":"Studio"},"grantedDollars":320,"usedDollars":208,"remainingDollars":112,
+                     "resetsAt":"2027-01-04T00:00:00.000Z","unlimited":false,
+                     "included":[{"feature":"review_credits","unit":"credits","granted":100,"remaining":72,"resetsAt":"2026-12-29T00:00:00.000Z"},
+                                 {"feature":"machine_minutes","unit":"minutes","granted":300,"remaining":144,"resetsAt":"2027-01-04T00:00:00.000Z"}]}
+                    """))
+            },
+            [unbounded.Id] = new AccountStatus
+            {
+                FetchedAt = fetchedAt,
+                Snapshot = CapyUsage.MapBalance(JsonNode.Parse("""
+                    {"grantedDollars":0,"remainingDollars":45.5,"unlimited":false,
+                     "included":[{"feature":"review_credits","unit":"credits","granted":0,"remaining":18},
+                                 {"feature":"machine_minutes","unit":"minutes","remaining":-5}]}
+                    """))
+            },
+            [overGrant.Id] = new AccountStatus
+            {
+                FetchedAt = fetchedAt,
+                Snapshot = CapyUsage.MapBalance(JsonNode.Parse("""
+                    {"grantedDollars":100,"remainingDollars":145.25,"unlimited":false,
+                     "included":[{"feature":"review_credits","unit":"credits","granted":50,"remaining":75},
+                                 {"feature":"machine_minutes","unit":"minutes","granted":60,"remaining":90}]}
+                    """))
+            },
+            [overdrawn.Id] = new AccountStatus
+            {
+                FetchedAt = fetchedAt,
+                Snapshot = CapyUsage.MapBalance(JsonNode.Parse("""
+                    {"grantedDollars":320,"usedDollars":323.25,"remainingDollars":-3.25,
+                     "resetsAt":"2027-01-04T00:00:00.000Z","unlimited":false,"included":[]}
+                    """))
+            },
+            [unlimited.Id] = new AccountStatus
+            {
+                FetchedAt = fetchedAt,
+                Snapshot = CapyUsage.MapBalance(JsonNode.Parse("""{"grantedDollars":0,"remainingDollars":0,"unlimited":true,"included":[]}"""))
+            },
+            [unlimitedWithIncluded.Id] = new AccountStatus
+            {
+                FetchedAt = fetchedAt,
+                Snapshot = CapyUsage.MapBalance(JsonNode.Parse("""
+                    {"grantedDollars":0,"remainingDollars":0,"unlimited":true,
+                     "included":[{"feature":"review_credits","unit":"credits","granted":100,"remaining":40}]}
+                    """))
+            },
+            [fallbackUnits.Id] = new AccountStatus
+            {
+                FetchedAt = fetchedAt,
+                Snapshot = new UsageSnapshot(null, [
+                    new Metric("Credits", 0, Unit: "", Text: "unlimited"),
+                    new Metric("Reviews", 12, Unit: ""),
+                    new Metric("Minutes", 30, Unit: "")
+                ])
+            }
+        };
+
+        var payload = writer.Serialize(capyAccounts, capyStatuses, display, generatedAt);
+        var capyProviders = JsonNode.Parse(payload)!["providers"]!.AsObject();
+
+        // Bounded Capy metrics serialize as bounded consumption.
+        var boundedResources = capyProviders["capy@c1111111"]!["resources"]!.AsObject();
+        Check(ResourceKeys(capyProviders["capy@c1111111"]).SequenceEqual(["credits", "reviews", "minutes"]), "Capy bounded resource keys");
+        var boundedCredits = boundedResources["credits"]!.AsObject();
+        Check(boundedCredits["kind"]?.GetValue<string>() == "consumption", "Capy bounded credits kind must be consumption");
+        Check(boundedCredits["unit"]?.GetValue<string>() == "usd", "Capy bounded credits unit must be usd");
+        Check(boundedCredits["used"]?.GetValue<double>() == 208, "Capy bounded credits used must be 208");
+        Check(boundedCredits["limit"]?.GetValue<double>() == 320, "Capy bounded credits limit must be 320");
+        Check(boundedCredits["remaining"]?.GetValue<double>() == 112, "Capy bounded credits remaining must be 112");
+        Check(Math.Abs(boundedCredits["utilization"]!.GetValue<double>() - 0.65) < 1e-9, "Capy bounded credits utilization must be 0.65");
+        Check(!boundedCredits.ContainsKey("available"), "Capy bounded credits must not emit available");
+        Check(boundedCredits["resetsAt"]?.GetValue<string>() == "2027-01-04T00:00:00.000Z", "Capy bounded credits resetsAt must match");
+
+        var boundedReviews = boundedResources["reviews"]!.AsObject();
+        Check(boundedReviews["kind"]?.GetValue<string>() == "consumption" && boundedReviews["used"]?.GetValue<double>() == 28 && boundedReviews["limit"]?.GetValue<double>() == 100 && boundedReviews["remaining"]?.GetValue<double>() == 72,
+            "Capy bounded reviews must serialize as bounded consumption");
+
+        var boundedMinutes = boundedResources["minutes"]!.AsObject();
+        Check(boundedMinutes["kind"]?.GetValue<string>() == "consumption" && boundedMinutes["unit"]?.GetValue<string>() == "minutes" && boundedMinutes["used"]?.GetValue<double>() == 156 && boundedMinutes["limit"]?.GetValue<double>() == 300 && boundedMinutes["remaining"]?.GetValue<double>() == 144,
+            "Capy bounded minutes must serialize as bounded consumption");
+
+        // Unbounded (granted <= 0 or missing) Capy metrics serialize as balance with available and no used.
+        var unboundedResources = capyProviders["capy@c2222222"]!["resources"]!.AsObject();
+        Check(ResourceKeys(capyProviders["capy@c2222222"]).SequenceEqual(["credits", "reviews", "minutes"]), "Capy unbounded resource keys");
+        var unboundedCredits = unboundedResources["credits"]!.AsObject();
+        Check(unboundedCredits["kind"]?.GetValue<string>() == "balance", "Capy unbounded credits kind must be balance");
+        Check(unboundedCredits["unit"]?.GetValue<string>() == "usd", "Capy unbounded credits unit must be usd");
+        Check(unboundedCredits["available"]?.GetValue<double>() == 45.5, "Capy unbounded credits available must be 45.5");
+        Check(!unboundedCredits.ContainsKey("used"), "Capy unbounded credits must not emit used");
+        Check(!unboundedCredits.ContainsKey("limit"), "Capy unbounded credits must not emit limit");
+
+        var unboundedReviews = unboundedResources["reviews"]!.AsObject();
+        Check(unboundedReviews["kind"]?.GetValue<string>() == "balance" && unboundedReviews["available"]?.GetValue<double>() == 18 && !unboundedReviews.ContainsKey("used"),
+            "Capy unbounded reviews must serialize as balance");
+
+        var unboundedMinutes = unboundedResources["minutes"]!.AsObject();
+        Check(unboundedMinutes["kind"]?.GetValue<string>() == "balance" && unboundedMinutes["unit"]?.GetValue<string>() == "minutes" && unboundedMinutes["available"]?.GetValue<double>() == 0 && !unboundedMinutes.ContainsKey("used"),
+            "Capy negative unbounded minutes must clamp available to 0");
+
+        // Over-grant (remaining > granted) Capy metrics serialize as balance with available and no used.
+        var overGrantResources = capyProviders["capy@c3333333"]!["resources"]!.AsObject();
+        var overGrantCredits = overGrantResources["credits"]!.AsObject();
+        Check(overGrantCredits["kind"]?.GetValue<string>() == "balance" && overGrantCredits["unit"]?.GetValue<string>() == "usd" && overGrantCredits["available"]?.GetValue<double>() == 145.25 && !overGrantCredits.ContainsKey("used"),
+            "Capy over-grant credits must serialize as balance");
+        var overGrantReviews = overGrantResources["reviews"]!.AsObject();
+        Check(overGrantReviews["kind"]?.GetValue<string>() == "balance" && overGrantReviews["available"]?.GetValue<double>() == 75 && !overGrantReviews.ContainsKey("used"),
+            "Capy over-grant reviews must serialize as balance");
+        var overGrantMinutes = overGrantResources["minutes"]!.AsObject();
+        Check(overGrantMinutes["kind"]?.GetValue<string>() == "balance" && overGrantMinutes["unit"]?.GetValue<string>() == "minutes" && overGrantMinutes["available"]?.GetValue<double>() == 90 && !overGrantMinutes.ContainsKey("used"),
+            "Capy over-grant minutes must serialize as balance");
+
+        // Overdrawn bounded Capy metrics stay bounded consumption at 100% utilization.
+        var overdrawnCredits = capyProviders["capy@c4444444"]!["resources"]!["credits"]!.AsObject();
+        Check(overdrawnCredits["kind"]?.GetValue<string>() == "consumption", "Capy overdrawn bounded credits kind must stay consumption");
+        Check(overdrawnCredits["used"]?.GetValue<double>() == 320, "Capy overdrawn bounded credits used must equal limit");
+        Check(overdrawnCredits["limit"]?.GetValue<double>() == 320, "Capy overdrawn bounded credits limit must be 320");
+        Check(overdrawnCredits["remaining"]?.GetValue<double>() == 0, "Capy overdrawn bounded credits remaining must be 0");
+        Check(Math.Abs(overdrawnCredits["utilization"]!.GetValue<double>() - 1.0) < 1e-9, "Capy overdrawn bounded credits utilization must be 1.0");
+        Check(!overdrawnCredits.ContainsKey("available"), "Capy overdrawn bounded credits must not emit available");
+
+        // Unlimited organizations omit the Unlimited credits badge from resources.
+        var unlimitedResources = capyProviders["capy@c5555555"]!["resources"]!.AsObject();
+        Check(unlimitedResources.Count == 0, "Capy unlimited org without included allowances must emit empty resources");
+
+        var unlimitedIncludedResources = capyProviders["capy@c6666666"]!["resources"]!.AsObject();
+        Check(ResourceKeys(capyProviders["capy@c6666666"]).SequenceEqual(["reviews"]), "Capy unlimited org must omit credits while preserving included allowances");
+
+        // Case-insensitive Unlimited omission and fallback unit resolution.
+        var fallbackResources = capyProviders["capy@c7777777"]!["resources"]!.AsObject();
+        Check(ResourceKeys(capyProviders["capy@c7777777"]).SequenceEqual(["reviews", "minutes"]), "Capy lowercase unlimited badge must be omitted");
+        Check(fallbackResources["reviews"]!["unit"]?.GetValue<string>() == "credits" && fallbackResources["reviews"]!["kind"]?.GetValue<string>() == "balance" && fallbackResources["reviews"]!["available"]?.GetValue<double>() == 12,
+            "Capy reviews fallback unit must be credits");
+        Check(fallbackResources["minutes"]!["unit"]?.GetValue<string>() == "minutes" && fallbackResources["minutes"]!["kind"]?.GetValue<string>() == "balance" && fallbackResources["minutes"]!["available"]?.GetValue<double>() == 30,
+            "Capy minutes fallback unit must be minutes");
     }
 
     private static string[] ResourceKeys(JsonNode? providerNode)
