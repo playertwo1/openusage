@@ -66,6 +66,16 @@ public static partial class AppStrings
         ["Settings.Critical.Hint"] = "Flag a limit as critical at this much left or less",
         ["Settings.PercentLeftOption"] = "{0}% left",
 
+        ["Settings.Group.WorkSchedule"] = "Work Schedule",
+        ["Settings.WorkSchedule"] = "Use Work Schedule",
+        ["Settings.WorkSchedule.Hint"] = "Calculate weekly pace over your working hours instead of all 168 hours",
+        ["Settings.ExcludeWeekends"] = "Exclude Weekends",
+        ["Settings.ExcludeWeekends.Hint"] = "Count Monday through Friday only when pacing your weekly quota",
+        ["Settings.WorkStartHour"] = "Workday Starts",
+        ["Settings.WorkStartHour.Hint"] = "Local hour when your workday begins",
+        ["Settings.WorkEndHour"] = "Workday Ends",
+        ["Settings.WorkEndHour.Hint"] = "Local hour when your workday ends",
+
         ["Settings.Group.General"] = "General",
         ["Settings.LaunchAtSignIn"] = "Launch At Sign-In",
         ["Settings.LaunchAtSignIn.Hint"] = "Keep OpenUsage in the Windows tray",
