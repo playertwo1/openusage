@@ -198,8 +198,11 @@ class LiveCompanionRepository(
             },
             setError = { state, error -> state.copy(pairingError = error) },
             isHostConflict = { prev, hostId ->
-                prev.isPaired && !prev.demoMode && prev.hostId.isNotBlank() &&
-                    hostId.isNotBlank() && prev.hostId != hostId
+                prev.isPaired &&
+                    !prev.demoMode &&
+                    prev.hostId.isNotBlank() &&
+                    hostId.isNotBlank() &&
+                    prev.hostId != hostId
             },
             hostConflictMessage = "Este endereço pertence a outro notebook. Desconecte o PC atual antes de trocar.",
             saveToken = vault::saveToken,
