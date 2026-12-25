@@ -339,10 +339,11 @@ public static class UiChecks
             Check(!store.State.Display.MiniCollapsed && collapseCount == 3, "The Icon Pill Must Expand With UIA Click Invocation");
         }
         shell.Navigate("Settings"); Render(shell, 440, 700, Variant(renderPath, "settings"));
+        Check(Descendants(shell).OfType<C.TextBlock>().Any(t => t.Text == "Settings") && !Descendants(shell).OfType<C.TextBlock>().Any(t => t.Text == "Make It Yours"), "Settings Must Use The Short Title");
+        shell.Navigate("Settings", SettingsTab.Display); Render(shell, 440, 700, null);
         var resetTimes = Descendants(shell).OfType<C.ComboBox>().Single(c => AutomationProperties.GetName(c) == "Reset Times");
         resetTimes.SelectedIndex = 1;
         Check(store.State.Display.Reset == ResetDisplay.Exact, "Settings Must Persist Reset Times");
-        Check(Descendants(shell).OfType<C.TextBlock>().Any(t => t.Text == "Settings") && !Descendants(shell).OfType<C.TextBlock>().Any(t => t.Text == "Make It Yours"), "Settings Must Use The Short Title");
         var warningChoice = Descendants(shell).OfType<C.ComboBox>().Single(c => AutomationProperties.GetName(c) == "Warning");
         var criticalChoice = Descendants(shell).OfType<C.ComboBox>().Single(c => AutomationProperties.GetName(c) == "Critical");
         criticalChoice.SelectedIndex = 4; // 25%
@@ -423,6 +424,7 @@ public static class UiChecks
         CheckHighContrastResetsFavoritesAndTooltips(directory);
         CheckOverviewFavoritesAndWindowPriority(directory);
         CheckSettingsDialogsAndMiniWidgetUx(directory);
+        CheckSettingsTabsAndCompanionCopy(directory);
         CheckMiniWidgetSeverityCues();
         CheckDialogPolishAccountsLayoutAndOverviewRecovery(directory);
     }
@@ -610,6 +612,8 @@ public static class UiChecks
             "Only The Newly Active Theme Button Must Report Selected ItemStatus After Switching");
 
         // Bulk Revoke (0) must be disabled at zero paired devices.
+        settingsShell.Navigate("Settings", SettingsTab.Companion);
+        Render(settingsShell, 440, 700, null);
         var revokeZero = Descendants(settingsShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Revoke (0)");
         Check(!revokeZero.IsEnabled, "Bulk Revoke Button Must Be Disabled When Zero Devices Are Paired");
 
@@ -662,7 +666,7 @@ public static class UiChecks
         confirmCalls.Clear();
         companionChangedCount = 0;
         confirmAnswer = false;
-        var localBridge = Descendants(settingsShell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Local Tailscale Bridge");
+        var localBridge = Descendants(settingsShell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Remote Sync via Tailscale");
         localBridge.IsChecked = false;
         Check(confirmCalls.Count == 1, "Disabling LocalBridge With HTTPS Devices And LanEnabled Off Must Prompt");
         Check(localBridge.IsChecked == true && settingsStore.State.Companion.Enabled && settingsStore.State.Companion.PairedDevices.Count == 2 && companionChangedCount == 0,
@@ -680,7 +684,7 @@ public static class UiChecks
         settingsShell.Navigate("Settings");
         Render(settingsShell, 440, 700, null);
         confirmCalls.Clear();
-        Descendants(settingsShell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Local Tailscale Bridge").IsChecked = false;
+        Descendants(settingsShell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Remote Sync via Tailscale").IsChecked = false;
         Check(confirmCalls.Count == 0 && !settingsStore.State.Companion.Enabled && settingsStore.State.Companion.PairedDevices.Any(d => d.Id == httpsDevice.Id),
             "Disabling LocalBridge While LanEnabled Is On Must Not Prompt Or Clear HTTPS Devices");
 
@@ -689,7 +693,7 @@ public static class UiChecks
         settingsShell.Navigate("Settings");
         Render(settingsShell, 440, 700, null);
         confirmCalls.Clear();
-        Descendants(settingsShell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Local Tailscale Bridge").IsChecked = false;
+        Descendants(settingsShell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Remote Sync via Tailscale").IsChecked = false;
         Check(confirmCalls.Count == 0 && !settingsStore.State.Companion.Enabled && settingsStore.State.Companion.PairedDevices.Single().Id == bleDevice.Id,
             "Disabling LocalBridge With Zero HTTPS Devices Must Not Prompt");
     }
@@ -887,11 +891,8 @@ public static class UiChecks
             FindServeHttpsUrlAsync = (_, _) => Task.FromResult<string?>("https://host.tail.ts.net:8444"),
             CompanionPairRequested = () => ("123456", fixedExpires),
         };
-        miniShell.Navigate("Settings");
+        miniShell.Navigate("Settings", SettingsTab.Display);
         Render(miniShell, 440, 400, null);
-        WaitUntil(miniShell.Dispatcher,
-            () => Descendants(miniShell).OfType<C.TextBlock>().Any(t => t.Text == "https://host.tail.ts.net:8444"),
-            "Serve Status Discovery Must Populate Discovered HTTPS URL");
 
         var miniTexts = Descendants(miniShell).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
         Check(miniTexts.Contains(AppStrings.Get("Settings.Group.MiniWidget", miniStore.State.Display)),
@@ -913,12 +914,6 @@ public static class UiChecks
         Check(dependents.All(c => c.Parent is C.Grid row && !row.IsEnabled && row.Children[0].Opacity < 1.0),
             "Dependent Mini Widget Rows Must Render Muted And Disabled When Mini Widget Is Off");
 
-        var generateButton = Descendants(miniShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Generate Code");
-        Click(generateButton);
-        var qrImage = Descendants(miniShell).OfType<C.Image>().Single(i => AutomationProperties.GetName(i) == "Android pairing QR code");
-        var qrCard = (C.Border)qrImage.Parent;
-        Check(qrCard.Visibility == Visibility.Visible && qrImage.Source is not null, "Generate Code Must Render Visible QR Card When Serve URL Is Known");
-
         var scroll = Descendants(miniShell).OfType<C.ScrollViewer>().First();
         scroll.ScrollToVerticalOffset(120);
         Render(miniShell, 440, 400, null);
@@ -931,12 +926,22 @@ public static class UiChecks
             "Turning Mini Widget On Must Immediately Enable And Unmute Dependent Controls");
         Check(ReferenceEquals(scroll, Descendants(miniShell).OfType<C.ScrollViewer>().First()) && scroll.VerticalOffset >= 100,
             "Toggling Mini Widget Must Preserve Settings Page Instance And Scroll Position");
-        Check(qrCard.Visibility == Visibility.Visible && Descendants(miniShell).OfType<C.TextBlock>().Any(t => t.Text.Contains("123456")),
-            "Toggling Mini Widget Must Preserve Active Companion Pairing Code And QR State");
 
         miniToggle.IsChecked = false;
         Check(dependents.All(c => !c.IsEnabled) && dependents.All(c => c.Parent is C.Grid row && !row.IsEnabled && row.Children[0].Opacity < 1.0),
             "Turning Mini Widget Off Must Immediately Disable And Mute Dependent Controls");
+
+        miniShell.Navigate("Settings", SettingsTab.Companion);
+        Render(miniShell, 440, 400, null);
+        WaitUntil(miniShell.Dispatcher,
+            () => Descendants(miniShell).OfType<C.TextBlock>().Any(t => t.Text == "https://host.tail.ts.net:8444"),
+            "Serve Status Discovery Must Populate Discovered HTTPS URL");
+        var generateButton = Descendants(miniShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Generate Code");
+        Click(generateButton);
+        var qrImage = Descendants(miniShell).OfType<C.Image>().Single(i => AutomationProperties.GetName(i) == "Android pairing QR code");
+        var qrCard = (C.Border)qrImage.Parent;
+        Check(qrCard.Visibility == Visibility.Visible && qrImage.Source is not null && Descendants(miniShell).OfType<C.TextBlock>().Any(t => t.Text.Contains("123456")),
+            "Generate Code Must Render Visible QR Card And Active Code When Serve URL Is Known");
 
         // 2. Repeated Generate Code clicks while Serve setup is in flight debounce Serve calls, never overwrite with stale code, and show CodeWithQr.
         var raceStore = new AccountStore(Path.Combine(directory, "settings-pair-race"));
@@ -950,7 +955,7 @@ public static class UiChecks
             EnsureServeHttpsUrlAsync = (_, _) => { ensureCalls++; return serveTcs.Task; },
             CompanionPairRequested = () => ($"{++codeSeq:D6}", fixedExpires),
         };
-        raceShell.Navigate("Settings");
+        raceShell.Navigate("Settings", SettingsTab.Companion);
         Render(raceShell, 440, 700, null);
         WaitUntil(raceShell.Dispatcher,
             () => Descendants(raceShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Enable HTTPS").Visibility == Visibility.Visible,
@@ -989,7 +994,7 @@ public static class UiChecks
             EnsureServeHttpsUrlAsync = (_, _) => Task.FromResult<(bool, string?, string?)>((false, null, "Tailscale CLI was not found.")),
             CompanionPairRequested = () => ("654321", fixedExpires),
         };
-        noUrlShell.Navigate("Settings");
+        noUrlShell.Navigate("Settings", SettingsTab.Companion);
         Render(noUrlShell, 440, 700, null);
         Click(Descendants(noUrlShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Generate Code"));
         var expectedCodeOnly = AppStrings.Format("Settings.Companion.CodeOnly", noUrlStore.State.Display, "654321", expectedExpires);
@@ -1015,7 +1020,7 @@ public static class UiChecks
                 EnsureServeHttpsUrlAsync = (_, _) => Task.FromException<(bool, string?, string?)>(new InvalidOperationException("serve boom")),
                 CompanionPairRequested = () => ("777888", fixedExpires),
             };
-            errShell.Navigate("Settings");
+            errShell.Navigate("Settings", SettingsTab.Companion);
             Render(errShell, 440, 700, null);
 
             WaitUntil(errShell.Dispatcher,
@@ -1036,7 +1041,7 @@ public static class UiChecks
             var errGenerate = Descendants(errShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Generate Code");
             Click(errGenerate);
             var expectedErrCodeOnly = AppStrings.Format("Settings.Companion.CodeOnly", errStore.State.Display, "777888", expectedExpires);
-            var expectedServeRunHint = AppStrings.Format("Settings.Companion.ServeRunHint", errStore.State.Display, friendlyGeneric, errStore.State.Companion.Port);
+            var expectedServeRunHint = AppStrings.Format("Settings.Companion.ServeRunHint", errStore.State.Display, friendlyGeneric);
             WaitUntil(errShell.Dispatcher,
                 () => Descendants(errShell).OfType<C.TextBlock>().Any(t => t.Text == expectedErrCodeOnly)
                     && Descendants(errShell).OfType<C.TextBlock>().Any(t => t.Text == expectedServeRunHint),
@@ -1465,7 +1470,7 @@ public static class UiChecks
         var errors = new List<(string Message, string Title)>();
         var shell = new ShellView(settingsStore, false);
         shell.ErrorRequested = (message, title) => errors.Add((message, title));
-        shell.Navigate("Settings");
+        shell.Navigate("Settings", SettingsTab.Companion);
         Render(shell, 440, 400, null);
         var scroll = Descendants(shell).OfType<C.ScrollViewer>().First();
         Check(scroll.ScrollableHeight > 120, "Settings Page Must Be Scrollable In Compact Viewport");
@@ -1488,9 +1493,11 @@ public static class UiChecks
         shell.Navigate("Settings");
         Render(shell, 440, 400, null);
         var freshScroll = Descendants(shell).OfType<C.ScrollViewer>().First();
-        Check(freshScroll.VerticalOffset == 0, "Fresh Navigation To Settings Must Start At Top");
+        Check(freshScroll.VerticalOffset == 0 && shell.CurrentSettingsTab == SettingsTab.General, "Fresh Navigation To Settings Must Start At Top Of General Tab");
 
         // 2. Per-account Companion share toggle reverts and shows localized error when persistence throws.
+        shell.Navigate("Settings", SettingsTab.Companion);
+        Render(shell, 440, 400, null);
         var shareToggle = Descendants(shell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Share Work");
         Check(shareToggle.IsChecked == false, "New Account Must Start Unshared In Companion Settings");
         errors.Clear();
@@ -1504,6 +1511,8 @@ public static class UiChecks
             "Failed Companion Share Toggle Must Report Friendly Localized Storage Error");
 
         // 2b. Settings toggle and EditDisplay errors route through ErrorRequested and reset UI state.
+        shell.Navigate("Settings", SettingsTab.General);
+        Render(shell, 440, 400, null);
         var notificationsToggle = Descendants(shell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Low Usage Alerts");
         Check(notificationsToggle.IsChecked == false && !settingsStore.State.Notifications,
             "Low Usage Alerts Must Start Disabled");
@@ -1543,6 +1552,8 @@ public static class UiChecks
             shell.LaunchAtLoginChanged -= failingLaunchHandler;
         }
 
+        shell.Navigate("Settings", SettingsTab.Display);
+        Render(shell, 440, 400, null);
         var favoritesToggle = Descendants(shell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Favorites Only");
         Check(favoritesToggle.IsChecked == false && !settingsStore.State.Display.FavoritesOnly,
             "Favorites Only Must Start Disabled");
@@ -1757,6 +1768,188 @@ public static class UiChecks
             resumeBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
             Check(miniStore.IsEnabled(activeAcc.Id) || miniStore.IsEnabled(pausedAcc.Id),
                 "Clicking inline Resume button must re-enable the paused account");
+        }
+    }
+
+    private static void CheckSettingsTabsAndCompanionCopy(string directory)
+    {
+        var tabDir = Path.Combine(directory, "settings-tabs-companion");
+        var tabStore = new AccountStore(tabDir);
+        tabStore.Add(new Account(Guid.NewGuid(), ProviderKind.Claude, "Work", new Credential("fixture-only")));
+        tabStore.Edit(s =>
+        {
+            s.Display.Language = AppLanguage.En;
+            s.Display.Theme = ColorTheme.Light;
+            s.Display.TextSize = 100;
+            s.Companion.Enabled = false;
+            s.Companion.BluetoothEnabled = false;
+            s.Companion.LanEnabled = false;
+            s.Companion.PairedDevices.Clear();
+        });
+
+        var shell = new ShellView(tabStore, false);
+        Render(shell, 520, 620, null);
+
+        var settingsNavButton = Descendants(shell).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == "Settings");
+        Click(settingsNavButton);
+        Render(shell, 520, 620, null);
+
+        Check(shell.CurrentSettingsTab == SettingsTab.General,
+            "Clicking Settings Header Button Must Open General Tab");
+        var generalTexts = Descendants(shell).OfType<C.TextBlock>().Select(t => t.Text).ToList();
+        Check(generalTexts.Contains("Appearance") && generalTexts.Contains("General"),
+            "General Settings Tab Must Show Appearance And General Groups");
+        Check(!generalTexts.Contains("Usage Display")
+            && !generalTexts.Contains("Mini Widget")
+            && !generalTexts.Contains("Android Companion")
+            && !generalTexts.Contains("Updates"),
+            "General Settings Tab Must Not Render Other Tab Groups");
+
+        var tabButtons = Descendants(shell).OfType<C.Button>().Where(b => b.DataContext is SettingsTab).ToList();
+        Check(tabButtons.Count == 4, "Settings Tab Bar Must Render All 4 Tabs");
+        foreach (var tabBtn in tabButtons)
+        {
+            var tab = (SettingsTab)tabBtn.DataContext!;
+            var expectedLabel = AppStrings.Get($"Settings.Tab.{tab}", tabStore.State.Display);
+            Check(AutomationProperties.GetName(tabBtn) == expectedLabel,
+                $"Settings Tab {tab} Must Set AutomationProperties.Name");
+            Check(AutomationProperties.GetItemStatus(tabBtn) == (tab == SettingsTab.General ? "Selected" : ""),
+                $"Settings Tab {tab} Must Report Selected ItemStatus Only When Active");
+            Check(tabBtn.Focusable && tabBtn.IsTabStop,
+                $"Settings Tab {tab} Must Be Keyboard Focusable");
+        }
+
+        // Switching to Display tab.
+        Click(tabButtons.Single(b => Equals(b.DataContext, SettingsTab.Display)));
+        Render(shell, 520, 620, null);
+        Check(shell.CurrentSettingsTab == SettingsTab.Display, "Clicking Display Tab Must Activate Display Tab");
+        var displayTexts = Descendants(shell).OfType<C.TextBlock>().Select(t => t.Text).ToList();
+        Check(displayTexts.Contains("Usage Display")
+            && displayTexts.Contains("Priority Limits")
+            && displayTexts.Contains("Mini Widget"),
+            "Display Settings Tab Must Show Usage Display, Priority Limits, And Mini Widget Groups");
+        Check(!displayTexts.Contains("Appearance") && !displayTexts.Contains("Android Companion"),
+            "Display Settings Tab Must Hide General And Companion Groups");
+
+        // Switching to Updates tab.
+        Click(Descendants(shell).OfType<C.Button>().Single(b => Equals(b.DataContext, SettingsTab.Updates)));
+        Render(shell, 520, 620, null);
+        Check(shell.CurrentSettingsTab == SettingsTab.Updates, "Clicking Updates Tab Must Activate Updates Tab");
+        Check(Descendants(shell).OfType<C.TextBlock>().Any(t => t.Text == "Updates")
+            && Descendants(shell).OfType<C.Button>().Any(b => Equals(b.Content, "Check for Updates")),
+            "Updates Settings Tab Must Render Updates Group And Actions");
+
+        // Switching to Companion tab: plain copy, Same Wi-Fi pairing gate, Bluetooth English copy, and Advanced details disclosure.
+        Click(Descendants(shell).OfType<C.Button>().Single(b => Equals(b.DataContext, SettingsTab.Companion)));
+        Render(shell, 520, 620, null);
+        Check(shell.CurrentSettingsTab == SettingsTab.Companion, "Clicking Companion Tab Must Activate Companion Tab");
+
+        Check(Descendants(shell).OfType<C.CheckBox>().Any(c => AutomationProperties.GetName(c) == "Remote Sync via Tailscale")
+            && Descendants(shell).OfType<C.CheckBox>().Any(c => AutomationProperties.GetName(c) == "Sync via Bluetooth")
+            && Descendants(shell).OfType<C.CheckBox>().Any(c => AutomationProperties.GetName(c) == "Share on Same Wi-Fi"),
+            "Companion Tab Must Use Plain-Language Toggle Labels");
+
+        var lanToggleUnpaired = Descendants(shell).OfType<C.CheckBox>()
+            .Single(c => AutomationProperties.GetName(c) == "Share on Same Wi-Fi");
+        Check(!lanToggleUnpaired.IsEnabled,
+            "Share On Same Wi-Fi Toggle Must Be Disabled When No Devices Are Paired");
+        Check(Descendants(shell).OfType<C.TextBlock>()
+            .Any(t => t.Text == AppStrings.Get("Settings.Companion.Lan.NeedsPairingHint", tabStore.State.Display)),
+            "Share On Same Wi-Fi Must Show Pairing Required Hint When Unpaired");
+
+        var bluetoothToggle = Descendants(shell).OfType<C.CheckBox>()
+            .Single(c => AutomationProperties.GetName(c) == "Sync via Bluetooth");
+        bluetoothToggle.IsChecked = true;
+        Render(shell, 520, 620, null);
+        Check(shell.CurrentSettingsTab == SettingsTab.Companion,
+            "Toggling Companion Setting Must Keep Companion Tab Active");
+        var visibleCollapsedTexts = Descendants(shell).OfType<C.TextBlock>()
+            .Where(t => t.IsVisible)
+            .Select(t => t.Text)
+            .ToList();
+        Check(visibleCollapsedTexts.Any(t => t.Contains("Add via Bluetooth", StringComparison.Ordinal))
+            && !visibleCollapsedTexts.Any(t => t.Contains("Adicionar por Bluetooth", StringComparison.Ordinal)),
+            "English Bluetooth Companion Instruction Must Use English Copy");
+
+        var advancedToggle = Descendants(shell).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == "Advanced details");
+        Check(AutomationProperties.GetItemStatus(advancedToggle) == "Collapsed",
+            "Companion Advanced Details Must Start Collapsed");
+        string[] technicalTokens = ["127.0.0.1", "GATT", "Host ID", "tailscale serve"];
+        foreach (var token in technicalTokens)
+        {
+            Check(!visibleCollapsedTexts.Any(t => t.Contains(token, StringComparison.OrdinalIgnoreCase)),
+                $"Collapsed Companion Tab Must Hide Technical Detail '{token}'");
+        }
+
+        Click(advancedToggle);
+        Render(shell, 520, 620, null);
+        Check(AutomationProperties.GetItemStatus(advancedToggle) == "Expanded",
+            "Clicking Companion Advanced Details Must Report Expanded ItemStatus");
+        var visibleExpandedTexts = Descendants(shell).OfType<C.TextBlock>()
+            .Where(t => t.IsVisible)
+            .Select(t => t.Text)
+            .ToList();
+        foreach (var token in technicalTokens)
+        {
+            Check(visibleExpandedTexts.Any(t => t.Contains(token, StringComparison.OrdinalIgnoreCase)),
+                $"Expanded Companion Advanced Details Must Reveal Technical Detail '{token}'");
+        }
+
+        Click(advancedToggle);
+        Render(shell, 520, 620, null);
+        Check(AutomationProperties.GetItemStatus(advancedToggle) == "Collapsed",
+            "Clicking Companion Advanced Details Again Must Collapse It");
+        var visibleReCollapsedTexts = Descendants(shell).OfType<C.TextBlock>()
+            .Where(t => t.IsVisible)
+            .Select(t => t.Text)
+            .ToList();
+        foreach (var token in technicalTokens)
+        {
+            Check(!visibleReCollapsedTexts.Any(t => t.Contains(token, StringComparison.OrdinalIgnoreCase)),
+                $"Re-Collapsed Companion Tab Must Hide Technical Detail '{token}'");
+        }
+
+        // Pairing a device enables Share on Same Wi-Fi and switches to normal LAN hint.
+        tabStore.Edit(s => s.Companion.PairedDevices.Add(
+            new CompanionDevice("dev-pair", "hash-pair", DateTimeOffset.UtcNow, "bluetooth", "Pixel 9")));
+        shell.RefreshPreferences();
+        Render(shell, 520, 620, null);
+        Check(shell.CurrentSettingsTab == SettingsTab.Companion,
+            "RefreshPreferences Must Keep Companion Tab Active");
+        var lanTogglePaired = Descendants(shell).OfType<C.CheckBox>()
+            .Single(c => AutomationProperties.GetName(c) == "Share on Same Wi-Fi");
+        Check(lanTogglePaired.IsEnabled,
+            "Share On Same Wi-Fi Toggle Must Enable Once A Device Is Paired");
+        Check(Descendants(shell).OfType<C.TextBlock>()
+            .Any(t => t.Text == AppStrings.Get("Settings.Companion.Lan.Hint", tabStore.State.Display)),
+            "Share On Same Wi-Fi Must Show Standard Hint Once Paired");
+
+        // All 4 tab labels fit within the 520px minimum window width at 100%, 110%, and 125% in EN and PT-BR.
+        foreach (var lang in new[] { AppLanguage.En, AppLanguage.PtBr })
+        {
+            foreach (var textSize in new[] { 100, 110, 125 })
+            {
+                tabStore.Edit(s =>
+                {
+                    s.Display.Language = lang;
+                    s.Display.TextSize = textSize;
+                });
+                shell.RefreshPreferences();
+                Render(shell, 520, 620, null);
+                var renderedTabs = Descendants(shell).OfType<C.Button>()
+                    .Where(b => b.DataContext is SettingsTab)
+                    .ToList();
+                Check(renderedTabs.Count == 4, $"All 4 Settings Tabs Must Render For {lang} At {textSize}%");
+                foreach (var tabBtn in renderedTabs)
+                {
+                    var bounds = tabBtn.TransformToAncestor(shell)
+                        .TransformBounds(new Rect(0, 0, tabBtn.ActualWidth, tabBtn.ActualHeight));
+                    Check(tabBtn.ActualWidth > 0 && bounds.Right <= 520.5,
+                        $"Settings Tab {tabBtn.DataContext} Must Fit Inside 520px Width For {lang} At {textSize}% (Right={bounds.Right:F1})");
+                }
+            }
         }
     }
 
