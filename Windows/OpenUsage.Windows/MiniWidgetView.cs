@@ -5,10 +5,27 @@ using A = System.Windows.Automation;
 
 namespace OpenUsage.Windows;
 
-// One account of the mini widget: its Session and Weekly windows exactly as the provider reports them.
-public sealed record MiniRow(Account Account, string Short, Metric? Session, Metric? Weekly, WeeklyPace? Pace, DisplayPreferences? Display = null, string? Error = null, bool NeedsReauth = false)
+// One account (or unified provider group) of the mini widget: its Session and Weekly windows plus health & freshness state.
+public sealed record MiniRow(
+    Account Account,
+    string Short,
+    Metric? Session,
+    Metric? Weekly,
+    WeeklyPace? Pace,
+    DisplayPreferences? Display = null,
+    string? Error = null,
+    bool NeedsReauth = false,
+    DateTimeOffset? FetchedAt = null,
+    bool IsStale = false,
+    UnifiedAccountGroup? Unified = null)
 {
-    public bool HasError => !string.IsNullOrWhiteSpace(Error) || NeedsReauth;
+    public bool IsUnified => Unified is not null;
+    public bool HasError => NeedsReauth || !string.IsNullOrEmpty(Error) || (Unified is { ErrorCount: > 0 } or { NeedsReauthCount: > 0 });
+    public int ErrorCount => Unified is not null ? Math.Max(Unified.ErrorCount, Unified.NeedsReauthCount) : (HasError ? 1 : 0);
+    public int NeedsReauthCount => Unified?.NeedsReauthCount ?? (NeedsReauth ? 1 : 0);
+    public int StaleCount => Unified?.StaleCount ?? (IsStale ? 1 : 0);
+    public bool HasUsageMetrics => Session is not null || Weekly is not null;
+    public bool HasAnyHealthIssue => NeedsReauth || HasError || IsStale;
 
     public string Alert
     {
@@ -24,37 +41,31 @@ public sealed record MiniRow(Account Account, string Short, Metric? Session, Met
     }
 
     public static List<MiniRow> Build(AccountStore store, IReadOnlyDictionary<Guid, AccountStatus> statuses)
+        => AmbientProjection.BuildRows(store, statuses, DateTimeOffset.UtcNow);
+
+    public static List<MiniRow> Build(AccountStore store, IReadOnlyDictionary<Guid, AccountStatus> statuses, DateTimeOffset now)
+        => AmbientProjection.BuildRows(store, statuses, now);
+
+    public static string ProviderShortCode(ProviderKind kind) => kind switch
     {
-        var rows = new List<MiniRow>();
-        foreach (var account in store.State.Accounts)
-        {
-            if (!store.IsEnabled(account.Id)) continue;
-            var status = statuses.GetValueOrDefault(account.Id);
-            var hasError = status is not null && (!string.IsNullOrWhiteSpace(status.Error) || status.NeedsReauth);
-            if (status?.Snapshot is UsageSnapshot snapshot)
-            {
-                var session = MetricPresentation.Window(snapshot.Metrics, false, m => !store.IsHidden(account, m));
-                var weekly = MetricPresentation.Window(snapshot.Metrics, true, m => !store.IsHidden(account, m));
-                if (session is null && weekly is null)
-                {
-                    if (hasError)
-                        rows.Add(new MiniRow(account, ShortName(account, store.State.Accounts), null, null, null, store.State.Display, status!.Error, status.NeedsReauth));
-                    continue;
-                }
-                var pace = weekly is null ? null : WeeklyPace.From(weekly, store.State.History.GetValueOrDefault(account.Id) ?? [], DateTimeOffset.UtcNow, store.State.Display);
-                rows.Add(new MiniRow(account, ShortName(account, store.State.Accounts), session, weekly, pace, store.State.Display, status.Error, status.NeedsReauth));
-                continue;
-            }
-            if (hasError)
-                rows.Add(new MiniRow(account, ShortName(account, store.State.Accounts), null, null, null, store.State.Display, status!.Error, status.NeedsReauth));
-        }
-        return rows;
-    }
+        ProviderKind.Claude => "C",
+        ProviderKind.Codex => "Cx",
+        ProviderKind.Cursor => "Cu",
+        ProviderKind.Copilot => "Cp",
+        ProviderKind.Antigravity => "AG",
+        ProviderKind.Grok => "Gk",
+        ProviderKind.Ollama => "Ol",
+        ProviderKind.OpenCode => "OC",
+        ProviderKind.OpenRouter => "OR",
+        ProviderKind.Amp => "Am",
+        ProviderKind.Capy => "Cy",
+        _ => "Z"
+    };
 
     public static string ShortName(Account account, IReadOnlyList<Account> all)
     {
         var same = all.Where(a => a.Kind == account.Kind).ToList();
-        var letters = account.Kind switch { ProviderKind.Claude => "C", ProviderKind.Codex => "Cx", ProviderKind.Cursor => "Cu", ProviderKind.Copilot => "Cp", ProviderKind.Antigravity => "AG", ProviderKind.Grok => "Gk", ProviderKind.Ollama => "Ol", ProviderKind.OpenCode => "OC", ProviderKind.OpenRouter => "OR", ProviderKind.Amp => "Am", ProviderKind.Capy => "Cy", _ => "Z" };
+        var letters = ProviderShortCode(account.Kind);
         return same.Count > 1 ? letters + (same.FindIndex(a => a.Id == account.Id) + 1) : letters;
     }
 }
@@ -144,10 +155,35 @@ public sealed class MiniWidgetView : C.UserControl
             if (providers.Length == 0) icons.Children.Add(PresentationTheme.AppIcon(20));
             for (var i = 0; i < providers.Length; i++)
             {
-                var icon = PresentationTheme.ProviderIcon(providers[i], 20);
-                icon.Margin = iconPillVertical ? new W.Thickness(0, 0, 0, i + 1 < providers.Length ? 10 : 0)
+                var kind = providers[i];
+                var providerRows = rows.Where(r => r.Account.Kind == kind).ToList();
+                var hasErrorOrReauth = providerRows.Any(r => r.NeedsReauth || r.HasError);
+                var isStale = providerRows.Any(r => r.IsStale);
+                var margin = iconPillVertical
+                    ? new W.Thickness(0, 0, 0, i + 1 < providers.Length ? 10 : 0)
                     : new W.Thickness(0, 0, i + 1 < providers.Length ? 10 : 0, 0);
-                icons.Children.Add(icon);
+
+                var icon = PresentationTheme.ProviderIcon(kind, 20);
+                if (!hasErrorOrReauth && !isStale)
+                {
+                    icon.Margin = margin;
+                    icons.Children.Add(icon);
+                }
+                else
+                {
+                    if (!hasErrorOrReauth && isStale) icon.Opacity = 0.65;
+                    var marker = new C.Border
+                    {
+                        Height = 2,
+                        CornerRadius = new W.CornerRadius(1),
+                        Margin = new W.Thickness(2, 2, 2, 0)
+                    };
+                    marker.SetResourceReference(C.Border.BackgroundProperty, hasErrorOrReauth ? "Danger" : "Warning");
+                    var holder = new C.StackPanel { Margin = margin };
+                    holder.Children.Add(icon);
+                    holder.Children.Add(marker);
+                    icons.Children.Add(holder);
+                }
             }
             var pillAlert = HighestAlert(rows, display);
             var iconPill = new C.Button
@@ -163,6 +199,7 @@ public sealed class MiniWidgetView : C.UserControl
             iconPill.MouseEnter += (_, _) => HoverStarted?.Invoke();
             var iconPillName = providers.Length == 0 ? AppStrings.Get("Mini.ExpandA11y", display)
                 : AppStrings.Format("Mini.ExpandWithProvidersA11y", display, string.Join(", ", providers.Select(kind => kind.Name())));
+            iconPillName = AppendHealthSummary(iconPillName, rows, display);
             if (AlertLabel(pillAlert, display) is string pillAlertLabel) iconPillName = $"{iconPillName}. {pillAlertLabel}";
             A.AutomationProperties.SetName(iconPill, iconPillName);
             iconPill.ToolTip = iconPillName;
@@ -239,40 +276,98 @@ public sealed class MiniWidgetView : C.UserControl
         _ => null
     };
 
+    private static string AppendHealthSummary(string name, IReadOnlyList<MiniRow> rows, DisplayPreferences display)
+    {
+        var cues = new List<string>(2);
+        if (rows.Any(r => r.NeedsReauth)) cues.Add(AppStrings.Get("Mini.Health.SignInNeededA11y", display));
+        else if (rows.Any(r => r.HasError)) cues.Add(AppStrings.Get("Mini.Health.ErrorA11y", display));
+        if (rows.Any(r => r.IsStale)) cues.Add(AppStrings.Get("Dashboard.StaleBadge", display));
+        return cues.Count == 0 ? name : $"{name}. {string.Join(". ", cues)}";
+    }
+
+    private static string CompactHealthLabel(MiniRow row, DisplayPreferences display)
+    {
+        if (row.NeedsReauth)
+        {
+            var singleApiKey = row.Unified is null
+                ? row.Account.Kind.UsesApiKey(row.Account.Credential)
+                : row.Unified.NeedsReauthCount == 1 && row.Unified.NeedsReauthAccounts[0].Kind.UsesApiKey(row.Unified.NeedsReauthAccounts[0].Credential);
+            return AppStrings.Get(singleApiKey ? "Mini.Health.UpdateKey" : "Mini.Health.SignInNeeded", display);
+        }
+        if (row.HasError)
+        {
+            return row.IsUnified
+                ? AppStrings.Format("Dashboard.UnifiedErrors", display, row.ErrorCount)
+                : AppStrings.Get("Mini.Health.Error", display);
+        }
+        return AppStrings.Get("Dashboard.StaleBadge", display);
+    }
+
     private static W.UIElement Cell(MiniRow row, DisplayPreferences display, bool vertical)
     {
         var cell = new C.Grid { Width = 140, Margin = vertical ? new W.Thickness(0, 0, 0, 5) : new W.Thickness(0, 0, 7, 0) };
         var stack = new C.StackPanel();
-        var ordinal = new string(row.Short.Where(char.IsDigit).ToArray());
+        var ordinal = row.IsUnified ? "" : new string(row.Short.Where(char.IsDigit).ToArray());
+        var titleText = row.IsUnified
+            ? AppStrings.Format("Mini.Flyout.UnifiedRowName", display, row.Account.Kind.Name(), row.Unified!.Count)
+            : row.Account.Kind.Name() + (ordinal.Length == 0 ? "" : " " + ordinal);
+
+        var headingRow = new C.Grid();
+        headingRow.ColumnDefinitions.Add(new() { Width = new W.GridLength(1, W.GridUnitType.Star) });
+        headingRow.ColumnDefinitions.Add(new() { Width = W.GridLength.Auto });
+
         var heading = new C.StackPanel { Orientation = C.Orientation.Horizontal };
-        var icon = PresentationTheme.ProviderIcon(row.Account.Kind, 14); icon.Margin = new W.Thickness(0, 0, 5, 0); heading.Children.Add(icon);
-        heading.Children.Add(MiniParts.Text(row.Account.Kind.Name() + (ordinal.Length == 0 ? "" : " " + ordinal), 10, "Foreground", true));
-        stack.Children.Add(heading);
-        string cellName;
-        if (row.Session is null && row.Weekly is null && row.HasError)
+        var icon = PresentationTheme.ProviderIcon(row.Account.Kind, 14);
+        icon.Margin = new W.Thickness(0, 0, 5, 0);
+        if (row.IsStale && !row.HasError) icon.Opacity = 0.7;
+        heading.Children.Add(icon);
+        heading.Children.Add(MiniParts.Text(titleText, 10, "Foreground", true));
+        headingRow.Children.Add(heading);
+
+        if (row.HasUsageMetrics && row.HasAnyHealthIssue)
         {
-            var tone = row.NeedsReauth ? "Warning" : "Danger";
-            var statusLabel = MiniParts.ErrorStatusText(row, display);
-            var statusText = MiniParts.Text(statusLabel, 10, tone, true);
-            statusText.Margin = new W.Thickness(0, 5, 0, 0);
-            stack.Children.Add(statusText);
-            cellName = $"{row.Account.Kind.Name()}: {statusLabel}";
+            var tagText = CompactHealthLabel(row, display);
+            var tag = MiniParts.Text(tagText, 9, row.HasError ? "Danger" : "Warning", true);
+            tag.Margin = new W.Thickness(4, 0, 0, 0);
+            tag.HorizontalAlignment = W.HorizontalAlignment.Right;
+            C.Grid.SetColumn(tag, 1);
+            headingRow.Children.Add(tag);
+        }
+
+        stack.Children.Add(headingRow);
+
+        if (row.HasError && !row.HasUsageMetrics)
+        {
+            var statusLine = MiniParts.Text(CompactHealthLabel(row, display), 10, "Danger", true);
+            statusLine.Margin = new W.Thickness(0, 3, 0, 0);
+            var hintLine = MiniParts.Text(AppStrings.Get("Mini.Health.HoverToFix", display), 9, "Muted");
+            hintLine.Margin = new W.Thickness(0, 1, 0, 0);
+            stack.Children.Add(statusLine);
+            stack.Children.Add(hintLine);
         }
         else
         {
-            stack.Children.Add(Window(row.Session, display, AppStrings.Get("Metric.Window.5hShort", display), "S5h", MetricPresentation.Severity(row.Session?.Percent, display)));
-            stack.Children.Add(Window(row.Weekly, display, AppStrings.Get("Metric.Window.WeekShort", display), "Swk", MetricPresentation.Severity(row.Weekly?.Percent, display, row.Pace)));
-            cellName = $"{row.Account.Kind.Name()}: " + string.Join(", ", new[] { row.Session, row.Weekly }.OfType<Metric>().Select(m => $"{m.Label} {MetricPresentation.Value(m, display)}"));
+            var dimmed = row.IsStale || row.HasError;
+            stack.Children.Add(Window(row.Session, display, AppStrings.Get("Metric.Window.5hShort", display), "S5h", MetricPresentation.Severity(row.Session?.Percent, display), dimmed));
+            stack.Children.Add(Window(row.Weekly, display, AppStrings.Get("Metric.Window.WeekShort", display), "Swk", MetricPresentation.Severity(row.Weekly?.Percent, display, row.Pace), dimmed));
         }
+
         cell.Children.Add(stack);
+
+        var metricsPart = string.Join(", ", new[] { row.Session, row.Weekly }.OfType<Metric>().Select(m => $"{m.Label} {MetricPresentation.Value(m, display)}"));
+        var cellName = string.IsNullOrEmpty(metricsPart)
+            ? $"{titleText}"
+            : $"{titleText}: {metricsPart}";
+        cellName = AppendHealthSummary(cellName, [row], display);
         if (AlertLabel(RowAlert(row, display), display) is string cellAlert) cellName = $"{cellName}. {cellAlert}";
         A.AutomationProperties.SetName(cell, cellName);
+        if (row.HasAnyHealthIssue) cell.ToolTip = cellName;
         return cell;
     }
 
-    private static W.UIElement Window(Metric? metric, DisplayPreferences display, string caption, string tone, string severity)
+    private static W.UIElement Window(Metric? metric, DisplayPreferences display, string caption, string tone, string severity, bool dimmed = false)
     {
-        var row = new C.Grid { Margin = new W.Thickness(0, 3, 0, 0) };
+        var row = new C.Grid { Margin = new W.Thickness(0, 3, 0, 0), Opacity = dimmed ? 0.58 : 1 };
         row.ColumnDefinitions.Add(new() { Width = new W.GridLength(37) });
         row.ColumnDefinitions.Add(new() { Width = new W.GridLength(1, W.GridUnitType.Star) });
         row.ColumnDefinitions.Add(new() { Width = new W.GridLength(34) });
@@ -297,13 +392,16 @@ public sealed class MiniWidgetView : C.UserControl
     }
 }
 
-// Hover flyout: one row per account with both windows, reset times and the pace verdict.
+// Hover flyout: one row per account with both windows, reset times, per-row freshness, inline recovery, and the pace verdict.
 public sealed class MiniFlyoutView : C.UserControl
 {
     public event Action? OpenRequested;
     public event Action? RefreshRequested;
     public event Action? ContentChanged;
     public event Action? CloseRequested;
+    public event Action<Account>? SignInAgainRequested;
+    public event Action<IReadOnlySet<Guid>>? RefreshAccountsRequested;
+    public event Action? ManageRequested;
     private Guid? expanded;
 
     public MiniFlyoutView()
@@ -332,10 +430,9 @@ public sealed class MiniFlyoutView : C.UserControl
         var head = new C.Grid { Margin = new W.Thickness(14, 4, 14, 8) };
         head.Children.Add(MiniParts.Text("OpenUsage", 12, "Foreground", true));
         var legend = new C.StackPanel { Orientation = C.Orientation.Horizontal, HorizontalAlignment = W.HorizontalAlignment.Right };
-        var weekText = updated is DateTimeOffset at
-            ? AppStrings.Format("Mini.Flyout.WeekUpdated", display, at.ToLocalTime().ToString("HH:mm", AppStrings.CultureFor(display)))
-            : AppStrings.Get("Metric.Window.Week", display);
-        legend.Children.Add(Dot("S5h")); legend.Children.Add(MiniParts.Text(AppStrings.Get("Metric.Window.5hShort", display), 10, "Muted")); legend.Children.Add(Dot("Swk")); legend.Children.Add(MiniParts.Text(weekText, 10, "Muted"));
+        var (weekText, weekBrush, weekBold) = BuildHeaderFreshness(rows, updated, display);
+        legend.Children.Add(Dot("S5h")); legend.Children.Add(MiniParts.Text(AppStrings.Get("Metric.Window.5hShort", display), 10, "Muted"));
+        legend.Children.Add(Dot("Swk")); legend.Children.Add(MiniParts.Text(weekText, 10, weekBrush, weekBold));
         head.Children.Add(legend); panel.Children.Add(head);
         if (rows.Count == 0)
         {
@@ -378,6 +475,37 @@ public sealed class MiniFlyoutView : C.UserControl
         A.AutomationProperties.SetName(surface, AppStrings.Get("Mini.Flyout.A11y", display));
     }
 
+    internal static (string Text, string Brush, bool Bold) BuildHeaderFreshness(IReadOnlyList<MiniRow> rows, DateTimeOffset? fallbackUpdated, DisplayPreferences display)
+    {
+        var culture = AppStrings.CultureFor(display);
+        var staleCount = rows.Count(r => r.IsStale);
+        if (staleCount > 0)
+            return ($"{AppStrings.Get("Metric.Window.Week", display)} · {AppStrings.Format("Mini.Flyout.StaleSummary", display, staleCount)}", "Warning", true);
+
+        DateTimeOffset? oldest = null;
+        DateTimeOffset? newest = null;
+        foreach (var row in rows)
+        {
+            if (row.FetchedAt is not DateTimeOffset at) continue;
+            if (oldest is null || at < oldest) oldest = at;
+            if (newest is null || at > newest) newest = at;
+        }
+
+        if (oldest is DateTimeOffset min && newest is DateTimeOffset max)
+        {
+            var minText = min.ToLocalTime().ToString("HH:mm", culture);
+            var maxText = max.ToLocalTime().ToString("HH:mm", culture);
+            return minText == maxText
+                ? (AppStrings.Format("Mini.Flyout.WeekUpdated", display, maxText), "Muted", false)
+                : (AppStrings.Format("Mini.Flyout.WeekUpdatedRange", display, minText, maxText), "Muted", false);
+        }
+
+        if (fallbackUpdated is DateTimeOffset atFallback)
+            return (AppStrings.Format("Mini.Flyout.WeekUpdated", display, atFallback.ToLocalTime().ToString("HH:mm", culture)), "Muted", false);
+
+        return (AppStrings.Get("Metric.Window.Week", display), "Muted", false);
+    }
+
     private static W.UIElement Dot(string tone)
     {
         var dot = new S.Ellipse { Width = 7, Height = 7, StrokeThickness = 2, Margin = new W.Thickness(8, 0, 4, 0) }; dot.SetResourceReference(S.Shape.StrokeProperty, tone); return dot;
@@ -386,75 +514,67 @@ public sealed class MiniFlyoutView : C.UserControl
 
     private W.UIElement Row(AccountStore store, MiniRow row, DisplayPreferences display, Action toggle)
     {
-        var accountName = MetricPresentation.AccountName(row.Account, store.State.Accounts, display.HideAccountNames, display);
-        var host = new C.StackPanel(); host.Children.Add(Rule());
-        if (row.Session is null && row.Weekly is null && row.HasError)
-        {
-            var errorGrid = new C.Grid { Margin = new W.Thickness(14, 7, 14, 7) };
-            errorGrid.ColumnDefinitions.Add(new() { Width = new W.GridLength(22) });
-            errorGrid.ColumnDefinitions.Add(new() { Width = new W.GridLength(1, W.GridUnitType.Star) });
-            errorGrid.ColumnDefinitions.Add(new() { Width = W.GridLength.Auto });
-            var icon = PresentationTheme.ProviderIcon(row.Account.Kind, 18);
-            icon.VerticalAlignment = W.VerticalAlignment.Center;
-            errorGrid.Children.Add(icon);
-            var textStack = new C.StackPanel { Margin = new W.Thickness(8, 0, 8, 0), VerticalAlignment = W.VerticalAlignment.Center };
-            textStack.Children.Add(MiniParts.Text(accountName, 12, "Foreground", true));
-            var tone = row.NeedsReauth ? "Warning" : "Danger";
-            var detail = !string.IsNullOrWhiteSpace(row.Error) ? row.Error : MiniParts.ErrorStatusText(row, display);
-            var statusBlock = MiniParts.Text(detail, 10, tone);
-            statusBlock.TextTrimming = W.TextTrimming.None;
-            statusBlock.TextWrapping = W.TextWrapping.Wrap;
-            statusBlock.Margin = new W.Thickness(0, 2, 0, 0);
-            textStack.Children.Add(statusBlock);
-            Put(errorGrid, textStack, 1);
-            Put(errorGrid, ErrorActionButton(row, accountName, display), 2);
-            host.Children.Add(errorGrid);
-            A.AutomationProperties.SetName(host, $"{row.Account.Kind.Name()} {row.Short}");
-            return host;
-        }
         var grid = new C.Grid { Height = 34, Margin = new W.Thickness(14, 0, 14, 0) };
         foreach (var width in new[] { 22d, 0, 86, 86, 84 }) grid.ColumnDefinitions.Add(new() { Width = width == 0 ? new W.GridLength(1, W.GridUnitType.Star) : new W.GridLength(width) });
-        var ring = new C.Grid { Width = 22, Height = 22 };
+        var ring = new C.Grid { Width = 22, Height = 22, Opacity = row.IsStale ? 0.65 : 1 };
         var first = row.Session ?? row.Weekly; var single = row.Session is null || row.Weekly is null;
         ring.Children.Add(DashboardView.Track(9, 2.5));
         if (first is not null && MetricPresentation.Fill(first, display) is double outer && outer > 0) ring.Children.Add(DashboardView.Arc(22, 9, 2.5, outer, MetricPresentation.BaseTone(first.Label)));
         if (!single) { ring.Children.Add(DashboardView.Track(5, 2.5)); if (MetricPresentation.Fill(row.Weekly!, display) is double inner && inner > 0) ring.Children.Add(DashboardView.Arc(22, 5, 2.5, inner, "Swk")); }
         grid.Children.Add(ring);
+
+        var accountName = row.IsUnified
+            ? AppStrings.Format("Mini.Flyout.UnifiedRowName", display, row.Account.Kind.Name(), row.Unified!.Count)
+            : MetricPresentation.AccountName(row.Account, store.State.Accounts, display.HideAccountNames, display);
         var name = MiniParts.Text(accountName, 12, "Foreground", true); name.Margin = new W.Thickness(8, 0, 4, 0); Put(grid, name, 1);
-        Put(grid, Value(row.Session, display, MetricPresentation.Severity(row.Session?.Percent, display)), 2);
-        Put(grid, Value(row.Weekly, display, MetricPresentation.Severity(row.Weekly?.Percent, display, row.Pace)), 3);
-        var verdict = MiniParts.Text(row.Pace is null ? (row.Session is not null ? AppStrings.Get("Metric.Window.5hLabel", display) : "") : row.Pace.FormatVerdict(display), 11, row.Pace is null ? "Muted" : row.Pace.RunsOut ? "Warning" : "Success"); verdict.HorizontalAlignment = W.HorizontalAlignment.Right; Put(grid, verdict, 4);
-        var button = new C.Button { Content = grid, Padding = new W.Thickness(0), MinHeight = 34, HorizontalContentAlignment = W.HorizontalAlignment.Stretch };
-        button.SetResourceReference(StyleProperty, "QuietButton");
-        A.AutomationProperties.SetName(button, AppStrings.Format("Mini.Flyout.WeeklyChartA11y", display, accountName));
-        A.AutomationProperties.SetItemStatus(button, AppStrings.Get(expanded == row.Account.Id ? "Mini.Flyout.Expanded" : "Mini.Flyout.Collapsed", display));
-        button.Click += (_, _) => toggle(); host.Children.Add(button);
+
+        var sessionCell = Value(row.Session, display, MetricPresentation.Severity(row.Session?.Percent, display));
+        var weeklyCell = Value(row.Weekly, display, MetricPresentation.Severity(row.Weekly?.Percent, display, row.Pace));
+        if (row.IsStale)
+        {
+            sessionCell.Opacity = 0.68;
+            weeklyCell.Opacity = 0.68;
+        }
+        Put(grid, sessionCell, 2);
+        Put(grid, weeklyCell, 3);
+
+        var verdictText = row.Pace is not null
+            ? row.Pace.FormatVerdict(display)
+            : row.HasError && !row.HasUsageMetrics
+                ? AppStrings.Get(row.NeedsReauth ? "Mini.Health.SignInNeeded" : "Mini.Health.Error", display)
+                : row.Session is not null ? AppStrings.Get("Metric.Window.5hLabel", display) : "";
+        var verdictBrush = row.Pace is not null
+            ? (row.Pace.RunsOut ? "Warning" : "Success")
+            : row.HasError && !row.HasUsageMetrics ? "Danger" : "Muted";
+        var verdict = MiniParts.Text(verdictText, 11, verdictBrush, row.HasError && !row.HasUsageMetrics);
+        verdict.HorizontalAlignment = W.HorizontalAlignment.Right;
+        Put(grid, verdict, 4);
+
+        var host = new C.StackPanel(); host.Children.Add(Rule());
+        if (row.IsUnified)
+        {
+            host.Children.Add(grid);
+        }
+        else
+        {
+            var button = new C.Button { Content = grid, Padding = new W.Thickness(0), MinHeight = 34, HorizontalContentAlignment = W.HorizontalAlignment.Stretch };
+            button.SetResourceReference(StyleProperty, "QuietButton");
+            A.AutomationProperties.SetName(button, AppStrings.Format("Mini.Flyout.WeeklyChartA11y", display, accountName));
+            A.AutomationProperties.SetItemStatus(button, AppStrings.Get(expanded == row.Account.Id ? "Mini.Flyout.Expanded" : "Mini.Flyout.Collapsed", display));
+            button.Click += (_, _) => toggle(); host.Children.Add(button);
+        }
+
+        if (row.IsStale && row.FetchedAt is DateTimeOffset staleFetched)
+        {
+            host.Children.Add(StaleRowStrip(staleFetched, display));
+        }
+
         if (row.HasError)
         {
-            var noticeGrid = new C.Grid();
-            noticeGrid.ColumnDefinitions.Add(new() { Width = new W.GridLength(1, W.GridUnitType.Star) });
-            noticeGrid.ColumnDefinitions.Add(new() { Width = W.GridLength.Auto });
-            var tone = row.NeedsReauth ? "Warning" : "Danger";
-            var detail = !string.IsNullOrWhiteSpace(row.Error) ? row.Error : MiniParts.ErrorStatusText(row, display);
-            var statusBlock = MiniParts.Text(detail, 10, tone);
-            statusBlock.TextTrimming = W.TextTrimming.None;
-            statusBlock.TextWrapping = W.TextWrapping.Wrap;
-            statusBlock.Margin = new W.Thickness(0, 0, 8, 0);
-            noticeGrid.Children.Add(statusBlock);
-            Put(noticeGrid, ErrorActionButton(row, accountName, display), 1);
-            var banner = new C.Border
-            {
-                CornerRadius = new W.CornerRadius(6),
-                BorderThickness = new W.Thickness(1),
-                Padding = new W.Thickness(8, 5, 8, 5),
-                Margin = new W.Thickness(14, 0, 14, 6),
-                Child = noticeGrid
-            };
-            banner.SetResourceReference(C.Border.BackgroundProperty, "Surface");
-            banner.SetResourceReference(C.Border.BorderBrushProperty, "Border");
-            host.Children.Add(banner);
+            host.Children.Add(RecoveryBanner(row, accountName, display));
         }
-        if (expanded == row.Account.Id)
+
+        if (!row.IsUnified && expanded == row.Account.Id)
         {
             var details = new C.StackPanel { Margin = new W.Thickness(18, 8, 18, 12) };
             details.Children.Add(MiniParts.Text(AppStrings.Get("Dashboard.WeeklyPace", display), 12, "Foreground", true));
@@ -470,25 +590,125 @@ public sealed class MiniFlyoutView : C.UserControl
         return host;
     }
 
-    private C.Button ErrorActionButton(MiniRow row, string accountName, DisplayPreferences display)
+    private static W.UIElement StaleRowStrip(DateTimeOffset fetchedAt, DisplayPreferences display)
     {
-        var isReauth = row.NeedsReauth;
-        var label = AppStrings.Get(isReauth ? "Mini.Flyout.OpenToSignIn" : "Mini.Flyout.Retry", display);
-        var tone = isReauth ? "Warning" : "Foreground";
+        var stamp = fetchedAt.ToLocalTime().ToString("HH:mm", AppStrings.CultureFor(display));
+        var detail = AppStrings.Format("Dashboard.StaleAt", display, stamp);
+        var strip = new C.StackPanel
+        {
+            Orientation = C.Orientation.Horizontal,
+            Margin = new W.Thickness(44, 0, 14, 6)
+        };
+        var badge = new C.Border
+        {
+            CornerRadius = new W.CornerRadius(4),
+            BorderThickness = new W.Thickness(1),
+            Padding = new W.Thickness(6, 1, 6, 1),
+            VerticalAlignment = W.VerticalAlignment.Center,
+            ToolTip = detail,
+            Child = MiniParts.Text(AppStrings.Get("Dashboard.StaleBadge", display), 9, "Warning", true)
+        };
+        badge.SetResourceReference(C.Border.BackgroundProperty, "Raised");
+        badge.SetResourceReference(C.Border.BorderBrushProperty, "Border");
+        A.AutomationProperties.SetName(badge, detail);
+        strip.Children.Add(badge);
+
+        var updatedLabel = MiniParts.Text(AppStrings.Format("Mini.Flyout.UpdatedAt", display, stamp), 10, "Muted");
+        updatedLabel.Margin = new W.Thickness(6, 0, 0, 0);
+        strip.Children.Add(updatedLabel);
+        return strip;
+    }
+
+    private W.UIElement RecoveryBanner(MiniRow row, string displayName, DisplayPreferences display)
+    {
+        string messageText;
+        string actionLabel;
+        string a11yName;
+        bool primary;
+        Action onAction;
+
+        if (row.Unified is UnifiedAccountGroup group)
+        {
+            messageText = row.Error ?? AmbientProjection.BuildUnifiedErrorSummary(group, display) ?? AppStrings.Get("Mini.Health.Error", display);
+            if (group.NeedsReauthCount == 1)
+            {
+                var target = group.NeedsReauthAccounts[0];
+                actionLabel = AmbientProjection.ReauthActionLabel(target, display);
+                a11yName = AppStrings.Format("Dashboard.ReauthActionA11y", display, actionLabel, displayName);
+                primary = true;
+                onAction = () => SignInAgainRequested?.Invoke(target);
+            }
+            else if (group.NeedsReauthCount > 1)
+            {
+                actionLabel = AppStrings.Get("Dashboard.UnifiedOpenAccounts", display);
+                a11yName = AppStrings.Format("Dashboard.UnifiedOpenAccountsA11y", display, group.Kind.Name());
+                primary = true;
+                onAction = () => ManageRequested?.Invoke();
+            }
+            else
+            {
+                var ids = group.ErroredAccounts.Select(a => a.Id).ToHashSet();
+                actionLabel = AppStrings.Get("Dashboard.RetryAction", display);
+                a11yName = AppStrings.Format("Dashboard.UnifiedRetryA11y", display, group.Kind.Name());
+                primary = false;
+                onAction = () => RefreshAccountsRequested?.Invoke(ids);
+            }
+        }
+        else
+        {
+            messageText = !string.IsNullOrEmpty(row.Error)
+                ? row.Error
+                : AppStrings.Get(row.Account.Kind.UsesApiKey(row.Account.Credential) ? "Error.ReauthApiKey" : "Error.ReauthOAuth", display);
+            if (row.NeedsReauth)
+            {
+                actionLabel = AmbientProjection.ReauthActionLabel(row.Account, display);
+                a11yName = AppStrings.Format("Dashboard.ReauthActionA11y", display, actionLabel, displayName);
+                primary = true;
+                onAction = () => SignInAgainRequested?.Invoke(row.Account);
+            }
+            else
+            {
+                actionLabel = AppStrings.Get("Dashboard.RetryAction", display);
+                a11yName = AppStrings.Format("Dashboard.RetryActionA11y", display, displayName);
+                primary = false;
+                onAction = () => RefreshAccountsRequested?.Invoke(new HashSet<Guid> { row.Account.Id });
+            }
+        }
+
+        var grid = new C.Grid();
+        grid.ColumnDefinitions.Add(new() { Width = new W.GridLength(1, W.GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new() { Width = W.GridLength.Auto });
+
+        var message = MiniParts.Text(messageText, 10, "Danger");
+        message.TextTrimming = W.TextTrimming.None;
+        message.TextWrapping = W.TextWrapping.Wrap;
+        message.Margin = new W.Thickness(0, 0, 8, 0);
+        grid.Children.Add(message);
+
         var action = new C.Button
         {
-            Content = MiniParts.Text(label, 10, tone, true),
+            Content = actionLabel,
+            FontSize = 10,
             Padding = new W.Thickness(8, 3, 8, 3),
-            MinHeight = 24,
-            HorizontalAlignment = W.HorizontalAlignment.Right,
+            MinHeight = 22,
             VerticalAlignment = W.VerticalAlignment.Center
         };
-        action.SetResourceReference(StyleProperty, "QuietButton");
-        action.SetResourceReference(C.Control.BorderBrushProperty, "Border");
-        action.SetResourceReference(C.Control.BackgroundProperty, "Surface");
-        A.AutomationProperties.SetName(action, AppStrings.Format(isReauth ? "Mini.Flyout.OpenAppA11y" : "Mini.Flyout.RetryA11y", display, accountName));
-        action.Click += (_, _) => { if (isReauth) OpenRequested?.Invoke(); else RefreshRequested?.Invoke(); };
-        return action;
+        action.SetResourceReference(StyleProperty, primary ? "PrimaryButton" : "QuietButton");
+        A.AutomationProperties.SetName(action, a11yName);
+        action.Click += (_, _) => onAction();
+        Put(grid, action, 1);
+
+        var banner = new C.Border
+        {
+            CornerRadius = new W.CornerRadius(6),
+            BorderThickness = new W.Thickness(1),
+            Padding = new W.Thickness(8, 6, 8, 6),
+            Margin = new W.Thickness(14, 2, 14, 8),
+            Child = grid
+        };
+        banner.SetResourceReference(C.Border.BackgroundProperty, "Raised");
+        banner.SetResourceReference(C.Border.BorderBrushProperty, "Border");
+        return banner;
     }
 
     private static W.UIElement Value(Metric? metric, DisplayPreferences display, string tone)
