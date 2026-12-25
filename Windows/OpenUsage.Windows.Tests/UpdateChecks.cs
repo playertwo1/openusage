@@ -135,6 +135,8 @@ public static class UpdateChecks
         Check(first.Release is { TagName: "windows-v0.2.14" } && first.Release.Version == new SemVer(0, 2, 14),
             "Must pick highest stable windows-v* release and skip drafts/prereleases/macOS tags");
         Check(first.Release!.ReleaseNotes.Contains("Native updater", StringComparison.Ordinal), "Must preserve release notes");
+        Check(first.Release.InstallerAssetName == WindowsUpdateService.InstallerAssetName,
+            "Unversioned installer release must record OpenUsage-Setup-x64.exe as InstallerAssetName");
         Check(service.CachedEtag == "\"etag-v14\"", "Must cache response ETag");
         Check(!first.FromCache, "First check must not be marked FromCache");
 
@@ -150,6 +152,103 @@ public static class UpdateChecks
             currentVersion: "0.2.14");
         var upToDate = currentService.CheckForUpdatesAsync().GetAwaiter().GetResult();
         Check(upToDate.Kind == UpdateCheckKind.UpToDate, "Equal running version must report UpToDate");
+
+        // CI-published versioned installer asset
+        var versionedReleaseJson = """
+            [
+              {
+                "tag_name": "windows-v0.2.14",
+                "draft": false,
+                "prerelease": false,
+                "html_url": "https://github.com/playertwo1/openusage/releases/tag/windows-v0.2.14",
+                "body": "CI release",
+                "assets": [
+                  {
+                    "name": "OpenUsage-Windows-x64-v0.2.14.zip",
+                    "browser_download_url": "https://github.com/playertwo1/openusage/releases/download/windows-v0.2.14/OpenUsage-Windows-x64-v0.2.14.zip"
+                  },
+                  {
+                    "name": "OpenUsage-windows-x64-v0.2.14.exe",
+                    "browser_download_url": "https://github.com/playertwo1/openusage/releases/download/windows-v0.2.14/OpenUsage-windows-x64-v0.2.14.exe"
+                  },
+                  {
+                    "name": "OpenUsage-Setup-x64-v0.2.14.exe",
+                    "browser_download_url": "https://github.com/playertwo1/openusage/releases/download/windows-v0.2.14/OpenUsage-Setup-x64-v0.2.14.exe"
+                  },
+                  {
+                    "name": "SHA256SUMS.txt",
+                    "browser_download_url": "https://github.com/playertwo1/openusage/releases/download/windows-v0.2.14/SHA256SUMS.txt"
+                  }
+                ]
+              }
+            ]
+            """;
+        var versionedRelease = WindowsUpdateService.ParseLatestWindowsRelease(versionedReleaseJson);
+        Check(versionedRelease is not null, "Must parse CI release with versioned installer asset");
+        Check(versionedRelease!.InstallerDownloadUrl == "https://github.com/playertwo1/openusage/releases/download/windows-v0.2.14/OpenUsage-Setup-x64-v0.2.14.exe",
+            "Must match versioned OpenUsage-Setup-x64-v0.2.14.exe installer asset");
+        Check(versionedRelease.InstallerAssetName == "OpenUsage-Setup-x64-v0.2.14.exe",
+            "Must record matched versioned InstallerAssetName");
+
+        // Precedence when both unversioned and versioned installer assets exist (unversioned listed first)
+        var bothAssetsReleaseJson = """
+            [
+              {
+                "tag_name": "windows-v0.2.14",
+                "draft": false,
+                "prerelease": false,
+                "html_url": "https://github.com/playertwo1/openusage/releases/tag/windows-v0.2.14",
+                "body": "Dual release",
+                "assets": [
+                  {
+                    "name": "OpenUsage-Setup-x64.exe",
+                    "browser_download_url": "https://github.com/playertwo1/openusage/releases/download/windows-v0.2.14/OpenUsage-Setup-x64.exe"
+                  },
+                  {
+                    "name": "OpenUsage-Setup-x64-v0.2.14.exe",
+                    "browser_download_url": "https://github.com/playertwo1/openusage/releases/download/windows-v0.2.14/OpenUsage-Setup-x64-v0.2.14.exe"
+                  },
+                  {
+                    "name": "SHA256SUMS.txt",
+                    "browser_download_url": "https://github.com/playertwo1/openusage/releases/download/windows-v0.2.14/SHA256SUMS.txt"
+                  }
+                ]
+              }
+            ]
+            """;
+        var bothAssetsRelease = WindowsUpdateService.ParseLatestWindowsRelease(bothAssetsReleaseJson);
+        Check(bothAssetsRelease is not null
+            && bothAssetsRelease.InstallerDownloadUrl == "https://github.com/playertwo1/openusage/releases/download/windows-v0.2.14/OpenUsage-Setup-x64-v0.2.14.exe"
+            && bothAssetsRelease.InstallerAssetName == "OpenUsage-Setup-x64-v0.2.14.exe",
+            "Must prefer versioned installer asset when both versioned and unversioned assets exist");
+
+        // Unrelated portable .exe assets must not be matched as the installer
+        var portableOnlyReleaseJson = """
+            [
+              {
+                "tag_name": "windows-v0.2.14",
+                "draft": false,
+                "prerelease": false,
+                "html_url": "https://github.com/playertwo1/openusage/releases/tag/windows-v0.2.14",
+                "body": "Portable only release",
+                "assets": [
+                  {
+                    "name": "OpenUsage-windows-x64-v0.2.14.exe",
+                    "browser_download_url": "https://github.com/playertwo1/openusage/releases/download/windows-v0.2.14/OpenUsage-windows-x64-v0.2.14.exe"
+                  },
+                  {
+                    "name": "SHA256SUMS.txt",
+                    "browser_download_url": "https://github.com/playertwo1/openusage/releases/download/windows-v0.2.14/SHA256SUMS.txt"
+                  }
+                ]
+              }
+            ]
+            """;
+        var portableOnlyRelease = WindowsUpdateService.ParseLatestWindowsRelease(portableOnlyReleaseJson);
+        Check(portableOnlyRelease is not null
+            && portableOnlyRelease.InstallerDownloadUrl is null
+            && portableOnlyRelease.InstallerAssetName is null,
+            "Must not match unrelated portable .exe assets as the installer");
     }
 
     private static void CheckRateLimitAndOfflineStates()
@@ -219,6 +318,9 @@ public static class UpdateChecks
         Check(WindowsUpdateService.TryParseSha256Sums($"{expectedHex}  OpenUsage-Setup-x64.exe\n", "OpenUsage-Setup-x64.exe", out var parsedHash)
             && Convert.ToHexString(parsedHash).Equals(expectedHex, StringComparison.OrdinalIgnoreCase),
             "Must parse standard two-space SHA256SUMS.txt entry");
+        Check(WindowsUpdateService.TryParseSha256Sums($"{expectedHex}  OpenUsage-Setup-x64-v0.2.14.exe\n", "OpenUsage-Setup-x64-v0.2.14.exe", out var versionedParsedHash)
+            && Convert.ToHexString(versionedParsedHash).Equals(expectedHex, StringComparison.OrdinalIgnoreCase),
+            "Must parse versioned installer SHA256SUMS.txt entry");
         Check(WindowsUpdateService.TryParseSha256Sums($"{expectedHex.ToUpperInvariant()} *./OpenUsage-Setup-x64.exe\r\n", "OpenUsage-Setup-x64.exe", out _),
             "Must parse uppercase binary-mode path-prefixed SHA256SUMS.txt entry");
         Check(!WindowsUpdateService.TryParseSha256Sums($"{expectedHex}  OpenUsage.exe\n", "OpenUsage-Setup-x64.exe", out _),
@@ -303,6 +405,81 @@ public static class UpdateChecks
         {
             var install = noSumsService.DownloadAndInstallAsync(noSumsRelease).GetAwaiter().GetResult();
             Check(install.Kind == UpdateInstallKind.MissingChecksum, "Missing SHA256SUMS.txt asset must return MissingChecksum");
+        }
+
+        // 5. Versioned CI installer asset with matching SHA256SUMS.txt entry
+        var versionedUpdatesDir = Path.Combine(directory, "updates-versioned");
+        string? versionedLaunchedPath = null;
+        var versionedRelease = new UpdateRelease(
+            "windows-v0.2.14",
+            new SemVer(0, 2, 14),
+            "https://github.com/playertwo1/openusage/releases/tag/windows-v0.2.14",
+            "Release notes",
+            "https://github.com/playertwo1/openusage/releases/download/windows-v0.2.14/OpenUsage-Setup-x64-v0.2.14.exe",
+            "https://github.com/playertwo1/openusage/releases/download/windows-v0.2.14/SHA256SUMS.txt",
+            InstallerAssetName: "OpenUsage-Setup-x64-v0.2.14.exe");
+
+        using (var versionedService = new WindowsUpdateService(
+            new UpdateTestHandler(req =>
+            {
+                if (req.RequestUri!.AbsolutePath.EndsWith("SHA256SUMS.txt", StringComparison.Ordinal))
+                {
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(
+                            $"{wrongHex}  OpenUsage-Setup-x64.exe\n{expectedHex}  OpenUsage-Setup-x64-v0.2.14.exe\n")
+                    };
+                }
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(payload) };
+            }),
+            currentVersion: "0.2.13",
+            updatesDirectory: versionedUpdatesDir,
+            launchInstaller: (path, _) => versionedLaunchedPath = path))
+        {
+            var install = versionedService.DownloadAndInstallAsync(versionedRelease).GetAwaiter().GetResult();
+            Check(install.Kind == UpdateInstallKind.Launched,
+                $"Versioned installer checksum must match and launch, got {install.Kind}");
+            Check(versionedLaunchedPath is not null && File.Exists(versionedLaunchedPath),
+                "Verified versioned installer file must exist when launched");
+        }
+
+        // 6. Versioned installer URL with null InstallerAssetName falls back to URL filename segment
+        var urlFallbackDir = Path.Combine(directory, "updates-versioned-url-fallback");
+        var versionedReleaseWithoutAssetName = versionedRelease with { InstallerAssetName = null };
+        using (var urlFallbackService = new WindowsUpdateService(
+            new UpdateTestHandler(req =>
+            {
+                if (req.RequestUri!.AbsolutePath.EndsWith("SHA256SUMS.txt", StringComparison.Ordinal))
+                {
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent($"{expectedHex}  OpenUsage-Setup-x64-v0.2.14.exe\n")
+                    };
+                }
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(payload) };
+            }),
+            currentVersion: "0.2.13",
+            updatesDirectory: urlFallbackDir,
+            launchInstaller: (_, _) => { }))
+        {
+            var install = urlFallbackService.DownloadAndInstallAsync(versionedReleaseWithoutAssetName).GetAwaiter().GetResult();
+            Check(install.Kind == UpdateInstallKind.Launched,
+                $"Null InstallerAssetName must resolve filename from InstallerDownloadUrl, got {install.Kind}");
+        }
+
+        // 7. Versioned installer asset must fail with MissingChecksum if SHA256SUMS.txt only lists unversioned filename
+        using (var versionedMissingSumService = new WindowsUpdateService(
+            new UpdateTestHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent($"{expectedHex}  OpenUsage-Setup-x64.exe\n")
+            }),
+            currentVersion: "0.2.13",
+            updatesDirectory: Path.Combine(directory, "updates-versioned-missing-sum"),
+            launchInstaller: (_, _) => throw new Exception("Should not launch when versioned checksum entry is missing")))
+        {
+            var install = versionedMissingSumService.DownloadAndInstallAsync(versionedRelease).GetAwaiter().GetResult();
+            Check(install.Kind == UpdateInstallKind.MissingChecksum,
+                $"Versioned asset without matching versioned SHA256SUMS entry must return MissingChecksum, got {install.Kind}");
         }
     }
 

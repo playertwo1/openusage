@@ -30,9 +30,19 @@ interface SecretVault {
  * Never stores provider credentials or plaintext fallback tokens; fails closed when
  * AndroidKeyStore encryption is unavailable.
  */
-class KeystoreSecretVault(
+class KeystoreSecretVault internal constructor(
     context: Context,
+    private val lookupKey: () -> SecretKey?,
+    private val createKey: () -> SecretKey,
+    private val deleteKey: () -> Unit,
 ) : SecretVault {
+    constructor(context: Context) : this(
+        context = context,
+        lookupKey = ::defaultLookupKey,
+        createKey = ::defaultCreateKey,
+        deleteKey = ::defaultDeleteKey,
+    )
+
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     override fun saveToken(token: String) = saveSecret(KEY_CIPHER_TOKEN, KEY_FALLBACK_TOKEN, token)
@@ -44,9 +54,11 @@ class KeystoreSecretVault(
     override fun readBluetoothToken(): String? = readSecret(KEY_CIPHER_BLE_TOKEN, KEY_FALLBACK_BLE_TOKEN)
 
     override fun clearBluetoothToken() {
-        prefs.edit {
-            remove(KEY_CIPHER_BLE_TOKEN)
-            remove(KEY_FALLBACK_BLE_TOKEN)
+        synchronized(VAULT_LOCK) {
+            prefs.edit {
+                remove(KEY_CIPHER_BLE_TOKEN)
+                remove(KEY_FALLBACK_BLE_TOKEN)
+            }
         }
     }
 
@@ -55,50 +67,35 @@ class KeystoreSecretVault(
         fallbackKey: String,
         token: String,
     ) {
-        val encoded = encryptWithKeystore(token)
-        prefs.edit {
-            putString(cipherKey, encoded)
-            remove(fallbackKey)
+        synchronized(VAULT_LOCK) {
+            val encoded = encryptWithKeystore(token)
+            prefs.edit {
+                putString(cipherKey, encoded)
+                remove(fallbackKey)
+            }
         }
     }
 
     private fun readSecret(
         cipherKey: String,
         fallbackKey: String,
-    ): String? {
-        if (prefs.contains(fallbackKey)) {
-            prefs.edit { remove(fallbackKey) }
+    ): String? =
+        synchronized(VAULT_LOCK) {
+            if (prefs.contains(fallbackKey)) {
+                prefs.edit { remove(fallbackKey) }
+            }
+            val cipherText = prefs.getString(cipherKey, null) ?: return@synchronized null
+            runCatching { decryptWithKeystore(cipherText) }.getOrNull()
         }
-        val cipherText = prefs.getString(cipherKey, null) ?: return null
-        return runCatching { decryptWithKeystore(cipherText) }.getOrNull()
-    }
 
     override fun clear() {
-        prefs.edit { clear() }
-        runCatching {
-            val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-            if (ks.containsAlias(KEY_ALIAS)) {
-                ks.deleteEntry(KEY_ALIAS)
-            }
+        synchronized(VAULT_LOCK) {
+            prefs.edit { clear() }
+            runCatching { deleteKey() }
         }
     }
 
-    private fun getOrCreateKey(): SecretKey {
-        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        (ks.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
-        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
-        val spec =
-            KeyGenParameterSpec
-                .Builder(
-                    KEY_ALIAS,
-                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-                ).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256)
-                .build()
-        generator.init(spec)
-        return generator.generateKey()
-    }
+    private fun getOrCreateKey(): SecretKey = lookupKey() ?: createKey()
 
     private fun encryptWithKeystore(plain: String): String {
         val cipher = Cipher.getInstance(TRANSFORMATION)
@@ -114,14 +111,14 @@ class KeystoreSecretVault(
         if (parts.size != 2) return null
         val iv = Base64.decode(parts[0], Base64.NO_WRAP)
         val data = Base64.decode(parts[1], Base64.NO_WRAP)
-        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        val key = ks.getKey(KEY_ALIAS, null) as? SecretKey ?: return null
+        val key = lookupKey() ?: return null
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
         return String(cipher.doFinal(data), Charsets.UTF_8)
     }
 
     companion object {
+        private val VAULT_LOCK = Any()
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "openusage_companion_bearer_v1"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
@@ -130,5 +127,32 @@ class KeystoreSecretVault(
         private const val KEY_FALLBACK_TOKEN = "fallback_token"
         private const val KEY_CIPHER_BLE_TOKEN = "cipher_ble_token"
         private const val KEY_FALLBACK_BLE_TOKEN = "fallback_ble_token"
+
+        private fun defaultLookupKey(): SecretKey? {
+            val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            return ks.getKey(KEY_ALIAS, null) as? SecretKey
+        }
+
+        private fun defaultCreateKey(): SecretKey {
+            val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+            val spec =
+                KeyGenParameterSpec
+                    .Builder(
+                        KEY_ALIAS,
+                        KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+                    ).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .build()
+            generator.init(spec)
+            return generator.generateKey()
+        }
+
+        private fun defaultDeleteKey() {
+            val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            if (ks.containsAlias(KEY_ALIAS)) {
+                ks.deleteEntry(KEY_ALIAS)
+            }
+        }
     }
 }
