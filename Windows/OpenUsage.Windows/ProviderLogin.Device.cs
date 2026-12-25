@@ -124,9 +124,9 @@ public sealed partial class ProviderLogin
             }
         }, timeout.Token);
         var access = Required(data, "accessToken");
-        var subject = Jwt(access)?["sub"].Text()?.Trim();
-        var userId = subject?.Split('|').ElementAtOrDefault(subject.Contains('|') ? 1 : 0);
-        return new("Cursor Account", new(access, Required(data, "refreshToken"), Jwt(access)?["exp"].Date(), Identity(string.IsNullOrWhiteSpace(userId) ? null : "cursor:" + userId)));
+        var claims = Jwt(access);
+        var userId = CursorUserId(claims);
+        return new("Cursor Account", new(access, Required(data, "refreshToken"), claims?["exp"].Date(), Identity(userId is null ? null : "cursor:" + userId)));
     }
 
     private async Task<LoginResult> CodexDeviceSignInAsync(Func<LoginPrompt, CancellationToken, Task<string?>> prompt, CancellationToken ct)
