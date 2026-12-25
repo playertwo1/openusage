@@ -28,7 +28,8 @@ Get `OpenUsage-Setup-x64.exe` from the
 [latest Windows release](https://github.com/playertwo1/openusage/releases) and run it. It installs for
 the current user (no admin) in `%LOCALAPPDATA%\Programs\OpenUsage`, adds a Start menu entry and an
 uninstaller in Settings → Apps, and starts OpenUsage at sign-in. The portable `.exe` in the same release
-still runs without installing. Windows 10 or 11; no separate .NET installation needed.
+still runs without installing, but Windows may ask for confirmation at every sign-in when a downloaded
+portable copy launches at sign-in; use the installer to avoid that. Windows 10 or 11; no separate .NET installation needed.
 
 Ctrl+Alt+U opens the panel. Details: [Windows guide](../docs/windows.md) and [tour](../docs/windows-tour.md).
 

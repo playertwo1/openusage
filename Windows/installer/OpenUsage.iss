@@ -49,6 +49,8 @@ ptbr.StartupTask=Iniciar o OpenUsage com o Windows
 en.StartupTask=Launch OpenUsage at sign-in
 ptbr.AddToPathTask=Adicionar o comando openusage ao PATH do usuário
 en.AddToPathTask=Add openusage command to user PATH
+ptbr.StillRunning=O OpenUsage ainda está aberto. Clique com o botão direito no ícone perto do relógio, escolha Sair e tente de novo.
+en.StillRunning=OpenUsage is still running. Right-click its icon near the clock, choose Exit, and try again.
 
 [Tasks]
 Name: "startup"; Description: "{cm:StartupTask}"
@@ -77,7 +79,10 @@ Filename: "{app}\OpenUsage.exe"; Parameters: "{code:LaunchArgs}"; Description: "
 Filename: "{sys}\taskkill.exe"; Parameters: "/im OpenUsage.exe /f"; Flags: runhidden; RunOnceId: "StopOpenUsage"
 
 [Code]
-const RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+const
+  RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+  { Same name as the single-instance mutex in Program.cs. }
+  AppMutexName = 'Local\OpenUsage.Windows';
 var FreshInstall: Boolean;
 
 function InitializeSetup(): Boolean;
@@ -102,12 +107,24 @@ begin
   if WizardSilent then Result := '--background' else Result := '';
 end;
 
+{ Portable copies keep their download name (OpenUsage-windows-x64-v0.2.14.exe) and hold the app's
+  single-instance mutex, so the installed app could not start until they exit too. }
 function PrepareToInstall(var NeedsRestart: Boolean): String;
-var Code: Integer;
+var Code, Attempt: Integer;
 begin
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/im OpenUsage.exe /f', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/fi "IMAGENAME eq OpenUsage-windows-*" /f', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Sleep(500);
-  Result := '';
+  Attempt := 0;
+  while CheckForMutexes(AppMutexName) and (Attempt < 20) do
+  begin
+    Sleep(250);
+    Attempt := Attempt + 1;
+  end;
+  if CheckForMutexes(AppMutexName) then
+    Result := CustomMessage('StillRunning')
+  else
+    Result := '';
 end;
 
 function NormalizePathSegment(const Value: String): String;
