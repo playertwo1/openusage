@@ -6,8 +6,10 @@ using A = System.Windows.Automation;
 namespace OpenUsage.Windows;
 
 // One account of the mini widget: its Session and Weekly windows exactly as the provider reports them.
-public sealed record MiniRow(Account Account, string Short, Metric? Session, Metric? Weekly, WeeklyPace? Pace, DisplayPreferences? Display = null)
+public sealed record MiniRow(Account Account, string Short, Metric? Session, Metric? Weekly, WeeklyPace? Pace, DisplayPreferences? Display = null, string? Error = null, bool NeedsReauth = false)
 {
+    public bool HasError => !string.IsNullOrWhiteSpace(Error) || NeedsReauth;
+
     public string Alert
     {
         get
@@ -15,8 +17,8 @@ public sealed record MiniRow(Account Account, string Short, Metric? Session, Met
             var prefs = Display ?? new DisplayPreferences();
             var session = MetricPresentation.Severity(Session?.Percent, prefs);
             var weekly = MetricPresentation.Severity(Weekly?.Percent, prefs, Pace);
-            if (session == "Danger" || weekly == "Danger") return "Danger";
-            if (session == "Warning" || weekly == "Warning") return "Warning";
+            if (session == "Danger" || weekly == "Danger" || (!NeedsReauth && !string.IsNullOrWhiteSpace(Error))) return "Danger";
+            if (session == "Warning" || weekly == "Warning" || NeedsReauth) return "Warning";
             return "";
         }
     }
@@ -27,11 +29,24 @@ public sealed record MiniRow(Account Account, string Short, Metric? Session, Met
         foreach (var account in store.State.Accounts)
         {
             if (!store.IsEnabled(account.Id)) continue;
-            if (statuses.GetValueOrDefault(account.Id)?.Snapshot is not UsageSnapshot snapshot) continue;
-            var session = MetricPresentation.Window(snapshot.Metrics, false, m => !store.IsHidden(account, m)); var weekly = MetricPresentation.Window(snapshot.Metrics, true, m => !store.IsHidden(account, m));
-            if (session is null && weekly is null) continue;
-            var pace = weekly is null ? null : WeeklyPace.From(weekly, store.State.History.GetValueOrDefault(account.Id) ?? [], DateTimeOffset.UtcNow);
-            rows.Add(new MiniRow(account, ShortName(account, store.State.Accounts), session, weekly, pace, store.State.Display));
+            var status = statuses.GetValueOrDefault(account.Id);
+            var hasError = status is not null && (!string.IsNullOrWhiteSpace(status.Error) || status.NeedsReauth);
+            if (status?.Snapshot is UsageSnapshot snapshot)
+            {
+                var session = MetricPresentation.Window(snapshot.Metrics, false, m => !store.IsHidden(account, m));
+                var weekly = MetricPresentation.Window(snapshot.Metrics, true, m => !store.IsHidden(account, m));
+                if (session is null && weekly is null)
+                {
+                    if (hasError)
+                        rows.Add(new MiniRow(account, ShortName(account, store.State.Accounts), null, null, null, store.State.Display, status!.Error, status.NeedsReauth));
+                    continue;
+                }
+                var pace = weekly is null ? null : WeeklyPace.From(weekly, store.State.History.GetValueOrDefault(account.Id) ?? [], DateTimeOffset.UtcNow);
+                rows.Add(new MiniRow(account, ShortName(account, store.State.Accounts), session, weekly, pace, store.State.Display, status.Error, status.NeedsReauth));
+                continue;
+            }
+            if (hasError)
+                rows.Add(new MiniRow(account, ShortName(account, store.State.Accounts), null, null, null, store.State.Display, status!.Error, status.NeedsReauth));
         }
         return rows;
     }
@@ -65,6 +80,11 @@ internal static class MiniParts
         AppliedSignatures.AddOrUpdate(root, signature);
         ApplyCount++;
     }
+    public static string ErrorStatusText(MiniRow row, DisplayPreferences display)
+    {
+        if (!row.NeedsReauth) return AppStrings.Get("Mini.Status.Error", display);
+        return AppStrings.Get(row.Account.Kind.UsesApiKey(row.Account.Credential) ? "Mini.Status.ApiKey" : "Mini.Status.SignIn", display);
+    }
 }
 
 // The floating pill: a short label and two thin bars per account, horizontal or vertical.
@@ -73,14 +93,49 @@ public sealed class MiniWidgetView : C.UserControl
     public event Action? PressStarted;
     public event Action? HoverStarted;
     public event Action? CollapseRequested;
+    public event Action? FlyoutRequested;
+    public event Func<bool>? FlyoutCloseRequested;
     internal int RenderCount { get; private set; }
 
-    public MiniWidgetView() { MiniParts.Dark(this); }
+    public MiniWidgetView()
+    {
+        MiniParts.Dark(this);
+        Focusable = true;
+        SetResourceReference(FocusVisualStyleProperty, "FocusRing");
+        KeyDown += OnKeyDown;
+        PreviewKeyDown += OnPreviewKeyDown;
+    }
+
+    private void OnKeyDown(object sender, W.Input.KeyEventArgs e)
+    {
+        if (e.Key is not (W.Input.Key.Enter or W.Input.Key.Space)) return;
+        if (e.OriginalSource is W.DependencyObject source && IsInsideButton(source)) return;
+        FlyoutRequested?.Invoke();
+        e.Handled = true;
+    }
+
+    private void OnPreviewKeyDown(object sender, W.Input.KeyEventArgs e)
+    {
+        if (e.Key != W.Input.Key.Escape) return;
+        if (FlyoutCloseRequested?.Invoke() == true) e.Handled = true;
+    }
+
+    private static bool IsInsideButton(W.DependencyObject? node)
+    {
+        while (node is not null)
+        {
+            if (node is C.Primitives.ButtonBase) return true;
+            node = System.Windows.Media.VisualTreeHelper.GetParent(node);
+        }
+        return false;
+    }
 
     public void Render(IReadOnlyList<MiniRow> rows, DisplayPreferences display, MiniDockEdges dockedEdges = MiniDockEdges.None)
     {
         RenderCount++;
         MiniParts.Apply(this, display);
+        IsTabStop = !display.MiniCollapsed;
+        A.AutomationProperties.SetName(this, AppStrings.Get("Mini.WidgetA11y", display));
         if (display.MiniCollapsed)
         {
             var iconPillVertical = VerticalFor(display, dockedEdges);
@@ -193,10 +248,23 @@ public sealed class MiniWidgetView : C.UserControl
         var icon = PresentationTheme.ProviderIcon(row.Account.Kind, 14); icon.Margin = new W.Thickness(0, 0, 5, 0); heading.Children.Add(icon);
         heading.Children.Add(MiniParts.Text(row.Account.Kind.Name() + (ordinal.Length == 0 ? "" : " " + ordinal), 10, "Foreground", true));
         stack.Children.Add(heading);
-        stack.Children.Add(Window(row.Session, display, AppStrings.Get("Metric.Window.5hShort", display), "S5h", MetricPresentation.Severity(row.Session?.Percent, display)));
-        stack.Children.Add(Window(row.Weekly, display, AppStrings.Get("Metric.Window.WeekShort", display), "Swk", MetricPresentation.Severity(row.Weekly?.Percent, display, row.Pace)));
+        string cellName;
+        if (row.Session is null && row.Weekly is null && row.HasError)
+        {
+            var tone = row.NeedsReauth ? "Warning" : "Danger";
+            var statusLabel = MiniParts.ErrorStatusText(row, display);
+            var statusText = MiniParts.Text(statusLabel, 10, tone, true);
+            statusText.Margin = new W.Thickness(0, 5, 0, 0);
+            stack.Children.Add(statusText);
+            cellName = $"{row.Account.Kind.Name()}: {statusLabel}";
+        }
+        else
+        {
+            stack.Children.Add(Window(row.Session, display, AppStrings.Get("Metric.Window.5hShort", display), "S5h", MetricPresentation.Severity(row.Session?.Percent, display)));
+            stack.Children.Add(Window(row.Weekly, display, AppStrings.Get("Metric.Window.WeekShort", display), "Swk", MetricPresentation.Severity(row.Weekly?.Percent, display, row.Pace)));
+            cellName = $"{row.Account.Kind.Name()}: " + string.Join(", ", new[] { row.Session, row.Weekly }.OfType<Metric>().Select(m => $"{m.Label} {MetricPresentation.Value(m, display)}"));
+        }
         cell.Children.Add(stack);
-        var cellName = $"{row.Account.Kind.Name()}: " + string.Join(", ", new[] { row.Session, row.Weekly }.OfType<Metric>().Select(m => $"{m.Label} {MetricPresentation.Value(m, display)}"));
         if (AlertLabel(RowAlert(row, display), display) is string cellAlert) cellName = $"{cellName}. {cellAlert}";
         A.AutomationProperties.SetName(cell, cellName);
         return cell;
@@ -233,10 +301,28 @@ public sealed class MiniWidgetView : C.UserControl
 public sealed class MiniFlyoutView : C.UserControl
 {
     public event Action? OpenRequested;
+    public event Action? RefreshRequested;
     public event Action? ContentChanged;
+    public event Action? CloseRequested;
     private Guid? expanded;
 
-    public MiniFlyoutView() { MiniParts.Dark(this); }
+    public MiniFlyoutView()
+    {
+        MiniParts.Dark(this);
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key != W.Input.Key.Escape) return;
+            CloseRequested?.Invoke();
+            e.Handled = true;
+        };
+    }
+
+    public void FocusFirst()
+    {
+        UpdateLayout();
+        if (!MoveFocus(new W.Input.TraversalRequest(W.Input.FocusNavigationDirection.First)))
+            Focus();
+    }
 
     public void Render(AccountStore store, IReadOnlyList<MiniRow> rows, DateTimeOffset? updated, string status)
     {
@@ -300,6 +386,32 @@ public sealed class MiniFlyoutView : C.UserControl
 
     private W.UIElement Row(AccountStore store, MiniRow row, DisplayPreferences display, Action toggle)
     {
+        var accountName = MetricPresentation.AccountName(row.Account, store.State.Accounts, display.HideAccountNames, display);
+        var host = new C.StackPanel(); host.Children.Add(Rule());
+        if (row.Session is null && row.Weekly is null && row.HasError)
+        {
+            var errorGrid = new C.Grid { Margin = new W.Thickness(14, 7, 14, 7) };
+            errorGrid.ColumnDefinitions.Add(new() { Width = new W.GridLength(22) });
+            errorGrid.ColumnDefinitions.Add(new() { Width = new W.GridLength(1, W.GridUnitType.Star) });
+            errorGrid.ColumnDefinitions.Add(new() { Width = W.GridLength.Auto });
+            var icon = PresentationTheme.ProviderIcon(row.Account.Kind, 18);
+            icon.VerticalAlignment = W.VerticalAlignment.Center;
+            errorGrid.Children.Add(icon);
+            var textStack = new C.StackPanel { Margin = new W.Thickness(8, 0, 8, 0), VerticalAlignment = W.VerticalAlignment.Center };
+            textStack.Children.Add(MiniParts.Text(accountName, 12, "Foreground", true));
+            var tone = row.NeedsReauth ? "Warning" : "Danger";
+            var detail = !string.IsNullOrWhiteSpace(row.Error) ? row.Error : MiniParts.ErrorStatusText(row, display);
+            var statusBlock = MiniParts.Text(detail, 10, tone);
+            statusBlock.TextTrimming = W.TextTrimming.None;
+            statusBlock.TextWrapping = W.TextWrapping.Wrap;
+            statusBlock.Margin = new W.Thickness(0, 2, 0, 0);
+            textStack.Children.Add(statusBlock);
+            Put(errorGrid, textStack, 1);
+            Put(errorGrid, ErrorActionButton(row, accountName, display), 2);
+            host.Children.Add(errorGrid);
+            A.AutomationProperties.SetName(host, $"{row.Account.Kind.Name()} {row.Short}");
+            return host;
+        }
         var grid = new C.Grid { Height = 34, Margin = new W.Thickness(14, 0, 14, 0) };
         foreach (var width in new[] { 22d, 0, 86, 86, 84 }) grid.ColumnDefinitions.Add(new() { Width = width == 0 ? new W.GridLength(1, W.GridUnitType.Star) : new W.GridLength(width) });
         var ring = new C.Grid { Width = 22, Height = 22 };
@@ -308,17 +420,40 @@ public sealed class MiniFlyoutView : C.UserControl
         if (first is not null && MetricPresentation.Fill(first, display) is double outer && outer > 0) ring.Children.Add(DashboardView.Arc(22, 9, 2.5, outer, MetricPresentation.BaseTone(first.Label)));
         if (!single) { ring.Children.Add(DashboardView.Track(5, 2.5)); if (MetricPresentation.Fill(row.Weekly!, display) is double inner && inner > 0) ring.Children.Add(DashboardView.Arc(22, 5, 2.5, inner, "Swk")); }
         grid.Children.Add(ring);
-        var accountName = MetricPresentation.AccountName(row.Account, store.State.Accounts, display.HideAccountNames, display);
         var name = MiniParts.Text(accountName, 12, "Foreground", true); name.Margin = new W.Thickness(8, 0, 4, 0); Put(grid, name, 1);
         Put(grid, Value(row.Session, display, MetricPresentation.Severity(row.Session?.Percent, display)), 2);
         Put(grid, Value(row.Weekly, display, MetricPresentation.Severity(row.Weekly?.Percent, display, row.Pace)), 3);
         var verdict = MiniParts.Text(row.Pace is null ? (row.Session is not null ? AppStrings.Get("Metric.Window.5hLabel", display) : "") : row.Pace.FormatVerdict(display), 11, row.Pace is null ? "Muted" : row.Pace.RunsOut ? "Warning" : "Success"); verdict.HorizontalAlignment = W.HorizontalAlignment.Right; Put(grid, verdict, 4);
-        var host = new C.StackPanel(); host.Children.Add(Rule());
         var button = new C.Button { Content = grid, Padding = new W.Thickness(0), MinHeight = 34, HorizontalContentAlignment = W.HorizontalAlignment.Stretch };
         button.SetResourceReference(StyleProperty, "QuietButton");
         A.AutomationProperties.SetName(button, AppStrings.Format("Mini.Flyout.WeeklyChartA11y", display, accountName));
         A.AutomationProperties.SetItemStatus(button, AppStrings.Get(expanded == row.Account.Id ? "Mini.Flyout.Expanded" : "Mini.Flyout.Collapsed", display));
         button.Click += (_, _) => toggle(); host.Children.Add(button);
+        if (row.HasError)
+        {
+            var noticeGrid = new C.Grid();
+            noticeGrid.ColumnDefinitions.Add(new() { Width = new W.GridLength(1, W.GridUnitType.Star) });
+            noticeGrid.ColumnDefinitions.Add(new() { Width = W.GridLength.Auto });
+            var tone = row.NeedsReauth ? "Warning" : "Danger";
+            var detail = !string.IsNullOrWhiteSpace(row.Error) ? row.Error : MiniParts.ErrorStatusText(row, display);
+            var statusBlock = MiniParts.Text(detail, 10, tone);
+            statusBlock.TextTrimming = W.TextTrimming.None;
+            statusBlock.TextWrapping = W.TextWrapping.Wrap;
+            statusBlock.Margin = new W.Thickness(0, 0, 8, 0);
+            noticeGrid.Children.Add(statusBlock);
+            Put(noticeGrid, ErrorActionButton(row, accountName, display), 1);
+            var banner = new C.Border
+            {
+                CornerRadius = new W.CornerRadius(6),
+                BorderThickness = new W.Thickness(1),
+                Padding = new W.Thickness(8, 5, 8, 5),
+                Margin = new W.Thickness(14, 0, 14, 6),
+                Child = noticeGrid
+            };
+            banner.SetResourceReference(C.Border.BackgroundProperty, "Surface");
+            banner.SetResourceReference(C.Border.BorderBrushProperty, "Border");
+            host.Children.Add(banner);
+        }
         if (expanded == row.Account.Id)
         {
             var details = new C.StackPanel { Margin = new W.Thickness(18, 8, 18, 12) };
@@ -333,6 +468,27 @@ public sealed class MiniFlyoutView : C.UserControl
         }
         A.AutomationProperties.SetName(host, $"{row.Account.Kind.Name()} {row.Short}");
         return host;
+    }
+
+    private C.Button ErrorActionButton(MiniRow row, string accountName, DisplayPreferences display)
+    {
+        var isReauth = row.NeedsReauth;
+        var label = AppStrings.Get(isReauth ? "Mini.Flyout.OpenToSignIn" : "Mini.Flyout.Retry", display);
+        var tone = isReauth ? "Warning" : "Foreground";
+        var action = new C.Button
+        {
+            Content = MiniParts.Text(label, 10, tone, true),
+            Padding = new W.Thickness(8, 3, 8, 3),
+            MinHeight = 24,
+            HorizontalAlignment = W.HorizontalAlignment.Right,
+            VerticalAlignment = W.VerticalAlignment.Center
+        };
+        action.SetResourceReference(StyleProperty, "QuietButton");
+        action.SetResourceReference(C.Control.BorderBrushProperty, "Border");
+        action.SetResourceReference(C.Control.BackgroundProperty, "Surface");
+        A.AutomationProperties.SetName(action, AppStrings.Format(isReauth ? "Mini.Flyout.OpenAppA11y" : "Mini.Flyout.RetryA11y", display, accountName));
+        action.Click += (_, _) => { if (isReauth) OpenRequested?.Invoke(); else RefreshRequested?.Invoke(); };
+        return action;
     }
 
     private static W.UIElement Value(Metric? metric, DisplayPreferences display, string tone)
