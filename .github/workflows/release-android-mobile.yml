@@ -41,6 +41,11 @@ jobs:
 
       - name: Validate release tag and version
         id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           version=$(grep -E 'versionName\s*=\s*"[^"]+"' AndroidStandalone/app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
@@ -49,19 +54,30 @@ jobs:
             exit 1
           fi
 
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            dry_run="${{ inputs.dry_run }}"
-            tag="${{ inputs.tag }}"
+          VERSION_REGEX='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$'
+          TAG_REGEX='^android-mobile-v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$'
+          if [[ "$version" == *$'\n'* || "$version" == *$'\r'* || ! "$version" =~ $VERSION_REGEX ]]; then
+            echo "ERROR: Invalid versionName '$version' in AndroidStandalone/app/build.gradle.kts. Expected SemVer (MAJOR.MINOR.PATCH[-PRERELEASE])." >&2
+            exit 1
+          fi
+
+          if [ "${EVENT_NAME:-}" = "workflow_dispatch" ]; then
+            if [ "${INPUT_DRY_RUN:-}" = "true" ]; then
+              dry_run="true"
+            else
+              dry_run="false"
+            fi
+            tag="${INPUT_TAG:-}"
             if [ -z "$tag" ]; then
               tag="android-mobile-v${version}"
             fi
           else
             dry_run="false"
-            tag="${{ github.ref_name }}"
+            tag="${REF_NAME:-}"
           fi
 
-          if [[ "$tag" != android-mobile-v* ]]; then
-            echo "ERROR: Invalid Android Mobile release tag '$tag'. Expected prefix 'android-mobile-v'." >&2
+          if [[ "$tag" == *$'\n'* || "$tag" == *$'\r'* || ! "$tag" =~ $TAG_REGEX ]]; then
+            echo "ERROR: Invalid Android Mobile release tag '$tag'. Expected android-mobile-vMAJOR.MINOR.PATCH or android-mobile-vMAJOR.MINOR.PATCH-PRERELEASE." >&2
             exit 1
           fi
           tag_version="${tag#android-mobile-v}"
