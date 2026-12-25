@@ -88,21 +88,9 @@ public sealed partial class DashboardView
         var item = new C.StackPanel(); var shown = AccountName(account);
         var row = Columns(new W.GridLength(1, W.GridUnitType.Star), W.GridLength.Auto, W.GridLength.Auto);
         row.Margin = new W.Thickness(0, 12, 0, 10); row.Background = M.Brushes.Transparent;
-        var title = Columns(W.GridLength.Auto, new W.GridLength(1, W.GridUnitType.Star));
-        var icon = PresentationTheme.ProviderIcon(account.Kind, 23); icon.Margin = new W.Thickness(0, 0, 10, 0); title.Children.Add(icon);
-        var names = new C.StackPanel();
-        names.Children.Add(Text(account.Kind.Name(), 15, "Foreground", true));
-        var label = Text(shown, 12, "Muted"); label.TextWrapping = W.TextWrapping.Wrap; label.TextTrimming = W.TextTrimming.None;
-        names.Children.Add(label); Put(title, names, 1); row.Children.Add(title);
-        var badges = new C.StackPanel { Orientation = C.Orientation.Horizontal, VerticalAlignment = W.VerticalAlignment.Center };
-        if (status?.FetchedAt is DateTimeOffset fetched && display.IsStale(fetched, now))
-            badges.Children.Add(StaleBadge(fetched));
-        if (snapshot?.Plan is string plan)
-        {
-            var badge = new C.Border { CornerRadius = new W.CornerRadius(4), Padding = new W.Thickness(6, 2, 6, 2), VerticalAlignment = W.VerticalAlignment.Center, Margin = new W.Thickness(badges.Children.Count > 0 ? 6 : 0, 0, 0, 0), Child = Text(plan, 9, "Accent", true) };
-            badge.SetResourceReference(C.Border.BackgroundProperty, "AccentSoft"); badges.Children.Add(badge);
-        }
-        if (badges.Children.Count > 0) Put(row, badges, 1);
+        row.Children.Add(ProviderHeader(account.Kind, shown, wrapSubtitle: true));
+        DateTimeOffset? staleFetchedAt = status?.FetchedAt is DateTimeOffset fetched && display.IsStale(fetched, now) ? fetched : null;
+        if (BadgeStrip(staleFetchedAt, snapshot?.Plan) is C.StackPanel badges) Put(row, badges, 1);
         var chevron = PresentationTheme.Icon(open ? "Up" : "Down", 16); chevron.Margin = new W.Thickness(8, 0, 0, 0); Put(row, chevron, 2);
         var head = new C.Button { Content = row, ContextMenu = RowMenu(account) };
         head.SetResourceReference(StyleProperty, "HeaderButton");
@@ -111,14 +99,7 @@ public sealed partial class DashboardView
         head.Click += (_, _) => { expanded = open ? null : account.Id; LayoutChanged?.Invoke(); };
         item.Margin = new W.Thickness(12, 0, 12, 12);
         item.Children.Add(head);
-        foreach (var (metric, caption) in new[] { (session, AppStrings.Get("Metric.Window.5h", display)), (weekly, AppStrings.Get("Metric.Window.Week", display)) })
-        {
-            if (metric is null) continue;
-            var metricRow = Columns(new W.GridLength(68), new W.GridLength(1, W.GridUnitType.Star));
-            metricRow.Margin = new W.Thickness(0, 3, 0, 9);
-            metricRow.Children.Add(Text(caption, 12, "Muted"));
-            Put(metricRow, Cell(metric, now), 1); item.Children.Add(metricRow);
-        }
+        AddMetricRows(item, session, weekly, now);
         if (status?.Error is string error)
         {
             item.Children.Add(ErrorNotice(account, error, status.NeedsReauth, new W.Thickness(0, 4, 0, 0)));
@@ -158,31 +139,13 @@ public sealed partial class DashboardView
         var item = new C.StackPanel { Margin = new W.Thickness(12, 12, 12, 12) };
         var row = Columns(new W.GridLength(1, W.GridUnitType.Star), W.GridLength.Auto);
         row.Margin = new W.Thickness(0, 0, 0, 10);
-        var title = Columns(W.GridLength.Auto, new W.GridLength(1, W.GridUnitType.Star));
-        var icon = PresentationTheme.ProviderIcon(group.Kind, 23); icon.Margin = new W.Thickness(0, 0, 10, 0); title.Children.Add(icon);
-        var names = new C.StackPanel();
-        names.Children.Add(Text(group.Kind.Name(), 15, "Foreground", true));
-        names.Children.Add(Text(AppStrings.Format("Dashboard.UnifiedAccountsCount", display, group.Count), 12, "Muted"));
-        Put(title, names, 1); row.Children.Add(title);
-        var badges = new C.StackPanel { Orientation = C.Orientation.Horizontal, VerticalAlignment = W.VerticalAlignment.Center };
-        if (group.StaleCount > 0 && group.OldestFetchedAt is DateTimeOffset oldest)
-            badges.Children.Add(StaleBadge(oldest));
-        if (group.Plan is string plan)
-        {
-            var badge = new C.Border { CornerRadius = new W.CornerRadius(4), Padding = new W.Thickness(6, 2, 6, 2), VerticalAlignment = W.VerticalAlignment.Center, Margin = new W.Thickness(badges.Children.Count > 0 ? 6 : 0, 0, 0, 0), Child = Text(plan, 9, "Accent", true) };
-            badge.SetResourceReference(C.Border.BackgroundProperty, "AccentSoft"); badges.Children.Add(badge);
-        }
-        if (badges.Children.Count > 0) Put(row, badges, 1);
+        var subtitle = AppStrings.Format("Dashboard.UnifiedAccountsCount", display, group.Count);
+        row.Children.Add(ProviderHeader(group.Kind, subtitle, wrapSubtitle: false));
+        DateTimeOffset? staleFetchedAt = group.StaleCount > 0 ? group.OldestFetchedAt : null;
+        if (BadgeStrip(staleFetchedAt, group.Plan) is C.StackPanel badges) Put(row, badges, 1);
         item.Children.Add(row);
-        A.AutomationProperties.SetName(item, $"{group.Kind.Name()} {AppStrings.Format("Dashboard.UnifiedAccountsCount", display, group.Count)}");
-        foreach (var (metric, caption) in new[] { (session, AppStrings.Get("Metric.Window.5h", display)), (weekly, AppStrings.Get("Metric.Window.Week", display)) })
-        {
-            if (metric is null) continue;
-            var metricRow = Columns(new W.GridLength(68), new W.GridLength(1, W.GridUnitType.Star));
-            metricRow.Margin = new W.Thickness(0, 3, 0, 9);
-            metricRow.Children.Add(Text(caption, 12, "Muted"));
-            Put(metricRow, Cell(metric, now), 1); item.Children.Add(metricRow);
-        }
+        A.AutomationProperties.SetName(item, $"{group.Kind.Name()} {subtitle}");
+        AddMetricRows(item, session, weekly, now);
         var others = group.Metrics.Where(m => !ReferenceEquals(m, session) && !ReferenceEquals(m, weekly)).ToList();
         if (others.Count > 0)
         {
@@ -222,6 +185,59 @@ public sealed partial class DashboardView
         }
         else if (group.Metrics.Count == 0) item.Children.Add(Text(AppStrings.Get("Dashboard.WaitingProviderData", display), 12, "Muted"));
         return item;
+    }
+
+    private static C.Grid ProviderHeader(ProviderKind kind, string subtitle, bool wrapSubtitle)
+    {
+        var title = Columns(W.GridLength.Auto, new W.GridLength(1, W.GridUnitType.Star));
+        var icon = PresentationTheme.ProviderIcon(kind, 23);
+        icon.Margin = new W.Thickness(0, 0, 10, 0);
+        title.Children.Add(icon);
+        var names = new C.StackPanel();
+        names.Children.Add(Text(kind.Name(), 15, "Foreground", true));
+        var label = Text(subtitle, 12, "Muted");
+        if (wrapSubtitle)
+        {
+            label.TextWrapping = W.TextWrapping.Wrap;
+            label.TextTrimming = W.TextTrimming.None;
+        }
+        names.Children.Add(label);
+        Put(title, names, 1);
+        return title;
+    }
+
+    private C.StackPanel? BadgeStrip(DateTimeOffset? staleFetchedAt, string? plan)
+    {
+        var badges = new C.StackPanel { Orientation = C.Orientation.Horizontal, VerticalAlignment = W.VerticalAlignment.Center };
+        if (staleFetchedAt is DateTimeOffset fetched)
+            badges.Children.Add(StaleBadge(fetched));
+        if (plan is not null)
+        {
+            var badge = new C.Border
+            {
+                CornerRadius = new W.CornerRadius(4),
+                Padding = new W.Thickness(6, 2, 6, 2),
+                VerticalAlignment = W.VerticalAlignment.Center,
+                Margin = new W.Thickness(badges.Children.Count > 0 ? 6 : 0, 0, 0, 0),
+                Child = Text(plan, 9, "Accent", true)
+            };
+            badge.SetResourceReference(C.Border.BackgroundProperty, "AccentSoft");
+            badges.Children.Add(badge);
+        }
+        return badges.Children.Count > 0 ? badges : null;
+    }
+
+    private void AddMetricRows(C.StackPanel item, Metric? session, Metric? weekly, DateTimeOffset now)
+    {
+        foreach (var (metric, caption) in new[] { (session, AppStrings.Get("Metric.Window.5h", display)), (weekly, AppStrings.Get("Metric.Window.Week", display)) })
+        {
+            if (metric is null) continue;
+            var metricRow = Columns(new W.GridLength(68), new W.GridLength(1, W.GridUnitType.Star));
+            metricRow.Margin = new W.Thickness(0, 3, 0, 9);
+            metricRow.Children.Add(Text(caption, 12, "Muted"));
+            Put(metricRow, Cell(metric, now), 1);
+            item.Children.Add(metricRow);
+        }
     }
 
     private C.Border StaleBadge(DateTimeOffset fetchedAt)
