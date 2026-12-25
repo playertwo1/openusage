@@ -105,11 +105,11 @@ Requires Temurin Java 17 (matches `.github/workflows/android-companion.yml`):
 
 ```sh
 cd Android
-./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :AndroidSharedUI:lintDebug :app:assembleDebug
+./gradlew --no-daemon :app:spotlessApply :AndroidSharedUI:spotlessApply
+./gradlew --no-daemon :app:spotlessCheck :AndroidSharedUI:spotlessCheck :app:detekt :AndroidSharedUI:detekt :app:testDebugUnitTest :app:lintDebug :AndroidSharedUI:lintDebug :app:assembleDebug
 ```
 
-Runs all Robolectric unit tests, strict Android lint (including `AndroidSharedUI`), and debug APK
-assembly, writing Roborazzi screenshots under `Android/app/screenshots/`.
+Runs Spotless (ktlint via root `.editorconfig`), Detekt (`config/detekt/detekt.yml`), strict Kotlin compilation (`allWarningsAsErrors`), all Robolectric unit tests, strict Android lint (including `AndroidSharedUI`), and debug APK assembly, writing Roborazzi screenshots under `Android/app/screenshots/`. Release builds also run `:app:lintRelease :AndroidSharedUI:lintRelease`.
 
 ### Android Standalone (`AndroidStandalone/`)
 
@@ -117,11 +117,11 @@ Requires Temurin Java 17 (matches `.github/workflows/android-mobile.yml`):
 
 ```sh
 cd AndroidStandalone
-./gradlew --no-daemon :core:test :app:testDebugUnitTest :app:lintDebug :AndroidSharedUI:lintDebug :app:assembleDebug
+./gradlew --no-daemon :core:spotlessApply :app:spotlessApply :AndroidSharedUI:spotlessApply
+./gradlew --no-daemon :core:spotlessCheck :app:spotlessCheck :AndroidSharedUI:spotlessCheck :core:detekt :app:detekt :AndroidSharedUI:detekt :core:test :app:testDebugUnitTest :app:lintDebug :AndroidSharedUI:lintDebug :app:assembleDebug
 ```
 
-Runs core JVM tests, Robolectric Compose tests, strict Android lint (including `AndroidSharedUI`),
-and debug APK assembly.
+Runs Spotless (ktlint via root `.editorconfig`), Detekt (`config/detekt/detekt.yml`), strict Kotlin compilation (`allWarningsAsErrors`), core JVM tests, Robolectric Compose tests, strict Android lint (including `AndroidSharedUI`), and debug APK assembly. Release builds also run `:app:lintRelease :AndroidSharedUI:lintRelease`.
 
 ### Windows, CLI, and QuotaRouter (`Windows/`)
 

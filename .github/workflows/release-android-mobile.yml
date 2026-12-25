@@ -137,7 +137,7 @@ jobs:
           OPENUSAGE_MOBILE_STORE_PASSWORD: ${{ secrets.OPENUSAGE_MOBILE_STORE_PASSWORD }}
           OPENUSAGE_MOBILE_KEY_ALIAS: ${{ secrets.OPENUSAGE_MOBILE_KEY_ALIAS }}
           OPENUSAGE_MOBILE_KEY_PASSWORD: ${{ secrets.OPENUSAGE_MOBILE_KEY_PASSWORD }}
-        run: ./gradlew --no-daemon :core:test :app:testDebugUnitTest :app:lintDebug :AndroidSharedUI:lintDebug :app:assembleRelease
+        run: ./gradlew --no-daemon :core:spotlessCheck :app:spotlessCheck :AndroidSharedUI:spotlessCheck :core:detekt :app:detekt :AndroidSharedUI:detekt :core:test :app:testDebugUnitTest :app:lintDebug :AndroidSharedUI:lintDebug :app:lintRelease :AndroidSharedUI:lintRelease :app:assembleRelease
 
       - name: Package release assets and SHA256SUMS.txt
         env:

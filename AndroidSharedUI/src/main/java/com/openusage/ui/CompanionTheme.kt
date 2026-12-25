@@ -41,67 +41,78 @@ data class ProviderVisual(
     val accentColor: Color,
 )
 
-fun resolveProviderVisual(providerId: String): ProviderVisual = when (providerId.lowercase(Locale.ROOT)) {
-    "codex" -> ProviderVisual(providerId, "Codex", CompanionTokens.CodexAccent)
-    "claude" -> ProviderVisual(providerId, "Claude", CompanionTokens.ClaudeAccent)
-    "antigravity" -> ProviderVisual(providerId, "Antigravity", CompanionTokens.AntigravityAccent)
-    else -> ProviderVisual(
-        id = providerId,
-        displayName = providerId.replaceFirstChar {
-            if (it.isLowerCase()) it.titlecase(Locale.ROOT) else it.toString()
-        },
-        accentColor = CompanionTokens.NeutralProviderAccent,
+fun resolveProviderVisual(providerId: String): ProviderVisual =
+    when (providerId.lowercase(Locale.ROOT)) {
+        "codex" -> ProviderVisual(providerId, "Codex", CompanionTokens.CodexAccent)
+        "claude" -> ProviderVisual(providerId, "Claude", CompanionTokens.ClaudeAccent)
+        "antigravity" -> ProviderVisual(providerId, "Antigravity", CompanionTokens.AntigravityAccent)
+        else ->
+            ProviderVisual(
+                id = providerId,
+                displayName =
+                    providerId.replaceFirstChar {
+                        if (it.isLowerCase()) it.titlecase(Locale.ROOT) else it.toString()
+                    },
+                accentColor = CompanionTokens.NeutralProviderAccent,
+            )
+    }
+
+fun companionDarkColorScheme(): ColorScheme =
+    darkColorScheme(
+        primary = CompanionTokens.ActionAccent,
+        onPrimary = CompanionTokens.Background,
+        background = CompanionTokens.Background,
+        onBackground = CompanionTokens.TextPrimary,
+        surface = CompanionTokens.SurfaceGrouped,
+        onSurface = CompanionTokens.TextPrimary,
+        surfaceVariant = CompanionTokens.SurfaceGrouped,
+        onSurfaceVariant = CompanionTokens.TextSecondary,
+        outline = CompanionTokens.Divider,
+        error = CompanionTokens.DestructiveAccent,
     )
-}
 
-fun companionDarkColorScheme(): ColorScheme = darkColorScheme(
-    primary = CompanionTokens.ActionAccent,
-    onPrimary = CompanionTokens.Background,
-    background = CompanionTokens.Background,
-    onBackground = CompanionTokens.TextPrimary,
-    surface = CompanionTokens.SurfaceGrouped,
-    onSurface = CompanionTokens.TextPrimary,
-    surfaceVariant = CompanionTokens.SurfaceGrouped,
-    onSurfaceVariant = CompanionTokens.TextSecondary,
-    outline = CompanionTokens.Divider,
-    error = CompanionTokens.DestructiveAccent,
-)
-
-val CompanionTypography = Typography(
-    displaySmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Bold,
-        fontSize = 34.sp,
-        lineHeight = 40.sp,
-    ),
-    titleMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Bold,
-        fontSize = 18.sp,
-        lineHeight = 24.sp,
-    ),
-    bodyLarge = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 16.sp,
-        lineHeight = 22.sp,
-    ),
-    bodyMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
-    ),
-    bodySmall = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.Normal,
-        fontSize = 13.sp,
-        lineHeight = 18.sp,
-    ),
-    labelMedium = TextStyle(
-        fontFamily = FontFamily.SansSerif,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-    ),
-)
+val CompanionTypography =
+    Typography(
+        displaySmall =
+            TextStyle(
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.Bold,
+                fontSize = 34.sp,
+                lineHeight = 40.sp,
+            ),
+        titleMedium =
+            TextStyle(
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp,
+                lineHeight = 24.sp,
+            ),
+        bodyLarge =
+            TextStyle(
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 16.sp,
+                lineHeight = 22.sp,
+            ),
+        bodyMedium =
+            TextStyle(
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.Normal,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+            ),
+        bodySmall =
+            TextStyle(
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.Normal,
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+            ),
+        labelMedium =
+            TextStyle(
+                fontFamily = FontFamily.SansSerif,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+            ),
+    )

@@ -31,7 +31,8 @@ class KeystoreSecretStore internal constructor(
         createKey = {
             val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
             generator.init(
-                KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                KeyGenParameterSpec
+                    .Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                     .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                     .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
                     .setKeySize(256)
@@ -42,11 +43,12 @@ class KeystoreSecretStore internal constructor(
     )
 
     override fun read(): String? {
-        val bytes = try {
-            file.readFully()
-        } catch (_: FileNotFoundException) {
-            return null
-        }
+        val bytes =
+            try {
+                file.readFully()
+            } catch (_: FileNotFoundException) {
+                return null
+            }
         if (bytes.size <= IV_BYTES) return null
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, IV_BYTES))
@@ -70,9 +72,10 @@ class KeystoreSecretStore internal constructor(
         }
     }
 
-    private fun key(): SecretKey = synchronized(KEY_LOCK) {
-        lookupKey() ?: createKey()
-    }
+    private fun key(): SecretKey =
+        synchronized(KEY_LOCK) {
+            lookupKey() ?: createKey()
+        }
 
     private companion object {
         val KEY_LOCK = Any()

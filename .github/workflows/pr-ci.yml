@@ -32,11 +32,12 @@ jobs:
             const paths = files.flatMap(f => [f.filename, f.previous_filename].filter(Boolean))
             const touches = (...prefixes) => paths.some(p => prefixes.some(x => p.startsWith(x)))
             const shared = touches('.github/workflows/', 'assets/', 'script/ci/', '.github/actions/')
-            const companion = shared || touches('Android/', 'AndroidSharedUI/')
-            const mobile = shared || touches('AndroidStandalone/', 'AndroidSharedUI/')
+            const androidShared = touches('AndroidSharedUI/', 'AndroidBuildLogic/', 'config/detekt/', '.editorconfig')
+            const companion = shared || androidShared || touches('Android/')
+            const mobile = shared || androidShared || touches('AndroidStandalone/')
             const windows = shared || touches('Windows/', 'script/windows.ps1', '.editorconfig')
             const nonSwift = p =>
-              ['Windows/', 'Android/', 'AndroidStandalone/', 'AndroidSharedUI/', 'docs/'].some(x => p.startsWith(x)) ||
+              ['Windows/', 'Android/', 'AndroidStandalone/', 'AndroidSharedUI/', 'AndroidBuildLogic/', 'config/detekt/', 'docs/'].some(x => p.startsWith(x)) ||
               p === 'script/windows.ps1' ||
               p.endsWith('.md')
             const swift = shared || paths.some(p => !nonSwift(p))

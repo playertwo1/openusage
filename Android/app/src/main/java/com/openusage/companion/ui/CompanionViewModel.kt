@@ -14,29 +14,75 @@ import com.openusage.companion.data.TransportMode
 import kotlinx.coroutines.flow.StateFlow
 
 sealed interface CompanionEvent {
-    data class SelectScenario(val scenario: SimulationScenario) : CompanionEvent
-    data class SubmitPairing(val hostUrl: String, val code: String, val onSuccess: () -> Unit) : CompanionEvent
+    data class SelectScenario(
+        val scenario: SimulationScenario,
+    ) : CompanionEvent
+
+    data class SubmitPairing(
+        val hostUrl: String,
+        val code: String,
+        val onSuccess: () -> Unit,
+    ) : CompanionEvent
+
     data class SubmitBluetoothPairing(
         val deviceAddress: String,
         val hostLabel: String,
         val code: String,
         val onSuccess: () -> Unit,
     ) : CompanionEvent
+
     data object ScanBluetoothHosts : CompanionEvent
-    data class SetTransportMode(val mode: TransportMode) : CompanionEvent
+
+    data class SetTransportMode(
+        val mode: TransportMode,
+    ) : CompanionEvent
+
     data object ClearBluetoothPairing : CompanionEvent
+
     data object DisconnectAndWipe : CompanionEvent
+
     data object RetryConnection : CompanionEvent
+
     data object RefreshOnForeground : CompanionEvent
-    data class SetAlertsEnabled(val enabled: Boolean) : CompanionEvent
-    data class SetResetNotifications(val enabled: Boolean) : CompanionEvent
-    data class SetAlertWindow(val window: AlertWindow, val enabled: Boolean) : CompanionEvent
-    data class SetAlertBand(val band: AlertBand, val enabled: Boolean) : CompanionEvent
-    data class SetNotificationPermission(val granted: Boolean) : CompanionEvent
-    data class AddOrReplaceFavorite(val ref: FavoriteMetricRef, val replaceIndex: Int? = null) : CompanionEvent
-    data class RemoveFavorite(val ref: FavoriteMetricRef) : CompanionEvent
-    data class MoveFavorite(val fromIndex: Int, val toIndex: Int) : CompanionEvent
+
+    data class SetAlertsEnabled(
+        val enabled: Boolean,
+    ) : CompanionEvent
+
+    data class SetResetNotifications(
+        val enabled: Boolean,
+    ) : CompanionEvent
+
+    data class SetAlertWindow(
+        val window: AlertWindow,
+        val enabled: Boolean,
+    ) : CompanionEvent
+
+    data class SetAlertBand(
+        val band: AlertBand,
+        val enabled: Boolean,
+    ) : CompanionEvent
+
+    data class SetNotificationPermission(
+        val granted: Boolean,
+    ) : CompanionEvent
+
+    data class AddOrReplaceFavorite(
+        val ref: FavoriteMetricRef,
+        val replaceIndex: Int? = null,
+    ) : CompanionEvent
+
+    data class RemoveFavorite(
+        val ref: FavoriteMetricRef,
+    ) : CompanionEvent
+
+    data class MoveFavorite(
+        val fromIndex: Int,
+        val toIndex: Int,
+    ) : CompanionEvent
+
     data object MissingAccountRedirected : CompanionEvent
+
     data object DismissNotice : CompanionEvent
 }
 
@@ -49,12 +95,13 @@ class CompanionViewModel(
         when (event) {
             is CompanionEvent.SelectScenario -> repository.selectScenario(event.scenario)
             is CompanionEvent.SubmitPairing -> repository.pairWithHost(event.hostUrl, event.code, event.onSuccess)
-            is CompanionEvent.SubmitBluetoothPairing -> repository.pairWithBluetooth(
-                event.deviceAddress,
-                event.hostLabel,
-                event.code,
-                event.onSuccess,
-            )
+            is CompanionEvent.SubmitBluetoothPairing ->
+                repository.pairWithBluetooth(
+                    event.deviceAddress,
+                    event.hostLabel,
+                    event.code,
+                    event.onSuccess,
+                )
             CompanionEvent.ScanBluetoothHosts -> repository.scanBluetoothHosts()
             is CompanionEvent.SetTransportMode -> repository.setTransportMode(event.mode)
             CompanionEvent.ClearBluetoothPairing -> repository.clearBluetoothPairing()
@@ -80,11 +127,10 @@ class CompanionViewModel(
     }
 
     companion object {
-        fun factory(context: Context): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
-            @Suppress("UNCHECKED_CAST")
-            override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                return CompanionViewModel(LiveCompanionRepository.fromContext(context)) as T
+        fun factory(context: Context): ViewModelProvider.Factory =
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T = CompanionViewModel(LiveCompanionRepository.fromContext(context)) as T
             }
-        }
     }
 }

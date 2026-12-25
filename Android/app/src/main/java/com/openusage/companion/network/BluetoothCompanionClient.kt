@@ -33,7 +33,10 @@ data class BluetoothControlExchange(
 )
 
 interface BluetoothGattTransport {
-    suspend fun scanForHosts(timeoutMs: Long = BluetoothCompanionProtocol.DEFAULT_TIMEOUT_MS): List<DiscoveredBluetoothHost>
+    suspend fun scanForHosts(
+        timeoutMs: Long = BluetoothCompanionProtocol.DEFAULT_TIMEOUT_MS,
+    ): List<DiscoveredBluetoothHost>
+
     suspend fun exchange(
         deviceAddress: String,
         controlWrite: ByteArray,
@@ -48,7 +51,9 @@ sealed interface BluetoothPairResult {
         val deviceId: String,
     ) : BluetoothPairResult
 
-    data class Failed(val message: String) : BluetoothPairResult
+    data class Failed(
+        val message: String,
+    ) : BluetoothPairResult
 }
 
 sealed interface BluetoothSnapshotResult {
@@ -59,9 +64,17 @@ sealed interface BluetoothSnapshotResult {
     ) : BluetoothSnapshotResult
 
     data object Unauthorized : BluetoothSnapshotResult
+
     data object WarmingUp : BluetoothSnapshotResult
-    data class HostMismatch(val expectedHostId: String, val actualHostId: String) : BluetoothSnapshotResult
-    data class Error(val message: String) : BluetoothSnapshotResult
+
+    data class HostMismatch(
+        val expectedHostId: String,
+        val actualHostId: String,
+    ) : BluetoothSnapshotResult
+
+    data class Error(
+        val message: String,
+    ) : BluetoothSnapshotResult
 }
 
 data class BleSnapshotManifest(
@@ -73,14 +86,21 @@ data class BleSnapshotManifest(
 )
 
 sealed interface ReassemblyResult {
-    data class Complete(val json: String) : ReassemblyResult
-    data class Failed(val reason: String) : ReassemblyResult
+    data class Complete(
+        val json: String,
+    ) : ReassemblyResult
+
+    data class Failed(
+        val reason: String,
+    ) : ReassemblyResult
 }
 
 /**
  * Validates frozen snapshot version, strict chunk order, 256 KiB cap, completeness, and SHA-256 integrity.
  */
-class BleSnapshotReassembler(private val manifest: BleSnapshotManifest) {
+class BleSnapshotReassembler(
+    private val manifest: BleSnapshotManifest,
+) {
     private val buffer = ByteArrayOutputStream()
     private var expectedIndex = 0
     private var totalReceivedBytes = 0
@@ -104,8 +124,10 @@ class BleSnapshotReassembler(private val manifest: BleSnapshotManifest) {
         if (frame.size < BluetoothCompanionProtocol.CHUNK_HEADER_BYTES) {
             return "Pacote Bluetooth truncado."
         }
-        val header = ByteBuffer.wrap(frame, 0, BluetoothCompanionProtocol.CHUNK_HEADER_BYTES)
-            .order(ByteOrder.LITTLE_ENDIAN)
+        val header =
+            ByteBuffer
+                .wrap(frame, 0, BluetoothCompanionProtocol.CHUNK_HEADER_BYTES)
+                .order(ByteOrder.LITTLE_ENDIAN)
         val frameVersion = header.int.toLong() and 0xFFFFFFFFL
         val chunkIndex = header.short.toInt() and 0xFFFF
         val totalChunks = header.short.toInt() and 0xFFFF
@@ -141,14 +163,21 @@ class BleSnapshotReassembler(private val manifest: BleSnapshotManifest) {
     fun finish(): ReassemblyResult {
         validateManifest()?.let { return ReassemblyResult.Failed(it) }
         if (expectedIndex != manifest.totalChunks) {
-            return ReassemblyResult.Failed("Leitura Bluetooth incompleta ($expectedIndex/${manifest.totalChunks} blocos).")
+            return ReassemblyResult.Failed(
+                "Leitura Bluetooth incompleta ($expectedIndex/${manifest.totalChunks} blocos).",
+            )
         }
         val assembled = buffer.toByteArray()
         if (assembled.size != manifest.totalBytes) {
-            return ReassemblyResult.Failed("Leitura Bluetooth truncada (${assembled.size}/${manifest.totalBytes} bytes).")
+            return ReassemblyResult.Failed(
+                "Leitura Bluetooth truncada (${assembled.size}/${manifest.totalBytes} bytes).",
+            )
         }
-        val digest = MessageDigest.getInstance("SHA-256").digest(assembled)
-            .joinToString("") { "%02x".format(it) }
+        val digest =
+            MessageDigest
+                .getInstance("SHA-256")
+                .digest(assembled)
+                .joinToString("") { "%02x".format(it) }
         if (!digest.equals(manifest.sha256, ignoreCase = true)) {
             return ReassemblyResult.Failed("Falha de integridade no snapshot Bluetooth.")
         }
@@ -156,7 +185,10 @@ class BleSnapshotReassembler(private val manifest: BleSnapshotManifest) {
     }
 
     companion object {
-        fun reassembleAll(manifest: BleSnapshotManifest, frames: List<ByteArray>): ReassemblyResult {
+        fun reassembleAll(
+            manifest: BleSnapshotManifest,
+            frames: List<ByteArray>,
+        ): ReassemblyResult {
             val reassembler = BleSnapshotReassembler(manifest)
             reassembler.validateManifest()?.let { return ReassemblyResult.Failed(it) }
             for (frame in frames) {
@@ -171,8 +203,8 @@ class BluetoothCompanionClient(
     private val transport: BluetoothGattTransport,
     private val defaultTimeoutMs: Long = BluetoothCompanionProtocol.DEFAULT_TIMEOUT_MS,
 ) {
-    suspend fun scanHosts(timeoutMs: Long = defaultTimeoutMs): Result<List<DiscoveredBluetoothHost>> {
-        return try {
+    suspend fun scanHosts(timeoutMs: Long = defaultTimeoutMs): Result<List<DiscoveredBluetoothHost>> =
+        try {
             val scanWindowMs = computeScanWindowMs(timeoutMs)
             val hosts = withTimeout(timeoutMs) { transport.scanForHosts(scanWindowMs) }
             Result.success(hosts)
@@ -185,7 +217,6 @@ class BluetoothCompanionClient(
         } catch (e: Exception) {
             Result.failure(IllegalStateException(e.message ?: "Bluetooth indisponível.", e))
         }
-    }
 
     internal fun computeScanWindowMs(timeoutMs: Long): Long {
         if (timeoutMs <= 1L) return timeoutMs.coerceAtLeast(1L)
@@ -207,30 +238,33 @@ class BluetoothCompanionClient(
         if (!PairingQrParser.isValidPairingCode(trimmedCode)) {
             return BluetoothPairResult.Failed("Informe o código exibido no OpenUsage do Windows.")
         }
-        val request = JSONObject()
-            .put("op", "pair")
-            .put("code", trimmedCode)
-            .put("deviceName", deviceName.take(48))
-            .toString()
-            .toByteArray(Charsets.UTF_8)
+        val request =
+            JSONObject()
+                .put("op", "pair")
+                .put("code", trimmedCode)
+                .put("deviceName", deviceName.take(48))
+                .toString()
+                .toByteArray(Charsets.UTF_8)
 
-        val exchange = try {
-            withTimeout(timeoutMs) { transport.exchange(deviceAddress, request, timeoutMs) }
-        } catch (_: TimeoutCancellationException) {
-            return BluetoothPairResult.Failed("Tempo esgotado ao parear por Bluetooth.")
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: SecurityException) {
-            return BluetoothPairResult.Failed("Permissão de dispositivos próximos necessária para parear.")
-        } catch (e: Exception) {
-            return BluetoothPairResult.Failed(e.message ?: "Não foi possível conectar por Bluetooth.")
-        }
+        val exchange =
+            try {
+                withTimeout(timeoutMs) { transport.exchange(deviceAddress, request, timeoutMs) }
+            } catch (_: TimeoutCancellationException) {
+                return BluetoothPairResult.Failed("Tempo esgotado ao parear por Bluetooth.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: SecurityException) {
+                return BluetoothPairResult.Failed("Permissão de dispositivos próximos necessária para parear.")
+            } catch (e: Exception) {
+                return BluetoothPairResult.Failed(e.message ?: "Não foi possível conectar por Bluetooth.")
+            }
 
         if (!exchange.isEncryptedAndAuthenticated) {
             return BluetoothPairResult.Failed("Conexão Bluetooth sem criptografia autenticada foi recusada.")
         }
-        val obj = runCatching { JSONObject(String(exchange.controlPayload, Charsets.UTF_8)) }.getOrNull()
-            ?: return BluetoothPairResult.Failed("Resposta Bluetooth inválida.")
+        val obj =
+            runCatching { JSONObject(String(exchange.controlPayload, Charsets.UTF_8)) }.getOrNull()
+                ?: return BluetoothPairResult.Failed("Resposta Bluetooth inválida.")
         if (!obj.optBoolean("ok", false)) {
             return BluetoothPairResult.Failed(mapControlError(obj.optString("error", "")))
         }
@@ -253,33 +287,36 @@ class BluetoothCompanionClient(
         if (deviceAddress.isBlank() || token.isBlank()) {
             return BluetoothSnapshotResult.Error("Bluetooth não pareado neste celular.")
         }
-        val requestObj = JSONObject()
-            .put("op", "snapshot")
-            .put("token", token)
-            .put("mtu", mtu)
+        val requestObj =
+            JSONObject()
+                .put("op", "snapshot")
+                .put("token", token)
+                .put("mtu", mtu)
         if (expectedHostId.isNotBlank()) {
             requestObj.put("hostId", expectedHostId)
         }
         val request = requestObj.toString().toByteArray(Charsets.UTF_8)
 
-        val exchange = try {
-            withTimeout(timeoutMs) { transport.exchange(deviceAddress, request, timeoutMs) }
-        } catch (_: TimeoutCancellationException) {
-            return BluetoothSnapshotResult.Error("Tempo esgotado na leitura por Bluetooth.")
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: SecurityException) {
-            return BluetoothSnapshotResult.Error("Permissão de dispositivos próximos não concedida.")
-        } catch (e: Exception) {
-            return BluetoothSnapshotResult.Error(e.message ?: "Notebook indisponível por Bluetooth.")
-        }
+        val exchange =
+            try {
+                withTimeout(timeoutMs) { transport.exchange(deviceAddress, request, timeoutMs) }
+            } catch (_: TimeoutCancellationException) {
+                return BluetoothSnapshotResult.Error("Tempo esgotado na leitura por Bluetooth.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: SecurityException) {
+                return BluetoothSnapshotResult.Error("Permissão de dispositivos próximos não concedida.")
+            } catch (e: Exception) {
+                return BluetoothSnapshotResult.Error(e.message ?: "Notebook indisponível por Bluetooth.")
+            }
 
         if (!exchange.isEncryptedAndAuthenticated) {
             return BluetoothSnapshotResult.Error("Conexão Bluetooth sem criptografia autenticada foi recusada.")
         }
 
-        val obj = runCatching { JSONObject(String(exchange.controlPayload, Charsets.UTF_8)) }.getOrNull()
-            ?: return BluetoothSnapshotResult.Error("Resposta Bluetooth inválida.")
+        val obj =
+            runCatching { JSONObject(String(exchange.controlPayload, Charsets.UTF_8)) }.getOrNull()
+                ?: return BluetoothSnapshotResult.Error("Resposta Bluetooth inválida.")
 
         if (!obj.optBoolean("ok", false)) {
             return when (val err = obj.optString("error", "")) {
@@ -295,32 +332,35 @@ class BluetoothCompanionClient(
             return BluetoothSnapshotResult.HostMismatch(expectedHostId, actualHostId)
         }
 
-        val manifest = BleSnapshotManifest(
-            hostId = actualHostId,
-            version = obj.optLong("version", -1L),
-            totalBytes = obj.optInt("totalBytes", -1),
-            totalChunks = obj.optInt("totalChunks", -1),
-            sha256 = obj.optString("sha256", ""),
-        )
-        return when (val assembled = BleSnapshotReassembler.reassembleAll(manifest, exchange.dataFrames)) {
-            is ReassemblyResult.Complete -> BluetoothSnapshotResult.Success(
-                rawJson = assembled.json,
+        val manifest =
+            BleSnapshotManifest(
                 hostId = actualHostId,
-                snapshotVersion = manifest.version,
+                version = obj.optLong("version", -1L),
+                totalBytes = obj.optInt("totalBytes", -1),
+                totalChunks = obj.optInt("totalChunks", -1),
+                sha256 = obj.optString("sha256", ""),
             )
+        return when (val assembled = BleSnapshotReassembler.reassembleAll(manifest, exchange.dataFrames)) {
+            is ReassemblyResult.Complete ->
+                BluetoothSnapshotResult.Success(
+                    rawJson = assembled.json,
+                    hostId = actualHostId,
+                    snapshotVersion = manifest.version,
+                )
             is ReassemblyResult.Failed -> BluetoothSnapshotResult.Error(assembled.reason)
         }
     }
 
-    private fun mapControlError(code: String): String = when (code) {
-        "disabled" -> "Compartilhamento por Bluetooth desligado no Windows."
-        "unencrypted_link" -> "Conexão Bluetooth sem criptografia autenticada."
-        "code_expired" -> "Código Bluetooth expirado. Gere um novo código no Windows."
-        "invalid_code" -> "Código Bluetooth inválido."
-        "too_many_attempts" -> "Muitas tentativas. Gere um novo código no Windows."
-        "payload_too_large" -> "Snapshot Bluetooth excedeu 256 KiB."
-        "host_mismatch" -> "Identidade do notebook não corresponde ao PC pareado."
-        "unauthorized" -> "Dispositivo revogado ou não autorizado."
-        else -> "Falha na comunicação Bluetooth."
-    }
+    private fun mapControlError(code: String): String =
+        when (code) {
+            "disabled" -> "Compartilhamento por Bluetooth desligado no Windows."
+            "unencrypted_link" -> "Conexão Bluetooth sem criptografia autenticada."
+            "code_expired" -> "Código Bluetooth expirado. Gere um novo código no Windows."
+            "invalid_code" -> "Código Bluetooth inválido."
+            "too_many_attempts" -> "Muitas tentativas. Gere um novo código no Windows."
+            "payload_too_large" -> "Snapshot Bluetooth excedeu 256 KiB."
+            "host_mismatch" -> "Identidade do notebook não corresponde ao PC pareado."
+            "unauthorized" -> "Dispositivo revogado ou não autorizado."
+            else -> "Falha na comunicação Bluetooth."
+        }
 }

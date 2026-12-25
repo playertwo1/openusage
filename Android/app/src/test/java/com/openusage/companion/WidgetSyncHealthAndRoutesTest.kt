@@ -56,7 +56,6 @@ import java.time.Instant
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w412dp-h915dp-xxhdpi")
 class WidgetSyncHealthAndRoutesTest {
-
     @get:Rule
     val composeRule = createEmptyComposeRule()
 
@@ -69,17 +68,31 @@ class WidgetSyncHealthAndRoutesTest {
     }
 
     private fun readAsset(path: String): String =
-        appContext.assets.open(path).bufferedReader(Charsets.UTF_8).use { it.readText() }
+        appContext.assets
+            .open(path)
+            .bufferedReader(Charsets.UTF_8)
+            .use { it.readText() }
 
     private class InMemoryVault(
         private var tailscaleToken: String? = null,
         private var bluetoothToken: String? = null,
     ) : SecretVault {
-        override fun saveToken(token: String) { tailscaleToken = token }
+        override fun saveToken(token: String) {
+            tailscaleToken = token
+        }
+
         override fun readToken(): String? = tailscaleToken
-        override fun saveBluetoothToken(token: String) { bluetoothToken = token }
+
+        override fun saveBluetoothToken(token: String) {
+            bluetoothToken = token
+        }
+
         override fun readBluetoothToken(): String? = bluetoothToken
-        override fun clearBluetoothToken() { bluetoothToken = null }
+
+        override fun clearBluetoothToken() {
+            bluetoothToken = null
+        }
+
         override fun clear() {
             tailscaleToken = null
             bluetoothToken = null
@@ -115,12 +128,13 @@ class WidgetSyncHealthAndRoutesTest {
         assertNull(initial.lastSyncAt)
         assertNull(initial.lastConnectionIssue)
 
-        val issues = listOf(
-            ConnectionIssue.MissingCredentials,
-            ConnectionIssue.Revoked(ActiveChannel.TAILSCALE),
-            ConnectionIssue.UnpairedTransportMode(TransportMode.BLUETOOTH),
-            ConnectionIssue.TransportError(ActiveChannel.WIFI, "PC não encontrado na rede Wi-Fi local."),
-        )
+        val issues =
+            listOf(
+                ConnectionIssue.MissingCredentials,
+                ConnectionIssue.Revoked(ActiveChannel.TAILSCALE),
+                ConnectionIssue.UnpairedTransportMode(TransportMode.BLUETOOTH),
+                ConnectionIssue.TransportError(ActiveChannel.WIFI, "PC não encontrado na rede Wi-Fi local."),
+            )
         val baseTime = Instant.parse("2026-12-01T13:00:00Z")
         issues.forEachIndexed { idx, issue ->
             val syncedAt = baseTime.plusSeconds(idx.toLong() * 60L)
@@ -162,56 +176,59 @@ class WidgetSyncHealthAndRoutesTest {
 
     @Test
     fun widgetMapperMarksOfflineEntriesStaleEvenWithUnlimitedTtlAndFlagsRemovedEntries() {
-        val unlimitedJson = """
-        {
-          "schemaVersion": 1,
-          "generatedAt": "2026-12-01T12:41:00Z",
-          "staleTtlSeconds": null,
-          "accounts": [
+        val unlimitedJson =
+            """
             {
-              "accountId": "acc-1",
-              "provider": "codex",
-              "label": "Principal",
-              "limits": [
+              "schemaVersion": 1,
+              "generatedAt": "2026-12-01T12:41:00Z",
+              "staleTtlSeconds": null,
+              "accounts": [
                 {
-                  "metricId": "5h",
-                  "kind": "session",
-                  "label": "Janela de 5 h",
-                  "usedPercent": 42,
-                  "observedAt": "2026-12-01T12:40:00Z",
-                  "resetsAt": "2026-12-01T17:00:00Z",
-                  "windowId": "w-1",
-                  "status": "current"
-                },
-                {
-                  "metricId": "weekly",
-                  "kind": "weekly",
-                  "label": "Semanal",
-                  "usedPercent": null,
-                  "observedAt": null,
-                  "resetsAt": null,
-                  "windowId": null,
-                  "status": "unavailable"
+                  "accountId": "acc-1",
+                  "provider": "codex",
+                  "label": "Principal",
+                  "limits": [
+                    {
+                      "metricId": "5h",
+                      "kind": "session",
+                      "label": "Janela de 5 h",
+                      "usedPercent": 42,
+                      "observedAt": "2026-12-01T12:40:00Z",
+                      "resetsAt": "2026-12-01T17:00:00Z",
+                      "windowId": "w-1",
+                      "status": "current"
+                    },
+                    {
+                      "metricId": "weekly",
+                      "kind": "weekly",
+                      "label": "Semanal",
+                      "usedPercent": null,
+                      "observedAt": null,
+                      "resetsAt": null,
+                      "windowId": null,
+                      "status": "unavailable"
+                    }
+                  ]
                 }
               ]
             }
-          ]
-        }
-        """.trimIndent()
+            """.trimIndent()
         val snap = (SnapshotParser.parse(unlimitedJson) as SnapshotParseResult.Success).snapshot
-        val favorites = listOf(
-            FavoriteMetricRef("acc-1", "5h"),
-            FavoriteMetricRef("acc-1", "weekly"),
-            FavoriteMetricRef("removed-acc", "5h"),
-        )
+        val favorites =
+            listOf(
+                FavoriteMetricRef("acc-1", "5h"),
+                FavoriteMetricRef("acc-1", "weekly"),
+                FavoriteMetricRef("removed-acc", "5h"),
+            )
         val muchLater = Instant.parse("2026-12-01T20:00:00Z")
 
-        val onlineEntries = CompanionWidgetStateMapper.buildEntries(
-            snapshot = snap,
-            favorites = favorites,
-            now = muchLater,
-            connectionOnline = true,
-        )
+        val onlineEntries =
+            CompanionWidgetStateMapper.buildEntries(
+                snapshot = snap,
+                favorites = favorites,
+                now = muchLater,
+                connectionOnline = true,
+            )
         assertFalse(onlineEntries[0].isStale)
         assertFalse(onlineEntries[0].isRemoved)
         assertTrue(onlineEntries[1].isUnavailable)
@@ -219,12 +236,13 @@ class WidgetSyncHealthAndRoutesTest {
         assertTrue(onlineEntries[2].isUnavailable)
         assertTrue(onlineEntries[2].isRemoved)
 
-        val offlineEntries = CompanionWidgetStateMapper.buildEntries(
-            snapshot = snap,
-            favorites = favorites,
-            now = muchLater,
-            connectionOnline = false,
-        )
+        val offlineEntries =
+            CompanionWidgetStateMapper.buildEntries(
+                snapshot = snap,
+                favorites = favorites,
+                now = muchLater,
+                connectionOnline = false,
+            )
         assertTrue("Offline sync must mark entries stale even with Unlimited TTL", offlineEntries[0].isStale)
         assertFalse(offlineEntries[0].isRemoved)
         assertTrue(offlineEntries[2].isRemoved)
@@ -285,200 +303,228 @@ class WidgetSyncHealthAndRoutesTest {
     }
 
     @Test
-    fun refreshWorkerPersistsFailureHealthAndClearsItOnSubsequentSuccess() = runBlocking {
-        val store = CompanionSqliteStore(appContext).apply { wipeAll() }
-        val validJson = readAsset("fixtures/snapshot-valid.json")
-        store.saveConfig(
-            isPaired = true,
-            demoMode = false,
-            hostUrl = "https://pc.tailnet.ts.net",
-            hostId = "host-worker",
-            transportMode = TransportMode.TAILSCALE,
-            favorites = listOf(FavoriteMetricRef("test-co-1", "5h")),
-        )
-        val vault = InMemoryVault(tailscaleToken = "valid-token-1234567890")
-        var failNext = true
-        var observedOnlineDuringWidgetUpdate: Boolean? = null
-        var observedIssueDuringWidgetUpdate: ConnectionIssue? = null
-        var currentNow = Instant.parse("2026-12-01T13:10:00Z")
-
-        val api = CompanionApiClient(object : CompanionTransport {
-            override fun execute(method: String, url: String, bearerToken: String?, jsonBody: String?): HttpResponseData {
-                return if (failNext) {
-                    HttpResponseData(401, """{"error":"unauthorized"}""")
-                } else {
-                    HttpResponseData(200, validJson)
-                }
-            }
-        })
-
-        CompanionRefreshWorker.dependencyProvider = { ctx ->
-            CompanionRefreshWorker.Dependencies(
-                store = CompanionSqliteStore(ctx),
-                fetcher = CompanionSnapshotFetcher(vault = vault, api = api),
-                clock = { currentNow },
-                hasNotificationPermission = { false },
-                postAlerts = { _, _ -> },
-                updateWidgets = {
-                    val verifyStore = CompanionSqliteStore(ctx)
-                    val loaded = verifyStore.load(includeWindowStates = false, includeAlertHistory = false)
-                    observedOnlineDuringWidgetUpdate = loaded.lastSyncOnline
-                    observedIssueDuringWidgetUpdate = loaded.lastConnectionIssue
-                    verifyStore.close()
-                },
+    fun refreshWorkerPersistsFailureHealthAndClearsItOnSubsequentSuccess() =
+        runBlocking {
+            val store = CompanionSqliteStore(appContext).apply { wipeAll() }
+            val validJson = readAsset("fixtures/snapshot-valid.json")
+            store.saveConfig(
+                isPaired = true,
+                demoMode = false,
+                hostUrl = "https://pc.tailnet.ts.net",
+                hostId = "host-worker",
+                transportMode = TransportMode.TAILSCALE,
+                favorites = listOf(FavoriteMetricRef("test-co-1", "5h")),
             )
+            val vault = InMemoryVault(tailscaleToken = "valid-token-1234567890")
+            var failNext = true
+            var observedOnlineDuringWidgetUpdate: Boolean? = null
+            var observedIssueDuringWidgetUpdate: ConnectionIssue? = null
+            var currentNow = Instant.parse("2026-12-01T13:10:00Z")
+
+            val api =
+                CompanionApiClient(
+                    object : CompanionTransport {
+                        override fun execute(
+                            method: String,
+                            url: String,
+                            bearerToken: String?,
+                            jsonBody: String?,
+                        ): HttpResponseData =
+                            if (failNext) {
+                                HttpResponseData(401, """{"error":"unauthorized"}""")
+                            } else {
+                                HttpResponseData(200, validJson)
+                            }
+                    },
+                )
+
+            CompanionRefreshWorker.dependencyProvider = { ctx ->
+                CompanionRefreshWorker.Dependencies(
+                    store = CompanionSqliteStore(ctx),
+                    fetcher = CompanionSnapshotFetcher(vault = vault, api = api),
+                    clock = { currentNow },
+                    hasNotificationPermission = { false },
+                    postAlerts = { _, _ -> },
+                    updateWidgets = {
+                        val verifyStore = CompanionSqliteStore(ctx)
+                        val loaded = verifyStore.load(includeWindowStates = false, includeAlertHistory = false)
+                        observedOnlineDuringWidgetUpdate = loaded.lastSyncOnline
+                        observedIssueDuringWidgetUpdate = loaded.lastConnectionIssue
+                        verifyStore.close()
+                    },
+                )
+            }
+
+            val failingWorker = TestListenableWorkerBuilder<CompanionRefreshWorker>(appContext).build()
+            assertEquals(ListenableWorker.Result.success(), failingWorker.doWork())
+
+            assertEquals(false, observedOnlineDuringWidgetUpdate)
+            assertEquals(ConnectionIssue.Revoked(ActiveChannel.TAILSCALE), observedIssueDuringWidgetUpdate)
+
+            val persistedAfterFail = store.load(includeWindowStates = false, includeAlertHistory = false)
+            assertFalse(persistedAfterFail.lastSyncOnline)
+            assertEquals(currentNow, persistedAfterFail.lastSyncAt)
+            assertEquals(ConnectionIssue.Revoked(ActiveChannel.TAILSCALE), persistedAfterFail.lastConnectionIssue)
+
+            // Subsequent success clears lastConnectionIssue and sets lastSyncOnline = true.
+            failNext = false
+            currentNow = Instant.parse("2026-12-01T13:20:00Z")
+            val recoveringWorker = TestListenableWorkerBuilder<CompanionRefreshWorker>(appContext).build()
+            assertEquals(ListenableWorker.Result.success(), recoveringWorker.doWork())
+
+            assertEquals(true, observedOnlineDuringWidgetUpdate)
+            assertNull(observedIssueDuringWidgetUpdate)
+
+            val persistedAfterSuccess = store.load(includeWindowStates = false, includeAlertHistory = false)
+            assertTrue(persistedAfterSuccess.lastSyncOnline)
+            assertEquals(currentNow, persistedAfterSuccess.lastSyncAt)
+            assertNull(persistedAfterSuccess.lastConnectionIssue)
+            store.close()
         }
 
-        val failingWorker = TestListenableWorkerBuilder<CompanionRefreshWorker>(appContext).build()
-        assertEquals(ListenableWorker.Result.success(), failingWorker.doWork())
-
-        assertEquals(false, observedOnlineDuringWidgetUpdate)
-        assertEquals(ConnectionIssue.Revoked(ActiveChannel.TAILSCALE), observedIssueDuringWidgetUpdate)
-
-        val persistedAfterFail = store.load(includeWindowStates = false, includeAlertHistory = false)
-        assertFalse(persistedAfterFail.lastSyncOnline)
-        assertEquals(currentNow, persistedAfterFail.lastSyncAt)
-        assertEquals(ConnectionIssue.Revoked(ActiveChannel.TAILSCALE), persistedAfterFail.lastConnectionIssue)
-
-        // Subsequent success clears lastConnectionIssue and sets lastSyncOnline = true.
-        failNext = false
-        currentNow = Instant.parse("2026-12-01T13:20:00Z")
-        val recoveringWorker = TestListenableWorkerBuilder<CompanionRefreshWorker>(appContext).build()
-        assertEquals(ListenableWorker.Result.success(), recoveringWorker.doWork())
-
-        assertEquals(true, observedOnlineDuringWidgetUpdate)
-        assertNull(observedIssueDuringWidgetUpdate)
-
-        val persistedAfterSuccess = store.load(includeWindowStates = false, includeAlertHistory = false)
-        assertTrue(persistedAfterSuccess.lastSyncOnline)
-        assertEquals(currentNow, persistedAfterSuccess.lastSyncAt)
-        assertNull(persistedAfterSuccess.lastConnectionIssue)
-        store.close()
-    }
-
     @Test
-    fun repositoryPersistsFailureSyncHealthAndClearsItOnSubsequentSuccess() = runBlocking {
-        val store = CompanionSqliteStore(appContext).apply { wipeAll() }
-        val validJson = readAsset("fixtures/snapshot-valid.json")
-        store.saveConfig(
-            isPaired = true,
-            demoMode = false,
-            hostUrl = "https://pc.tailnet.ts.net",
-            hostId = "host-repo",
-            transportMode = TransportMode.TAILSCALE,
-            favorites = listOf(FavoriteMetricRef("test-co-1", "5h")),
-        )
-        val vault = InMemoryVault(tailscaleToken = "valid-token-1234567890")
-        var failNext = true
-        var currentNow = Instant.parse("2026-12-01T13:30:00Z")
-
-        val api = CompanionApiClient(object : CompanionTransport {
-            override fun execute(method: String, url: String, bearerToken: String?, jsonBody: String?): HttpResponseData {
-                if (failNext) throw IOException("Host unreachable")
-                return HttpResponseData(200, validJson)
-            }
-        })
-
-        var observedOnlineOnWidgetUpdate: Boolean? = null
-        val repo = LiveCompanionRepository(
-            appContext = appContext,
-            sqliteStore = store,
-            vault = vault,
-            api = api,
-            fixtureReader = ::readAsset,
-            clock = { currentNow },
-            ioDispatcher = Dispatchers.Unconfined,
-            mainDispatcher = Dispatchers.Unconfined,
-            scheduleWork = {},
-            cancelWork = {},
-            notifyAlerts = {},
-            updateWidgets = {
-                observedOnlineOnWidgetUpdate = store.load(includeWindowStates = false, includeAlertHistory = false).lastSyncOnline
-            },
-        )
-
-        repo.refreshNowForTest()
-        assertEquals(false, observedOnlineOnWidgetUpdate)
-        val afterFail = store.load(includeWindowStates = false, includeAlertHistory = false)
-        assertFalse(afterFail.lastSyncOnline)
-        assertEquals(currentNow, afterFail.lastSyncAt)
-        assertTrue(afterFail.lastConnectionIssue is ConnectionIssue.TransportError)
-
-        failNext = false
-        currentNow = Instant.parse("2026-12-01T13:35:00Z")
-        repo.refreshNowForTest()
-        assertEquals(true, observedOnlineOnWidgetUpdate)
-        val afterSuccess = store.load(includeWindowStates = false, includeAlertHistory = false)
-        assertTrue(afterSuccess.lastSyncOnline)
-        assertEquals(currentNow, afterSuccess.lastSyncAt)
-        assertNull(afterSuccess.lastConnectionIssue)
-
-        repo.close()
-    }
-
-    @Test
-    fun widgetRefreshActionEnqueuesDeduplicatedImmediateWorkWithKeepPolicy() = runBlocking {
-        val store = CompanionSqliteStore(appContext).apply { wipeAll() }
-        val validJson = readAsset("fixtures/snapshot-valid.json")
-        store.saveConfig(
-            isPaired = true,
-            demoMode = false,
-            hostUrl = "https://pc.tailnet.ts.net",
-            hostId = "host-dedup",
-            transportMode = TransportMode.TAILSCALE,
-            favorites = listOf(FavoriteMetricRef("test-co-1", "5h")),
-        )
-        store.close()
-
-        val vault = InMemoryVault(tailscaleToken = "valid-token-1234567890")
-        val api = CompanionApiClient(object : CompanionTransport {
-            override fun execute(method: String, url: String, bearerToken: String?, jsonBody: String?) =
-                HttpResponseData(200, validJson)
-        })
-        val started = kotlinx.coroutines.CompletableDeferred<Unit>()
-        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
-        var workerRuns = 0
-
-        CompanionRefreshWorker.dependencyProvider = { ctx ->
-            CompanionRefreshWorker.Dependencies(
-                store = CompanionSqliteStore(ctx),
-                fetcher = CompanionSnapshotFetcher(vault = vault, api = api),
-                clock = { Instant.parse("2026-12-01T13:40:00Z") },
-                hasNotificationPermission = { false },
-                postAlerts = { _, _ -> },
-                updateWidgets = {
-                    workerRuns++
-                    started.complete(Unit)
-                    release.await()
-                },
+    fun repositoryPersistsFailureSyncHealthAndClearsItOnSubsequentSuccess() =
+        runBlocking {
+            val store = CompanionSqliteStore(appContext).apply { wipeAll() }
+            val validJson = readAsset("fixtures/snapshot-valid.json")
+            store.saveConfig(
+                isPaired = true,
+                demoMode = false,
+                hostUrl = "https://pc.tailnet.ts.net",
+                hostId = "host-repo",
+                transportMode = TransportMode.TAILSCALE,
+                favorites = listOf(FavoriteMetricRef("test-co-1", "5h")),
             )
+            val vault = InMemoryVault(tailscaleToken = "valid-token-1234567890")
+            var failNext = true
+            var currentNow = Instant.parse("2026-12-01T13:30:00Z")
+
+            val api =
+                CompanionApiClient(
+                    object : CompanionTransport {
+                        override fun execute(
+                            method: String,
+                            url: String,
+                            bearerToken: String?,
+                            jsonBody: String?,
+                        ): HttpResponseData {
+                            if (failNext) throw IOException("Host unreachable")
+                            return HttpResponseData(200, validJson)
+                        }
+                    },
+                )
+
+            var observedOnlineOnWidgetUpdate: Boolean? = null
+            val repo =
+                LiveCompanionRepository(
+                    appContext = appContext,
+                    sqliteStore = store,
+                    vault = vault,
+                    api = api,
+                    fixtureReader = ::readAsset,
+                    clock = { currentNow },
+                    ioDispatcher = Dispatchers.Unconfined,
+                    mainDispatcher = Dispatchers.Unconfined,
+                    scheduleWork = {},
+                    cancelWork = {},
+                    notifyAlerts = {},
+                    updateWidgets = {
+                        observedOnlineOnWidgetUpdate = store.load(includeWindowStates = false, includeAlertHistory = false).lastSyncOnline
+                    },
+                )
+
+            repo.refreshNowForTest()
+            assertEquals(false, observedOnlineOnWidgetUpdate)
+            val afterFail = store.load(includeWindowStates = false, includeAlertHistory = false)
+            assertFalse(afterFail.lastSyncOnline)
+            assertEquals(currentNow, afterFail.lastSyncAt)
+            assertTrue(afterFail.lastConnectionIssue is ConnectionIssue.TransportError)
+
+            failNext = false
+            currentNow = Instant.parse("2026-12-01T13:35:00Z")
+            repo.refreshNowForTest()
+            assertEquals(true, observedOnlineOnWidgetUpdate)
+            val afterSuccess = store.load(includeWindowStates = false, includeAlertHistory = false)
+            assertTrue(afterSuccess.lastSyncOnline)
+            assertEquals(currentNow, afterSuccess.lastSyncAt)
+            assertNull(afterSuccess.lastConnectionIssue)
+
+            repo.close()
         }
 
-        val config = Configuration.Builder()
-            .setExecutor(SynchronousExecutor())
-            .build()
-        WorkManagerTestInitHelper.initializeTestWorkManager(appContext, config)
-        val workManager = WorkManager.getInstance(appContext)
-        val fakeGlanceId = object : GlanceId {}
+    @Test
+    fun widgetRefreshActionEnqueuesDeduplicatedImmediateWorkWithKeepPolicy() =
+        runBlocking {
+            val store = CompanionSqliteStore(appContext).apply { wipeAll() }
+            val validJson = readAsset("fixtures/snapshot-valid.json")
+            store.saveConfig(
+                isPaired = true,
+                demoMode = false,
+                hostUrl = "https://pc.tailnet.ts.net",
+                hostId = "host-dedup",
+                transportMode = TransportMode.TAILSCALE,
+                favorites = listOf(FavoriteMetricRef("test-co-1", "5h")),
+            )
+            store.close()
 
-        RefreshWidgetAction().onAction(appContext, fakeGlanceId, actionParametersOf())
-        started.await()
+            val vault = InMemoryVault(tailscaleToken = "valid-token-1234567890")
+            val api =
+                CompanionApiClient(
+                    object : CompanionTransport {
+                        override fun execute(
+                            method: String,
+                            url: String,
+                            bearerToken: String?,
+                            jsonBody: String?,
+                        ) = HttpResponseData(200, validJson)
+                    },
+                )
+            val started = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+            var workerRuns = 0
 
-        val firstInfos = workManager.getWorkInfosForUniqueWork(CompanionRefreshWorker.IMMEDIATE_WORK_NAME).get()
-        assertEquals(1, firstInfos.size)
-        val firstId = firstInfos.single().id
-        assertEquals(WorkInfo.State.RUNNING, firstInfos.single().state)
+            CompanionRefreshWorker.dependencyProvider = { ctx ->
+                CompanionRefreshWorker.Dependencies(
+                    store = CompanionSqliteStore(ctx),
+                    fetcher = CompanionSnapshotFetcher(vault = vault, api = api),
+                    clock = { Instant.parse("2026-12-01T13:40:00Z") },
+                    hasNotificationPermission = { false },
+                    postAlerts = { _, _ -> },
+                    updateWidgets = {
+                        workerRuns++
+                        started.complete(Unit)
+                        release.await()
+                    },
+                )
+            }
 
-        // Second tap while running keeps the existing unique work item instead of stacking duplicates.
-        RefreshWidgetAction().onAction(appContext, fakeGlanceId, actionParametersOf())
-        val secondInfos = workManager.getWorkInfosForUniqueWork(CompanionRefreshWorker.IMMEDIATE_WORK_NAME).get()
-        assertEquals(1, secondInfos.size)
-        assertEquals(firstId, secondInfos.single().id)
-        assertEquals(1, workerRuns)
+            val config =
+                Configuration
+                    .Builder()
+                    .setExecutor(SynchronousExecutor())
+                    .build()
+            WorkManagerTestInitHelper.initializeTestWorkManager(appContext, config)
+            val workManager = WorkManager.getInstance(appContext)
+            val fakeGlanceId = object : GlanceId {}
 
-        release.complete(Unit)
-        Unit
-    }
+            RefreshWidgetAction().onAction(appContext, fakeGlanceId, actionParametersOf())
+            started.await()
+
+            val firstInfos = workManager.getWorkInfosForUniqueWork(CompanionRefreshWorker.IMMEDIATE_WORK_NAME).get()
+            assertEquals(1, firstInfos.size)
+            val firstId = firstInfos.single().id
+            assertEquals(WorkInfo.State.RUNNING, firstInfos.single().state)
+
+            // Second tap while running keeps the existing unique work item instead of stacking duplicates.
+            RefreshWidgetAction().onAction(appContext, fakeGlanceId, actionParametersOf())
+            val secondInfos = workManager.getWorkInfosForUniqueWork(CompanionRefreshWorker.IMMEDIATE_WORK_NAME).get()
+            assertEquals(1, secondInfos.size)
+            assertEquals(firstId, secondInfos.single().id)
+            assertEquals(1, workerRuns)
+
+            release.complete(Unit)
+            Unit
+        }
 
     @Test
     fun widgetIntentsAttachTypedDestinationsForUnpairedEmptyRemovedAndPresentStates() {
@@ -498,14 +544,16 @@ class WidgetSyncHealthAndRoutesTest {
 
         val validJson = readAsset("fixtures/snapshot-valid.json")
         val snap = (SnapshotParser.parse(validJson) as SnapshotParseResult.Success).snapshot
-        val entries = CompanionWidgetStateMapper.buildEntries(
-            snapshot = snap,
-            favorites = listOf(
-                FavoriteMetricRef("test-anti-2", "claude"),
-                FavoriteMetricRef("removed-acc", "5h"),
-            ),
-            now = Instant.parse("2026-12-01T12:41:00Z"),
-        )
+        val entries =
+            CompanionWidgetStateMapper.buildEntries(
+                snapshot = snap,
+                favorites =
+                    listOf(
+                        FavoriteMetricRef("test-anti-2", "claude"),
+                        FavoriteMetricRef("removed-acc", "5h"),
+                    ),
+                now = Instant.parse("2026-12-01T12:41:00Z"),
+            )
 
         val presentIntent = CompanionWidgetIntents.entryIntent(appContext, entries[0])
         assertEquals(

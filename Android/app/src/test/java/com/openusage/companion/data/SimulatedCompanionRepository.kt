@@ -29,11 +29,12 @@ class SimulatedCompanionRepository(
 
     override fun selectScenario(scenario: SimulationScenario) {
         val raw = fixtureReader(scenario.assetPath)
-        val now = when (scenario) {
-            SimulationScenario.VALID -> CompanionUiState.VALID_FIXTURE_NOW
-            SimulationScenario.OFFLINE_STALE -> CompanionUiState.STALE_FIXTURE_NOW
-            SimulationScenario.EMPTY -> CompanionUiState.VALID_FIXTURE_NOW
-        }
+        val now =
+            when (scenario) {
+                SimulationScenario.VALID -> CompanionUiState.VALID_FIXTURE_NOW
+                SimulationScenario.OFFLINE_STALE -> CompanionUiState.STALE_FIXTURE_NOW
+                SimulationScenario.EMPTY -> CompanionUiState.VALID_FIXTURE_NOW
+            }
         val online = scenario != SimulationScenario.OFFLINE_STALE
         if (scenario == SimulationScenario.VALID) {
             alertWindowStates.clear()
@@ -83,20 +84,22 @@ class SimulatedCompanionRepository(
             }
 
             is SnapshotParseResult.Success -> {
-                val merged = if (allowReplaceOlder) {
-                    parsed.snapshot
-                } else {
-                    preventTemporalRetraction(_state.value.snapshot, parsed.snapshot)
-                }
+                val merged =
+                    if (allowReplaceOlder) {
+                        parsed.snapshot
+                    } else {
+                        preventTemporalRetraction(_state.value.snapshot, parsed.snapshot)
+                    }
                 val current = _state.value
-                val newAlerts = evaluateAlerts(
-                    host = current.hostUrl,
-                    snapshot = merged,
-                    prefs = current.alertPrefs,
-                    now = now,
-                    connectionOnline = connectionOnline,
-                    ttl = merged.effectiveTtl(current.ttl),
-                )
+                val newAlerts =
+                    evaluateAlerts(
+                        host = current.hostUrl,
+                        snapshot = merged,
+                        prefs = current.alertPrefs,
+                        now = now,
+                        connectionOnline = connectionOnline,
+                        ttl = merged.effectiveTtl(current.ttl),
+                    )
                 _state.update { prev ->
                     prev.copy(
                         snapshot = merged,
@@ -110,7 +113,11 @@ class SimulatedCompanionRepository(
         }
     }
 
-    override fun pairWithHost(rawUrl: String, rawCode: String, onSuccess: () -> Unit): Boolean {
+    override fun pairWithHost(
+        rawUrl: String,
+        rawCode: String,
+        onSuccess: () -> Unit,
+    ): Boolean {
         val trimmedUrl = rawUrl.trim().trimEnd('/')
         val trimmedCode = rawCode.trim()
         val validationError = validatePairingInput(trimmedUrl, trimmedCode)
@@ -193,24 +200,32 @@ class SimulatedCompanionRepository(
         reevaluateCurrentAlerts()
     }
 
-    override fun updateAlertWindow(window: AlertWindow, enabled: Boolean) {
+    override fun updateAlertWindow(
+        window: AlertWindow,
+        enabled: Boolean,
+    ) {
         _state.update { prev ->
-            val updated = when (window) {
-                AlertWindow.FIVE_HOURS -> prev.alertPrefs.copy(enable5hWindow = enabled)
-                AlertWindow.WEEKLY -> prev.alertPrefs.copy(enableWeeklyWindow = enabled)
-            }
+            val updated =
+                when (window) {
+                    AlertWindow.FIVE_HOURS -> prev.alertPrefs.copy(enable5hWindow = enabled)
+                    AlertWindow.WEEKLY -> prev.alertPrefs.copy(enableWeeklyWindow = enabled)
+                }
             prev.copy(alertPrefs = updated)
         }
         reevaluateCurrentAlerts()
     }
 
-    override fun updateAlertBand(band: AlertBand, enabled: Boolean) {
+    override fun updateAlertBand(
+        band: AlertBand,
+        enabled: Boolean,
+    ) {
         _state.update { prev ->
-            val updatedBands = if (enabled) {
-                prev.alertPrefs.enabledRemainingBands + band
-            } else {
-                prev.alertPrefs.enabledRemainingBands - band
-            }
+            val updatedBands =
+                if (enabled) {
+                    prev.alertPrefs.enabledRemainingBands + band
+                } else {
+                    prev.alertPrefs.enabledRemainingBands - band
+                }
             prev.copy(alertPrefs = prev.alertPrefs.copy(enabledRemainingBands = updatedBands))
         }
         reevaluateCurrentAlerts()
@@ -223,16 +238,20 @@ class SimulatedCompanionRepository(
         reevaluateCurrentAlerts()
     }
 
-    override fun addOrReplaceFavorite(candidate: FavoriteMetricRef, replaceIndex: Int?) {
+    override fun addOrReplaceFavorite(
+        candidate: FavoriteMetricRef,
+        replaceIndex: Int?,
+    ) {
         _state.update { current ->
             if (current.favorites.contains(candidate)) return@update current
-            val updated = when {
-                current.favorites.size < CompanionUiState.MAX_FAVORITES -> current.favorites + candidate
-                replaceIndex != null && replaceIndex in current.favorites.indices ->
-                    current.favorites.toMutableList().also { list -> list[replaceIndex] = candidate }
+            val updated =
+                when {
+                    current.favorites.size < CompanionUiState.MAX_FAVORITES -> current.favorites + candidate
+                    replaceIndex != null && replaceIndex in current.favorites.indices ->
+                        current.favorites.toMutableList().also { list -> list[replaceIndex] = candidate }
 
-                else -> current.favorites
-            }
+                    else -> current.favorites
+                }
             current.copy(favorites = updated)
         }
     }
@@ -243,7 +262,10 @@ class SimulatedCompanionRepository(
         }
     }
 
-    override fun moveFavorite(fromIndex: Int, toIndex: Int) {
+    override fun moveFavorite(
+        fromIndex: Int,
+        toIndex: Int,
+    ) {
         _state.update { current ->
             if (fromIndex !in current.favorites.indices || toIndex !in current.favorites.indices) {
                 return@update current
@@ -268,14 +290,15 @@ class SimulatedCompanionRepository(
     private fun reevaluateCurrentAlerts() {
         val current = _state.value
         val snap = current.snapshot ?: return
-        val newAlerts = evaluateAlerts(
-            host = current.hostUrl,
-            snapshot = snap,
-            prefs = current.alertPrefs,
-            now = current.now,
-            connectionOnline = current.connectionOnline,
-            ttl = current.ttl,
-        )
+        val newAlerts =
+            evaluateAlerts(
+                host = current.hostUrl,
+                snapshot = snap,
+                prefs = current.alertPrefs,
+                now = current.now,
+                connectionOnline = current.connectionOnline,
+                ttl = current.ttl,
+            )
         if (newAlerts.isNotEmpty()) {
             _state.update { prev ->
                 prev.copy(
@@ -293,26 +316,31 @@ class SimulatedCompanionRepository(
         connectionOnline: Boolean,
         ttl: java.time.Duration?,
     ): List<LocalAlertRecord> {
-        val result = AlertEvaluator.evaluatePure(
-            host = host,
-            snapshot = snapshot,
-            prefs = prefs,
-            now = now,
-            connectionOnline = connectionOnline,
-            ttl = ttl,
-            existingStates = alertWindowStates,
-        )
+        val result =
+            AlertEvaluator.evaluatePure(
+                host = host,
+                snapshot = snapshot,
+                prefs = prefs,
+                now = now,
+                connectionOnline = connectionOnline,
+                ttl = ttl,
+                existingStates = alertWindowStates,
+            )
         alertWindowStates.putAll(result.updatedStates)
         return result.emitted
     }
 
-    private fun validatePairingInput(url: String, code: String): String? {
+    private fun validatePairingInput(
+        url: String,
+        code: String,
+    ): String? {
         if (url.isBlank()) return "Informe o endereço HTTPS do PC na tailnet."
-        val uri = try {
-            URI(url)
-        } catch (_: Exception) {
-            return "Endereço inválido."
-        }
+        val uri =
+            try {
+                URI(url)
+            } catch (_: Exception) {
+                return "Endereço inválido."
+            }
         if (uri.scheme?.lowercase() != "https") {
             return "Use apenas HTTPS privado do Tailscale Serve (sem HTTP)."
         }
@@ -334,7 +362,10 @@ class SimulatedCompanionRepository(
             val appContext = context.applicationContext
             return SimulatedCompanionRepository(
                 fixtureReader = { assetPath ->
-                    appContext.assets.open(assetPath).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                    appContext.assets
+                        .open(assetPath)
+                        .bufferedReader(Charsets.UTF_8)
+                        .use { it.readText() }
                 },
             )
         }

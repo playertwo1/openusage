@@ -51,62 +51,66 @@ class LiveCompanionRepository(
     private val updateWidgets: suspend () -> Unit = { CompanionGlanceWidget.updateAll(appContext) },
     private val isWifiConnected: () -> Boolean = { true },
 ) : CompanionRepository {
-
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val closed = AtomicBoolean(false)
     private val sessionLock = Any()
+
     @Volatile
     private var sessionEpoch = 0L
     private val activeSessionJobs = mutableSetOf<Job>()
     private val refreshInFlight = AtomicBoolean(false)
     private val pairingInFlight = AtomicBoolean(false)
-    private val snapshotFetcher = CompanionSnapshotFetcher(
-        vault = vault,
-        api = api,
-        lanClient = lanClient,
-        bluetoothClient = bluetoothClient,
-        isWifiConnected = isWifiConnected,
-        ioDispatcher = ioDispatcher,
-    )
+    private val snapshotFetcher =
+        CompanionSnapshotFetcher(
+            vault = vault,
+            api = api,
+            lanClient = lanClient,
+            bluetoothClient = bluetoothClient,
+            isWifiConnected = isWifiConnected,
+            ioDispatcher = ioDispatcher,
+        )
     private val _state: MutableStateFlow<CompanionUiState>
     override val state: StateFlow<CompanionUiState>
 
     init {
         val persisted = sqliteStore.load(includeWindowStates = false)
-        val parsedSnapshot = persisted.lastSnapshotJson
-            ?.let { SnapshotParser.parse(it) as? SnapshotParseResult.Success }
-            ?.snapshot
+        val parsedSnapshot =
+            persisted.lastSnapshotJson
+                ?.let { SnapshotParser.parse(it) as? SnapshotParseResult.Success }
+                ?.snapshot
         val hasPerm = CompanionNotificationHelper.hasPermission(appContext)
         val credentials = snapshotFetcher.inspectCredentials()
-        _state = MutableStateFlow(
-            CompanionUiState(
-                isPaired = persisted.isPaired,
-                demoMode = persisted.demoMode,
-                hostUrl = persisted.hostUrl,
-                hostId = persisted.hostId,
-                bluetoothDeviceAddress = persisted.bluetoothDeviceAddress,
-                bluetoothHostLabel = persisted.bluetoothHostLabel,
-                transportMode = persisted.transportMode,
-                activeChannel = ActiveChannel.LAST_READING,
-                connectionOnline = false,
-                snapshot = parsedSnapshot,
-                hasTailscaleToken = credentials.hasTailscaleToken,
-                hasBluetoothToken = credentials.hasBluetoothToken,
-                hasLanToken = credentials.hasLanToken,
-                alertPrefs = AlertPreferences(
-                    alertsEnabled = persisted.alertsEnabled,
-                    enable5hWindow = persisted.enable5hWindow,
-                    enableWeeklyWindow = persisted.enableWeeklyWindow,
-                    enabledRemainingBands = persisted.enabledRemainingBands,
-                    enableResetNotifications = persisted.enableResetNotifications,
-                    notificationsPermissionGranted = hasPerm,
+        _state =
+            MutableStateFlow(
+                CompanionUiState(
+                    isPaired = persisted.isPaired,
+                    demoMode = persisted.demoMode,
+                    hostUrl = persisted.hostUrl,
+                    hostId = persisted.hostId,
+                    bluetoothDeviceAddress = persisted.bluetoothDeviceAddress,
+                    bluetoothHostLabel = persisted.bluetoothHostLabel,
+                    transportMode = persisted.transportMode,
+                    activeChannel = ActiveChannel.LAST_READING,
+                    connectionOnline = false,
+                    snapshot = parsedSnapshot,
+                    hasTailscaleToken = credentials.hasTailscaleToken,
+                    hasBluetoothToken = credentials.hasBluetoothToken,
+                    hasLanToken = credentials.hasLanToken,
+                    alertPrefs =
+                        AlertPreferences(
+                            alertsEnabled = persisted.alertsEnabled,
+                            enable5hWindow = persisted.enable5hWindow,
+                            enableWeeklyWindow = persisted.enableWeeklyWindow,
+                            enabledRemainingBands = persisted.enabledRemainingBands,
+                            enableResetNotifications = persisted.enableResetNotifications,
+                            notificationsPermissionGranted = hasPerm,
+                        ),
+                    alertHistory = persisted.alertHistory,
+                    favorites = persisted.favorites,
+                    now = clock(),
+                    zoneId = ZoneId.systemDefault(),
                 ),
-                alertHistory = persisted.alertHistory,
-                favorites = persisted.favorites,
-                now = clock(),
-                zoneId = ZoneId.systemDefault(),
-            ),
-        )
+            )
         state = _state.asStateFlow()
         if (persisted.demoMode) {
             selectScenario(SimulationScenario.VALID)
@@ -115,11 +119,12 @@ class LiveCompanionRepository(
 
     override fun selectScenario(scenario: SimulationScenario) {
         val raw = fixtureReader(scenario.assetPath)
-        val now = when (scenario) {
-            SimulationScenario.VALID -> CompanionUiState.VALID_FIXTURE_NOW
-            SimulationScenario.OFFLINE_STALE -> CompanionUiState.STALE_FIXTURE_NOW
-            SimulationScenario.EMPTY -> CompanionUiState.VALID_FIXTURE_NOW
-        }
+        val now =
+            when (scenario) {
+                SimulationScenario.VALID -> CompanionUiState.VALID_FIXTURE_NOW
+                SimulationScenario.OFFLINE_STALE -> CompanionUiState.STALE_FIXTURE_NOW
+                SimulationScenario.EMPTY -> CompanionUiState.VALID_FIXTURE_NOW
+            }
         val online = scenario != SimulationScenario.OFFLINE_STALE
         val parsed = (SnapshotParser.parse(raw) as? SnapshotParseResult.Success)?.snapshot
         if (scenario == SimulationScenario.VALID) {
@@ -151,20 +156,25 @@ class LiveCompanionRepository(
         }
         persistConfig()
         if (parsed != null) {
-            val commit = sqliteStore.evaluateAndCommitSnapshot(
-                host = CompanionUiState.DEFAULT_SIMULATED_HOST,
-                incomingSnapshot = parsed,
-                now = now,
-                connectionOnline = online,
-                ttl = parsed.effectiveTtl(_state.value.ttl),
-                notificationsPermissionGranted = _state.value.alertPrefs.notificationsPermissionGranted,
-            )
+            val commit =
+                sqliteStore.evaluateAndCommitSnapshot(
+                    host = CompanionUiState.DEFAULT_SIMULATED_HOST,
+                    incomingSnapshot = parsed,
+                    now = now,
+                    connectionOnline = online,
+                    ttl = parsed.effectiveTtl(_state.value.ttl),
+                    notificationsPermissionGranted = _state.value.alertPrefs.notificationsPermissionGranted,
+                )
             _state.update { it.copy(alertHistory = commit.alertHistory) }
             scope.launch { updateWidgets() }
         }
     }
 
-    override fun pairWithHost(rawUrl: String, rawCode: String, onSuccess: () -> Unit): Boolean {
+    override fun pairWithHost(
+        rawUrl: String,
+        rawCode: String,
+        onSuccess: () -> Unit,
+    ): Boolean {
         val validatedUrl = api.validateHostUrl(rawUrl)
         if (validatedUrl == null) {
             _state.update {
@@ -207,10 +217,11 @@ class LiveCompanionRepository(
     }
 
     override fun scanBluetoothHosts() {
-        val ble = bluetoothClient ?: run {
-            _state.update { it.copy(bluetoothError = "Bluetooth indisponível neste aparelho.") }
-            return
-        }
+        val ble =
+            bluetoothClient ?: run {
+                _state.update { it.copy(bluetoothError = "Bluetooth indisponível neste aparelho.") }
+                return
+            }
         launchSessionJob(
             onBeforeStart = {
                 _state.update { it.copy(isScanningBluetooth = true, bluetoothError = null) }
@@ -225,11 +236,12 @@ class LiveCompanionRepository(
                             it.copy(
                                 isScanningBluetooth = false,
                                 discoveredBluetoothHosts = hosts,
-                                bluetoothError = if (hosts.isEmpty()) {
-                                    "Nenhum notebook com OpenUsage Bluetooth ativo encontrado."
-                                } else {
-                                    null
-                                },
+                                bluetoothError =
+                                    if (hosts.isEmpty()) {
+                                        "Nenhum notebook com OpenUsage Bluetooth ativo encontrado."
+                                    } else {
+                                        null
+                                    },
                             )
                         }
                     },
@@ -253,10 +265,11 @@ class LiveCompanionRepository(
         rawCode: String,
         onSuccess: () -> Unit,
     ) {
-        val ble = bluetoothClient ?: run {
-            _state.update { it.copy(bluetoothError = "Bluetooth indisponível neste aparelho.") }
-            return
-        }
+        val ble =
+            bluetoothClient ?: run {
+                _state.update { it.copy(bluetoothError = "Bluetooth indisponível neste aparelho.") }
+                return
+            }
         if (deviceAddress.isBlank()) {
             _state.update { it.copy(bluetoothError = "Selecione o notebook encontrado por Bluetooth.") }
             return
@@ -289,8 +302,14 @@ class LiveCompanionRepository(
     }
 
     private sealed interface PairOutcome {
-        data class Success(val token: String, val hostId: String) : PairOutcome
-        data class Failed(val message: String) : PairOutcome
+        data class Success(
+            val token: String,
+            val hostId: String,
+        ) : PairOutcome
+
+        data class Failed(
+            val message: String,
+        ) : PairOutcome
     }
 
     private fun launchPairing(
@@ -314,42 +333,44 @@ class LiveCompanionRepository(
             try {
                 when (val result = performPair()) {
                     is PairOutcome.Success -> {
-                        committed = synchronized(sessionLock) {
-                            if (!isSessionCurrent(epoch) || !isActive) return@synchronized false
-                            val prev = _state.value
-                            if (isHostConflict(prev, result.hostId)) {
-                                _state.update { setError(it, hostConflictMessage) }
-                                return@synchronized false
+                        committed =
+                            synchronized(sessionLock) {
+                                if (!isSessionCurrent(epoch) || !isActive) return@synchronized false
+                                val prev = _state.value
+                                if (isHostConflict(prev, result.hostId)) {
+                                    _state.update { setError(it, hostConflictMessage) }
+                                    return@synchronized false
+                                }
+                                try {
+                                    saveToken(result.token)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    _state.update { setError(it, keystoreErrorMessage) }
+                                    return@synchronized false
+                                }
+                                val credentials = snapshotFetcher.inspectCredentials()
+                                _state.update { current ->
+                                    setError(
+                                        applyPairedState(current, result).copy(
+                                            isPaired = true,
+                                            demoMode = false,
+                                            activeChannel = channel,
+                                            connectionOnline = true,
+                                            connectionIssue = null,
+                                            schemaWarning = null,
+                                            hasTailscaleToken = credentials.hasTailscaleToken,
+                                            hasBluetoothToken = credentials.hasBluetoothToken,
+                                            hasLanToken = credentials.hasLanToken,
+                                        ),
+                                        null,
+                                    )
+                                }
+                                persistConfig()
+                                sqliteStore.saveLastReachableChannel(channel)
+                                scheduleWork()
+                                true
                             }
-                            try {
-                                saveToken(result.token)
-                            } catch (e: Exception) {
-                                if (e is CancellationException) throw e
-                                _state.update { setError(it, keystoreErrorMessage) }
-                                return@synchronized false
-                            }
-                            val credentials = snapshotFetcher.inspectCredentials()
-                            _state.update { current ->
-                                setError(
-                                    applyPairedState(current, result).copy(
-                                        isPaired = true,
-                                        demoMode = false,
-                                        activeChannel = channel,
-                                        connectionOnline = true,
-                                        connectionIssue = null,
-                                        schemaWarning = null,
-                                        hasTailscaleToken = credentials.hasTailscaleToken,
-                                        hasBluetoothToken = credentials.hasBluetoothToken,
-                                        hasLanToken = credentials.hasLanToken,
-                                    ),
-                                    null,
-                                )
-                            }
-                            persistConfig()
-                            sqliteStore.saveLastReachableChannel(channel)
-                            scheduleWork()
-                            true
-                        }
                     }
 
                     is PairOutcome.Failed -> {
@@ -369,9 +390,10 @@ class LiveCompanionRepository(
             }
             if (!committed) return@launchSessionJob
             withContext(mainDispatcher) {
-                val shouldNotifySuccess = synchronized(sessionLock) {
-                    isSessionCurrent(epoch) && isActive
-                }
+                val shouldNotifySuccess =
+                    synchronized(sessionLock) {
+                        isSessionCurrent(epoch) && isActive
+                    }
                 if (shouldNotifySuccess) {
                     onSuccess()
                 }
@@ -394,11 +416,12 @@ class LiveCompanionRepository(
         val credentials = snapshotFetcher.inspectCredentials()
         _state.update { prev ->
             val stillHasTailscale = prev.hostUrl.isNotBlank() && credentials.hasTailscaleToken
-            val updatedMode = when (prev.transportMode) {
-                TransportMode.BLUETOOTH -> TransportMode.AUTO
-                TransportMode.WIFI -> if (prev.hostId.isNotBlank() && credentials.hasLanToken) prev.transportMode else TransportMode.AUTO
-                else -> prev.transportMode
-            }
+            val updatedMode =
+                when (prev.transportMode) {
+                    TransportMode.BLUETOOTH -> TransportMode.AUTO
+                    TransportMode.WIFI -> if (prev.hostId.isNotBlank() && credentials.hasLanToken) prev.transportMode else TransportMode.AUTO
+                    else -> prev.transportMode
+                }
             prev.copy(
                 bluetoothDeviceAddress = "",
                 bluetoothHostLabel = "",
@@ -408,18 +431,20 @@ class LiveCompanionRepository(
                 hasTailscaleToken = credentials.hasTailscaleToken,
                 hasBluetoothToken = credentials.hasBluetoothToken,
                 hasLanToken = credentials.hasLanToken,
-                connectionIssue = if (prev.connectionIssue is ConnectionIssue.Revoked &&
-                    prev.connectionIssue.channel == ActiveChannel.BLUETOOTH
-                ) {
-                    null
-                } else {
-                    prev.connectionIssue
-                },
-                activeChannel = if (prev.activeChannel == ActiveChannel.BLUETOOTH) {
-                    ActiveChannel.LAST_READING
-                } else {
-                    prev.activeChannel
-                },
+                connectionIssue =
+                    if (prev.connectionIssue is ConnectionIssue.Revoked &&
+                        prev.connectionIssue.channel == ActiveChannel.BLUETOOTH
+                    ) {
+                        null
+                    } else {
+                        prev.connectionIssue
+                    },
+                activeChannel =
+                    if (prev.activeChannel == ActiveChannel.BLUETOOTH) {
+                        ActiveChannel.LAST_READING
+                    } else {
+                        prev.activeChannel
+                    },
                 connectionOnline = if (prev.activeChannel == ActiveChannel.BLUETOOTH) false else prev.connectionOnline,
                 transientNotice = "Pareamento Bluetooth removido.",
             )
@@ -510,9 +535,10 @@ class LiveCompanionRepository(
             if (closed.get() || !canStart()) return null
             epoch = sessionEpoch
             onBeforeStart()
-            job = scope.launch(start = CoroutineStart.LAZY) {
-                block(epoch)
-            }
+            job =
+                scope.launch(start = CoroutineStart.LAZY) {
+                    block(epoch)
+                }
             activeSessionJobs.add(job)
         }
         job.invokeOnCompletion {
@@ -547,16 +573,17 @@ class LiveCompanionRepository(
         }
         try {
             val now = clock()
-            val outcome = snapshotFetcher.fetch(
-                SnapshotFetchRequest(
-                    hostUrl = current.hostUrl,
-                    hostId = current.hostId,
-                    bluetoothDeviceAddress = current.bluetoothDeviceAddress,
-                    transportMode = current.transportMode,
-                    allowBluetooth = true,
-                    preferredChannel = preferredChannel,
-                ),
-            )
+            val outcome =
+                snapshotFetcher.fetch(
+                    SnapshotFetchRequest(
+                        hostUrl = current.hostUrl,
+                        hostId = current.hostId,
+                        bluetoothDeviceAddress = current.bluetoothDeviceAddress,
+                        transportMode = current.transportMode,
+                        allowBluetooth = true,
+                        preferredChannel = preferredChannel,
+                    ),
+                )
 
             var shouldUpdateWidgets = false
             synchronized(sessionLock) {
@@ -610,18 +637,23 @@ class LiveCompanionRepository(
         }
     }
 
-    private fun applyRemoteSnapshot(rawJson: String, channel: ActiveChannel, now: Instant) {
+    private fun applyRemoteSnapshot(
+        rawJson: String,
+        channel: ActiveChannel,
+        now: Instant,
+    ) {
         when (val parsed = SnapshotParser.parse(rawJson)) {
             is SnapshotParseResult.Success -> {
                 val prev = _state.value
-                val commit = sqliteStore.evaluateAndCommitSnapshot(
-                    host = prev.canonicalHostKey,
-                    incomingSnapshot = parsed.snapshot,
-                    now = now,
-                    connectionOnline = true,
-                    ttl = parsed.snapshot.effectiveTtl(prev.ttl),
-                    notificationsPermissionGranted = prev.alertPrefs.notificationsPermissionGranted,
-                )
+                val commit =
+                    sqliteStore.evaluateAndCommitSnapshot(
+                        host = prev.canonicalHostKey,
+                        incomingSnapshot = parsed.snapshot,
+                        now = now,
+                        connectionOnline = true,
+                        ttl = parsed.snapshot.effectiveTtl(prev.ttl),
+                        notificationsPermissionGranted = prev.alertPrefs.notificationsPermissionGranted,
+                    )
                 sqliteStore.saveLastReachableChannel(channel)
                 notifyAlerts(commit.newAlerts)
                 _state.update { current ->
@@ -668,24 +700,32 @@ class LiveCompanionRepository(
         persistConfig()
     }
 
-    override fun updateAlertWindow(window: AlertWindow, enabled: Boolean) {
+    override fun updateAlertWindow(
+        window: AlertWindow,
+        enabled: Boolean,
+    ) {
         _state.update { prev ->
-            val updated = when (window) {
-                AlertWindow.FIVE_HOURS -> prev.alertPrefs.copy(enable5hWindow = enabled)
-                AlertWindow.WEEKLY -> prev.alertPrefs.copy(enableWeeklyWindow = enabled)
-            }
+            val updated =
+                when (window) {
+                    AlertWindow.FIVE_HOURS -> prev.alertPrefs.copy(enable5hWindow = enabled)
+                    AlertWindow.WEEKLY -> prev.alertPrefs.copy(enableWeeklyWindow = enabled)
+                }
             prev.copy(alertPrefs = updated)
         }
         persistConfig()
     }
 
-    override fun updateAlertBand(band: AlertBand, enabled: Boolean) {
+    override fun updateAlertBand(
+        band: AlertBand,
+        enabled: Boolean,
+    ) {
         _state.update { prev ->
-            val updatedBands = if (enabled) {
-                prev.alertPrefs.enabledRemainingBands + band
-            } else {
-                prev.alertPrefs.enabledRemainingBands - band
-            }
+            val updatedBands =
+                if (enabled) {
+                    prev.alertPrefs.enabledRemainingBands + band
+                } else {
+                    prev.alertPrefs.enabledRemainingBands - band
+                }
             prev.copy(alertPrefs = prev.alertPrefs.copy(enabledRemainingBands = updatedBands))
         }
         persistConfig()
@@ -693,28 +733,34 @@ class LiveCompanionRepository(
 
     override fun updateNotificationPermission(granted: Boolean) {
         _state.update { current ->
-            val effectiveGranted = when {
-                current.demoMode -> granted
-                granted -> true
-                else -> CompanionNotificationHelper.hasPermission(appContext)
-            }
+            val effectiveGranted =
+                when {
+                    current.demoMode -> granted
+                    granted -> true
+                    else -> CompanionNotificationHelper.hasPermission(appContext)
+                }
             current.copy(
-                alertPrefs = current.alertPrefs.copy(
-                    notificationsPermissionGranted = effectiveGranted,
-                ),
+                alertPrefs =
+                    current.alertPrefs.copy(
+                        notificationsPermissionGranted = effectiveGranted,
+                    ),
             )
         }
     }
 
-    override fun addOrReplaceFavorite(candidate: FavoriteMetricRef, replaceIndex: Int?) {
+    override fun addOrReplaceFavorite(
+        candidate: FavoriteMetricRef,
+        replaceIndex: Int?,
+    ) {
         _state.update { current ->
             if (current.favorites.contains(candidate)) return@update current
-            val updated = when {
-                current.favorites.size < CompanionUiState.MAX_FAVORITES -> current.favorites + candidate
-                replaceIndex != null && replaceIndex in current.favorites.indices ->
-                    current.favorites.toMutableList().also { list -> list[replaceIndex] = candidate }
-                else -> current.favorites
-            }
+            val updated =
+                when {
+                    current.favorites.size < CompanionUiState.MAX_FAVORITES -> current.favorites + candidate
+                    replaceIndex != null && replaceIndex in current.favorites.indices ->
+                        current.favorites.toMutableList().also { list -> list[replaceIndex] = candidate }
+                    else -> current.favorites
+                }
             current.copy(favorites = updated)
         }
         persistConfig()
@@ -729,7 +775,10 @@ class LiveCompanionRepository(
         scope.launch { updateWidgets() }
     }
 
-    override fun moveFavorite(fromIndex: Int, toIndex: Int) {
+    override fun moveFavorite(
+        fromIndex: Int,
+        toIndex: Int,
+    ) {
         _state.update { current ->
             if (fromIndex !in current.favorites.indices || toIndex !in current.favorites.indices) return@update current
             val list = current.favorites.toMutableList()
@@ -796,11 +845,17 @@ class LiveCompanionRepository(
                 vault = KeystoreSecretVault(app),
                 api = CompanionApiClient(),
                 bluetoothClient = BluetoothCompanionClient(AndroidBleGattTransport(app)),
-                lanClient = LanCompanionClient(
-                    loadCachedAddress = sqliteStore::loadLastLanHostAddress,
-                    saveCachedAddress = sqliteStore::saveLastLanHostAddress,
-                ),
-                fixtureReader = { path -> app.assets.open(path).bufferedReader(Charsets.UTF_8).use { it.readText() } },
+                lanClient =
+                    LanCompanionClient(
+                        loadCachedAddress = sqliteStore::loadLastLanHostAddress,
+                        saveCachedAddress = sqliteStore::saveLastLanHostAddress,
+                    ),
+                fixtureReader = { path ->
+                    app.assets
+                        .open(path)
+                        .bufferedReader(Charsets.UTF_8)
+                        .use { it.readText() }
+                },
                 isWifiConnected = { isWifiTransportActive(app) },
             )
         }

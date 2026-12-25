@@ -21,25 +21,26 @@ import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
 
 class QrScannerOverlayTest {
-
     @Test
     fun lateProviderCallbackAfterDisposeSkipsBindingAndShutsDownExecutorOnce() {
         val events = mutableListOf<String>()
-        val guard = QrScannerLifecycleGuard(
-            shutdownExecutor = { events.add("shutdownExecutor") },
-        )
+        val guard =
+            QrScannerLifecycleGuard(
+                shutdownExecutor = { events.add("shutdownExecutor") },
+            )
 
         guard.dispose()
         assertTrue(guard.isDisposed)
         assertFalse(guard.shouldAnalyzeFrame())
 
-        val bound = guard.onProviderReady {
-            events.add("bind")
-            BoundCameraSession(
-                clearAnalyzer = { events.add("clearAnalyzer") },
-                unbindAll = { events.add("unbindAll") },
-            )
-        }
+        val bound =
+            guard.onProviderReady {
+                events.add("bind")
+                BoundCameraSession(
+                    clearAnalyzer = { events.add("clearAnalyzer") },
+                    unbindAll = { events.add("unbindAll") },
+                )
+            }
 
         assertFalse(bound)
         assertEquals(listOf("shutdownExecutor"), events)
@@ -48,17 +49,19 @@ class QrScannerOverlayTest {
     @Test
     fun disposeAfterBindClearsAnalyzerBeforeUnbindAllThenShutsDownExecutorAndIsIdempotent() {
         val events = mutableListOf<String>()
-        val guard = QrScannerLifecycleGuard(
-            shutdownExecutor = { events.add("shutdownExecutor") },
-        )
-
-        val bound = guard.onProviderReady {
-            events.add("bind")
-            BoundCameraSession(
-                clearAnalyzer = { events.add("clearAnalyzer") },
-                unbindAll = { events.add("unbindAll") },
+        val guard =
+            QrScannerLifecycleGuard(
+                shutdownExecutor = { events.add("shutdownExecutor") },
             )
-        }
+
+        val bound =
+            guard.onProviderReady {
+                events.add("bind")
+                BoundCameraSession(
+                    clearAnalyzer = { events.add("clearAnalyzer") },
+                    unbindAll = { events.add("unbindAll") },
+                )
+            }
 
         assertTrue(bound)
         assertTrue(guard.shouldAnalyzeFrame())
@@ -75,10 +78,11 @@ class QrScannerOverlayTest {
     @Test
     fun dispatchDecodedQrRespectsDisposalAndHandledState() {
         val handled = AtomicBoolean(false)
-        val guard = QrScannerLifecycleGuard(
-            handled = handled,
-            shutdownExecutor = {},
-        )
+        val guard =
+            QrScannerLifecycleGuard(
+                handled = handled,
+                shutdownExecutor = {},
+            )
         val received = mutableListOf<String>()
 
         // Rejected QR keeps scanning open.
@@ -168,41 +172,48 @@ class QrScannerOverlayTest {
 
         val scratch = LuminanceScratchBuffer()
         val reader = QRCodeReader()
-        val hints = mapOf(
-            DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
-            DecodeHintType.TRY_HARDER to true,
-        )
+        val hints =
+            mapOf(
+                DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
+                DecodeHintType.TRY_HARDER to true,
+            )
 
-        val firstBuffer = scratch.copyFrom(
-            buffer = ByteBuffer.wrap(stridedPlane),
-            width = width,
-            height = height,
-            rowStride = rowStride,
-        )
-        val firstDecoded = reader.decode(
-            BinaryBitmap(
-                HybridBinarizer(
-                    PlanarYUVLuminanceSource(firstBuffer, width, height, 0, 0, width, height, false),
-                ),
-            ),
-            hints,
-        ).text
+        val firstBuffer =
+            scratch.copyFrom(
+                buffer = ByteBuffer.wrap(stridedPlane),
+                width = width,
+                height = height,
+                rowStride = rowStride,
+            )
+        val firstDecoded =
+            reader
+                .decode(
+                    BinaryBitmap(
+                        HybridBinarizer(
+                            PlanarYUVLuminanceSource(firstBuffer, width, height, 0, 0, width, height, false),
+                        ),
+                    ),
+                    hints,
+                ).text
         reader.reset()
 
-        val secondBuffer = scratch.copyFrom(
-            buffer = ByteBuffer.wrap(stridedPlane),
-            width = width,
-            height = height,
-            rowStride = rowStride,
-        )
-        val secondDecoded = reader.decode(
-            BinaryBitmap(
-                HybridBinarizer(
-                    PlanarYUVLuminanceSource(secondBuffer, width, height, 0, 0, width, height, false),
-                ),
-            ),
-            hints,
-        ).text
+        val secondBuffer =
+            scratch.copyFrom(
+                buffer = ByteBuffer.wrap(stridedPlane),
+                width = width,
+                height = height,
+                rowStride = rowStride,
+            )
+        val secondDecoded =
+            reader
+                .decode(
+                    BinaryBitmap(
+                        HybridBinarizer(
+                            PlanarYUVLuminanceSource(secondBuffer, width, height, 0, 0, width, height, false),
+                        ),
+                    ),
+                    hints,
+                ).text
         reader.reset()
 
         assertSame(firstBuffer, secondBuffer)

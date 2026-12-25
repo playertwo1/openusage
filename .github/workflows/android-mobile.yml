@@ -3,7 +3,7 @@ name: Android Mobile
 on:
   push:
     branches: [main]
-    paths: ['AndroidStandalone/**', 'AndroidSharedUI/**', '.github/workflows/android-mobile.yml']
+    paths: ['AndroidStandalone/**', 'AndroidSharedUI/**', 'AndroidBuildLogic/**', 'config/detekt/**', '.editorconfig', '.github/workflows/android-mobile.yml']
   workflow_call:
   workflow_dispatch:
 
@@ -34,9 +34,9 @@ jobs:
           key: ${{ runner.os }}-robolectric-m2-${{ hashFiles('AndroidStandalone/gradle/libs.versions.toml', 'AndroidStandalone/app/build.gradle.kts') }}
           restore-keys: |
             ${{ runner.os }}-robolectric-m2-
-      - name: Test, Lint And Build
+      - name: Format, Static Analysis, Test, Lint And Build
         working-directory: AndroidStandalone
-        run: ./gradlew --no-daemon :core:test :app:testDebugUnitTest :app:lintDebug :AndroidSharedUI:lintDebug :app:assembleDebug
+        run: ./gradlew --no-daemon :core:spotlessCheck :app:spotlessCheck :AndroidSharedUI:spotlessCheck :core:detekt :app:detekt :AndroidSharedUI:detekt :core:test :app:testDebugUnitTest :app:lintDebug :AndroidSharedUI:lintDebug :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: openusage-mobile-debug-apk

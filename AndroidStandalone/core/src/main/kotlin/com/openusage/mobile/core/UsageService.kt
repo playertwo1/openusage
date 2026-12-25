@@ -27,37 +27,45 @@ class UsageService(
 ) {
     private val hourly = ConcurrentHashMap<String, Pair<Long, JsonElement?>>()
 
-    suspend fun fetch(provider: Provider, credential: Credential, accountId: String? = null): UsageSnapshot {
+    suspend fun fetch(
+        provider: Provider,
+        credential: Credential,
+        accountId: String? = null,
+    ): UsageSnapshot {
         val token = credential.accessToken
         if (token.isBlank()) throw ProviderException("Entre nesta conta de novo.")
         return when (provider) {
             Provider.CLAUDE -> {
-                val (usage, profile) = fetchWithHourly(
-                    provider = provider,
-                    credential = credential,
-                    hourlyName = "profile",
-                    accountId = accountId,
-                    primary = { api.get("https://api.anthropic.com/api/oauth/usage", token, ProviderLogin.CLAUDE_HEADERS) },
-                    secondary = { api.get(ProviderLogin.CLAUDE_PROFILE, token, ProviderLogin.CLAUDE_HEADERS) },
-                )
+                val (usage, profile) =
+                    fetchWithHourly(
+                        provider = provider,
+                        credential = credential,
+                        hourlyName = "profile",
+                        accountId = accountId,
+                        primary = { api.get("https://api.anthropic.com/api/oauth/usage", token, ProviderLogin.CLAUDE_HEADERS) },
+                        secondary = { api.get(ProviderLogin.CLAUDE_PROFILE, token, ProviderLogin.CLAUDE_HEADERS) },
+                    )
                 UsageMappers.claude(usage, profile)
             }
             Provider.CODEX -> {
-                val headers = credential.extras[Credential.CHATGPT_ACCOUNT_ID]?.takeIf { it.isNotEmpty() }
-                    ?.let { mapOf("ChatGPT-Account-Id" to it) } ?: emptyMap()
+                val headers =
+                    credential.extras[Credential.CHATGPT_ACCOUNT_ID]
+                        ?.takeIf { it.isNotEmpty() }
+                        ?.let { mapOf("ChatGPT-Account-Id" to it) } ?: emptyMap()
                 val body = runIo { api.get("https://chatgpt.com/backend-api/wham/usage", token, headers) }
                 UsageMappers.codex(body, clock())
             }
             Provider.GROK -> {
                 val headers = mapOf("X-XAI-Token-Auth" to "xai-grok-cli")
-                val (usage, settings) = fetchWithHourly(
-                    provider = provider,
-                    credential = credential,
-                    hourlyName = "plan",
-                    accountId = accountId,
-                    primary = { api.get("https://cli-chat-proxy.grok.com/v1/billing?format=credits", token, headers) },
-                    secondary = { api.get("https://cli-chat-proxy.grok.com/v1/settings", token, headers) },
-                )
+                val (usage, settings) =
+                    fetchWithHourly(
+                        provider = provider,
+                        credential = credential,
+                        hourlyName = "plan",
+                        accountId = accountId,
+                        primary = { api.get("https://cli-chat-proxy.grok.com/v1/billing?format=credits", token, headers) },
+                        secondary = { api.get("https://cli-chat-proxy.grok.com/v1/settings", token, headers) },
+                    )
                 UsageMappers.grok(usage, settings)
             }
             Provider.ANTIGRAVITY -> antigravity(credential, accountId)
@@ -91,47 +99,58 @@ class UsageService(
         }
         return supervisorScope {
             val primaryDeferred = async(ioDispatcher) { runIo(primary) }
-            val secondaryDeferred = async(ioDispatcher) {
-                hourly(provider, credential, hourlyName, accountId) { runIo(secondary) }
-            }
-            val primaryResult = try {
-                primaryDeferred.await()
-            } catch (error: Throwable) {
-                secondaryDeferred.cancel()
-                throw error
-            }
+            val secondaryDeferred =
+                async(ioDispatcher) {
+                    hourly(provider, credential, hourlyName, accountId) { runIo(secondary) }
+                }
+            val primaryResult =
+                try {
+                    primaryDeferred.await()
+                } catch (error: Throwable) {
+                    secondaryDeferred.cancel()
+                    throw error
+                }
             val secondaryResult = secondaryDeferred.await()
             primaryResult to secondaryResult
         }
     }
 
-    private suspend fun antigravity(credential: Credential, accountId: String?): UsageSnapshot {
+    private suspend fun antigravity(
+        credential: Credential,
+        accountId: String?,
+    ): UsageSnapshot {
         val token = credential.accessToken
         // Cloud Code gates the Gemini buckets on the hub identity; the bare client identity returns only 3P quotas.
         val headers = mapOf("User-Agent" to "antigravity/hub/2.24.0 (aidev_client; os_type=windows; arch=amd64)")
-        val assist = hourly(Provider.ANTIGRAVITY, credential, "plan", accountId) {
-            hedgedLoadCodeAssist(token, headers)
-        }
+        val assist =
+            hourly(Provider.ANTIGRAVITY, credential, "plan", accountId) {
+                hedgedLoadCodeAssist(token, headers)
+            }
         val project = (assist as? JsonObject)?.get("cloudaicompanionProject").text()?.takeIf { it.isNotEmpty() }
         val body = buildJsonObject { if (project != null) put("project", project) }
         val bodies = hedgedQuotaSummaries(body, token, headers)
         return UsageMappers.antigravity(bodies, assist)
     }
 
-    private suspend fun hedgedLoadCodeAssist(token: String, headers: Map<String, String>): JsonElement {
-        val payload = buildJsonObject {
-            putJsonObject("metadata") {
-                put("ideType", "ANTIGRAVITY")
-                put("platform", "PLATFORM_UNSPECIFIED")
-                put("pluginType", "GEMINI")
-            }
-        }
-        return supervisorScope {
-            val primary = async(ioDispatcher) {
-                runCatchingProvider {
-                    runIo { api.postJson("$CLOUD_CODE/v1internal:loadCodeAssist", payload, token, headers) }
+    private suspend fun hedgedLoadCodeAssist(
+        token: String,
+        headers: Map<String, String>,
+    ): JsonElement {
+        val payload =
+            buildJsonObject {
+                putJsonObject("metadata") {
+                    put("ideType", "ANTIGRAVITY")
+                    put("platform", "PLATFORM_UNSPECIFIED")
+                    put("pluginType", "GEMINI")
                 }
             }
+        return supervisorScope {
+            val primary =
+                async(ioDispatcher) {
+                    runCatchingProvider {
+                        runIo { api.postJson("$CLOUD_CODE/v1internal:loadCodeAssist", payload, token, headers) }
+                    }
+                }
             val first = withTimeoutOrNull(hedgeDelayMillis) { primary.await() }
             if (first != null) {
                 when (first) {
@@ -144,15 +163,17 @@ class UsageService(
                     }
                 }
             }
-            val secondary = async(ioDispatcher) {
-                runCatchingProvider {
-                    runIo { api.postJson("$DAILY_CLOUD_CODE/v1internal:loadCodeAssist", payload, token, headers) }
+            val secondary =
+                async(ioDispatcher) {
+                    runCatchingProvider {
+                        runIo { api.postJson("$DAILY_CLOUD_CODE/v1internal:loadCodeAssist", payload, token, headers) }
+                    }
                 }
-            }
-            val (firstDone, other) = select<Pair<ProbeResult<JsonElement>, Deferred<ProbeResult<JsonElement>>>> {
-                primary.onAwait { it to secondary }
-                secondary.onAwait { it to primary }
-            }
+            val (firstDone, other) =
+                select<Pair<ProbeResult<JsonElement>, Deferred<ProbeResult<JsonElement>>>> {
+                    primary.onAwait { it to secondary }
+                    secondary.onAwait { it to primary }
+                }
             when (firstDone) {
                 is ProbeResult.Success -> {
                     other.cancel()
@@ -176,56 +197,62 @@ class UsageService(
         body: JsonObject,
         token: String,
         headers: Map<String, String>,
-    ): List<JsonElement> = supervisorScope {
-        val daily = async(ioDispatcher) {
-            runCatchingProvider {
-                runIo { api.postJson("$DAILY_CLOUD_CODE/v1internal:retrieveUserQuotaSummary", body, token, headers) }
+    ): List<JsonElement> =
+        supervisorScope {
+            val daily =
+                async(ioDispatcher) {
+                    runCatchingProvider {
+                        runIo { api.postJson("$DAILY_CLOUD_CODE/v1internal:retrieveUserQuotaSummary", body, token, headers) }
+                    }
+                }
+            val first = withTimeoutOrNull(hedgeDelayMillis) { daily.await() }
+            if (first != null) {
+                if (first is ProbeResult.Success && UsageMappers.antigravityComplete(first.value)) {
+                    return@supervisorScope listOf(first.value)
+                }
+                val cloudResult =
+                    runCatchingProvider {
+                        runIo { api.postJson("$CLOUD_CODE/v1internal:retrieveUserQuotaSummary", body, token, headers) }
+                    }
+                return@supervisorScope combineQuotaSummaries(first, cloudResult)
+            }
+            val cloud =
+                async(ioDispatcher) {
+                    runCatchingProvider {
+                        runIo { api.postJson("$CLOUD_CODE/v1internal:retrieveUserQuotaSummary", body, token, headers) }
+                    }
+                }
+            val dailyWon =
+                select<Pair<Boolean, ProbeResult<JsonElement>>> {
+                    daily.onAwait { true to it }
+                    cloud.onAwait { false to it }
+                }
+            if (dailyWon.first) {
+                val dailyResult = dailyWon.second
+                if (dailyResult is ProbeResult.Success && UsageMappers.antigravityComplete(dailyResult.value)) {
+                    cloud.cancel()
+                    return@supervisorScope listOf(dailyResult.value)
+                }
+                return@supervisorScope combineQuotaSummaries(dailyResult, cloud.await())
+            } else {
+                val cloudResult = dailyWon.second
+                if (cloudResult is ProbeResult.Success && UsageMappers.antigravityComplete(cloudResult.value)) {
+                    daily.cancel()
+                    return@supervisorScope listOf(cloudResult.value)
+                }
+                return@supervisorScope combineQuotaSummaries(daily.await(), cloudResult)
             }
         }
-        val first = withTimeoutOrNull(hedgeDelayMillis) { daily.await() }
-        if (first != null) {
-            if (first is ProbeResult.Success && UsageMappers.antigravityComplete(first.value)) {
-                return@supervisorScope listOf(first.value)
-            }
-            val cloudResult = runCatchingProvider {
-                runIo { api.postJson("$CLOUD_CODE/v1internal:retrieveUserQuotaSummary", body, token, headers) }
-            }
-            return@supervisorScope combineQuotaSummaries(first, cloudResult)
-        }
-        val cloud = async(ioDispatcher) {
-            runCatchingProvider {
-                runIo { api.postJson("$CLOUD_CODE/v1internal:retrieveUserQuotaSummary", body, token, headers) }
-            }
-        }
-        val dailyWon = select<Pair<Boolean, ProbeResult<JsonElement>>> {
-            daily.onAwait { true to it }
-            cloud.onAwait { false to it }
-        }
-        if (dailyWon.first) {
-            val dailyResult = dailyWon.second
-            if (dailyResult is ProbeResult.Success && UsageMappers.antigravityComplete(dailyResult.value)) {
-                cloud.cancel()
-                return@supervisorScope listOf(dailyResult.value)
-            }
-            return@supervisorScope combineQuotaSummaries(dailyResult, cloud.await())
-        } else {
-            val cloudResult = dailyWon.second
-            if (cloudResult is ProbeResult.Success && UsageMappers.antigravityComplete(cloudResult.value)) {
-                daily.cancel()
-                return@supervisorScope listOf(cloudResult.value)
-            }
-            return@supervisorScope combineQuotaSummaries(daily.await(), cloudResult)
-        }
-    }
 
     private fun combineQuotaSummaries(
         daily: ProbeResult<JsonElement>,
         cloud: ProbeResult<JsonElement>,
     ): List<JsonElement> {
-        val bodies = buildList {
-            if (daily is ProbeResult.Success) add(daily.value)
-            if (cloud is ProbeResult.Success) add(cloud.value)
-        }
+        val bodies =
+            buildList {
+                if (daily is ProbeResult.Success) add(daily.value)
+                if (cloud is ProbeResult.Success) add(cloud.value)
+            }
         if (bodies.isNotEmpty()) return bodies
         val dailyError = (daily as? ProbeResult.Failure)?.error
         val cloudError = (cloud as? ProbeResult.Failure)?.error
@@ -234,22 +261,33 @@ class UsageService(
     }
 
     private sealed interface ProbeResult<out T> {
-        data class Success<T>(val value: T) : ProbeResult<T>
-        data class Failure(val error: ProviderException) : ProbeResult<Nothing>
+        data class Success<T>(
+            val value: T,
+        ) : ProbeResult<T>
+
+        data class Failure(
+            val error: ProviderException,
+        ) : ProbeResult<Nothing>
     }
 
-    private suspend fun <T> runCatchingProvider(block: suspend () -> T): ProbeResult<T> = try {
-        ProbeResult.Success(block())
-    } catch (error: ProviderException) {
-        currentCoroutineContext().ensureActive()
-        ProbeResult.Failure(error)
-    }
+    private suspend fun <T> runCatchingProvider(block: suspend () -> T): ProbeResult<T> =
+        try {
+            ProbeResult.Success(block())
+        } catch (error: ProviderException) {
+            currentCoroutineContext().ensureActive()
+            ProbeResult.Failure(error)
+        }
 
     private suspend fun <T> runIo(block: () -> T): T = runInterruptible(ioDispatcher) { block() }
 
     private fun ProviderException.isAuthOrForbidden(): Boolean = statusCode == 401 || statusCode == 403
 
-    private fun cacheKey(provider: Provider, credential: Credential, name: String, accountId: String?): String {
+    private fun cacheKey(
+        provider: Provider,
+        credential: Credential,
+        name: String,
+        accountId: String?,
+    ): String {
         val id = accountId?.takeIf { it.isNotBlank() }
         if (id != null) return "${provider.name}:$name:acct:$id"
         val identity = credential.extras[Credential.IDENTITY]?.takeIf { it.isNotEmpty() }
@@ -279,20 +317,20 @@ class UsageService(
         val now = clock()
         val cached = hourly[key]
         if (cached != null && now - cached.first < HOURLY_TTL_MILLIS) return cached.second
-        val body = try {
-            request()
-        } catch (error: ProviderException) {
-            if (error.statusCode == 401) throw error
-            null
-        }
+        val body =
+            try {
+                request()
+            } catch (error: ProviderException) {
+                if (error.statusCode == 401) throw error
+                null
+            }
         val kept = body ?: cached?.second
         pruneExpired(now)
         hourly[key] = now to kept
         return kept
     }
 
-    private fun sha256(text: String): String =
-        MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
+    private fun sha256(text: String): String = MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
 
     private companion object {
         const val HOURLY_TTL_MILLIS = 3_600_000L
