@@ -19,6 +19,15 @@ public static class LoginChecks
         Reject(() => ProviderLogin.Token(JsonNode.Parse("[]")!), "non-object token response");
         Check(ProviderLogin.Jwt("invalid") is null && ProviderLogin.Jwt("x.@@@@.x") is null, "invalid JWT");
         Check(ProviderLogin.Jwt("x." + ProviderLogin.Base64Url(Encoding.UTF8.GetBytes("[]")) + ".x") is null, "non-object JWT claims");
+        Check(ProviderLogin.CursorUserId(JsonNode.Parse("""{"sub":"auth0|user-id"}""")) == "user-id", "Cursor subject with provider prefix");
+        Check(ProviderLogin.CursorUserId(JsonNode.Parse("""{"sub":"plain-user"}""")) == "plain-user", "Cursor plain subject without pipe");
+        Check(ProviderLogin.CursorUserId(JsonNode.Parse("""{"sub":"  plain-user  "}""")) == "plain-user", "Cursor trimmed plain subject");
+        Check(ProviderLogin.CursorUserId(JsonNode.Parse("""{"sub":""}""")) is null
+            && ProviderLogin.CursorUserId(JsonNode.Parse("""{"sub":"   "}""")) is null
+            && ProviderLogin.CursorUserId(JsonNode.Parse("""{"sub":"auth0|"}""")) is null
+            && ProviderLogin.CursorUserId(JsonNode.Parse("""{"sub":"auth0|   "}""")) is null
+            && ProviderLogin.CursorUserId(JsonNode.Parse("{}")) is null
+            && ProviderLogin.CursorUserId(null) is null, "Cursor empty, trailing-pipe, and missing subjects");
         RefreshChecksAsync().GetAwaiter().GetResult();
         BrowserSignInChecksAsync().GetAwaiter().GetResult();
         DevicePollingChecksAsync().GetAwaiter().GetResult();
