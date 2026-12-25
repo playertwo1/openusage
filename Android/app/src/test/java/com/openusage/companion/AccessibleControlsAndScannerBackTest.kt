@@ -2,15 +2,22 @@ package com.openusage.companion
 
 import android.Manifest
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.core.app.ActivityOptionsCompat
 import com.google.common.util.concurrent.ListenableFuture
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.state.ToggleableState
@@ -711,6 +718,133 @@ class AccessibleControlsAndScannerBackTest {
         composeRule.onNodeWithText("neste celular", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("Generate Code", substring = true).assertDoesNotExist()
         composeRule.onNodeWithText("Galaxy", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun pairingScreenExposesPoliteLiveRegionAndErrorSemanticsWithoutStealingFocus() {
+        val app = composeRule.activity.application
+        val pm = Shadows.shadowOf(composeRule.activity.packageManager)
+        Shadows.shadowOf(app).denyPermissions(Manifest.permission.CAMERA)
+        pm.setShouldShowRequestPermissionRationale(Manifest.permission.CAMERA, true)
+
+        val denyRegistryOwner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(
+                    requestCode: Int,
+                    contract: ActivityResultContract<I, O>,
+                    input: I,
+                    options: ActivityOptionsCompat?,
+                ) {
+                    @Suppress("UNCHECKED_CAST")
+                    dispatchResult(requestCode, false as O)
+                }
+            }
+        }
+
+        val errorText = "Informe o código exibido no OpenUsage do Windows."
+        composeRule.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides denyRegistryOwner) {
+                CompanionTheme {
+                    PairingScreen(
+                        uiState = CompanionUiState(
+                            hostUrl = "",
+                            pairingError = errorText,
+                        ),
+                        onBackToSettings = {},
+                        onPairedSuccess = {},
+                        onEvent = {},
+                    )
+                }
+            }
+        }
+
+        val politeLiveRegion = SemanticsMatcher.expectValue(
+            SemanticsProperties.LiveRegion,
+            LiveRegionMode.Polite,
+        )
+        val hasErrorSemantics = SemanticsMatcher.keyIsDefined(SemanticsProperties.Error)
+
+        // Pairing error uses LiveRegionMode.Polite and inputs expose error state.
+        composeRule.onNodeWithText(errorText)
+            .assertIsDisplayed()
+            .assert(politeLiveRegion)
+        composeRule.onNodeWithTag("input-host-url").assert(hasErrorSemantics)
+        composeRule.onNodeWithTag("input-pair-code").assert(hasErrorSemantics)
+
+        // Prerequisite hint is displayed in Portuguese when inputs are blank.
+        composeRule.onNodeWithTag("text-pair-prereq").assertIsDisplayed()
+
+        // Trigger camera permission denial -> scannerError uses LiveRegionMode.Polite.
+        composeRule.onNodeWithTag("btn-scan-qr").performClick()
+        composeRule.onNodeWithText("Permissão de câmera negada", substring = true)
+            .assertIsDisplayed()
+            .assert(politeLiveRegion)
+    }
+
+    @Test
+    fun bluetoothPairingScreenExposesPoliteLiveRegionAndErrorSemantics() {
+        val app = composeRule.activity.application
+        val pm = Shadows.shadowOf(composeRule.activity.packageManager)
+        Shadows.shadowOf(app).denyPermissions(
+            Manifest.permission.BLUETOOTH_SCAN,
+            Manifest.permission.BLUETOOTH_CONNECT,
+        )
+        pm.setShouldShowRequestPermissionRationale(Manifest.permission.BLUETOOTH_SCAN, true)
+        pm.setShouldShowRequestPermissionRationale(Manifest.permission.BLUETOOTH_CONNECT, true)
+
+        val denyRegistryOwner = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(
+                    requestCode: Int,
+                    contract: ActivityResultContract<I, O>,
+                    input: I,
+                    options: ActivityOptionsCompat?,
+                ) {
+                    @Suppress("UNCHECKED_CAST")
+                    dispatchResult(
+                        requestCode,
+                        mapOf(
+                            Manifest.permission.BLUETOOTH_SCAN to false,
+                            Manifest.permission.BLUETOOTH_CONNECT to false,
+                        ) as O,
+                    )
+                }
+            }
+        }
+
+        val bleError = "Código Bluetooth expirado ou inválido."
+        composeRule.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides denyRegistryOwner) {
+                CompanionTheme {
+                    BluetoothPairingScreen(
+                        uiState = CompanionUiState(
+                            bluetoothError = bleError,
+                        ),
+                        onBackToSettings = {},
+                        onPairedSuccess = {},
+                        onEvent = {},
+                    )
+                }
+            }
+        }
+
+        val politeLiveRegion = SemanticsMatcher.expectValue(
+            SemanticsProperties.LiveRegion,
+            LiveRegionMode.Polite,
+        )
+        val hasErrorSemantics = SemanticsMatcher.keyIsDefined(SemanticsProperties.Error)
+
+        // Bluetooth error uses LiveRegionMode.Polite and code input exposes error state.
+        composeRule.onNodeWithText(bleError)
+            .assertIsDisplayed()
+            .assert(politeLiveRegion)
+        composeRule.onNodeWithTag("input-ble-pair-code").assert(hasErrorSemantics)
+
+        // Trigger Bluetooth permission denial -> permissionMessage uses LiveRegionMode.Polite.
+        composeRule.onNodeWithTag("btn-scan-bluetooth").performClick()
+        composeRule.onNodeWithText("Permissão de dispositivos próximos recusada", substring = true)
+            .assertIsDisplayed()
+            .assert(politeLiveRegion)
     }
 
     private class ImmediateListenableFuture<T>(
