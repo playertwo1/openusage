@@ -21,6 +21,9 @@ data class PersistedCompanionState(
     val bluetoothHostLabel: String = "",
     val transportMode: TransportMode = TransportMode.AUTO,
     val lastReachableChannel: ActiveChannel? = null,
+    val lastSyncOnline: Boolean = true,
+    val lastSyncAt: Instant? = null,
+    val lastConnectionIssue: ConnectionIssue? = null,
     val lastSnapshotJson: String? = null,
     val alertsEnabled: Boolean = true,
     val enable5hWindow: Boolean = true,
@@ -231,6 +234,9 @@ class CompanionSqliteStore(
             ?.let { raw -> runCatching { TransportMode.valueOf(raw) }.getOrNull() }
             ?: TransportMode.AUTO
         val lastReachableChannel = decodeReachableChannel(kv[K_LAST_REACHABLE_CHANNEL])
+        val lastSyncOnline = kv[K_LAST_SYNC_ONLINE] != "0"
+        val lastSyncAt = kv[K_LAST_SYNC_AT]?.toLongOrNull()?.let(Instant::ofEpochMilli)
+        val lastConnectionIssue = decodeConnectionIssue(kv[K_LAST_CONNECTION_ISSUE])
 
         return PersistedCompanionState(
             isPaired = kv[K_PAIRED] == "1",
@@ -241,6 +247,9 @@ class CompanionSqliteStore(
             bluetoothHostLabel = kv[K_BLE_LABEL].orEmpty(),
             transportMode = mode,
             lastReachableChannel = lastReachableChannel,
+            lastSyncOnline = lastSyncOnline,
+            lastSyncAt = lastSyncAt,
+            lastConnectionIssue = lastConnectionIssue,
             lastSnapshotJson = kv[K_SNAPSHOT],
             alertsEnabled = prefs.alertsEnabled,
             enable5hWindow = prefs.enable5hWindow,
@@ -328,9 +337,11 @@ class CompanionSqliteStore(
                 existingStates = existingStates,
             )
 
-            putKv(db, K_SNAPSHOT, SnapshotParser.serialize(merged))
-
             val nowMs = now.toEpochMilli()
+            putKv(db, K_SNAPSHOT, SnapshotParser.serialize(merged))
+            putKv(db, K_LAST_SYNC_ONLINE, if (connectionOnline) "1" else "0")
+            putKv(db, K_LAST_SYNC_AT, nowMs.toString())
+            db.delete("kv_state", "k = ?", arrayOf(K_LAST_CONNECTION_ISSUE))
             for ((key, state) in evaluation.updatedStates) {
                 val cv = ContentValues().apply {
                     put("host", key.host)
@@ -383,6 +394,28 @@ class CompanionSqliteStore(
                 newAlerts = evaluation.emitted,
                 alertHistory = history,
             )
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    @Synchronized
+    fun saveSyncHealth(
+        online: Boolean,
+        syncedAt: Instant,
+        issue: ConnectionIssue? = null,
+    ) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            putKv(db, K_LAST_SYNC_ONLINE, if (online) "1" else "0")
+            putKv(db, K_LAST_SYNC_AT, syncedAt.toEpochMilli().toString())
+            if (online || issue == null) {
+                db.delete("kv_state", "k = ?", arrayOf(K_LAST_CONNECTION_ISSUE))
+            } else {
+                putKv(db, K_LAST_CONNECTION_ISSUE, encodeConnectionIssue(issue))
+            }
+            db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
         }
@@ -552,6 +585,52 @@ class CompanionSqliteStore(
         ?.let { runCatching { ActiveChannel.valueOf(it) }.getOrNull() }
         ?.takeIf { it != ActiveChannel.LAST_READING }
 
+    private fun encodeConnectionIssue(issue: ConnectionIssue): String = when (issue) {
+        ConnectionIssue.MissingCredentials -> JSONObject()
+            .put("type", ISSUE_TYPE_MISSING_CREDENTIALS)
+            .toString()
+
+        is ConnectionIssue.Revoked -> JSONObject()
+            .put("type", ISSUE_TYPE_REVOKED)
+            .put("channel", issue.channel.name)
+            .toString()
+
+        is ConnectionIssue.UnpairedTransportMode -> JSONObject()
+            .put("type", ISSUE_TYPE_UNPAIRED_TRANSPORT_MODE)
+            .put("mode", issue.mode.name)
+            .toString()
+
+        is ConnectionIssue.TransportError -> JSONObject()
+            .put("type", ISSUE_TYPE_TRANSPORT_ERROR)
+            .put("channel", issue.channel.name)
+            .put("message", issue.message)
+            .toString()
+    }
+
+    private fun decodeConnectionIssue(raw: String?): ConnectionIssue? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching {
+            val obj = JSONObject(raw)
+            when (obj.optString("type")) {
+                ISSUE_TYPE_MISSING_CREDENTIALS -> ConnectionIssue.MissingCredentials
+                ISSUE_TYPE_REVOKED -> {
+                    val channel = ActiveChannel.valueOf(obj.getString("channel"))
+                    ConnectionIssue.Revoked(channel)
+                }
+                ISSUE_TYPE_UNPAIRED_TRANSPORT_MODE -> {
+                    val mode = TransportMode.valueOf(obj.getString("mode"))
+                    ConnectionIssue.UnpairedTransportMode(mode)
+                }
+                ISSUE_TYPE_TRANSPORT_ERROR -> {
+                    val channel = ActiveChannel.valueOf(obj.getString("channel"))
+                    val message = obj.optString("message", "")
+                    ConnectionIssue.TransportError(channel, message)
+                }
+                else -> null
+            }
+        }.getOrNull()
+    }
+
     private fun parseBand(raw: String): AlertBand? = when (raw) {
         "WARN_80" -> AlertBand.REM_20
         "CRIT_95" -> AlertBand.REM_10
@@ -648,8 +727,16 @@ class CompanionSqliteStore(
         private const val K_BLE_LABEL = "ble_label"
         private const val K_TRANSPORT_MODE = "transport_mode"
         private const val K_LAST_REACHABLE_CHANNEL = "last_reachable_channel"
+        private const val K_LAST_SYNC_ONLINE = "last_sync_online"
+        private const val K_LAST_SYNC_AT = "last_sync_at_ms"
+        private const val K_LAST_CONNECTION_ISSUE = "last_connection_issue_json"
         private const val K_LAST_LAN_HOST_ADDRESS_PREFIX = "last_lan_host_address:"
         private const val K_SNAPSHOT = "last_snapshot_json"
+
+        private const val ISSUE_TYPE_MISSING_CREDENTIALS = "missing_credentials"
+        private const val ISSUE_TYPE_REVOKED = "revoked"
+        private const val ISSUE_TYPE_UNPAIRED_TRANSPORT_MODE = "unpaired_transport_mode"
+        private const val ISSUE_TYPE_TRANSPORT_ERROR = "transport_error"
 
         private fun lanHostAddressKey(hostId: String): String = "$K_LAST_LAN_HOST_ADDRESS_PREFIX$hostId"
         private const val K_ALERT_80 = "alert_80"
