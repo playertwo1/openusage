@@ -1819,9 +1819,22 @@ public static class UiChecks
         Click(settingsNavButton);
         Render(shell, 520, 620, null);
 
+        bool IsEffectivelyVisible(DependencyObject node)
+        {
+            for (var current = node; current is not null; current = VisualTreeHelper.GetParent(current))
+            {
+                if (current is UIElement ui && ui.Visibility != Visibility.Visible) return false;
+                if (ReferenceEquals(current, shell)) break;
+            }
+            return true;
+        }
+
+        List<string> ActiveTabTexts()
+            => Descendants(Descendants(shell).OfType<C.ScrollViewer>().First()).OfType<C.TextBlock>().Select(t => t.Text).ToList();
+
         Check(shell.CurrentSettingsTab == SettingsTab.General,
             "Clicking Settings Header Button Must Open General Tab");
-        var generalTexts = Descendants(shell).OfType<C.TextBlock>().Select(t => t.Text).ToList();
+        var generalTexts = ActiveTabTexts();
         Check(generalTexts.Contains("Appearance") && generalTexts.Contains("General"),
             "General Settings Tab Must Show Appearance And General Groups");
         Check(!generalTexts.Contains("Usage Display")
@@ -1848,7 +1861,7 @@ public static class UiChecks
         Click(tabButtons.Single(b => Equals(b.DataContext, SettingsTab.Display)));
         Render(shell, 520, 620, null);
         Check(shell.CurrentSettingsTab == SettingsTab.Display, "Clicking Display Tab Must Activate Display Tab");
-        var displayTexts = Descendants(shell).OfType<C.TextBlock>().Select(t => t.Text).ToList();
+        var displayTexts = ActiveTabTexts();
         Check(displayTexts.Contains("Usage Display")
             && displayTexts.Contains("Priority Limits")
             && displayTexts.Contains("Mini Widget"),
@@ -1860,7 +1873,7 @@ public static class UiChecks
         Click(Descendants(shell).OfType<C.Button>().Single(b => Equals(b.DataContext, SettingsTab.Updates)));
         Render(shell, 520, 620, null);
         Check(shell.CurrentSettingsTab == SettingsTab.Updates, "Clicking Updates Tab Must Activate Updates Tab");
-        Check(Descendants(shell).OfType<C.TextBlock>().Any(t => t.Text == "Updates")
+        Check(ActiveTabTexts().Contains("Updates")
             && Descendants(shell).OfType<C.Button>().Any(b => Equals(b.Content, "Check for Updates")),
             "Updates Settings Tab Must Render Updates Group And Actions");
 
@@ -1889,7 +1902,7 @@ public static class UiChecks
         Check(shell.CurrentSettingsTab == SettingsTab.Companion,
             "Toggling Companion Setting Must Keep Companion Tab Active");
         var visibleCollapsedTexts = Descendants(shell).OfType<C.TextBlock>()
-            .Where(t => t.IsVisible)
+            .Where(IsEffectivelyVisible)
             .Select(t => t.Text)
             .ToList();
         Check(visibleCollapsedTexts.Any(t => t.Contains("Add via Bluetooth", StringComparison.Ordinal))
@@ -1912,7 +1925,7 @@ public static class UiChecks
         Check(AutomationProperties.GetItemStatus(advancedToggle) == "Expanded",
             "Clicking Companion Advanced Details Must Report Expanded ItemStatus");
         var visibleExpandedTexts = Descendants(shell).OfType<C.TextBlock>()
-            .Where(t => t.IsVisible)
+            .Where(IsEffectivelyVisible)
             .Select(t => t.Text)
             .ToList();
         foreach (var token in technicalTokens)
@@ -1926,7 +1939,7 @@ public static class UiChecks
         Check(AutomationProperties.GetItemStatus(advancedToggle) == "Collapsed",
             "Clicking Companion Advanced Details Again Must Collapse It");
         var visibleReCollapsedTexts = Descendants(shell).OfType<C.TextBlock>()
-            .Where(t => t.IsVisible)
+            .Where(IsEffectivelyVisible)
             .Select(t => t.Text)
             .ToList();
         foreach (var token in technicalTokens)
