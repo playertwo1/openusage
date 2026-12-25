@@ -2,7 +2,9 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using OpenUsage.QuotaRouter;
 using W = OpenUsage.Windows;
@@ -716,6 +718,164 @@ await Test("Recarga de isEnabled preserva último estado conhecido em IOExceptio
     // Step 5: reloaded as true → resumes recommending.
     var r5 = await server.HandleAsync(callJson, CancellationToken.None);
     Check(r5!["result"]!["structuredContent"]!["recommendation"]?["providerInstanceId"]?.GetValue<string>() == "claudeAgent_x2", $"passo 5: {r5.ToJsonString()}");
+});
+
+await Test("BridgeClient.GetSnapshotWithFallbackAsync: reutiliza uma instância entre HTTP, concorrência e fallback LAN", async () =>
+{
+    const string httpBody = """{"schemaVersion":1,"generatedAt":"2026-12-03T12:00:00Z","accounts":[{"accountId":"acc_http","provider":"claude","label":"HTTP","limits":[]}]}""";
+    const string lanBody = """{"schemaVersion":1,"generatedAt":"2026-12-03T12:00:00Z","accounts":[{"accountId":"acc_lan","provider":"claude","label":"LAN","limits":[]}]}""";
+
+    var httpPort = FreePort();
+    var lanPort = FreePort();
+    var httpStatus = 200;
+    var httpAuthHeaders = new List<string>();
+    var authLock = new object();
+    var lanHits = 0;
+
+    using var httpCts = new CancellationTokenSource();
+    using var lanCts = new CancellationTokenSource();
+    var httpListener = new TcpListener(IPAddress.Loopback, httpPort);
+    var lanListener = new TcpListener(IPAddress.Loopback, lanPort);
+    httpListener.Start();
+    lanListener.Start();
+
+    var httpServer = Task.Run(async () =>
+    {
+        try
+        {
+            while (!httpCts.Token.IsCancellationRequested)
+            {
+                var tcp = await httpListener.AcceptTcpClientAsync(httpCts.Token);
+                _ = Task.Run(async () =>
+                {
+                    using (tcp)
+                    {
+                        var stream = tcp.GetStream();
+                        var buf = new byte[4096];
+                        var read = await stream.ReadAsync(buf, httpCts.Token);
+                        var reqText = Encoding.ASCII.GetString(buf, 0, read);
+                        var authLine = reqText.Split("\r\n").FirstOrDefault(l => l.StartsWith("Authorization:", StringComparison.OrdinalIgnoreCase));
+                        if (authLine is not null) lock (authLock) httpAuthHeaders.Add(authLine["Authorization:".Length..].Trim());
+
+                        var status = Volatile.Read(ref httpStatus);
+                        var raw = status == 200
+                            ? $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {Encoding.UTF8.GetByteCount(httpBody)}\r\nConnection: close\r\n\r\n{httpBody}"
+                            : "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                        await stream.WriteAsync(Encoding.UTF8.GetBytes(raw), httpCts.Token);
+                        await stream.FlushAsync(httpCts.Token);
+                    }
+                }, CancellationToken.None);
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (SocketException) { }
+    });
+
+    var currentLanToken = "tok-lan-1";
+    var lanServer = Task.Run(async () =>
+    {
+        try
+        {
+            while (!lanCts.Token.IsCancellationRequested)
+            {
+                using var tcp = await lanListener.AcceptTcpClientAsync(lanCts.Token);
+                Interlocked.Increment(ref lanHits);
+                var stream = tcp.GetStream();
+                var lenBuf = new byte[4];
+                await stream.ReadExactlyAsync(lenBuf, lanCts.Token);
+                var reqLen = BinaryPrimitives.ReadUInt32BigEndian(lenBuf);
+                var reqBuf = new byte[reqLen];
+                await stream.ReadExactlyAsync(reqBuf, lanCts.Token);
+                var reqObj = JsonNode.Parse(reqBuf)!.AsObject();
+                var nonce = reqObj["nonce"]!.GetValue<string>();
+
+                var key = SHA256.HashData(Encoding.UTF8.GetBytes(Volatile.Read(ref currentLanToken)));
+                var iv = RandomNumberGenerator.GetBytes(12);
+                var plain = Encoding.UTF8.GetBytes(lanBody);
+                var cipher = new byte[plain.Length];
+                var tag = new byte[16];
+                using (var aes = new AesGcm(key, 16))
+                    aes.Encrypt(iv, plain, cipher, tag, Encoding.UTF8.GetBytes($"{LanBridgeClient.Protocol}|snapshot|{nonce}"));
+                var sealedData = new byte[cipher.Length + tag.Length];
+                cipher.CopyTo(sealedData, 0);
+                tag.CopyTo(sealedData, cipher.Length);
+
+                var respBytes = JsonSerializer.SerializeToUtf8Bytes(new
+                {
+                    ok = true,
+                    iv = Convert.ToBase64String(iv),
+                    data = Convert.ToBase64String(sealedData)
+                });
+                var respLenBuf = new byte[4];
+                BinaryPrimitives.WriteUInt32BigEndian(respLenBuf, (uint)respBytes.Length);
+                await stream.WriteAsync(respLenBuf, lanCts.Token);
+                await stream.WriteAsync(respBytes, lanCts.Token);
+                await stream.FlushAsync(lanCts.Token);
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (SocketException) { }
+    });
+
+    try
+    {
+        var cfg = new RouterConfig
+        {
+            BridgeUrl = $"http://127.0.0.1:{httpPort}",
+            HostId = "host-reuse",
+            LanPort = lanPort,
+            LanFallback = true
+        };
+
+        using var client = new BridgeClient(BridgeClient.RequireLoopback(cfg.BridgeUrl), TimeSpan.FromSeconds(2));
+
+        // 1. Sequential HTTP calls on the same BridgeClient with distinct per-request tokens.
+        var s1 = Snapshot.Parse(await client.GetSnapshotWithFallbackAsync(cfg, "tok-a"));
+        var s2 = Snapshot.Parse(await client.GetSnapshotWithFallbackAsync(cfg, "tok-b"));
+        Check(s1.Accounts.Single().AccountId == "acc_http" && s2.Accounts.Single().AccountId == "acc_http", "HTTP sequencial falhou");
+
+        // 2. Concurrent HTTP calls on the same BridgeClient keep per-request Authorization headers isolated.
+        var concurrent = await Task.WhenAll(
+            client.GetSnapshotWithFallbackAsync(cfg, "tok-c1"),
+            client.GetSnapshotWithFallbackAsync(cfg, "tok-c2"));
+        Check(concurrent.All(j => Snapshot.Parse(j).Accounts.Single().AccountId == "acc_http"), "HTTP concorrente falhou");
+        lock (authLock)
+        {
+            Check(httpAuthHeaders.Count == 4, $"esperadas 4 requisições HTTP, vieram {httpAuthHeaders.Count}");
+            foreach (var expected in new[] { "Bearer tok-a", "Bearer tok-b", "Bearer tok-c1", "Bearer tok-c2" })
+                Check(httpAuthHeaders.Contains(expected), $"cabeçalho ausente: {expected}");
+        }
+
+        // 3. HTTP returns 404 (bridge_disabled) → falls back to LAN on the same BridgeClient.
+        Volatile.Write(ref httpStatus, 404);
+        Volatile.Write(ref currentLanToken, "tok-lan-1");
+        var lanDisabled = Snapshot.Parse(await client.GetSnapshotWithFallbackAsync(cfg, "tok-lan-1"));
+        Check(lanDisabled.Accounts.Single().AccountId == "acc_lan" && Volatile.Read(ref lanHits) == 1, "fallback LAN em 404 falhou");
+
+        // 4. HTTP recovers to 200 → same BridgeClient returns to HTTP without needing a new instance.
+        Volatile.Write(ref httpStatus, 200);
+        var recovered = Snapshot.Parse(await client.GetSnapshotWithFallbackAsync(cfg, "tok-http-recovered"));
+        Check(recovered.Accounts.Single().AccountId == "acc_http" && Volatile.Read(ref lanHits) == 1, "retorno para HTTP falhou");
+
+        // 5. HTTP stops completely (bridge_unavailable) → same BridgeClient falls back to LAN again.
+        httpCts.Cancel();
+        httpListener.Stop();
+        await httpServer.WaitAsync(TimeSpan.FromSeconds(3)).ContinueWith(_ => { });
+
+        Volatile.Write(ref currentLanToken, "tok-lan-2");
+        var lanUnavailable = Snapshot.Parse(await client.GetSnapshotWithFallbackAsync(cfg, "tok-lan-2"));
+        Check(lanUnavailable.Accounts.Single().AccountId == "acc_lan" && Volatile.Read(ref lanHits) == 2, "fallback LAN com HTTP parado falhou");
+    }
+    finally
+    {
+        httpCts.Cancel();
+        lanCts.Cancel();
+        httpListener.Stop();
+        lanListener.Stop();
+        await Task.WhenAll(
+            httpServer.WaitAsync(TimeSpan.FromSeconds(3)).ContinueWith(_ => { }),
+            lanServer.WaitAsync(TimeSpan.FromSeconds(3)).ContinueWith(_ => { }));
+    }
 });
 
 Console.WriteLine($"\n{passed} passaram, {failures.Count} falharam.");
