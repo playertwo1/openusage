@@ -481,7 +481,7 @@ public sealed class MainForm : Form
             trayMenu.Items.Add(AppStrings.Get("Main.Tray.CheckForUpdates", display), null, (_, _) =>
             {
                 ShowPanel();
-                shell.Navigate("Settings");
+                shell.Navigate("Settings", SettingsTab.Updates);
                 _ = CheckForUpdatesAsync(manual: true);
             });
             trayMenu.Items.Add(AppStrings.Get(display.MiniWidget ? "Main.Tray.HideMini" : "Main.Tray.ShowMini", display), null, (_, _) => ToggleMini());

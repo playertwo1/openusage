@@ -150,6 +150,13 @@ public static class LocalizationChecks
             "English paired-device Revoke accessible name must include device label");
         Check(AppStrings.Format("Settings.Companion.RevokeDeviceA11y", ptDisplay, "Pixel 9") == "Revogar Pixel 9",
             "Portuguese paired-device Revoke accessible name must include device label");
+        Check(AppStrings.LanguageOptionLabel(AppLanguage.Auto, enDisplay) == "Automatic (Windows)",
+            "English Auto language option must render as Automatic (Windows)");
+        Check(AppStrings.LanguageOptionLabel(AppLanguage.Auto, ptDisplay) == "Automático (Windows)",
+            "Portuguese Auto language option must render as Automático (Windows)");
+        Check(AppStrings.Get("Settings.Companion.BluetoothInstruction", enDisplay).Contains("Add via Bluetooth", StringComparison.Ordinal)
+            && !AppStrings.Get("Settings.Companion.BluetoothInstruction", enDisplay).Contains("Adicionar por Bluetooth", StringComparison.Ordinal),
+            "English Bluetooth pairing instruction must not leak Portuguese text");
 
         // 6. UI Settings check on STA thread: language options, pt-BR copy, and LaunchAtSignIn untouched.
         Exception? failure = null;
@@ -175,16 +182,12 @@ public static class LocalizationChecks
         shell.Measure(new System.Windows.Size(440, 800));
 
         var texts = Descendants(shell).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
+        Check(shell.CurrentSettingsTab == SettingsTab.General, "Fresh Settings navigation must open the General tab");
         Check(texts.Contains("Configurações"), "Settings title must be Configurações");
         Check(texts.Contains("Geral"), "General group must be Geral");
         Check(texts.Contains("Iniciar com o Windows"), "Launch At Sign-In must be Iniciar com o Windows");
         Check(texts.Contains("Ao entrar na sua conta do Windows, o OpenUsage fica na bandeja"), "Launch At Sign-In description must match spec");
         Check(texts.Contains("Idioma"), "Language row must be Idioma");
-        Check(texts.Contains(AppStrings.Get("Settings.Group.MiniWidget", AppLanguage.PtBr)), "Mini Widget group must localize in pt-BR");
-        Check(texts.Contains(AppStrings.Get("Settings.Group.Updates", AppLanguage.PtBr)), "Updates group must localize in pt-BR");
-        Check(texts.Contains(AppStrings.Get("Settings.Orientation.Hint", AppLanguage.PtBr)), "Orientation hint must render in pt-BR");
-        Check(texts.Contains(AppStrings.Get("Settings.AlwaysOnTop.Hint", AppLanguage.PtBr)), "Always On Top hint must render in pt-BR");
-        Check(texts.Contains(AppStrings.Get("Settings.LockPosition.Hint", AppLanguage.PtBr)), "Lock Position hint must render in pt-BR");
 
         foreach (var expectedPtTip in new[] { "Ocultar OpenUsage", "Atualizar uso", "Configurações" })
         {
@@ -202,18 +205,42 @@ public static class LocalizationChecks
         refreshBox.SelectedIndex = 4; // 15 min
         Check(store.State.Display.RefreshInterval == RefreshInterval.FifteenMinutes, "Selecting 15 min must persist RefreshInterval.FifteenMinutes");
 
-        // Switch to English via UI ComboBox and verify LaunchAtLoginChanged is never fired.
+        shell.Navigate("Settings", SettingsTab.Display);
+        shell.Measure(new System.Windows.Size(440, 800));
+        var ptDisplayTexts = Descendants(shell).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
+        Check(ptDisplayTexts.Contains(AppStrings.Get("Settings.Group.MiniWidget", AppLanguage.PtBr)), "Mini Widget group must localize in pt-BR");
+        Check(ptDisplayTexts.Contains(AppStrings.Get("Settings.Orientation.Hint", AppLanguage.PtBr)), "Orientation hint must render in pt-BR");
+        Check(ptDisplayTexts.Contains(AppStrings.Get("Settings.AlwaysOnTop.Hint", AppLanguage.PtBr)), "Always On Top hint must render in pt-BR");
+        Check(ptDisplayTexts.Contains(AppStrings.Get("Settings.LockPosition.Hint", AppLanguage.PtBr)), "Lock Position hint must render in pt-BR");
+
+        shell.Navigate("Settings", SettingsTab.Updates);
+        shell.Measure(new System.Windows.Size(440, 800));
+        var ptUpdateTexts = Descendants(shell).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
+        Check(ptUpdateTexts.Contains(AppStrings.Get("Settings.Group.Updates", AppLanguage.PtBr)), "Updates group must localize in pt-BR");
+
+        // Switch back to General, change to English via UI ComboBox, and verify General reloads in place without firing LaunchAtLoginChanged.
+        shell.Navigate("Settings", SettingsTab.General);
+        shell.Measure(new System.Windows.Size(440, 800));
+        languageBox = Descendants(shell).OfType<C.ComboBox>().Single(c => AutomationProperties.GetName(c) == "Idioma");
         languageBox.SelectedIndex = 2; // English
         shell.Measure(new System.Windows.Size(440, 800));
         shell.UpdateLayout();
         Check(store.State.Display.Language == AppLanguage.En, "Selecting English in Idioma must persist AppLanguage.En");
+        Check(shell.CurrentSettingsTab == SettingsTab.General, "Switching language must reload General tab in place");
         Check(launchAtLoginChangedCount == 0, "Changing language must never toggle or alter LaunchAtSignIn");
         var enTexts = Descendants(shell).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
         Check(enTexts.Contains("Settings") && enTexts.Contains("Launch At Sign-In") && enTexts.Contains("Refresh Interval"), "Settings must update live to English");
-        Check(enTexts.Contains(AppStrings.Get("Settings.Group.MiniWidget", AppLanguage.En)), "Mini Widget group must update live to English");
-        Check(enTexts.Contains(AppStrings.Get("Settings.Orientation.Hint", AppLanguage.En)), "Orientation hint must update live to English");
-        Check(enTexts.Contains(AppStrings.Get("Settings.AlwaysOnTop.Hint", AppLanguage.En)), "Always On Top hint must update live to English");
-        Check(enTexts.Contains(AppStrings.Get("Settings.LockPosition.Hint", AppLanguage.En)), "Lock Position hint must update live to English");
+        var enLanguageBox = Descendants(shell).OfType<C.ComboBox>().Single(c => AutomationProperties.GetName(c) == "Language");
+        var enOptions = enLanguageBox.Items.OfType<C.ComboBoxItem>().Select(i => i.Content?.ToString()).ToArray();
+        Check(enOptions.SequenceEqual(["Automatic (Windows)", "Português (Brasil)", "English"]), "English language options must display Automatic (Windows)");
+
+        shell.Navigate("Settings", SettingsTab.Display);
+        shell.Measure(new System.Windows.Size(440, 800));
+        var enDisplayTexts = Descendants(shell).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
+        Check(enDisplayTexts.Contains(AppStrings.Get("Settings.Group.MiniWidget", AppLanguage.En)), "Mini Widget group must update live to English");
+        Check(enDisplayTexts.Contains(AppStrings.Get("Settings.Orientation.Hint", AppLanguage.En)), "Orientation hint must update live to English");
+        Check(enDisplayTexts.Contains(AppStrings.Get("Settings.AlwaysOnTop.Hint", AppLanguage.En)), "Always On Top hint must update live to English");
+        Check(enDisplayTexts.Contains(AppStrings.Get("Settings.LockPosition.Hint", AppLanguage.En)), "Lock Position hint must update live to English");
         foreach (var expectedEnTip in new[] { "Hide OpenUsage", "Refresh Usage", "Settings" })
         {
             var button = Descendants(shell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == expectedEnTip);
