@@ -396,7 +396,6 @@ public sealed class MiniWidgetView : C.UserControl
 public sealed class MiniFlyoutView : C.UserControl
 {
     public event Action? OpenRequested;
-    public event Action? RefreshRequested;
     public event Action? ContentChanged;
     public event Action? CloseRequested;
     public event Action<Account>? SignInAgainRequested;

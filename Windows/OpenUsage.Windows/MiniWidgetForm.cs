@@ -62,7 +62,6 @@ public sealed class MiniWidgetForm : Form
         alert.Clicked += () => { ClearAlertQueue(); alert.Hide(); OpenRequested?.Invoke(); };
         alert.Expired += OnAlertExpired;
         flyout.OpenRequested += () => { flyout.Hide(); OpenRequested?.Invoke(); };
-        flyout.RefreshRequested += () => RefreshRequested?.Invoke();
         flyout.CloseRequested += CloseFlyoutFromKeyboard;
         flyout.SignInAgainRequested += account => { flyout.Hide(); SignInAgainRequested?.Invoke(account); };
         flyout.RefreshAccountsRequested += ids => { flyout.Hide(); RefreshAccountsRequested?.Invoke(ids); };
@@ -561,7 +560,6 @@ public sealed class MiniWidgetForm : Form
         public bool HasKeyboardFocus => ContainsFocus || keyboardFocusActive;
         public int CreateParamsExStyle => CreateParams.ExStyle;
         public event Action? OpenRequested;
-        public event Action? RefreshRequested;
         public event Action? ContentChanged;
         public event Action? CloseRequested;
         public event Action<Account>? SignInAgainRequested;
@@ -576,7 +574,6 @@ public sealed class MiniWidgetForm : Form
             host = new ElementHost { Dock = DockStyle.Fill, Child = content, BackColor = BackColor };
             Controls.Add(host);
             content.OpenRequested += () => OpenRequested?.Invoke();
-            content.RefreshRequested += () => RefreshRequested?.Invoke();
             content.CloseRequested += () => CloseRequested?.Invoke();
             content.SignInAgainRequested += account => SignInAgainRequested?.Invoke(account);
             content.RefreshAccountsRequested += ids => RefreshAccountsRequested?.Invoke(ids);
