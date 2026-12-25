@@ -64,7 +64,7 @@ public sealed class BridgeClient(Uri baseUrl, TimeSpan? timeout = null) : IDispo
     /// <summary>Exchanges a one-time pairing code (shown by the OpenUsage app on this notebook) for a dedicated token.</summary>
     public async Task<(string Token, string DeviceId, string? HostId)> PairAsync(string code, CancellationToken ct = default)
     {
-        var body = new StringContent(JsonSerializer.Serialize(new { code, label = "quota-router" }), Encoding.UTF8, "application/json");
+        using var body = new StringContent(JsonSerializer.Serialize(new { code, label = "quota-router" }), Encoding.UTF8, "application/json");
         HttpResponseMessage resp;
         try { resp = await http.PostAsync(new Uri(baseUrl, "/companion/v1/pair"), body, ct); }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
@@ -79,23 +79,29 @@ public sealed class BridgeClient(Uri baseUrl, TimeSpan? timeout = null) : IDispo
         }
     }
 
+    /// <summary>Tries the loopback HTTP bridge first and falls back to the local LAN TCP bridge on 127.0.0.1 when HTTP is off/disabled.</summary>
+    public async Task<string> GetSnapshotWithFallbackAsync(RouterConfig config, string token, CancellationToken ct = default)
+    {
+        try
+        {
+            return await GetSnapshotJsonAsync(token, ct);
+        }
+        catch (RouterException ex) when (ex.Code is "bridge_unavailable" or "bridge_disabled"
+            && config.LanFallback && !string.IsNullOrWhiteSpace(config.HostId) && config.LanPort is >= 1024 and <= 65535)
+        {
+            var lan = new LanBridgeClient(config.LanPort, http.Timeout);
+            return await lan.GetSnapshotJsonAsync(token, config.HostId!, ct: ct);
+        }
+    }
+
     public void Dispose() => http.Dispose();
 
     /// <summary>Tries the loopback HTTP bridge first and falls back to the local LAN TCP bridge on 127.0.0.1 when HTTP is off/disabled.</summary>
     public static async Task<string> FetchSnapshotWithFallbackAsync(RouterConfig config, string token, CancellationToken ct = default)
     {
         var baseUrl = RequireLoopback(config.BridgeUrl);
-        try
-        {
-            using var client = new BridgeClient(baseUrl);
-            return await client.GetSnapshotJsonAsync(token, ct);
-        }
-        catch (RouterException ex) when (ex.Code is "bridge_unavailable" or "bridge_disabled"
-            && config.LanFallback && !string.IsNullOrWhiteSpace(config.HostId) && config.LanPort is >= 1024 and <= 65535)
-        {
-            var lan = new LanBridgeClient(config.LanPort);
-            return await lan.GetSnapshotJsonAsync(token, config.HostId!, ct: ct);
-        }
+        using var client = new BridgeClient(baseUrl);
+        return await client.GetSnapshotWithFallbackAsync(config, token, ct);
     }
 }
 

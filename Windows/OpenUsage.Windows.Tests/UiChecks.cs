@@ -447,6 +447,7 @@ public static class UiChecks
         CheckSettingsDialogsAndMiniWidgetUx(directory);
         CheckMiniWidgetSeverityCues();
         CheckDialogPolishAccountsLayoutAndOverviewRecovery(directory);
+        CheckMiniWidgetKeyboardErrorsAndSizing(directory, renderPath);
     }
 
     private static void CheckReauthenticationAndInlineRecovery(string directory, string? renderPath)
@@ -2083,6 +2084,274 @@ public static class UiChecks
         Render(overview, 440, 500, null);
         Click(Descendants(overview).OfType<C.Button>().Single(b => Equals(b.Content, "Open Accounts")));
         Check(manageOpened, "Unified Card With Multiple Reauth Errors Must Offer Open Accounts");
+    }
+
+    private static void CheckMiniWidgetKeyboardErrorsAndSizing(string directory, string? renderPath)
+    {
+        var store = new AccountStore(Path.Combine(directory, "mini-keyboard-errors-sizing"));
+        store.Edit(s =>
+        {
+            s.Display.Language = AppLanguage.En;
+            s.Display.MiniWidget = true;
+            s.Display.MiniCollapsed = false;
+            s.Display.TextSize = 100;
+            s.Display.HideAccountNames = false;
+        });
+
+        var healthyAcc = new Account(Guid.NewGuid(), ProviderKind.Codex, "Primary", new Credential("tok-ok"));
+        var errorAcc = new Account(Guid.NewGuid(), ProviderKind.Claude, "Work", new Credential("tok-err"));
+        var reauthOAuthAcc = new Account(Guid.NewGuid(), ProviderKind.Cursor, "Personal", new Credential("tok-reauth"));
+        var reauthKeyAcc = new Account(Guid.NewGuid(), ProviderKind.OpenRouter, "TeamKey", new Credential("sk-expired"));
+        var pausedErrorAcc = new Account(Guid.NewGuid(), ProviderKind.Copilot, "PausedErr", new Credential("tok-paused"));
+        var unloadedAcc = new Account(Guid.NewGuid(), ProviderKind.Grok, "Loading", new Credential("tok-loading"));
+
+        store.Add(healthyAcc);
+        store.Add(errorAcc);
+        store.Add(reauthOAuthAcc);
+        store.Add(reauthKeyAcc);
+        store.Add(pausedErrorAcc);
+        store.Add(unloadedAcc);
+        store.SetEnabled(pausedErrorAcc.Id, false);
+
+        var now = DateTimeOffset.UtcNow;
+        var week = now.AddDays(-3);
+        store.Edit(s => s.History[healthyAcc.Id] =
+        [
+            new(week.AddHours(8), 10),
+            new(week.AddDays(1).AddHours(8), 25),
+            new(now.AddHours(-1), 50)
+        ]);
+
+        // 1. Backwards-compatible MiniRow constructor and empty/unloaded fallback.
+        var compatRow = new MiniRow(healthyAcc, "Cx", new Metric("Session", 20), null, null);
+        Check(compatRow.Error is null && !compatRow.NeedsReauth && !compatRow.HasError,
+            "MiniRow Optional Error Parameters Must Remain Backwards-Compatible");
+
+        var unloadedOnlyRows = MiniRow.Build(store, new Dictionary<Guid, AccountStatus>
+        {
+            [unloadedAcc.Id] = new() { Snapshot = null, Error = null, NeedsReauth = false },
+            [pausedErrorAcc.Id] = new() { Error = "Paused account error", NeedsReauth = false }
+        });
+        Check(unloadedOnlyRows.Count == 0,
+            "MiniRow.Build Must Exclude Unloaded Accounts Without Errors And Paused Errored Accounts");
+        var emptyPill = new MiniWidgetView();
+        emptyPill.Render(unloadedOnlyRows, store.State.Display);
+        Render(emptyPill, 200, 50, null);
+        Check(Descendants(emptyPill).OfType<C.TextBlock>().Any(t => t.Text == "No usage yet"),
+            "MiniWidgetView Must Keep Showing No Usage Yet When No Accounts Loaded Or Errored");
+
+        // 2. MiniRow.Build emits errored and re-auth enabled accounts when Snapshot is null.
+        var statuses = new Dictionary<Guid, AccountStatus>
+        {
+            [healthyAcc.Id] = new()
+            {
+                Snapshot = new("Pro", [new("Session", 25, ResetsAt: now.AddHours(2)), new("Weekly", 50, ResetsAt: now.AddDays(3))]),
+                FetchedAt = now
+            },
+            [errorAcc.Id] = new() { Error = "Could not reach provider.", NeedsReauth = false },
+            [reauthOAuthAcc.Id] = new() { Error = "Your sign-in has expired.", NeedsReauth = true },
+            [reauthKeyAcc.Id] = new() { Error = "Your API key was rejected.", NeedsReauth = true },
+            [pausedErrorAcc.Id] = new() { Error = "Should remain hidden.", NeedsReauth = false },
+            [unloadedAcc.Id] = new() { Snapshot = null, Error = null, NeedsReauth = false }
+        };
+        var rows = MiniRow.Build(store, statuses);
+        Check(rows.Count == 4, "MiniRow.Build Must Include Healthy, Errored, And Re-Auth Enabled Accounts");
+        var errRow = rows.Single(r => r.Account.Id == errorAcc.Id);
+        var reauthRow = rows.Single(r => r.Account.Id == reauthOAuthAcc.Id);
+        var keyRow = rows.Single(r => r.Account.Id == reauthKeyAcc.Id);
+        Check(errRow.HasError && !errRow.NeedsReauth && errRow.Alert == "Danger",
+            "Transient Error MiniRow Must Set HasError And Danger Alert");
+        Check(reauthRow.HasError && reauthRow.NeedsReauth && reauthRow.Alert == "Warning",
+            "Re-Auth OAuth MiniRow Must Set HasError, NeedsReauth, And Warning Alert");
+        Check(keyRow.HasError && keyRow.NeedsReauth && keyRow.Alert == "Warning",
+            "Re-Auth API-Key MiniRow Must Set HasError, NeedsReauth, And Warning Alert");
+
+        // 3. Compact error and sign-in rendering in MiniWidgetView + accessibility + High Contrast.
+        var pillView = new MiniWidgetView();
+        pillView.Render(rows, store.State.Display);
+        pillView.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+        Render(pillView, pillView.DesiredSize.Width, pillView.DesiredSize.Height, Variant(renderPath, "mini-error-reauth"));
+        Check(pillView.Focusable && pillView.IsTabStop && ReferenceEquals(pillView.FocusVisualStyle, pillView.TryFindResource("FocusRing")),
+            "Expanded MiniWidgetView Must Be Keyboard Focusable With FocusRing");
+
+        var errText = Descendants(pillView).OfType<C.TextBlock>().Single(t => t.Text == "Refresh failed");
+        var signInText = Descendants(pillView).OfType<C.TextBlock>().Single(t => t.Text == "Sign in required");
+        var apiKeyText = Descendants(pillView).OfType<C.TextBlock>().Single(t => t.Text == "API key required");
+        Check(ReferenceEquals(errText.Foreground, pillView.TryFindResource("Danger")),
+            "MiniWidgetView Fetch Error Status Must Use Danger Resource");
+        Check(ReferenceEquals(signInText.Foreground, pillView.TryFindResource("Warning"))
+            && ReferenceEquals(apiKeyText.Foreground, pillView.TryFindResource("Warning")),
+            "MiniWidgetView Re-Auth Status Must Use Warning Resource");
+
+        var cellNames = Descendants(pillView).OfType<C.Grid>()
+            .Select(AutomationProperties.GetName)
+            .Where(n => !string.IsNullOrEmpty(n))
+            .ToArray();
+        Check(cellNames.Any(n => n == "Claude: Refresh failed. Critical"),
+            "MiniWidgetView Error Cell Must Expose Accessible Error Status");
+        Check(cellNames.Any(n => n == "Cursor: Sign in required. Warning"),
+            "MiniWidgetView Re-Auth Cell Must Expose Accessible Sign-In Status");
+
+        // 4. MiniFlyoutView inline Retry / Open app buttons, HideAccountNames, and pt-BR localization.
+        var flyoutView = new MiniFlyoutView();
+        var flyoutRefreshes = 0;
+        var flyoutOpens = 0;
+        flyoutView.RefreshRequested += () => flyoutRefreshes++;
+        flyoutView.OpenRequested += () => flyoutOpens++;
+        flyoutView.Render(store, rows, now, "Fixture");
+        flyoutView.Measure(new System.Windows.Size(402, double.PositiveInfinity));
+        Render(flyoutView, 402, flyoutView.DesiredSize.Height, Variant(renderPath, "mini-flyout-error-reauth"));
+
+        var retryBtn = Descendants(flyoutView).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == "Retry Work");
+        var openReauthBtn = Descendants(flyoutView).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == "Open OpenUsage for Personal");
+        Check(retryBtn.Focusable && retryBtn.IsTabStop && retryBtn.FocusVisualStyle is not null,
+            "Flyout Inline Retry Button Must Be Focusable With Focus Ring");
+        Check(openReauthBtn.Focusable && openReauthBtn.IsTabStop && openReauthBtn.FocusVisualStyle is not null,
+            "Flyout Inline Open App Button Must Be Focusable With Focus Ring");
+        Click(retryBtn);
+        Click(openReauthBtn);
+        Check(flyoutRefreshes == 1 && flyoutOpens == 1,
+            "Flyout Inline Recovery Buttons Must Fire RefreshRequested And OpenRequested");
+
+        store.Edit(s => s.Display.HideAccountNames = true);
+        flyoutView.Render(store, rows, now, "Fixture");
+        Render(flyoutView, 402, 320, null);
+        Check(Descendants(flyoutView).OfType<C.Button>().Any(b => AutomationProperties.GetName(b) == "Retry Account 1"),
+            "Flyout Retry Button Accessible Name Must Anonymize Account Names When HideAccountNames Is Enabled");
+        Check(!Descendants(flyoutView).OfType<C.Button>().Any(b => AutomationProperties.GetName(b).Contains("Work") || AutomationProperties.GetName(b).Contains(errorAcc.Id.ToString(), StringComparison.OrdinalIgnoreCase)),
+            "Flyout Recovery Buttons Must Never Expose Hidden Names Or Account GUIDs");
+
+        store.Edit(s => { s.Display.HideAccountNames = false; s.Display.Language = AppLanguage.PtBr; });
+        flyoutView.Render(store, rows, now, "Fixture");
+        Render(flyoutView, 402, 320, null);
+        Check(Descendants(flyoutView).OfType<C.TextBlock>().Any(t => t.Text == "Tentar novamente")
+            && Descendants(flyoutView).OfType<C.TextBlock>().Any(t => t.Text == "Abrir app"),
+            "Flyout Recovery Buttons Must Localize In pt-BR");
+        store.Edit(s => s.Display.Language = AppLanguage.En);
+
+        // 5. BuildContentSignature stability and change detection across error states.
+        var sig1 = MiniWidgetForm.BuildContentSignature(rows, store.State.Display, MiniDockEdges.None, 96);
+        var sig2 = MiniWidgetForm.BuildContentSignature(MiniRow.Build(store, statuses), store.State.Display, MiniDockEdges.None, 96);
+        Check(sig1 == sig2, "BuildContentSignature Must Be Stable For Unchanged Error Rows");
+
+        var changedStatuses = new Dictionary<Guid, AccountStatus>(statuses)
+        {
+            [errorAcc.Id] = new() { Error = "Timed out.", NeedsReauth = false }
+        };
+        var sig3 = MiniWidgetForm.BuildContentSignature(MiniRow.Build(store, changedStatuses), store.State.Display, MiniDockEdges.None, 96);
+        Check(sig1 != sig3, "BuildContentSignature Must Change When An Account Error Message Changes");
+
+        var flippedReauthStatuses = new Dictionary<Guid, AccountStatus>(statuses)
+        {
+            [errorAcc.Id] = new() { Error = "Could not reach provider.", NeedsReauth = true }
+        };
+        var sig4 = MiniWidgetForm.BuildContentSignature(MiniRow.Build(store, flippedReauthStatuses), store.State.Display, MiniDockEdges.None, 96);
+        Check(sig1 != sig4, "BuildContentSignature Must Change When NeedsReauth Changes");
+
+        // 6. MiniWidgetForm keyboard focus, WS_EX_NOACTIVATE removal, leave guard, Escape/Deactivate, retry wiring, and multi-monitor sizing.
+        using var widget = new MiniWidgetForm(store);
+        const int wsExNoActivate = 0x08000000;
+        const int wsExToolWindow = 0x00000080;
+        Check((widget.WidgetCreateParamsExStyle & wsExNoActivate) == 0 && (widget.WidgetCreateParamsExStyle & wsExToolWindow) != 0,
+            "MiniWidgetForm Must Remove WS_EX_NOACTIVATE While Keeping WS_EX_TOOLWINDOW");
+        Check((widget.FlyoutCreateParamsExStyle & wsExNoActivate) == 0 && (widget.FlyoutCreateParamsExStyle & wsExToolWindow) != 0,
+            "FlyoutForm Must Remove WS_EX_NOACTIVATE While Keeping WS_EX_TOOLWINDOW");
+        Check((widget.AlertCreateParamsExStyle & wsExNoActivate) != 0,
+            "AlertForm Must Remain Non-Activating With WS_EX_NOACTIVATE");
+
+        var widgetRefreshes = 0;
+        var widgetOpens = 0;
+        widget.RefreshRequested += () => widgetRefreshes++;
+        widget.OpenRequested += () => widgetOpens++;
+        widget.Render(statuses, "Fixture");
+
+        var widgetView = (MiniWidgetView)widget.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
+        var fitAfterFirst = widget.FitCount;
+        widget.Render(statuses, "Fixture");
+        Check(widget.FitCount == fitAfterFirst,
+            "Repeated MiniWidgetForm.Render With Unchanged Error Rows Must Skip Fit");
+
+        // Context menu "Show usage details" opens flyout with keyboard focus.
+        var showDetailsItem = widgetView.ContextMenu.Items.OfType<C.MenuItem>()
+            .Single(item => Equals(item.Header, "Show usage details"));
+        showDetailsItem.RaiseEvent(new RoutedEventArgs(C.MenuItem.ClickEvent));
+        Check(widget.IsFlyoutVisible && widget.IsFlyoutKeyboardFocused,
+            "Show Usage Details Menu Item Must Open Flyout With Keyboard Focus");
+
+        // Leave timer tick must not hide a keyboard-focused flyout.
+        widget.SimulateLeaveTick();
+        Check(widget.IsFlyoutVisible,
+            "Leave Timer Must Not Close Flyout While It Holds Keyboard Focus");
+
+        // Forward Retry and Open app clicks from FlyoutForm to MiniWidgetForm.
+        var formRetryBtn = Descendants(widget.FlyoutView).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == "Retry Work");
+        Click(formRetryBtn);
+        Check(widgetRefreshes == 1,
+            "Clicking Flyout Retry Button Must Forward To MiniWidgetForm.RefreshRequested");
+
+        // Escape in flyout closes it.
+        using (var inputSource = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("Flyout Keyboard Fixture")))
+        {
+            widget.FlyoutView.RaiseEvent(new System.Windows.Input.KeyEventArgs(
+                System.Windows.Input.Keyboard.PrimaryDevice, inputSource, 0, System.Windows.Input.Key.Escape)
+            { RoutedEvent = UIElement.PreviewKeyDownEvent });
+            Check(!widget.IsFlyoutVisible && !widget.IsFlyoutKeyboardFocused,
+                "Pressing Escape In Flyout Must Close It And Clear Keyboard Focus");
+
+            // Enter and Space on expanded MiniWidgetView open flyout with keyboard focus.
+            widgetView.RaiseEvent(new System.Windows.Input.KeyEventArgs(
+                System.Windows.Input.Keyboard.PrimaryDevice, inputSource, 0, System.Windows.Input.Key.Enter)
+            { RoutedEvent = UIElement.KeyDownEvent });
+            Check(widget.IsFlyoutVisible && widget.IsFlyoutKeyboardFocused,
+                "Pressing Enter On Expanded MiniWidgetView Must Open Flyout With Keyboard Focus");
+
+            widget.SimulateFlyoutDeactivate();
+            Check(!widget.IsFlyoutVisible && !widget.IsFlyoutKeyboardFocused,
+                "Deactivating A Keyboard-Focused Flyout Must Close It");
+
+            widgetView.RaiseEvent(new System.Windows.Input.KeyEventArgs(
+                System.Windows.Input.Keyboard.PrimaryDevice, inputSource, 0, System.Windows.Input.Key.Space)
+            { RoutedEvent = UIElement.KeyDownEvent });
+            Check(widget.IsFlyoutVisible && widget.IsFlyoutKeyboardFocused,
+                "Pressing Space On Expanded MiniWidgetView Must Open Flyout With Keyboard Focus");
+
+            // Open app button in flyout hides flyout and fires OpenRequested.
+            var formOpenBtn = Descendants(widget.FlyoutView).OfType<C.Button>()
+                .Single(b => AutomationProperties.GetName(b) == "Open OpenUsage for Personal");
+            Click(formOpenBtn);
+            Check(widgetOpens == 1 && !widget.IsFlyoutVisible,
+                "Clicking Flyout Open App Button Must Hide Flyout And Fire OpenRequested");
+        }
+
+        // Multi-monitor WorkingArea sizing on ShowFlyout, Render, and ContentChanged (chart expansion).
+        var secondaryWorkArea = new System.Drawing.Rectangle(1920, 0, 320, 220);
+        widget.WorkingAreaOverride = () => secondaryWorkArea;
+        widget.ShowFlyout(focus: true);
+        var initialBounds = widget.FlyoutBounds;
+        Check(initialBounds.Width <= secondaryWorkArea.Width - 16 && initialBounds.Height <= secondaryWorkArea.Height - 16,
+            "Flyout Must Size Within The Widget Monitor WorkingArea Instead Of Cursor Monitor");
+        Check(initialBounds.Left >= secondaryWorkArea.Left && initialBounds.Right <= secondaryWorkArea.Right
+            && initialBounds.Top >= secondaryWorkArea.Top && initialBounds.Bottom <= secondaryWorkArea.Bottom,
+            "Flyout Must Position Inside The Widget Monitor WorkingArea");
+
+        var chartRowBtn = Descendants(widget.FlyoutView).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == "Weekly Chart Primary");
+        Click(chartRowBtn);
+        var expandedBounds = widget.FlyoutBounds;
+        Check(expandedBounds.Width <= secondaryWorkArea.Width - 16 && expandedBounds.Height <= secondaryWorkArea.Height - 16,
+            "Expanding A Flyout Weekly Chart Must Recalculate Bounds Against The Widget Monitor WorkingArea");
+        Check(expandedBounds.Left >= secondaryWorkArea.Left && expandedBounds.Right <= secondaryWorkArea.Right
+            && expandedBounds.Top >= secondaryWorkArea.Top && expandedBounds.Bottom <= secondaryWorkArea.Bottom,
+            "Expanded Flyout Chart Must Remain Clamped Inside The Widget Monitor WorkingArea");
+
+        widget.Render(statuses, "Updated status");
+        var rerenderedBounds = widget.FlyoutBounds;
+        Check(rerenderedBounds.Width <= secondaryWorkArea.Width - 16 && rerenderedBounds.Height <= secondaryWorkArea.Height - 16,
+            "Re-Rendering A Visible Flyout Must Keep Bounds Within The Widget Monitor WorkingArea");
+        widget.WorkingAreaOverride = null;
     }
 
     private static void Render(FrameworkElement element, double width, double height, string? path)

@@ -482,6 +482,7 @@ try
     var uiDirectory = Path.Combine(directory, "ui");
     Directory.CreateDirectory(uiDirectory);
     UiChecks.Run(uiDirectory, args.Length == 2 && args[0] == "--render" ? args[1] : null);
+    TrayIconChecks.Run(uiDirectory);
     PerformanceChecks.Run(uiDirectory);
     Console.WriteLine("PASS: Storage, Ordering, Credential Protection, OAuth, Usage And Rendered UI Regression Checks");
 }

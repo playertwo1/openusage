@@ -26,31 +26,37 @@ try
     {
         case "mcp":
             {
-                var service = BuildService();
-                var stdin = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
-                var stdout = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
-                await new McpServer(service).RunAsync(stdin, stdout);
-                return 0;
+                var (service, bridgeClient) = BuildService();
+                using (bridgeClient)
+                {
+                    var stdin = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
+                    var stdout = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
+                    await new McpServer(service).RunAsync(stdin, stdout);
+                    return 0;
+                }
             }
         case "suggest":
             {
-                var service = BuildService();
-                var a = new JsonObject
+                var (service, bridgeClient) = BuildService();
+                using (bridgeClient)
                 {
-                    ["provider"] = Opt("--provider"),
-                    ["model"] = Opt("--model"),
-                    ["profile"] = Opt("--profile") ?? "short",
-                    ["quotaGroup"] = Opt("--quota-group"),
-                    ["environment"] = Opt("--environment")
-                };
-                if (Opt("--catalog") is string catalogFile)
-                {
-                    var cat = JsonNode.Parse(File.ReadAllText(catalogFile));
-                    a["availableInstances"] = (cat is JsonObject catObj && catObj["providers"] is JsonNode providers ? providers : cat)?.DeepClone();
+                    var a = new JsonObject
+                    {
+                        ["provider"] = Opt("--provider"),
+                        ["model"] = Opt("--model"),
+                        ["profile"] = Opt("--profile") ?? "short",
+                        ["quotaGroup"] = Opt("--quota-group"),
+                        ["environment"] = Opt("--environment")
+                    };
+                    if (Opt("--catalog") is string catalogFile)
+                    {
+                        var cat = JsonNode.Parse(File.ReadAllText(catalogFile));
+                        a["availableInstances"] = (cat is JsonObject catObj && catObj["providers"] is JsonNode providers ? providers : cat)?.DeepClone();
+                    }
+                    var result = await service.SuggestAsync(McpServer.ParseRequest(a), CancellationToken.None);
+                    Console.WriteLine(result.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+                    return result["recommendation"] is null ? 2 : 0;
                 }
-                var result = await service.SuggestAsync(McpServer.ParseRequest(a), CancellationToken.None);
-                Console.WriteLine(result.ToJsonString(new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
-                return result["recommendation"] is null ? 2 : 0;
             }
         case "pair":
             {
@@ -137,21 +143,23 @@ catch (Exception ex)
     return 1;
 }
 
-SuggestService BuildService()
+(SuggestService Service, BridgeClient? BridgeClient) BuildService()
 {
     var config = RouterConfig.Load(configPath);
     if (Opt("--snapshot-file") is string fixture)
     {
         var now = Opt("--now") is string n ? DateTimeOffset.Parse(n, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal) : DateTimeOffset.UtcNow;
-        return new SuggestService(config, _ => Task.FromResult(Snapshot.Parse(File.ReadAllText(fixture))), () => now, "fixture");
+        return (new SuggestService(config, _ => Task.FromResult(Snapshot.Parse(File.ReadAllText(fixture))), () => now, "fixture"), null);
     }
     if (Opt("--now") is not null) throw new RouterException("now_requires_fixture", "--now só vale com --snapshot-file.");
-    BridgeClient.RequireLoopback(config.BridgeUrl);
-    return new SuggestService(config, async ct =>
+    var baseUrl = BridgeClient.RequireLoopback(config.BridgeUrl);
+    var bridgeClient = new BridgeClient(baseUrl);
+    var service = new SuggestService(config, async ct =>
     {
         var token = CredentialStore.Read() ?? throw new RouterException("not_paired", "Roteador não pareado. Rode: OpenUsage.QuotaRouter pair.");
-        return Snapshot.Parse(await BridgeClient.FetchSnapshotWithFallbackAsync(config, token, ct));
+        return Snapshot.Parse(await bridgeClient.GetSnapshotWithFallbackAsync(config, token, ct));
     }, () => DateTimeOffset.UtcNow, "bridge",
     // Re-read the switch on every call so on/off takes effect without restarting the MCP server.
     RouterConfig.CreateEnabledReloadProbe(configPath, config.Enabled));
+    return (service, bridgeClient);
 }
