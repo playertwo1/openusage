@@ -22,11 +22,16 @@ fun interface HttpClient {
 }
 
 /** HTTPS only, no redirects, 30 s timeouts, 1 MiB response cap. */
-class JdkHttpClient : HttpClient {
+class JdkHttpClient internal constructor(
+    private val openConnection: (URI) -> HttpURLConnection,
+) : HttpClient {
+    constructor() : this({ it.toURL().openConnection() as HttpURLConnection })
+
     override fun send(request: HttpRequest): HttpResponse {
         val url = URI(request.url)
         require(url.scheme == "https") { "Somente HTTPS é permitido." }
-        val connection = url.toURL().openConnection() as HttpURLConnection
+        val connection = openConnection(url)
+        var keepAlive = false
         try {
             connection.instanceFollowRedirects = false
             connection.connectTimeout = 30_000
@@ -52,9 +57,10 @@ class JdkHttpClient : HttpClient {
                 }
                 out.toString(Charsets.UTF_8.name())
             } ?: ""
+            keepAlive = true
             return HttpResponse(status, body)
         } finally {
-            connection.disconnect()
+            if (!keepAlive) connection.disconnect()
         }
     }
 
