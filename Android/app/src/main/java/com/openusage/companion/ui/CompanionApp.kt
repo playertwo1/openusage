@@ -20,6 +20,17 @@ import com.openusage.companion.ui.settings.FavoritesScreen
 import com.openusage.companion.ui.settings.PairingScreen
 import com.openusage.companion.ui.settings.SettingsScreen
 
+enum class ExternalDestination(val wireValue: String) {
+    PAIRING("pairing"),
+    FAVORITES("favorites"),
+    ACCOUNT_DETAIL("account_detail");
+
+    companion object {
+        fun fromWire(value: String?): ExternalDestination? =
+            entries.firstOrNull { it.wireValue == value }
+    }
+}
+
 sealed interface CompanionRoute {
     data object Cotas : CompanionRoute
     data class AccountDetail(val accountId: String) : CompanionRoute
@@ -88,6 +99,7 @@ fun CompanionRouteRoot(
     viewModel: CompanionViewModel,
     modifier: Modifier = Modifier,
     initialRoute: CompanionRoute = CompanionRoute.Cotas,
+    externalDestination: ExternalDestination? = null,
     externalAccountId: String? = null,
     externalPairing: PairingQrPayload? = null,
     externalNavigationToken: Long = 0L,
@@ -99,6 +111,7 @@ fun CompanionRouteRoot(
         onEvent = viewModel::onEvent,
         modifier = modifier,
         initialRoute = initialRoute,
+        externalDestination = externalDestination,
         externalAccountId = externalAccountId,
         externalPairing = externalPairing,
         externalNavigationToken = externalNavigationToken,
@@ -112,6 +125,7 @@ fun CompanionApp(
     onEvent: (CompanionEvent) -> Unit,
     modifier: Modifier = Modifier,
     initialRoute: CompanionRoute = CompanionRoute.Cotas,
+    externalDestination: ExternalDestination? = null,
     externalAccountId: String? = null,
     externalPairing: PairingQrPayload? = null,
     externalNavigationToken: Long = 0L,
@@ -123,18 +137,36 @@ fun CompanionApp(
     val currentRoute = backStack.lastOrNull() ?: CompanionRoute.Cotas
     val previousRoute = backStack.getOrNull(backStack.lastIndex - 1)
 
-    LaunchedEffect(externalNavigationToken, externalAccountId, externalPairing) {
-        if (externalPairing != null) {
-            backStack.clear()
-            backStack.add(CompanionRoute.Cotas)
-            backStack.add(CompanionRoute.Settings)
-            backStack.add(CompanionRoute.Pairing)
-        } else if (!externalAccountId.isNullOrBlank()) {
-            val target = CompanionRoute.AccountDetail(externalAccountId)
-            backStack.clear()
-            backStack.add(CompanionRoute.Cotas)
-            backStack.add(target)
-            onExternalNavigationHandled()
+    LaunchedEffect(externalNavigationToken, externalDestination, externalAccountId, externalPairing) {
+        when {
+            externalPairing != null -> {
+                backStack.clear()
+                backStack.add(CompanionRoute.Cotas)
+                backStack.add(CompanionRoute.Settings)
+                backStack.add(CompanionRoute.Pairing)
+            }
+            externalDestination == ExternalDestination.PAIRING -> {
+                backStack.clear()
+                backStack.add(CompanionRoute.Cotas)
+                backStack.add(CompanionRoute.Settings)
+                backStack.add(CompanionRoute.Pairing)
+                onExternalNavigationHandled()
+            }
+            externalDestination == ExternalDestination.FAVORITES -> {
+                backStack.clear()
+                backStack.add(CompanionRoute.Cotas)
+                backStack.add(CompanionRoute.Settings)
+                backStack.add(CompanionRoute.Favorites)
+                onExternalNavigationHandled()
+            }
+            (externalDestination == null || externalDestination == ExternalDestination.ACCOUNT_DETAIL) &&
+                !externalAccountId.isNullOrBlank() -> {
+                val target = CompanionRoute.AccountDetail(externalAccountId)
+                backStack.clear()
+                backStack.add(CompanionRoute.Cotas)
+                backStack.add(target)
+                onExternalNavigationHandled()
+            }
         }
     }
 
