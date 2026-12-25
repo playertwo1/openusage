@@ -27,10 +27,11 @@ class MainScreenLifecycleTest {
 
     @Test
     fun clockStopsUpdatingWhenCreatedAndRefreshesImmediatelyWhenStarted() {
-        val lifecycleOwner = object : LifecycleOwner {
-            val registry = LifecycleRegistry(this)
-            override val lifecycle: Lifecycle get() = registry
-        }
+        val lifecycleOwner =
+            object : LifecycleOwner {
+                val registry = LifecycleRegistry(this)
+                override val lifecycle: Lifecycle get() = registry
+            }
         var currentTime = 1_000_000L
         var observedNow = 0L
 

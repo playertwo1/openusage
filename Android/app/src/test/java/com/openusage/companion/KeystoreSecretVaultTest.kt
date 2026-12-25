@@ -37,7 +37,6 @@ import javax.crypto.SecretKey
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class KeystoreSecretVaultTest {
-
     private val context: Context
         get() = ApplicationProvider.getApplicationContext()
 
@@ -71,7 +70,8 @@ class KeystoreSecretVaultTest {
     @Test
     fun readPurgesLegacyPlaintextFallbackKeysAndReturnsNull() {
         val prefs = context.getSharedPreferences("companion_vault", Context.MODE_PRIVATE)
-        prefs.edit()
+        prefs
+            .edit()
             .clear()
             .putString("fallback_token", "legacy-plain-tailscale-token")
             .putString("fallback_ble_token", "legacy-plain-ble-token")
@@ -90,34 +90,45 @@ class KeystoreSecretVaultTest {
     @Test
     fun pairWithHostReportsErrorAndPreservesStateWhenVaultSaveFails() {
         val store = CompanionSqliteStore(context, dbName = "vault_fail_host_test.db").apply { wipeAll() }
-        val failingVault = object : SecretVault {
-            override fun saveToken(token: String) {
-                throw KeyStoreException("AndroidKeyStore unavailable")
-            }
+        val failingVault =
+            object : SecretVault {
+                override fun saveToken(token: String): Unit = throw KeyStoreException("AndroidKeyStore unavailable")
 
-            override fun readToken(): String? = null
-            override fun clear() {}
-        }
-        val fakeHttp = CompanionApiClient(object : CompanionTransport {
-            override fun execute(method: String, url: String, bearerToken: String?, jsonBody: String?): HttpResponseData {
-                return HttpResponseData(200, """{"token":"https-token-0123456789abcdef","deviceId":"dev-1","hostId":"host-1"}""")
+                override fun readToken(): String? = null
+
+                override fun clear() {}
             }
-        })
+        val fakeHttp =
+            CompanionApiClient(
+                object : CompanionTransport {
+                    override fun execute(
+                        method: String,
+                        url: String,
+                        bearerToken: String?,
+                        jsonBody: String?,
+                    ): HttpResponseData =
+                        HttpResponseData(
+                            200,
+                            """{"token":"https-token-0123456789abcdef","deviceId":"dev-1","hostId":"host-1"}""",
+                        )
+                },
+            )
         var scheduled = false
         var succeeded = false
-        val repo = LiveCompanionRepository(
-            appContext = context,
-            sqliteStore = store,
-            vault = failingVault,
-            api = fakeHttp,
-            fixtureReader = { "" },
-            ioDispatcher = Dispatchers.Unconfined,
-            mainDispatcher = Dispatchers.Unconfined,
-            scheduleWork = { scheduled = true },
-            cancelWork = {},
-            notifyAlerts = {},
-            updateWidgets = {},
-        )
+        val repo =
+            LiveCompanionRepository(
+                appContext = context,
+                sqliteStore = store,
+                vault = failingVault,
+                api = fakeHttp,
+                fixtureReader = { "" },
+                ioDispatcher = Dispatchers.Unconfined,
+                mainDispatcher = Dispatchers.Unconfined,
+                scheduleWork = { scheduled = true },
+                cancelWork = {},
+                notifyAlerts = {},
+                updateWidgets = {},
+            )
 
         repo.pairWithHost("https://pc.tailnet.ts.net", "123456") { succeeded = true }
 
@@ -140,38 +151,48 @@ class KeystoreSecretVaultTest {
     @Test
     fun pairWithBluetoothReportsErrorAndPreservesStateWhenVaultSaveFails() {
         val store = CompanionSqliteStore(context, dbName = "vault_fail_ble_test.db").apply { wipeAll() }
-        val failingVault = object : SecretVault {
-            override fun saveToken(token: String) {}
-            override fun readToken(): String? = null
-            override fun saveBluetoothToken(token: String) {
-                throw KeyStoreException("AndroidKeyStore unavailable")
-            }
+        val failingVault =
+            object : SecretVault {
+                override fun saveToken(token: String) {}
 
-            override fun clear() {}
-        }
-        val fakeBle = BluetoothCompanionClient(object : BluetoothGattTransport {
-            override suspend fun scanForHosts(timeoutMs: Long) = emptyList<DiscoveredBluetoothHost>()
-            override suspend fun exchange(deviceAddress: String, controlWrite: ByteArray, timeoutMs: Long): BluetoothControlExchange {
-                return BluetoothControlExchange(
-                    """{"ok":true,"op":"pair","hostId":"host-ble-1","deviceId":"dev-ble","token":"ble-token-0123456789abcdef"}""".toByteArray(),
-                )
+                override fun readToken(): String? = null
+
+                override fun saveBluetoothToken(token: String): Unit = throw KeyStoreException("AndroidKeyStore unavailable")
+
+                override fun clear() {}
             }
-        })
+        val fakeBle =
+            BluetoothCompanionClient(
+                object : BluetoothGattTransport {
+                    override suspend fun scanForHosts(timeoutMs: Long) = emptyList<DiscoveredBluetoothHost>()
+
+                    override suspend fun exchange(
+                        deviceAddress: String,
+                        controlWrite: ByteArray,
+                        timeoutMs: Long,
+                    ): BluetoothControlExchange =
+                        BluetoothControlExchange(
+                            """{"ok":true,"op":"pair","hostId":"host-ble-1","deviceId":"dev-ble","token":"ble-token-0123456789abcdef"}"""
+                                .toByteArray(),
+                        )
+                },
+            )
         var succeeded = false
-        val repo = LiveCompanionRepository(
-            appContext = context,
-            sqliteStore = store,
-            vault = failingVault,
-            api = CompanionApiClient(),
-            fixtureReader = { "" },
-            bluetoothClient = fakeBle,
-            ioDispatcher = Dispatchers.Unconfined,
-            mainDispatcher = Dispatchers.Unconfined,
-            scheduleWork = {},
-            cancelWork = {},
-            notifyAlerts = {},
-            updateWidgets = {},
-        )
+        val repo =
+            LiveCompanionRepository(
+                appContext = context,
+                sqliteStore = store,
+                vault = failingVault,
+                api = CompanionApiClient(),
+                fixtureReader = { "" },
+                bluetoothClient = fakeBle,
+                ioDispatcher = Dispatchers.Unconfined,
+                mainDispatcher = Dispatchers.Unconfined,
+                scheduleWork = {},
+                cancelWork = {},
+                notifyAlerts = {},
+                updateWidgets = {},
+            )
 
         repo.pairWithBluetooth("11:22:33:44:55:66", "Galaxy Book", "654321") { succeeded = true }
 
@@ -193,7 +214,11 @@ class KeystoreSecretVaultTest {
 
     @Test
     fun concurrentSavesAcrossInstancesGenerateSingleKeyWithoutCorruptingToken() {
-        context.getSharedPreferences("companion_vault", Context.MODE_PRIVATE).edit().clear().commit()
+        context
+            .getSharedPreferences("companion_vault", Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .commit()
         val keyStore = InMemoryKeyStore(createDelayMs = 25L)
         val vaultA = keyStore.newVault(context)
         val vaultB = keyStore.newVault(context)
@@ -239,7 +264,11 @@ class KeystoreSecretVaultTest {
 
     @Test
     fun concurrentSaveReadAndClearAcrossInstancesStaySerializedAndConsistent() {
-        context.getSharedPreferences("companion_vault", Context.MODE_PRIVATE).edit().clear().commit()
+        context
+            .getSharedPreferences("companion_vault", Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .commit()
         val keyStore = InMemoryKeyStore(createDelayMs = 2L)
         val vaultA = keyStore.newVault(context)
         val vaultB = keyStore.newVault(context)
@@ -323,7 +352,11 @@ class KeystoreSecretVaultTest {
 
     @Test
     fun readReturnsNullWhenKeystoreEntryIsInvalidated() {
-        context.getSharedPreferences("companion_vault", Context.MODE_PRIVATE).edit().clear().commit()
+        context
+            .getSharedPreferences("companion_vault", Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .commit()
         val keyStore = InMemoryKeyStore()
         val vault = keyStore.newVault(context)
 
@@ -338,26 +371,29 @@ class KeystoreSecretVaultTest {
         assertFalse(prefs.contains("fallback_token"))
     }
 
-    private class InMemoryKeyStore(private val createDelayMs: Long = 0L) {
+    private class InMemoryKeyStore(
+        private val createDelayMs: Long = 0L,
+    ) {
         private val currentKey = AtomicReference<SecretKey?>(null)
         private val activeOps = AtomicInteger(0)
         val maxConcurrentOps = AtomicInteger(0)
         val createCount = AtomicInteger(0)
 
-        fun newVault(context: Context): KeystoreSecretVault = KeystoreSecretVault(
-            context = context,
-            lookupKey = { trackConcurrency { currentKey.get() } },
-            createKey = {
-                trackConcurrency {
-                    if (createDelayMs > 0L) {
-                        Thread.sleep(createDelayMs)
+        fun newVault(context: Context): KeystoreSecretVault =
+            KeystoreSecretVault(
+                context = context,
+                lookupKey = { trackConcurrency { currentKey.get() } },
+                createKey = {
+                    trackConcurrency {
+                        if (createDelayMs > 0L) {
+                            Thread.sleep(createDelayMs)
+                        }
+                        createCount.incrementAndGet()
+                        generateAesKey().also { currentKey.set(it) }
                     }
-                    createCount.incrementAndGet()
-                    generateAesKey().also { currentKey.set(it) }
-                }
-            },
-            deleteKey = { trackConcurrency { currentKey.set(null) } },
-        )
+                },
+                deleteKey = { trackConcurrency { currentKey.set(null) } },
+            )
 
         fun invalidateKey() {
             currentKey.set(generateAesKey())

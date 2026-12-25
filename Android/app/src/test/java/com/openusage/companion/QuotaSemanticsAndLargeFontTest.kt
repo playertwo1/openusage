@@ -38,54 +38,54 @@ import java.time.Instant
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w320dp-h640dp-port")
 class QuotaSemanticsAndLargeFontTest {
-
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
     fun missingQuotaIsDistinctFromZeroPercentAndNeverAnnouncesTenDots() {
-        val zeroVsMissingJson = """
-        {
-          "schemaVersion": 1,
-          "generatedAt": "2026-12-01T12:41:00Z",
-          "accounts": [
+        val zeroVsMissingJson =
+            """
             {
-              "accountId": "acc-zero",
-              "provider": "codex",
-              "label": "Conta Zero",
-              "limits": [
+              "schemaVersion": 1,
+              "generatedAt": "2026-12-01T12:41:00Z",
+              "accounts": [
                 {
-                  "metricId": "5h",
-                  "kind": "session",
-                  "label": "Janela de 5 h",
-                  "usedPercent": 0,
-                  "observedAt": "2026-12-01T12:40:00Z",
-                  "resetsAt": null,
-                  "windowId": "w-zero",
-                  "status": "current"
-                }
-              ]
-            },
-            {
-              "accountId": "acc-missing",
-              "provider": "claude",
-              "label": "Conta Sem Dado",
-              "limits": [
+                  "accountId": "acc-zero",
+                  "provider": "codex",
+                  "label": "Conta Zero",
+                  "limits": [
+                    {
+                      "metricId": "5h",
+                      "kind": "session",
+                      "label": "Janela de 5 h",
+                      "usedPercent": 0,
+                      "observedAt": "2026-12-01T12:40:00Z",
+                      "resetsAt": null,
+                      "windowId": "w-zero",
+                      "status": "current"
+                    }
+                  ]
+                },
                 {
-                  "metricId": "5h",
-                  "kind": "session",
-                  "label": "Janela de 5 h",
-                  "usedPercent": null,
-                  "observedAt": null,
-                  "resetsAt": null,
-                  "windowId": null,
-                  "status": "unavailable"
+                  "accountId": "acc-missing",
+                  "provider": "claude",
+                  "label": "Conta Sem Dado",
+                  "limits": [
+                    {
+                      "metricId": "5h",
+                      "kind": "session",
+                      "label": "Janela de 5 h",
+                      "usedPercent": null,
+                      "observedAt": null,
+                      "resetsAt": null,
+                      "windowId": null,
+                      "status": "unavailable"
+                    }
+                  ]
                 }
               ]
             }
-          ]
-        }
-        """.trimIndent()
+            """.trimIndent()
 
         val repo = SimulatedCompanionRepository.fromContext(composeRule.activity)
         repo.applySnapshotJson(
@@ -104,21 +104,26 @@ class QuotaSemanticsAndLargeFontTest {
         }
 
         // Zero-usage row renders "0%" + "usado", whereas missing-data row renders "Indisponível".
-        composeRule.onNodeWithTag("account-row-acc-zero")
+        composeRule
+            .onNodeWithTag("account-row-acc-zero")
             .performScrollTo()
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(QuotaFilledDotsFractionKey, 0f))
         composeRule.onNodeWithText("0%").assertIsDisplayed()
         composeRule.onNodeWithText("usado").assertIsDisplayed()
 
-        composeRule.onNodeWithTag("account-row-acc-missing")
+        composeRule
+            .onNodeWithTag("account-row-acc-missing")
             .performScrollTo()
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(QuotaFilledDotsFractionKey, 0f))
         composeRule.onNodeWithText("Indisponível").assertIsDisplayed()
 
         // Dots must never expose individual contentDescriptions to TalkBack.
-        assertEquals(0, composeRule.onAllNodesWithContentDescription("ponto", substring = true).fetchSemanticsNodes().size)
+        assertEquals(
+            0,
+            composeRule.onAllNodesWithContentDescription("ponto", substring = true).fetchSemanticsNodes().size,
+        )
 
         // Check detail screen for unknown reset ("Renovação não informada") on 0% quota.
         composeRule.onNodeWithTag("account-row-acc-zero").performClick()
@@ -143,10 +148,11 @@ class QuotaSemanticsAndLargeFontTest {
         composeRule.setContent {
             val baseDensity = LocalDensity.current
             CompositionLocalProvider(
-                LocalDensity provides Density(
-                    density = baseDensity.density,
-                    fontScale = currentFontScale,
-                ),
+                LocalDensity provides
+                    Density(
+                        density = baseDensity.density,
+                        fontScale = currentFontScale,
+                    ),
             ) {
                 CompanionTheme {
                     val state by vm.uiState.collectAsStateWithLifecycle()
@@ -162,34 +168,41 @@ class QuotaSemanticsAndLargeFontTest {
             val rootBounds = composeRule.onNodeWithTag("screen-cotas").fetchSemanticsNode().boundsInRoot
             val minTargetPx = with(composeRule.density) { 48.dp.toPx() } - 0.5f
 
-            val codexRow = composeRule.onNodeWithTag("screen-cotas")
-                .performScrollToNode(hasTestTag("account-row-test-co-1"))
-                .let { composeRule.onNodeWithTag("account-row-test-co-1") }
-                .assertIsDisplayed()
-                .fetchSemanticsNode()
+            val codexRow =
+                composeRule
+                    .onNodeWithTag("screen-cotas")
+                    .performScrollToNode(hasTestTag("account-row-test-co-1"))
+                    .let { composeRule.onNodeWithTag("account-row-test-co-1") }
+                    .assertIsDisplayed()
+                    .fetchSemanticsNode()
             assertTrue("Row height >= 48dp at ${scale}x", codexRow.boundsInRoot.height >= minTargetPx)
             assertTrue("Row fits within 320dp width at ${scale}x", codexRow.boundsInRoot.right <= rootBounds.right + 1f)
 
             composeRule.onNodeWithText("68%").assertIsDisplayed()
 
-            composeRule.onNodeWithTag("screen-cotas")
+            composeRule
+                .onNodeWithTag("screen-cotas")
                 .performScrollToNode(hasTestTag("account-row-test-anti-2"))
-            composeRule.onNodeWithTag("account-row-test-anti-2")
+            composeRule
+                .onNodeWithTag("account-row-test-anti-2")
                 .assertIsDisplayed()
                 .performClick()
 
             composeRule.onNodeWithTag("screen-detail-test-anti-2").assertIsDisplayed()
-            composeRule.onNodeWithTag("screen-detail-test-anti-2")
+            composeRule
+                .onNodeWithTag("screen-detail-test-anti-2")
                 .performScrollToNode(hasText("Gemini Pro"))
             composeRule.onNodeWithText("Gemini Pro").assertIsDisplayed()
             composeRule.onNodeWithText("63%").assertIsDisplayed()
-            composeRule.onNodeWithTag("screen-detail-test-anti-2")
+            composeRule
+                .onNodeWithTag("screen-detail-test-anti-2")
                 .performScrollToNode(hasText("Claude no Antigravity"))
             composeRule.onNodeWithText("Claude no Antigravity").assertIsDisplayed()
             composeRule.onNodeWithText("77%").assertIsDisplayed()
 
             // Return to Cotas before next fontScale iteration.
-            composeRule.onNodeWithTag("screen-detail-test-anti-2")
+            composeRule
+                .onNodeWithTag("screen-detail-test-anti-2")
                 .performScrollToNode(hasTestTag("back-button"))
             composeRule.onNodeWithTag("back-button").performClick()
             composeRule.onNodeWithTag("screen-cotas").assertIsDisplayed()

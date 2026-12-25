@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import androidx.core.content.edit
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -12,10 +13,15 @@ import javax.crypto.spec.GCMParameterSpec
 
 interface SecretVault {
     fun saveToken(token: String)
+
     fun readToken(): String?
+
     fun saveBluetoothToken(token: String) {}
+
     fun readBluetoothToken(): String? = null
+
     fun clearBluetoothToken() {}
+
     fun clear()
 }
 
@@ -49,28 +55,42 @@ class KeystoreSecretVault internal constructor(
 
     override fun clearBluetoothToken() {
         synchronized(VAULT_LOCK) {
-            prefs.edit().remove(KEY_CIPHER_BLE_TOKEN).remove(KEY_FALLBACK_BLE_TOKEN).apply()
+            prefs.edit {
+                remove(KEY_CIPHER_BLE_TOKEN)
+                remove(KEY_FALLBACK_BLE_TOKEN)
+            }
         }
     }
 
-    private fun saveSecret(cipherKey: String, fallbackKey: String, token: String) {
+    private fun saveSecret(
+        cipherKey: String,
+        fallbackKey: String,
+        token: String,
+    ) {
         synchronized(VAULT_LOCK) {
             val encoded = encryptWithKeystore(token)
-            prefs.edit().putString(cipherKey, encoded).remove(fallbackKey).apply()
+            prefs.edit {
+                putString(cipherKey, encoded)
+                remove(fallbackKey)
+            }
         }
     }
 
-    private fun readSecret(cipherKey: String, fallbackKey: String): String? = synchronized(VAULT_LOCK) {
-        if (prefs.contains(fallbackKey)) {
-            prefs.edit().remove(fallbackKey).apply()
+    private fun readSecret(
+        cipherKey: String,
+        fallbackKey: String,
+    ): String? =
+        synchronized(VAULT_LOCK) {
+            if (prefs.contains(fallbackKey)) {
+                prefs.edit { remove(fallbackKey) }
+            }
+            val cipherText = prefs.getString(cipherKey, null) ?: return@synchronized null
+            runCatching { decryptWithKeystore(cipherText) }.getOrNull()
         }
-        val cipherText = prefs.getString(cipherKey, null) ?: return@synchronized null
-        runCatching { decryptWithKeystore(cipherText) }.getOrNull()
-    }
 
     override fun clear() {
         synchronized(VAULT_LOCK) {
-            prefs.edit().clear().apply()
+            prefs.edit { clear() }
             runCatching { deleteKey() }
         }
     }
@@ -115,14 +135,15 @@ class KeystoreSecretVault internal constructor(
 
         private fun defaultCreateKey(): SecretKey {
             val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
-            val spec = KeyGenParameterSpec.Builder(
-                KEY_ALIAS,
-                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-            )
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setKeySize(256)
-                .build()
+            val spec =
+                KeyGenParameterSpec
+                    .Builder(
+                        KEY_ALIAS,
+                        KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+                    ).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .build()
             generator.init(spec)
             return generator.generateKey()
         }

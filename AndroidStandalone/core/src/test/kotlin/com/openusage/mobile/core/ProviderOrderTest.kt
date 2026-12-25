@@ -1,14 +1,17 @@
 package com.openusage.mobile.core
 
-import org.junit.Test
 import org.junit.Assert.assertEquals
+import org.junit.Test
 
 class ProviderOrderTest {
     private val arrival = listOf(Provider.ANTIGRAVITY, Provider.CLAUDE, Provider.CODEX, Provider.CLAUDE)
 
     @Test
     fun withoutASavedOrderProvidersKeepTheirArrivalOrder() {
-        assertEquals(listOf(Provider.ANTIGRAVITY, Provider.CLAUDE, Provider.CODEX), ProviderOrder.apply(arrival, emptyList()))
+        assertEquals(
+            listOf(Provider.ANTIGRAVITY, Provider.CLAUDE, Provider.CODEX),
+            ProviderOrder.apply(arrival, emptyList()),
+        )
     }
 
     @Test
@@ -69,6 +72,9 @@ class ProviderOrderTest {
         val shown = ProviderOrder.apply(listOf(Provider.ANTIGRAVITY, Provider.CODEX), saved)
         val newSaved = ProviderOrder.move(shown, Provider.ANTIGRAVITY, -1, saved)
         assertEquals(listOf("ANTIGRAVITY", "CLAUDE", "CODEX"), newSaved)
-        assertEquals(listOf(Provider.ANTIGRAVITY, Provider.CLAUDE, Provider.CODEX), ProviderOrder.apply(arrival, newSaved))
+        assertEquals(
+            listOf(Provider.ANTIGRAVITY, Provider.CLAUDE, Provider.CODEX),
+            ProviderOrder.apply(arrival, newSaved),
+        )
     }
 }

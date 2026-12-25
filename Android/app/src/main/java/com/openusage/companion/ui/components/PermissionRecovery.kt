@@ -33,18 +33,20 @@ enum class PermissionStatus {
 internal fun classifyPermissionDenial(
     rationaleBefore: Boolean?,
     rationaleAfter: Boolean?,
-): PermissionStatus = when (rationaleAfter) {
-    // When Activity is unavailable or Android still allows rationale, the prompt can be shown again.
-    null, true -> PermissionStatus.RetryableDenied
-    // After two denials (rationaleBefore == true -> rationaleAfter == false) or when the dialog
-    // is already suppressed (rationaleBefore == false -> rationaleAfter == false), Android blocks
-    // further runtime prompts and the user must recover via system settings.
-    false -> if (rationaleBefore == null) {
-        PermissionStatus.RetryableDenied
-    } else {
-        PermissionStatus.PermanentlyDenied
+): PermissionStatus =
+    when (rationaleAfter) {
+        // When Activity is unavailable or Android still allows rationale, the prompt can be shown again.
+        null, true -> PermissionStatus.RetryableDenied
+        // After two denials (rationaleBefore == true -> rationaleAfter == false) or when the dialog
+        // is already suppressed (rationaleBefore == false -> rationaleAfter == false), Android blocks
+        // further runtime prompts and the user must recover via system settings.
+        false ->
+            if (rationaleBefore == null) {
+                PermissionStatus.RetryableDenied
+            } else {
+                PermissionStatus.PermanentlyDenied
+            }
     }
-}
 
 internal fun classifyPermissionsResult(
     requiredPermissions: List<String>,
@@ -55,17 +57,19 @@ internal fun classifyPermissionsResult(
 ): PermissionStatus {
     if (requiredPermissions.isEmpty()) return PermissionStatus.Granted
 
-    val deniedPermissions = requiredPermissions.filter { perm ->
-        grants[perm] != true && !isPermissionGranted(perm)
-    }
+    val deniedPermissions =
+        requiredPermissions.filter { perm ->
+            grants[perm] != true && !isPermissionGranted(perm)
+        }
     if (deniedPermissions.isEmpty()) return PermissionStatus.Granted
 
-    val anyPermanentlyDenied = deniedPermissions.any { perm ->
-        classifyPermissionDenial(
-            rationaleBefore = rationaleBeforeByPermission[perm],
-            rationaleAfter = shouldShowRationaleAfter(perm),
-        ) == PermissionStatus.PermanentlyDenied
-    }
+    val anyPermanentlyDenied =
+        deniedPermissions.any { perm ->
+            classifyPermissionDenial(
+                rationaleBefore = rationaleBeforeByPermission[perm],
+                rationaleAfter = shouldShowRationaleAfter(perm),
+            ) == PermissionStatus.PermanentlyDenied
+        }
     return if (anyPermanentlyDenied) {
         PermissionStatus.PermanentlyDenied
     } else {
@@ -101,8 +105,7 @@ fun resolveAppNotificationSettingsIntent(context: Context): Intent {
     }
 }
 
-fun openAppDetailsSettings(context: Context): Boolean =
-    launchSettingsIntent(context, buildAppDetailsSettingsIntent(context.packageName))
+fun openAppDetailsSettings(context: Context): Boolean = launchSettingsIntent(context, buildAppDetailsSettingsIntent(context.packageName))
 
 fun openAppNotificationSettings(context: Context): Boolean {
     val primaryIntent = resolveAppNotificationSettingsIntent(context)
@@ -113,12 +116,16 @@ fun openAppNotificationSettings(context: Context): Boolean {
     return false
 }
 
-private fun launchSettingsIntent(context: Context, intent: Intent): Boolean {
-    val launchIntent = Intent(intent).apply {
-        if (context.findActivity() == null) {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+private fun launchSettingsIntent(
+    context: Context,
+    intent: Intent,
+): Boolean {
+    val launchIntent =
+        Intent(intent).apply {
+            if (context.findActivity() == null) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
         }
-    }
     return try {
         context.startActivity(launchIntent)
         true
@@ -129,16 +136,14 @@ private fun launchSettingsIntent(context: Context, intent: Intent): Boolean {
 
 @Stable
 class RuntimePermissionsState(
-    statusProvider: () -> PermissionStatus,
+    private val statusProvider: () -> PermissionStatus,
     private val onRequest: () -> Unit,
     private val onOpenAppSettings: () -> Boolean,
     private val onOpenNotificationSettings: () -> Boolean,
     private val onRefresh: () -> Unit,
 ) {
-    private val _statusProvider = statusProvider
-
     val status: PermissionStatus
-        get() = _statusProvider()
+        get() = statusProvider()
 
     val isGranted: Boolean
         get() = status == PermissionStatus.Granted
@@ -160,11 +165,12 @@ fun rememberRuntimePermissionState(
     permission: String,
     onGranted: () -> Unit = {},
     onResult: (PermissionStatus) -> Unit = {},
-): RuntimePermissionsState = rememberRuntimePermissionsState(
-    permissions = listOf(permission),
-    onGranted = onGranted,
-    onResult = onResult,
-)
+): RuntimePermissionsState =
+    rememberRuntimePermissionsState(
+        permissions = listOf(permission),
+        onGranted = onGranted,
+        onResult = onResult,
+    )
 
 @Composable
 fun rememberRuntimePermissionsState(
@@ -176,11 +182,9 @@ fun rememberRuntimePermissionsState(
     val currentOnGranted by rememberUpdatedState(onGranted)
     val currentOnResult by rememberUpdatedState(onResult)
 
-    fun isPermissionGranted(permission: String): Boolean =
-        ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+    fun isPermissionGranted(permission: String): Boolean = ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
-    fun allPermissionsGranted(): Boolean =
-        permissions.all(::isPermissionGranted)
+    fun allPermissionsGranted(): Boolean = permissions.all(::isPermissionGranted)
 
     var status by remember(permissions) {
         mutableStateOf(
@@ -194,46 +198,50 @@ fun rememberRuntimePermissionsState(
         mutableStateOf(false)
     }
 
-    val singleLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        val permission = permissions.firstOrNull() ?: return@rememberLauncherForActivityResult
-        val activity = context.findActivity()
-        val outcome = classifyPermissionsResult(
-            requiredPermissions = permissions,
-            grants = mapOf(permission to granted),
-            isPermissionGranted = ::isPermissionGranted,
-            rationaleBeforeByPermission = rationaleBeforeByPermission,
-            shouldShowRationaleAfter = { perm ->
-                activity?.let { ActivityCompat.shouldShowRequestPermissionRationale(it, perm) }
-            },
-        )
-        status = outcome
-        currentOnResult(outcome)
-        if (outcome == PermissionStatus.Granted) {
-            currentOnGranted()
+    val singleLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestPermission(),
+        ) { granted ->
+            val permission = permissions.firstOrNull() ?: return@rememberLauncherForActivityResult
+            val activity = context.findActivity()
+            val outcome =
+                classifyPermissionsResult(
+                    requiredPermissions = permissions,
+                    grants = mapOf(permission to granted),
+                    isPermissionGranted = ::isPermissionGranted,
+                    rationaleBeforeByPermission = rationaleBeforeByPermission,
+                    shouldShowRationaleAfter = { perm ->
+                        activity?.let { ActivityCompat.shouldShowRequestPermissionRationale(it, perm) }
+                    },
+                )
+            status = outcome
+            currentOnResult(outcome)
+            if (outcome == PermissionStatus.Granted) {
+                currentOnGranted()
+            }
         }
-    }
 
-    val multiLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions(),
-    ) { grants ->
-        val activity = context.findActivity()
-        val outcome = classifyPermissionsResult(
-            requiredPermissions = permissions,
-            grants = grants,
-            isPermissionGranted = ::isPermissionGranted,
-            rationaleBeforeByPermission = rationaleBeforeByPermission,
-            shouldShowRationaleAfter = { perm ->
-                activity?.let { ActivityCompat.shouldShowRequestPermissionRationale(it, perm) }
-            },
-        )
-        status = outcome
-        currentOnResult(outcome)
-        if (outcome == PermissionStatus.Granted) {
-            currentOnGranted()
+    val multiLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestMultiplePermissions(),
+        ) { grants ->
+            val activity = context.findActivity()
+            val outcome =
+                classifyPermissionsResult(
+                    requiredPermissions = permissions,
+                    grants = grants,
+                    isPermissionGranted = ::isPermissionGranted,
+                    rationaleBeforeByPermission = rationaleBeforeByPermission,
+                    shouldShowRationaleAfter = { perm ->
+                        activity?.let { ActivityCompat.shouldShowRequestPermissionRationale(it, perm) }
+                    },
+                )
+            status = outcome
+            currentOnResult(outcome)
+            if (outcome == PermissionStatus.Granted) {
+                currentOnGranted()
+            }
         }
-    }
 
     fun refreshState() {
         val grantedNow = allPermissionsGranted()
@@ -268,9 +276,10 @@ fun rememberRuntimePermissionsState(
                     currentOnGranted()
                 } else {
                     val activity = context.findActivity()
-                    rationaleBeforeByPermission = permissions.associateWith { perm ->
-                        activity?.let { ActivityCompat.shouldShowRequestPermissionRationale(it, perm) }
-                    }
+                    rationaleBeforeByPermission =
+                        permissions.associateWith { perm ->
+                            activity?.let { ActivityCompat.shouldShowRequestPermissionRationale(it, perm) }
+                        }
                     if (permissions.size == 1) {
                         singleLauncher.launch(permissions.first())
                     } else {

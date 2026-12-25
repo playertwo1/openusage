@@ -54,7 +54,6 @@ import javax.crypto.spec.SecretKeySpec
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class PreferredChannelAndWifiGatingTest {
-
     private val context: Context
         get() = ApplicationProvider.getApplicationContext()
 
@@ -64,24 +63,42 @@ class PreferredChannelAndWifiGatingTest {
     }
 
     private fun readAsset(path: String): String =
-        context.assets.open(path).bufferedReader(Charsets.UTF_8).use { it.readText() }
+        context.assets
+            .open(path)
+            .bufferedReader(Charsets.UTF_8)
+            .use { it.readText() }
 
     private class InMemoryVault(
         private var tailscaleToken: String? = "tailscale-token-0123456789",
         private var bluetoothToken: String? = "bluetooth-token-0123456789",
     ) : SecretVault {
-        override fun saveToken(token: String) { tailscaleToken = token }
+        override fun saveToken(token: String) {
+            tailscaleToken = token
+        }
+
         override fun readToken(): String? = tailscaleToken
-        override fun saveBluetoothToken(token: String) { bluetoothToken = token }
+
+        override fun saveBluetoothToken(token: String) {
+            bluetoothToken = token
+        }
+
         override fun readBluetoothToken(): String? = bluetoothToken
-        override fun clearBluetoothToken() { bluetoothToken = null }
+
+        override fun clearBluetoothToken() {
+            bluetoothToken = null
+        }
+
         override fun clear() {
             tailscaleToken = null
             bluetoothToken = null
         }
     }
 
-    private fun sealLanReply(token: String, nonce: String, json: String): ByteArray {
+    private fun sealLanReply(
+        token: String,
+        nonce: String,
+        json: String,
+    ): ByteArray {
         val key = LanCompanionProtocol.key(token)
         val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -135,279 +152,388 @@ class PreferredChannelAndWifiGatingTest {
     }
 
     @Test
-    fun autoModePromotesPreferredTailscaleAndSkipsLanAndBleOnSuccess() = runBlocking {
-        val validJson = readAsset("fixtures/snapshot-valid.json")
-        val calls = mutableListOf<ActiveChannel>()
-        val vault = InMemoryVault()
+    fun autoModePromotesPreferredTailscaleAndSkipsLanAndBleOnSuccess() =
+        runBlocking {
+            val validJson = readAsset("fixtures/snapshot-valid.json")
+            val calls = mutableListOf<ActiveChannel>()
+            val vault = InMemoryVault()
 
-        val lan = LanCompanionClient(object : LanTransport {
-            override fun discover(hostId: String, timeoutMs: Int): String? {
-                calls += ActiveChannel.WIFI
-                return null
-            }
+            val lan =
+                LanCompanionClient(
+                    object : LanTransport {
+                        override fun discover(
+                            hostId: String,
+                            timeoutMs: Int,
+                        ): String? {
+                            calls += ActiveChannel.WIFI
+                            return null
+                        }
 
-            override fun exchange(address: String, request: ByteArray, timeoutMs: Int): ByteArray {
-                error("LAN should not be called when preferred Tailscale succeeds")
-            }
-        })
-        val ble = BluetoothCompanionClient(object : BluetoothGattTransport {
-            override suspend fun scanForHosts(timeoutMs: Long) = emptyList<DiscoveredBluetoothHost>()
-            override suspend fun exchange(deviceAddress: String, controlWrite: ByteArray, timeoutMs: Long): BluetoothControlExchange {
-                calls += ActiveChannel.BLUETOOTH
-                error("BLE should not be called when preferred Tailscale succeeds")
-            }
-        })
-        val api = CompanionApiClient(object : CompanionTransport {
-            override fun execute(method: String, url: String, bearerToken: String?, jsonBody: String?): HttpResponseData {
-                calls += ActiveChannel.TAILSCALE
-                return HttpResponseData(200, validJson)
-            }
-        })
+                        override fun exchange(
+                            address: String,
+                            request: ByteArray,
+                            timeoutMs: Int,
+                        ): ByteArray {
+                            error("LAN should not be called when preferred Tailscale succeeds")
+                        }
+                    },
+                )
+            val ble =
+                BluetoothCompanionClient(
+                    object : BluetoothGattTransport {
+                        override suspend fun scanForHosts(timeoutMs: Long) = emptyList<DiscoveredBluetoothHost>()
 
-        val fetcher = CompanionSnapshotFetcher(
-            vault = vault,
-            api = api,
-            lanClient = lan,
-            bluetoothClient = ble,
-            isWifiConnected = { true },
-        )
+                        override suspend fun exchange(
+                            deviceAddress: String,
+                            controlWrite: ByteArray,
+                            timeoutMs: Long,
+                        ): BluetoothControlExchange {
+                            calls += ActiveChannel.BLUETOOTH
+                            error("BLE should not be called when preferred Tailscale succeeds")
+                        }
+                    },
+                )
+            val api =
+                CompanionApiClient(
+                    object : CompanionTransport {
+                        override fun execute(
+                            method: String,
+                            url: String,
+                            bearerToken: String?,
+                            jsonBody: String?,
+                        ): HttpResponseData {
+                            calls += ActiveChannel.TAILSCALE
+                            return HttpResponseData(200, validJson)
+                        }
+                    },
+                )
 
-        val outcome = fetcher.fetch(
-            SnapshotFetchRequest(
-                hostUrl = "https://pc.tailnet.ts.net",
-                hostId = "host-1",
-                bluetoothDeviceAddress = "AA:BB:CC:DD:EE:FF",
-                transportMode = TransportMode.AUTO,
-                allowBluetooth = true,
-                preferredChannel = ActiveChannel.TAILSCALE,
-            ),
-        )
+            val fetcher =
+                CompanionSnapshotFetcher(
+                    vault = vault,
+                    api = api,
+                    lanClient = lan,
+                    bluetoothClient = ble,
+                    isWifiConnected = { true },
+                )
 
-        assertTrue(outcome is SnapshotFetchOutcome.Success)
-        assertEquals(ActiveChannel.TAILSCALE, (outcome as SnapshotFetchOutcome.Success).channel)
-        assertEquals(listOf(ActiveChannel.TAILSCALE), calls)
-    }
+            val outcome =
+                fetcher.fetch(
+                    SnapshotFetchRequest(
+                        hostUrl = "https://pc.tailnet.ts.net",
+                        hostId = "host-1",
+                        bluetoothDeviceAddress = "AA:BB:CC:DD:EE:FF",
+                        transportMode = TransportMode.AUTO,
+                        allowBluetooth = true,
+                        preferredChannel = ActiveChannel.TAILSCALE,
+                    ),
+                )
 
-    @Test
-    fun autoModeFallsBackInStandardOrderAndPreservesRevocationPrecedenceWhenPreferredFails() = runBlocking {
-        val calls = mutableListOf<ActiveChannel>()
-        val vault = InMemoryVault()
-
-        val lan = LanCompanionClient(object : LanTransport {
-            override fun discover(hostId: String, timeoutMs: Int): String? {
-                calls += ActiveChannel.WIFI
-                return null
-            }
-
-            override fun exchange(address: String, request: ByteArray, timeoutMs: Int): ByteArray =
-                throw IOException("unreachable")
-        })
-        val ble = BluetoothCompanionClient(object : BluetoothGattTransport {
-            override suspend fun scanForHosts(timeoutMs: Long) = emptyList<DiscoveredBluetoothHost>()
-            override suspend fun exchange(deviceAddress: String, controlWrite: ByteArray, timeoutMs: Long): BluetoothControlExchange {
-                calls += ActiveChannel.BLUETOOTH
-                throw IOException("BLE out of range")
-            }
-        })
-        val api = CompanionApiClient(object : CompanionTransport {
-            override fun execute(method: String, url: String, bearerToken: String?, jsonBody: String?): HttpResponseData {
-                calls += ActiveChannel.TAILSCALE
-                return HttpResponseData(401, """{"error":"unauthorized"}""")
-            }
-        })
-
-        val fetcher = CompanionSnapshotFetcher(
-            vault = vault,
-            api = api,
-            lanClient = lan,
-            bluetoothClient = ble,
-            isWifiConnected = { true },
-        )
-
-        val outcome = fetcher.fetch(
-            SnapshotFetchRequest(
-                hostUrl = "https://pc.tailnet.ts.net",
-                hostId = "host-1",
-                bluetoothDeviceAddress = "AA:BB:CC:DD:EE:FF",
-                transportMode = TransportMode.AUTO,
-                allowBluetooth = true,
-                preferredChannel = ActiveChannel.TAILSCALE,
-            ),
-        )
-
-        assertEquals(
-            listOf(ActiveChannel.TAILSCALE, ActiveChannel.WIFI, ActiveChannel.BLUETOOTH),
-            calls,
-        )
-        assertTrue(outcome is SnapshotFetchOutcome.Failure)
-        val failure = outcome as SnapshotFetchOutcome.Failure
-        assertEquals(ConnectionIssue.Revoked(ActiveChannel.TAILSCALE), failure.issue)
-        assertEquals("BLE out of range", failure.bluetoothError)
-    }
+            assertTrue(outcome is SnapshotFetchOutcome.Success)
+            assertEquals(ActiveChannel.TAILSCALE, (outcome as SnapshotFetchOutcome.Success).channel)
+            assertEquals(listOf(ActiveChannel.TAILSCALE), calls)
+        }
 
     @Test
-    fun preferredChannelIsIgnoredForExplicitModesLastReadingAndDisallowedBluetooth() = runBlocking {
-        val validJson = readAsset("fixtures/snapshot-valid.json")
-        val calls = mutableListOf<ActiveChannel>()
-        val vault = InMemoryVault()
+    fun autoModeFallsBackInStandardOrderAndPreservesRevocationPrecedenceWhenPreferredFails() =
+        runBlocking {
+            val calls = mutableListOf<ActiveChannel>()
+            val vault = InMemoryVault()
 
-        val lan = LanCompanionClient(object : LanTransport {
-            override fun discover(hostId: String, timeoutMs: Int): String? {
-                calls += ActiveChannel.WIFI
-                return null
-            }
+            val lan =
+                LanCompanionClient(
+                    object : LanTransport {
+                        override fun discover(
+                            hostId: String,
+                            timeoutMs: Int,
+                        ): String? {
+                            calls += ActiveChannel.WIFI
+                            return null
+                        }
 
-            override fun exchange(address: String, request: ByteArray, timeoutMs: Int): ByteArray =
-                throw IOException("unreachable")
-        })
-        val ble = BluetoothCompanionClient(object : BluetoothGattTransport {
-            override suspend fun scanForHosts(timeoutMs: Long) = emptyList<DiscoveredBluetoothHost>()
-            override suspend fun exchange(deviceAddress: String, controlWrite: ByteArray, timeoutMs: Long): BluetoothControlExchange {
-                calls += ActiveChannel.BLUETOOTH
-                throw IOException("BLE fail")
-            }
-        })
-        val api = CompanionApiClient(object : CompanionTransport {
-            override fun execute(method: String, url: String, bearerToken: String?, jsonBody: String?): HttpResponseData {
-                calls += ActiveChannel.TAILSCALE
-                return HttpResponseData(200, validJson)
-            }
-        })
+                        override fun exchange(
+                            address: String,
+                            request: ByteArray,
+                            timeoutMs: Int,
+                        ): ByteArray = throw IOException("unreachable")
+                    },
+                )
+            val ble =
+                BluetoothCompanionClient(
+                    object : BluetoothGattTransport {
+                        override suspend fun scanForHosts(timeoutMs: Long) = emptyList<DiscoveredBluetoothHost>()
 
-        val fetcher = CompanionSnapshotFetcher(
-            vault = vault,
-            api = api,
-            lanClient = lan,
-            bluetoothClient = ble,
-            isWifiConnected = { true },
-        )
+                        override suspend fun exchange(
+                            deviceAddress: String,
+                            controlWrite: ByteArray,
+                            timeoutMs: Long,
+                        ): BluetoothControlExchange {
+                            calls += ActiveChannel.BLUETOOTH
+                            throw IOException("BLE out of range")
+                        }
+                    },
+                )
+            val api =
+                CompanionApiClient(
+                    object : CompanionTransport {
+                        override fun execute(
+                            method: String,
+                            url: String,
+                            bearerToken: String?,
+                            jsonBody: String?,
+                        ): HttpResponseData {
+                            calls += ActiveChannel.TAILSCALE
+                            return HttpResponseData(401, """{"error":"unauthorized"}""")
+                        }
+                    },
+                )
 
-        // Explicit WIFI mode ignores preferredChannel = TAILSCALE
-        calls.clear()
-        val wifiOnly = fetcher.fetch(
-            SnapshotFetchRequest(
-                hostUrl = "https://pc.tailnet.ts.net",
-                hostId = "host-1",
-                bluetoothDeviceAddress = "AA:BB:CC:DD:EE:FF",
-                transportMode = TransportMode.WIFI,
-                allowBluetooth = true,
-                preferredChannel = ActiveChannel.TAILSCALE,
-            ),
-        )
-        assertTrue(wifiOnly is SnapshotFetchOutcome.Failure)
-        assertEquals(listOf(ActiveChannel.WIFI), calls)
+            val fetcher =
+                CompanionSnapshotFetcher(
+                    vault = vault,
+                    api = api,
+                    lanClient = lan,
+                    bluetoothClient = ble,
+                    isWifiConnected = { true },
+                )
 
-        // LAST_READING preferredChannel uses standard [WIFI, BLUETOOTH, TAILSCALE] order
-        calls.clear()
-        val lastReadingPref = fetcher.fetch(
-            SnapshotFetchRequest(
-                hostUrl = "https://pc.tailnet.ts.net",
-                hostId = "host-1",
-                bluetoothDeviceAddress = "AA:BB:CC:DD:EE:FF",
-                transportMode = TransportMode.AUTO,
-                allowBluetooth = true,
-                preferredChannel = ActiveChannel.LAST_READING,
-            ),
-        )
-        assertTrue(lastReadingPref is SnapshotFetchOutcome.Success)
-        assertEquals(listOf(ActiveChannel.WIFI, ActiveChannel.BLUETOOTH, ActiveChannel.TAILSCALE), calls)
+            val outcome =
+                fetcher.fetch(
+                    SnapshotFetchRequest(
+                        hostUrl = "https://pc.tailnet.ts.net",
+                        hostId = "host-1",
+                        bluetoothDeviceAddress = "AA:BB:CC:DD:EE:FF",
+                        transportMode = TransportMode.AUTO,
+                        allowBluetooth = true,
+                        preferredChannel = ActiveChannel.TAILSCALE,
+                    ),
+                )
 
-        // BLUETOOTH preferredChannel with allowBluetooth = false skips BLE and uses [WIFI, TAILSCALE]
-        calls.clear()
-        val bgNoBle = fetcher.fetch(
-            SnapshotFetchRequest(
-                hostUrl = "https://pc.tailnet.ts.net",
-                hostId = "host-1",
-                bluetoothDeviceAddress = "AA:BB:CC:DD:EE:FF",
-                transportMode = TransportMode.AUTO,
-                allowBluetooth = false,
-                preferredChannel = ActiveChannel.BLUETOOTH,
-            ),
-        )
-        assertTrue(bgNoBle is SnapshotFetchOutcome.Success)
-        assertEquals(listOf(ActiveChannel.WIFI, ActiveChannel.TAILSCALE), calls)
-    }
+            assertEquals(
+                listOf(ActiveChannel.TAILSCALE, ActiveChannel.WIFI, ActiveChannel.BLUETOOTH),
+                calls,
+            )
+            assertTrue(outcome is SnapshotFetchOutcome.Failure)
+            val failure = outcome as SnapshotFetchOutcome.Failure
+            assertEquals(ConnectionIssue.Revoked(ActiveChannel.TAILSCALE), failure.issue)
+            assertEquals("BLE out of range", failure.bluetoothError)
+        }
 
     @Test
-    fun autoModeSkipsLanWhenOffWifiWhileManualWifiModeStillProbesLan() = runBlocking {
-        val validJson = readAsset("fixtures/snapshot-valid.json")
-        val calls = mutableListOf<ActiveChannel>()
-        val vault = InMemoryVault()
+    fun preferredChannelIsIgnoredForExplicitModesLastReadingAndDisallowedBluetooth() =
+        runBlocking {
+            val validJson = readAsset("fixtures/snapshot-valid.json")
+            val calls = mutableListOf<ActiveChannel>()
+            val vault = InMemoryVault()
 
-        val lan = LanCompanionClient(object : LanTransport {
-            override fun discover(hostId: String, timeoutMs: Int): String? {
-                calls += ActiveChannel.WIFI
-                return null
-            }
+            val lan =
+                LanCompanionClient(
+                    object : LanTransport {
+                        override fun discover(
+                            hostId: String,
+                            timeoutMs: Int,
+                        ): String? {
+                            calls += ActiveChannel.WIFI
+                            return null
+                        }
 
-            override fun exchange(address: String, request: ByteArray, timeoutMs: Int): ByteArray =
-                throw IOException("unreachable")
-        })
-        val api = CompanionApiClient(object : CompanionTransport {
-            override fun execute(method: String, url: String, bearerToken: String?, jsonBody: String?): HttpResponseData {
-                calls += ActiveChannel.TAILSCALE
-                return HttpResponseData(200, validJson)
-            }
-        })
+                        override fun exchange(
+                            address: String,
+                            request: ByteArray,
+                            timeoutMs: Int,
+                        ): ByteArray = throw IOException("unreachable")
+                    },
+                )
+            val ble =
+                BluetoothCompanionClient(
+                    object : BluetoothGattTransport {
+                        override suspend fun scanForHosts(timeoutMs: Long) = emptyList<DiscoveredBluetoothHost>()
 
-        val fetcher = CompanionSnapshotFetcher(
-            vault = vault,
-            api = api,
-            lanClient = lan,
-            bluetoothClient = null,
-            isWifiConnected = { false },
-        )
+                        override suspend fun exchange(
+                            deviceAddress: String,
+                            controlWrite: ByteArray,
+                            timeoutMs: Long,
+                        ): BluetoothControlExchange {
+                            calls += ActiveChannel.BLUETOOTH
+                            throw IOException("BLE fail")
+                        }
+                    },
+                )
+            val api =
+                CompanionApiClient(
+                    object : CompanionTransport {
+                        override fun execute(
+                            method: String,
+                            url: String,
+                            bearerToken: String?,
+                            jsonBody: String?,
+                        ): HttpResponseData {
+                            calls += ActiveChannel.TAILSCALE
+                            return HttpResponseData(200, validJson)
+                        }
+                    },
+                )
 
-        // AUTO skips WIFI even if preferredChannel was WIFI
-        val autoOutcome = fetcher.fetch(
-            SnapshotFetchRequest(
-                hostUrl = "https://pc.tailnet.ts.net",
-                hostId = "host-1",
-                bluetoothDeviceAddress = "",
-                transportMode = TransportMode.AUTO,
-                allowBluetooth = false,
-                preferredChannel = ActiveChannel.WIFI,
-            ),
-        )
-        assertTrue(autoOutcome is SnapshotFetchOutcome.Success)
-        assertEquals(ActiveChannel.TAILSCALE, (autoOutcome as SnapshotFetchOutcome.Success).channel)
-        assertEquals(listOf(ActiveChannel.TAILSCALE), calls)
+            val fetcher =
+                CompanionSnapshotFetcher(
+                    vault = vault,
+                    api = api,
+                    lanClient = lan,
+                    bluetoothClient = ble,
+                    isWifiConnected = { true },
+                )
 
-        // Manual WIFI mode still runs LAN for clear diagnostics
-        calls.clear()
-        val manualWifi = fetcher.fetch(
-            SnapshotFetchRequest(
-                hostUrl = "https://pc.tailnet.ts.net",
-                hostId = "host-1",
-                bluetoothDeviceAddress = "",
-                transportMode = TransportMode.WIFI,
-                allowBluetooth = false,
-            ),
-        )
-        assertTrue(manualWifi is SnapshotFetchOutcome.Failure)
-        assertEquals(listOf(ActiveChannel.WIFI), calls)
-        assertEquals(
-            ConnectionIssue.TransportError(ActiveChannel.WIFI, "PC não encontrado na rede Wi-Fi local."),
-            (manualWifi as SnapshotFetchOutcome.Failure).issue,
-        )
+            // Explicit WIFI mode ignores preferredChannel = TAILSCALE
+            calls.clear()
+            val wifiOnly =
+                fetcher.fetch(
+                    SnapshotFetchRequest(
+                        hostUrl = "https://pc.tailnet.ts.net",
+                        hostId = "host-1",
+                        bluetoothDeviceAddress = "AA:BB:CC:DD:EE:FF",
+                        transportMode = TransportMode.WIFI,
+                        allowBluetooth = true,
+                        preferredChannel = ActiveChannel.TAILSCALE,
+                    ),
+                )
+            assertTrue(wifiOnly is SnapshotFetchOutcome.Failure)
+            assertEquals(listOf(ActiveChannel.WIFI), calls)
 
-        // AUTO with LAN-only credentials off Wi-Fi returns WIFI TransportError (not UnpairedTransportMode)
-        calls.clear()
-        val lanOnlyOutcome = fetcher.fetch(
-            SnapshotFetchRequest(
-                hostUrl = "",
-                hostId = "host-1",
-                bluetoothDeviceAddress = "",
-                transportMode = TransportMode.AUTO,
-                allowBluetooth = false,
-            ),
-        )
-        assertTrue(lanOnlyOutcome is SnapshotFetchOutcome.Failure)
-        assertTrue(calls.isEmpty())
-        val lanOnlyIssue = (lanOnlyOutcome as SnapshotFetchOutcome.Failure).issue
-        assertTrue(lanOnlyIssue is ConnectionIssue.TransportError)
-        assertEquals(ActiveChannel.WIFI, (lanOnlyIssue as ConnectionIssue.TransportError).channel)
-    }
+            // LAST_READING preferredChannel uses standard [WIFI, BLUETOOTH, TAILSCALE] order
+            calls.clear()
+            val lastReadingPref =
+                fetcher.fetch(
+                    SnapshotFetchRequest(
+                        hostUrl = "https://pc.tailnet.ts.net",
+                        hostId = "host-1",
+                        bluetoothDeviceAddress = "AA:BB:CC:DD:EE:FF",
+                        transportMode = TransportMode.AUTO,
+                        allowBluetooth = true,
+                        preferredChannel = ActiveChannel.LAST_READING,
+                    ),
+                )
+            assertTrue(lastReadingPref is SnapshotFetchOutcome.Success)
+            assertEquals(listOf(ActiveChannel.WIFI, ActiveChannel.BLUETOOTH, ActiveChannel.TAILSCALE), calls)
+
+            // BLUETOOTH preferredChannel with allowBluetooth = false skips BLE and uses [WIFI, TAILSCALE]
+            calls.clear()
+            val bgNoBle =
+                fetcher.fetch(
+                    SnapshotFetchRequest(
+                        hostUrl = "https://pc.tailnet.ts.net",
+                        hostId = "host-1",
+                        bluetoothDeviceAddress = "AA:BB:CC:DD:EE:FF",
+                        transportMode = TransportMode.AUTO,
+                        allowBluetooth = false,
+                        preferredChannel = ActiveChannel.BLUETOOTH,
+                    ),
+                )
+            assertTrue(bgNoBle is SnapshotFetchOutcome.Success)
+            assertEquals(listOf(ActiveChannel.WIFI, ActiveChannel.TAILSCALE), calls)
+        }
+
+    @Test
+    fun autoModeSkipsLanWhenOffWifiWhileManualWifiModeStillProbesLan() =
+        runBlocking {
+            val validJson = readAsset("fixtures/snapshot-valid.json")
+            val calls = mutableListOf<ActiveChannel>()
+            val vault = InMemoryVault()
+
+            val lan =
+                LanCompanionClient(
+                    object : LanTransport {
+                        override fun discover(
+                            hostId: String,
+                            timeoutMs: Int,
+                        ): String? {
+                            calls += ActiveChannel.WIFI
+                            return null
+                        }
+
+                        override fun exchange(
+                            address: String,
+                            request: ByteArray,
+                            timeoutMs: Int,
+                        ): ByteArray = throw IOException("unreachable")
+                    },
+                )
+            val api =
+                CompanionApiClient(
+                    object : CompanionTransport {
+                        override fun execute(
+                            method: String,
+                            url: String,
+                            bearerToken: String?,
+                            jsonBody: String?,
+                        ): HttpResponseData {
+                            calls += ActiveChannel.TAILSCALE
+                            return HttpResponseData(200, validJson)
+                        }
+                    },
+                )
+
+            val fetcher =
+                CompanionSnapshotFetcher(
+                    vault = vault,
+                    api = api,
+                    lanClient = lan,
+                    bluetoothClient = null,
+                    isWifiConnected = { false },
+                )
+
+            // AUTO skips WIFI even if preferredChannel was WIFI
+            val autoOutcome =
+                fetcher.fetch(
+                    SnapshotFetchRequest(
+                        hostUrl = "https://pc.tailnet.ts.net",
+                        hostId = "host-1",
+                        bluetoothDeviceAddress = "",
+                        transportMode = TransportMode.AUTO,
+                        allowBluetooth = false,
+                        preferredChannel = ActiveChannel.WIFI,
+                    ),
+                )
+            assertTrue(autoOutcome is SnapshotFetchOutcome.Success)
+            assertEquals(ActiveChannel.TAILSCALE, (autoOutcome as SnapshotFetchOutcome.Success).channel)
+            assertEquals(listOf(ActiveChannel.TAILSCALE), calls)
+
+            // Manual WIFI mode still runs LAN for clear diagnostics
+            calls.clear()
+            val manualWifi =
+                fetcher.fetch(
+                    SnapshotFetchRequest(
+                        hostUrl = "https://pc.tailnet.ts.net",
+                        hostId = "host-1",
+                        bluetoothDeviceAddress = "",
+                        transportMode = TransportMode.WIFI,
+                        allowBluetooth = false,
+                    ),
+                )
+            assertTrue(manualWifi is SnapshotFetchOutcome.Failure)
+            assertEquals(listOf(ActiveChannel.WIFI), calls)
+            assertEquals(
+                ConnectionIssue.TransportError(ActiveChannel.WIFI, "PC não encontrado na rede Wi-Fi local."),
+                (manualWifi as SnapshotFetchOutcome.Failure).issue,
+            )
+
+            // AUTO with LAN-only credentials off Wi-Fi returns WIFI TransportError (not UnpairedTransportMode)
+            calls.clear()
+            val lanOnlyOutcome =
+                fetcher.fetch(
+                    SnapshotFetchRequest(
+                        hostUrl = "",
+                        hostId = "host-1",
+                        bluetoothDeviceAddress = "",
+                        transportMode = TransportMode.AUTO,
+                        allowBluetooth = false,
+                    ),
+                )
+            assertTrue(lanOnlyOutcome is SnapshotFetchOutcome.Failure)
+            assertTrue(calls.isEmpty())
+            val lanOnlyIssue = (lanOnlyOutcome as SnapshotFetchOutcome.Failure).issue
+            assertTrue(lanOnlyIssue is ConnectionIssue.TransportError)
+            assertEquals(ActiveChannel.WIFI, (lanOnlyIssue as ConnectionIssue.TransportError).channel)
+        }
 
     @Test
     fun connectivityManagerHelperDetectsActiveWifiTransport() {
@@ -434,202 +560,260 @@ class PreferredChannelAndWifiGatingTest {
     }
 
     @Test
-    fun repositoryAndWorkerPersistAndReuseLastReachableChannel() = runBlocking {
-        val store = CompanionSqliteStore(context, dbName = "test_repo_worker_channel.db").apply { wipeAll() }
-        val validJson = readAsset("fixtures/snapshot-valid.json")
-        val bleToken = "ble-token-0123456789abcdef"
-        val tsToken = "ts-token-0123456789abcdef"
-        val hostId = "host-dual"
+    fun repositoryAndWorkerPersistAndReuseLastReachableChannel() =
+        runBlocking {
+            val store = CompanionSqliteStore(context, dbName = "test_repo_worker_channel.db").apply { wipeAll() }
+            val validJson = readAsset("fixtures/snapshot-valid.json")
+            val bleToken = "ble-token-0123456789abcdef"
+            val tsToken = "ts-token-0123456789abcdef"
+            val hostId = "host-dual"
 
-        store.saveConfig(
-            isPaired = true,
-            demoMode = false,
-            hostUrl = "https://pc.tailnet.ts.net",
-            hostId = hostId,
-            bluetoothDeviceAddress = "AA:BB:CC:DD:EE:FF",
-            bluetoothHostLabel = "Galaxy Book",
-            transportMode = TransportMode.AUTO,
-            favorites = emptyList(),
-        )
-        val vault = InMemoryVault(tailscaleToken = tsToken, bluetoothToken = bleToken)
+            store.saveConfig(
+                isPaired = true,
+                demoMode = false,
+                hostUrl = "https://pc.tailnet.ts.net",
+                hostId = hostId,
+                bluetoothDeviceAddress = "AA:BB:CC:DD:EE:FF",
+                bluetoothHostLabel = "Galaxy Book",
+                transportMode = TransportMode.AUTO,
+                favorites = emptyList(),
+            )
+            val vault = InMemoryVault(tailscaleToken = tsToken, bluetoothToken = bleToken)
 
-        var lanCalls = 0
-        var bleCalls = 0
-        var tsCalls = 0
-        var lanOnline = false
-        var tsOnline = true
+            var lanCalls = 0
+            var bleCalls = 0
+            var tsCalls = 0
+            var lanOnline = false
+            var tsOnline = true
 
-        val lanClient = LanCompanionClient(object : LanTransport {
-            override fun discover(hostId: String, timeoutMs: Int): String? {
-                lanCalls++
-                return if (lanOnline) "192.168.1.50" else null
-            }
+            val lanClient =
+                LanCompanionClient(
+                    object : LanTransport {
+                        override fun discover(
+                            hostId: String,
+                            timeoutMs: Int,
+                        ): String? {
+                            lanCalls++
+                            return if (lanOnline) "192.168.1.50" else null
+                        }
 
-            override fun exchange(address: String, request: ByteArray, timeoutMs: Int): ByteArray {
-                val req = JSONObject(String(request, Charsets.UTF_8))
-                return sealLanReply(bleToken, req.getString("nonce"), validJson)
-            }
-        })
-        val bleClient = BluetoothCompanionClient(object : BluetoothGattTransport {
-            override suspend fun scanForHosts(timeoutMs: Long) = emptyList<DiscoveredBluetoothHost>()
-            override suspend fun exchange(deviceAddress: String, controlWrite: ByteArray, timeoutMs: Long): BluetoothControlExchange {
-                bleCalls++
-                throw IOException("out of range")
-            }
-        })
-        val apiClient = CompanionApiClient(object : CompanionTransport {
-            override fun execute(method: String, url: String, bearerToken: String?, jsonBody: String?): HttpResponseData {
-                tsCalls++
-                if (!tsOnline) throw IOException("tailscale offline")
-                return HttpResponseData(200, validJson)
-            }
-        })
-
-        val repo = LiveCompanionRepository(
-            appContext = context,
-            sqliteStore = store,
-            vault = vault,
-            api = apiClient,
-            fixtureReader = ::readAsset,
-            bluetoothClient = bleClient,
-            lanClient = lanClient,
-            clock = { Instant.parse("2026-12-01T12:41:00Z") },
-            ioDispatcher = Dispatchers.Unconfined,
-            mainDispatcher = Dispatchers.Unconfined,
-            scheduleWork = {},
-            cancelWork = {},
-            notifyAlerts = {},
-            updateWidgets = {},
-            isWifiConnected = { true },
-        )
-
-        try {
-            // First refresh: no preferred channel yet -> tries LAN (fail), BLE (fail), Tailscale (success)
-            repo.refreshNowForTest()
-            assertEquals(ActiveChannel.TAILSCALE, repo.state.value.activeChannel)
-            assertEquals(ActiveChannel.TAILSCALE, store.loadLastReachableChannel())
-            assertEquals(1, lanCalls)
-            assertEquals(1, bleCalls)
-            assertEquals(1, tsCalls)
-
-            // Second foreground refresh: Tailscale is preferred -> zero LAN or BLE calls
-            repo.refreshNowForTest()
-            assertEquals(ActiveChannel.TAILSCALE, repo.state.value.activeChannel)
-            assertEquals(1, lanCalls)
-            assertEquals(1, bleCalls)
-            assertEquals(2, tsCalls)
-
-            // Background worker shares persisted TAILSCALE -> zero LAN calls
-            CompanionRefreshWorker.dependencyProvider = { appCtx ->
-                CompanionRefreshWorker.Dependencies(
-                    store = CompanionSqliteStore(appCtx, dbName = "test_repo_worker_channel.db"),
-                    fetcher = CompanionSnapshotFetcher(
-                        vault = vault,
-                        api = apiClient,
-                        lanClient = lanClient,
-                        bluetoothClient = null,
-                        isWifiConnected = { true },
-                    ),
-                    clock = { Instant.parse("2026-12-01T12:42:00Z") },
-                    hasNotificationPermission = { false },
-                    postAlerts = { _, _ -> },
-                    updateWidgets = {},
+                        override fun exchange(
+                            address: String,
+                            request: ByteArray,
+                            timeoutMs: Int,
+                        ): ByteArray {
+                            val req = JSONObject(String(request, Charsets.UTF_8))
+                            return sealLanReply(bleToken, req.getString("nonce"), validJson)
+                        }
+                    },
                 )
+            val bleClient =
+                BluetoothCompanionClient(
+                    object : BluetoothGattTransport {
+                        override suspend fun scanForHosts(timeoutMs: Long) = emptyList<DiscoveredBluetoothHost>()
+
+                        override suspend fun exchange(
+                            deviceAddress: String,
+                            controlWrite: ByteArray,
+                            timeoutMs: Long,
+                        ): BluetoothControlExchange {
+                            bleCalls++
+                            throw IOException("out of range")
+                        }
+                    },
+                )
+            val apiClient =
+                CompanionApiClient(
+                    object : CompanionTransport {
+                        override fun execute(
+                            method: String,
+                            url: String,
+                            bearerToken: String?,
+                            jsonBody: String?,
+                        ): HttpResponseData {
+                            tsCalls++
+                            if (!tsOnline) throw IOException("tailscale offline")
+                            return HttpResponseData(200, validJson)
+                        }
+                    },
+                )
+
+            val repo =
+                LiveCompanionRepository(
+                    appContext = context,
+                    sqliteStore = store,
+                    vault = vault,
+                    api = apiClient,
+                    fixtureReader = ::readAsset,
+                    bluetoothClient = bleClient,
+                    lanClient = lanClient,
+                    clock = { Instant.parse("2026-12-01T12:41:00Z") },
+                    ioDispatcher = Dispatchers.Unconfined,
+                    mainDispatcher = Dispatchers.Unconfined,
+                    scheduleWork = {},
+                    cancelWork = {},
+                    notifyAlerts = {},
+                    updateWidgets = {},
+                    isWifiConnected = { true },
+                )
+
+            try {
+                // First refresh: no preferred channel yet -> tries LAN (fail), BLE (fail), Tailscale (success)
+                repo.refreshNowForTest()
+                assertEquals(ActiveChannel.TAILSCALE, repo.state.value.activeChannel)
+                assertEquals(ActiveChannel.TAILSCALE, store.loadLastReachableChannel())
+                assertEquals(1, lanCalls)
+                assertEquals(1, bleCalls)
+                assertEquals(1, tsCalls)
+
+                // Second foreground refresh: Tailscale is preferred -> zero LAN or BLE calls
+                repo.refreshNowForTest()
+                assertEquals(ActiveChannel.TAILSCALE, repo.state.value.activeChannel)
+                assertEquals(1, lanCalls)
+                assertEquals(1, bleCalls)
+                assertEquals(2, tsCalls)
+
+                // Background worker shares persisted TAILSCALE -> zero LAN calls
+                CompanionRefreshWorker.dependencyProvider = { appCtx ->
+                    CompanionRefreshWorker.Dependencies(
+                        store = CompanionSqliteStore(appCtx, dbName = "test_repo_worker_channel.db"),
+                        fetcher =
+                            CompanionSnapshotFetcher(
+                                vault = vault,
+                                api = apiClient,
+                                lanClient = lanClient,
+                                bluetoothClient = null,
+                                isWifiConnected = { true },
+                            ),
+                        clock = { Instant.parse("2026-12-01T12:42:00Z") },
+                        hasNotificationPermission = { false },
+                        postAlerts = { _, _ -> },
+                        updateWidgets = {},
+                    )
+                }
+                val worker = TestListenableWorkerBuilder<CompanionRefreshWorker>(context).build()
+                assertEquals(ListenableWorker.Result.success(), worker.doWork())
+                assertEquals(1, lanCalls)
+                assertEquals(3, tsCalls)
+                assertEquals(ActiveChannel.TAILSCALE, store.loadLastReachableChannel())
+
+                // Returning home: Tailscale fails, LAN succeeds -> worker persists WIFI as new last reachable channel
+                tsOnline = false
+                lanOnline = true
+                val workerHome = TestListenableWorkerBuilder<CompanionRefreshWorker>(context).build()
+                assertEquals(ListenableWorker.Result.success(), workerHome.doWork())
+                assertEquals(ActiveChannel.WIFI, store.loadLastReachableChannel())
+                assertEquals(2, lanCalls)
+
+                // Clearing Bluetooth pairing when BLUETOOTH was persisted clears it
+                store.saveLastReachableChannel(ActiveChannel.BLUETOOTH)
+                repo.clearBluetoothPairing()
+                assertNull(store.loadLastReachableChannel())
+
+                // Unpair clears persisted channel
+                store.saveLastReachableChannel(ActiveChannel.WIFI)
+                repo.disconnectAndClearLocalData()
+                assertNull(store.loadLastReachableChannel())
+            } finally {
+                repo.close()
+                context.deleteDatabase("test_repo_worker_channel.db")
             }
-            val worker = TestListenableWorkerBuilder<CompanionRefreshWorker>(context).build()
-            assertEquals(ListenableWorker.Result.success(), worker.doWork())
-            assertEquals(1, lanCalls)
-            assertEquals(3, tsCalls)
-            assertEquals(ActiveChannel.TAILSCALE, store.loadLastReachableChannel())
-
-            // Returning home: Tailscale fails, LAN succeeds -> worker persists WIFI as new last reachable channel
-            tsOnline = false
-            lanOnline = true
-            val workerHome = TestListenableWorkerBuilder<CompanionRefreshWorker>(context).build()
-            assertEquals(ListenableWorker.Result.success(), workerHome.doWork())
-            assertEquals(ActiveChannel.WIFI, store.loadLastReachableChannel())
-            assertEquals(2, lanCalls)
-
-            // Clearing Bluetooth pairing when BLUETOOTH was persisted clears it
-            store.saveLastReachableChannel(ActiveChannel.BLUETOOTH)
-            repo.clearBluetoothPairing()
-            assertNull(store.loadLastReachableChannel())
-
-            // Unpair clears persisted channel
-            store.saveLastReachableChannel(ActiveChannel.WIFI)
-            repo.disconnectAndClearLocalData()
-            assertNull(store.loadLastReachableChannel())
-        } finally {
-            repo.close()
-            context.deleteDatabase("test_repo_worker_channel.db")
         }
-    }
 
     @Test
-    fun timingRegressionPreferredTailscaleAvoidsLanAndBleTimeoutDelay() = runBlocking {
-        val validJson = readAsset("fixtures/snapshot-valid.json")
-        val vault = InMemoryVault()
+    fun timingRegressionPreferredTailscaleAvoidsLanAndBleTimeoutDelay() =
+        runBlocking {
+            val validJson = readAsset("fixtures/snapshot-valid.json")
+            val vault = InMemoryVault()
 
-        val slowLan = LanCompanionClient(object : LanTransport {
-            override fun discover(hostId: String, timeoutMs: Int): String? {
-                Thread.sleep(250)
-                return null
-            }
+            val slowLan =
+                LanCompanionClient(
+                    object : LanTransport {
+                        override fun discover(
+                            hostId: String,
+                            timeoutMs: Int,
+                        ): String? {
+                            Thread.sleep(250)
+                            return null
+                        }
 
-            override fun exchange(address: String, request: ByteArray, timeoutMs: Int): ByteArray =
-                throw IOException("timeout")
-        })
-        val slowBle = BluetoothCompanionClient(object : BluetoothGattTransport {
-            override suspend fun scanForHosts(timeoutMs: Long) = emptyList<DiscoveredBluetoothHost>()
-            override suspend fun exchange(deviceAddress: String, controlWrite: ByteArray, timeoutMs: Long): BluetoothControlExchange {
-                delay(350)
-                throw IOException("BLE timeout")
-            }
-        })
-        val fastTailscale = CompanionApiClient(object : CompanionTransport {
-            override fun execute(method: String, url: String, bearerToken: String?, jsonBody: String?): HttpResponseData {
-                Thread.sleep(15)
-                return HttpResponseData(200, validJson)
-            }
-        })
+                        override fun exchange(
+                            address: String,
+                            request: ByteArray,
+                            timeoutMs: Int,
+                        ): ByteArray = throw IOException("timeout")
+                    },
+                )
+            val slowBle =
+                BluetoothCompanionClient(
+                    object : BluetoothGattTransport {
+                        override suspend fun scanForHosts(timeoutMs: Long) = emptyList<DiscoveredBluetoothHost>()
 
-        val fetcher = CompanionSnapshotFetcher(
-            vault = vault,
-            api = fastTailscale,
-            lanClient = slowLan,
-            bluetoothClient = slowBle,
-            isWifiConnected = { true },
-        )
+                        override suspend fun exchange(
+                            deviceAddress: String,
+                            controlWrite: ByteArray,
+                            timeoutMs: Long,
+                        ): BluetoothControlExchange {
+                            delay(350)
+                            throw IOException("BLE timeout")
+                        }
+                    },
+                )
+            val fastTailscale =
+                CompanionApiClient(
+                    object : CompanionTransport {
+                        override fun execute(
+                            method: String,
+                            url: String,
+                            bearerToken: String?,
+                            jsonBody: String?,
+                        ): HttpResponseData {
+                            Thread.sleep(15)
+                            return HttpResponseData(200, validJson)
+                        }
+                    },
+                )
 
-        val coldStart = System.nanoTime()
-        val coldOutcome = fetcher.fetch(
-            SnapshotFetchRequest(
-                hostUrl = "https://pc.tailnet.ts.net",
-                hostId = "host-1",
-                bluetoothDeviceAddress = "AA:BB:CC:DD:EE:FF",
-                transportMode = TransportMode.AUTO,
-                allowBluetooth = true,
-                preferredChannel = null,
-            ),
-        )
-        val coldElapsedMs = (System.nanoTime() - coldStart) / 1_000_000L
+            val fetcher =
+                CompanionSnapshotFetcher(
+                    vault = vault,
+                    api = fastTailscale,
+                    lanClient = slowLan,
+                    bluetoothClient = slowBle,
+                    isWifiConnected = { true },
+                )
 
-        val warmStart = System.nanoTime()
-        val warmOutcome = fetcher.fetch(
-            SnapshotFetchRequest(
-                hostUrl = "https://pc.tailnet.ts.net",
-                hostId = "host-1",
-                bluetoothDeviceAddress = "AA:BB:CC:DD:EE:FF",
-                transportMode = TransportMode.AUTO,
-                allowBluetooth = true,
-                preferredChannel = ActiveChannel.TAILSCALE,
-            ),
-        )
-        val warmElapsedMs = (System.nanoTime() - warmStart) / 1_000_000L
+            val coldStart = System.nanoTime()
+            val coldOutcome =
+                fetcher.fetch(
+                    SnapshotFetchRequest(
+                        hostUrl = "https://pc.tailnet.ts.net",
+                        hostId = "host-1",
+                        bluetoothDeviceAddress = "AA:BB:CC:DD:EE:FF",
+                        transportMode = TransportMode.AUTO,
+                        allowBluetooth = true,
+                        preferredChannel = null,
+                    ),
+                )
+            val coldElapsedMs = (System.nanoTime() - coldStart) / 1_000_000L
 
-        assertTrue(coldOutcome is SnapshotFetchOutcome.Success)
-        assertTrue(warmOutcome is SnapshotFetchOutcome.Success)
-        assertTrue("Cold waterfall should pay LAN + BLE delays (was ${coldElapsedMs}ms)", coldElapsedMs >= 550L)
-        assertTrue("Preferred Tailscale should avoid LAN + BLE delays (was ${warmElapsedMs}ms)", warmElapsedMs < 200L)
-    }
+            val warmStart = System.nanoTime()
+            val warmOutcome =
+                fetcher.fetch(
+                    SnapshotFetchRequest(
+                        hostUrl = "https://pc.tailnet.ts.net",
+                        hostId = "host-1",
+                        bluetoothDeviceAddress = "AA:BB:CC:DD:EE:FF",
+                        transportMode = TransportMode.AUTO,
+                        allowBluetooth = true,
+                        preferredChannel = ActiveChannel.TAILSCALE,
+                    ),
+                )
+            val warmElapsedMs = (System.nanoTime() - warmStart) / 1_000_000L
+
+            assertTrue(coldOutcome is SnapshotFetchOutcome.Success)
+            assertTrue(warmOutcome is SnapshotFetchOutcome.Success)
+            assertTrue("Cold waterfall should pay LAN + BLE delays (was ${coldElapsedMs}ms)", coldElapsedMs >= 550L)
+            assertTrue("Preferred Tailscale should avoid LAN + BLE delays (was ${warmElapsedMs}ms)", warmElapsedMs < 200L)
+        }
 }

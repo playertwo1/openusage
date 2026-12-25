@@ -35,7 +35,6 @@ class CompanionRefreshWorker(
     appContext: Context,
     params: WorkerParameters,
 ) : CoroutineWorker(appContext, params) {
-
     internal data class Dependencies(
         val store: CompanionSqliteStore,
         val fetcher: CompanionSnapshotFetcher,
@@ -53,16 +52,17 @@ class CompanionRefreshWorker(
                 return Result.success()
             }
 
-            val outcome = deps.fetcher.fetch(
-                SnapshotFetchRequest(
-                    hostUrl = persisted.hostUrl,
-                    hostId = persisted.hostId,
-                    bluetoothDeviceAddress = persisted.bluetoothDeviceAddress,
-                    transportMode = persisted.transportMode,
-                    allowBluetooth = false,
-                    preferredChannel = persisted.lastReachableChannel,
-                ),
-            )
+            val outcome =
+                deps.fetcher.fetch(
+                    SnapshotFetchRequest(
+                        hostUrl = persisted.hostUrl,
+                        hostId = persisted.hostId,
+                        bluetoothDeviceAddress = persisted.bluetoothDeviceAddress,
+                        transportMode = persisted.transportMode,
+                        allowBluetooth = false,
+                        preferredChannel = persisted.lastReachableChannel,
+                    ),
+                )
             if (outcome !is SnapshotFetchOutcome.Success) {
                 deps.updateWidgets()
                 return Result.success()
@@ -75,15 +75,16 @@ class CompanionRefreshWorker(
             }
 
             val now = deps.clock()
-            val commit = deps.store.evaluateAndCommitSnapshot(
-                host = persisted.hostId.ifBlank { persisted.hostUrl },
-                incomingSnapshot = parsed.snapshot,
-                now = now,
-                connectionOnline = true,
-                ttl = parsed.snapshot.effectiveTtl(),
-                notificationsPermissionGranted = deps.hasNotificationPermission(),
-                includeAlertHistory = false,
-            )
+            val commit =
+                deps.store.evaluateAndCommitSnapshot(
+                    host = persisted.hostId.ifBlank { persisted.hostUrl },
+                    incomingSnapshot = parsed.snapshot,
+                    now = now,
+                    connectionOnline = true,
+                    ttl = parsed.snapshot.effectiveTtl(),
+                    notificationsPermissionGranted = deps.hasNotificationPermission(),
+                    includeAlertHistory = false,
+                )
             deps.store.saveLastReachableChannel(outcome.channel)
             deps.postAlerts(commit.newAlerts, now)
             deps.updateWidgets()
@@ -108,16 +109,18 @@ class CompanionRefreshWorker(
             val store = CompanionSqliteStore(app)
             return Dependencies(
                 store = store,
-                fetcher = CompanionSnapshotFetcher(
-                    vault = KeystoreSecretVault(app),
-                    api = CompanionApiClient(),
-                    lanClient = LanCompanionClient(
-                        loadCachedAddress = store::loadLastLanHostAddress,
-                        saveCachedAddress = store::saveLastLanHostAddress,
+                fetcher =
+                    CompanionSnapshotFetcher(
+                        vault = KeystoreSecretVault(app),
+                        api = CompanionApiClient(),
+                        lanClient =
+                            LanCompanionClient(
+                                loadCachedAddress = store::loadLastLanHostAddress,
+                                saveCachedAddress = store::saveLastLanHostAddress,
+                            ),
+                        bluetoothClient = null,
+                        isWifiConnected = { isWifiTransportActive(app) },
                     ),
-                    bluetoothClient = null,
-                    isWifiConnected = { isWifiTransportActive(app) },
-                ),
                 clock = { Instant.now() },
                 hasNotificationPermission = { CompanionNotificationHelper.hasPermission(app) },
                 postAlerts = { alerts, now -> CompanionNotificationHelper.postAlerts(app, alerts, now = now) },
@@ -126,12 +129,15 @@ class CompanionRefreshWorker(
         }
 
         fun schedule(context: Context) {
-            val constraints = Constraints.Builder()
-                .setRequiredNetworkType(NetworkType.CONNECTED)
-                .build()
-            val request = PeriodicWorkRequestBuilder<CompanionRefreshWorker>(15, TimeUnit.MINUTES)
-                .setConstraints(constraints)
-                .build()
+            val constraints =
+                Constraints
+                    .Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build()
+            val request =
+                PeriodicWorkRequestBuilder<CompanionRefreshWorker>(15, TimeUnit.MINUTES)
+                    .setConstraints(constraints)
+                    .build()
             WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
                 WORK_NAME,
                 ExistingPeriodicWorkPolicy.KEEP,

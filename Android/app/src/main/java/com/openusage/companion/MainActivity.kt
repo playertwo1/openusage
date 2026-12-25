@@ -29,8 +29,10 @@ class MainActivity : ComponentActivity() {
     private val hostValidator by lazy { CompanionApiClient() }
 
     private fun handleIntent(intent: Intent?) {
-        val accountId = intent?.getStringExtra(CompanionNotificationHelper.EXTRA_ACCOUNT_ID)
-            ?.takeIf { it.isNotBlank() }
+        val accountId =
+            intent
+                ?.getStringExtra(CompanionNotificationHelper.EXTRA_ACCOUNT_ID)
+                ?.takeIf { it.isNotBlank() }
         val rawUri = intent?.dataString
         val pairing = rawUri?.let { PairingQrParser.parse(it, hostValidator::validateHostUrl) }
         if (pairing != null || accountId != null) {
@@ -51,9 +53,10 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             CompanionTheme {
-                val viewModel: CompanionViewModel = viewModel(
-                    factory = CompanionViewModel.factory(applicationContext),
-                )
+                val viewModel: CompanionViewModel =
+                    viewModel(
+                        factory = CompanionViewModel.factory(applicationContext),
+                    )
                 attachedViewModel = viewModel
                 CompanionRouteRoot(
                     viewModel = viewModel,
