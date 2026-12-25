@@ -92,12 +92,12 @@ internal static partial class WindowsIntegration
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != "https")
             throw new InvalidOperationException("Only HTTPS Links Can Be Opened.");
-        Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+        using var process = Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
     }
     public static void OpenDataFolder()
     {
         Directory.CreateDirectory(AccountStore.DataDirectory);
-        Process.Start(new ProcessStartInfo("explorer.exe", AccountStore.DataDirectory) { UseShellExecute = true });
+        using var process = Process.Start(new ProcessStartInfo("explorer.exe", AccountStore.DataDirectory) { UseShellExecute = true });
     }
     public static Icon CreateAppIcon()
     {

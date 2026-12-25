@@ -775,6 +775,8 @@ public sealed class MainForm : Form
         {
             await Task.Delay(TimeSpan.FromSeconds(15), lifetime.Token);
             if (lifetime.IsCancellationRequested || IsDisposed) return;
+            await Task.Run(updateService.CleanupOldFiles, lifetime.Token);
+            if (lifetime.IsCancellationRequested || IsDisposed) return;
             if (store.State.Updates.AutoCheck)
                 await CheckForUpdatesAsync(manual: false);
         }
