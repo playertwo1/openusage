@@ -927,12 +927,10 @@ public static class UpdateChecks
 
         // Installed copy: clicking Update on the banner opens Settings directly on the Updates tab with Install Update visible at top.
         shell.SetUpdateState(new UpdateUiState(UpdateUiStatus.UpdateAvailable, "0.2.13", IsInstalledCopy: true, release));
-        shell.Measure(new System.Windows.Size(440, 900));
-        shell.UpdateLayout();
+        LayoutShell(shell);
         var bannerUpdateButton = Descendants(shell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Update");
         bannerUpdateButton.RaiseEvent(new RoutedEventArgs(C.Button.ClickEvent));
-        shell.Measure(new System.Windows.Size(440, 900));
-        shell.UpdateLayout();
+        LayoutShell(shell);
 
         Check(shell.CurrentSettingsTab == SettingsTab.Updates, "Clicking Update on the banner must open Settings directly on the Updates tab");
         var updatesScroll = Descendants(shell).OfType<C.ScrollViewer>().First();
@@ -961,8 +959,7 @@ public static class UpdateChecks
         shell.OpenReleasePageRequested += url => openedUrl = url;
         store.Edit(s => s.Updates.SnoozedTag = null);
         shell.SetUpdateState(new UpdateUiState(UpdateUiStatus.UpdateAvailable, "0.2.13", IsInstalledCopy: false, release));
-        shell.Measure(new System.Windows.Size(440, 900));
-        shell.UpdateLayout();
+        LayoutShell(shell);
         var portableInstall = Descendants(shell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Install Update");
         Check(portableInstall.Visibility == Visibility.Collapsed, "Portable copy must hide Install Update button");
         var openReleaseButton = Descendants(shell).OfType<C.Button>().First(b => AutomationProperties.GetName(b) == "Open Release Page" && b.Visibility == Visibility.Visible);
@@ -972,8 +969,7 @@ public static class UpdateChecks
         // Portuguese localization preserves the active Updates tab on in-page reload
         store.Edit(s => s.Display.Language = AppLanguage.PtBr);
         shell.Navigate("Settings");
-        shell.Measure(new System.Windows.Size(440, 900));
-        shell.UpdateLayout();
+        LayoutShell(shell);
         Check(shell.CurrentSettingsTab == SettingsTab.Updates, "Reloading Settings must preserve the active Updates tab");
         var ptTexts = Descendants(shell).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
         Check(ptTexts.Contains("Atualizações"), "Settings must render Atualizações group in pt-BR");
@@ -996,6 +992,13 @@ public static class UpdateChecks
         checkUpdatesItem.PerformClick();
         var formShell = (ShellView)form.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
         Check(formShell.CurrentSettingsTab == SettingsTab.Updates, "Tray Check for Updates must navigate directly to the Updates tab");
+    }
+
+    private static void LayoutShell(ShellView shell)
+    {
+        shell.Measure(new System.Windows.Size(440, 900));
+        shell.Arrange(new Rect(0, 0, 440, 900));
+        shell.UpdateLayout();
     }
 
     private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
