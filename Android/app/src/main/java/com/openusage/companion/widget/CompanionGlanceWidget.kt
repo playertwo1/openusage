@@ -10,10 +10,13 @@ import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.LocalContext
+import androidx.glance.action.ActionParameters
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
+import androidx.glance.appwidget.action.ActionCallback
+import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
@@ -36,6 +39,7 @@ import androidx.glance.unit.ColorProvider
 import com.openusage.companion.MainActivity
 import com.openusage.companion.data.CompanionSqliteStore
 import com.openusage.companion.data.CompanionUiState
+import com.openusage.companion.data.ConnectionIssue
 import com.openusage.companion.data.FavoriteMetricRef
 import com.openusage.companion.model.LimitStatus
 import com.openusage.companion.model.SnapshotFormatting
@@ -43,10 +47,21 @@ import com.openusage.companion.model.SnapshotParseResult
 import com.openusage.companion.model.SnapshotParser
 import com.openusage.companion.model.SnapshotV1
 import com.openusage.companion.notifications.CompanionNotificationHelper
+import com.openusage.companion.work.CompanionRefreshWorker
 import com.openusage.ui.CompanionTokens
 import com.openusage.ui.resolveProviderVisual
 import java.time.Instant
+import java.time.ZoneId
 import kotlin.math.roundToInt
+
+enum class WidgetStatusBadge(
+    val label: String,
+    val requiresReconnect: Boolean,
+) {
+    RECONNECT("Reconectar", requiresReconnect = true),
+    OFFLINE("Offline", requiresReconnect = false),
+    STALE("Desatualizado", requiresReconnect = false),
+}
 
 data class WidgetFavoriteEntry(
     val accountId: String,
@@ -57,6 +72,7 @@ data class WidgetFavoriteEntry(
     val usedPercent: Double?,
     val isStale: Boolean,
     val isUnavailable: Boolean,
+    val isRemoved: Boolean = false,
 )
 
 object CompanionWidgetStateMapper {
@@ -64,6 +80,7 @@ object CompanionWidgetStateMapper {
         snapshot: SnapshotV1?,
         favorites: List<FavoriteMetricRef>,
         now: Instant,
+        connectionOnline: Boolean = true,
     ): List<WidgetFavoriteEntry> {
         if (snapshot == null || favorites.isEmpty()) return emptyList()
         return favorites.take(CompanionUiState.MAX_FAVORITES).map { ref ->
@@ -79,10 +96,11 @@ object CompanionWidgetStateMapper {
                     usedPercent = null,
                     isStale = false,
                     isUnavailable = true,
+                    isRemoved = true,
                 )
             } else {
                 val visual = resolveProviderVisual(account.provider)
-                val effective = limit.effectiveStatus(now, snapshot.effectiveTtl(), connectionOnline = true)
+                val effective = limit.effectiveStatus(now, snapshot.effectiveTtl(), connectionOnline = connectionOnline)
                 WidgetFavoriteEntry(
                     accountId = account.accountId,
                     providerName = visual.displayName,
@@ -92,9 +110,69 @@ object CompanionWidgetStateMapper {
                     usedPercent = limit.usedPercent,
                     isStale = effective == LimitStatus.STALE,
                     isUnavailable = effective == LimitStatus.UNAVAILABLE || limit.usedPercent == null,
+                    isRemoved = false,
                 )
             }
         }
+    }
+
+    fun resolveStatusBadge(
+        isPaired: Boolean,
+        connectionOnline: Boolean,
+        connectionIssue: ConnectionIssue?,
+        isAnyStale: Boolean,
+    ): WidgetStatusBadge? {
+        if (!isPaired) return null
+        return when {
+            connectionIssue is ConnectionIssue.Revoked ||
+                connectionIssue is ConnectionIssue.MissingCredentials ||
+                connectionIssue is ConnectionIssue.UnpairedTransportMode -> WidgetStatusBadge.RECONNECT
+            !connectionOnline -> WidgetStatusBadge.OFFLINE
+            isAnyStale -> WidgetStatusBadge.STALE
+            else -> null
+        }
+    }
+}
+
+internal object CompanionWidgetIntents {
+    private const val LAUNCH_FLAGS =
+        Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+
+    fun homeIntent(context: Context): Intent = Intent(context, MainActivity::class.java).apply {
+        data = Uri.parse("openusage://widget/home")
+        flags = LAUNCH_FLAGS
+    }
+
+    fun pairingIntent(context: Context): Intent = Intent(context, MainActivity::class.java).apply {
+        data = Uri.parse("openusage://widget/pairing")
+        flags = LAUNCH_FLAGS
+        putExtra(MainActivity.EXTRA_DESTINATION, MainActivity.DESTINATION_PAIRING)
+    }
+
+    fun favoritesIntent(context: Context): Intent = Intent(context, MainActivity::class.java).apply {
+        data = Uri.parse("openusage://widget/favorites")
+        flags = LAUNCH_FLAGS
+        putExtra(MainActivity.EXTRA_DESTINATION, MainActivity.DESTINATION_FAVORITES)
+    }
+
+    fun accountIntent(context: Context, accountId: String): Intent = Intent(context, MainActivity::class.java).apply {
+        data = Uri.parse("openusage://account/$accountId")
+        flags = LAUNCH_FLAGS
+        putExtra(MainActivity.EXTRA_DESTINATION, MainActivity.DESTINATION_ACCOUNT_DETAIL)
+        putExtra(CompanionNotificationHelper.EXTRA_ACCOUNT_ID, accountId)
+    }
+
+    fun entryIntent(context: Context, entry: WidgetFavoriteEntry): Intent =
+        if (entry.isRemoved) favoritesIntent(context) else accountIntent(context, entry.accountId)
+}
+
+class RefreshWidgetAction : ActionCallback {
+    override suspend fun onAction(
+        context: Context,
+        glanceId: GlanceId,
+        parameters: ActionParameters,
+    ) {
+        CompanionRefreshWorker.enqueueImmediate(context)
     }
 }
 
@@ -110,14 +188,31 @@ class CompanionGlanceWidget : GlanceAppWidget() {
             store.close()
         }
         val parsed = persisted.lastSnapshotJson?.let { SnapshotParser.parse(it) } as? SnapshotParseResult.Success
+        val snapshot = parsed?.snapshot
         val now = Instant.now()
-        val entries = CompanionWidgetStateMapper.buildEntries(parsed?.snapshot, persisted.favorites, now)
+        val isPaired = persisted.isPaired || persisted.demoMode
+        val entries = CompanionWidgetStateMapper.buildEntries(
+            snapshot = snapshot,
+            favorites = persisted.favorites,
+            now = now,
+            connectionOnline = persisted.lastSyncOnline,
+        )
         val isAnyStale = entries.any { it.isStale }
+        val statusBadge = CompanionWidgetStateMapper.resolveStatusBadge(
+            isPaired = isPaired,
+            connectionOnline = persisted.lastSyncOnline,
+            connectionIssue = persisted.lastConnectionIssue,
+            isAnyStale = isAnyStale,
+        )
+        val latestObservedText = snapshot?.latestObservedAt()?.let {
+            SnapshotFormatting.formatClockTime(it, ZoneId.systemDefault())
+        }
 
         provideContent {
             WidgetContent(
-                isPaired = persisted.isPaired || persisted.demoMode,
-                isAnyStale = isAnyStale,
+                isPaired = isPaired,
+                statusBadge = statusBadge,
+                latestObservedText = latestObservedText,
                 entries = entries,
             )
         }
@@ -126,13 +221,14 @@ class CompanionGlanceWidget : GlanceAppWidget() {
     @Composable
     private fun WidgetContent(
         isPaired: Boolean,
-        isAnyStale: Boolean,
+        statusBadge: WidgetStatusBadge?,
+        latestObservedText: String?,
         entries: List<WidgetFavoriteEntry>,
     ) {
         val context = LocalContext.current
-        val homeIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-        }
+        val homeIntent = CompanionWidgetIntents.homeIntent(context)
+        val pairingIntent = CompanionWidgetIntents.pairingIntent(context)
+        val favoritesIntent = CompanionWidgetIntents.favoritesIntent(context)
 
         Column(
             modifier = GlanceModifier
@@ -142,28 +238,84 @@ class CompanionGlanceWidget : GlanceAppWidget() {
                 .padding(12.dp),
         ) {
             Row(
-                modifier = GlanceModifier
-                    .fillMaxWidth()
-                    .clickable(actionStartActivity(homeIntent)),
+                modifier = GlanceModifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "OpenUsage",
-                    style = TextStyle(
-                        color = ColorProvider(CompanionTokens.TextPrimary),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                    ),
-                    modifier = GlanceModifier.defaultWeight(),
-                )
-                if (isAnyStale) {
+                Column(
+                    modifier = GlanceModifier
+                        .defaultWeight()
+                        .clickable(actionStartActivity(homeIntent)),
+                ) {
                     Text(
-                        text = "Desatualizado",
+                        text = "OpenUsage",
                         style = TextStyle(
-                            color = ColorProvider(CompanionTokens.WarningAccent),
-                            fontSize = 11.sp,
+                            color = ColorProvider(CompanionTokens.TextPrimary),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
                         ),
+                        maxLines = 1,
                     )
+                    if (latestObservedText != null) {
+                        Text(
+                            text = "Lido às $latestObservedText",
+                            style = TextStyle(
+                                color = ColorProvider(CompanionTokens.TextSecondary),
+                                fontSize = 10.sp,
+                            ),
+                            maxLines = 1,
+                        )
+                    }
+                }
+                if (statusBadge != null) {
+                    val badgeColor = if (statusBadge.requiresReconnect) {
+                        CompanionTokens.DestructiveAccent
+                    } else {
+                        CompanionTokens.WarningAccent
+                    }
+                    val badgeModifier = if (statusBadge.requiresReconnect) {
+                        GlanceModifier
+                            .background(ColorProvider(CompanionTokens.SurfaceGrouped))
+                            .cornerRadius(8.dp)
+                            .clickable(actionStartActivity(pairingIntent))
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                    } else {
+                        GlanceModifier
+                            .background(ColorProvider(CompanionTokens.SurfaceGrouped))
+                            .cornerRadius(8.dp)
+                            .clickable(actionStartActivity(homeIntent))
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                    }
+                    Box(modifier = badgeModifier) {
+                        Text(
+                            text = statusBadge.label,
+                            style = TextStyle(
+                                color = ColorProvider(badgeColor),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            maxLines = 1,
+                        )
+                    }
+                }
+                if (isPaired) {
+                    Spacer(modifier = GlanceModifier.width(6.dp))
+                    Box(
+                        modifier = GlanceModifier
+                            .background(ColorProvider(CompanionTokens.SurfaceGrouped))
+                            .cornerRadius(8.dp)
+                            .clickable(actionRunCallback<RefreshWidgetAction>())
+                            .padding(horizontal = 7.dp, vertical = 3.dp),
+                    ) {
+                        Text(
+                            text = "Atualizar",
+                            style = TextStyle(
+                                color = ColorProvider(CompanionTokens.ActionAccent),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
 
@@ -175,7 +327,7 @@ class CompanionGlanceWidget : GlanceAppWidget() {
                         .fillMaxSize()
                         .background(ColorProvider(CompanionTokens.SurfaceGrouped))
                         .cornerRadius(12.dp)
-                        .clickable(actionStartActivity(homeIntent))
+                        .clickable(actionStartActivity(pairingIntent))
                         .padding(10.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
@@ -190,7 +342,7 @@ class CompanionGlanceWidget : GlanceAppWidget() {
                         .fillMaxSize()
                         .background(ColorProvider(CompanionTokens.SurfaceGrouped))
                         .cornerRadius(12.dp)
-                        .clickable(actionStartActivity(homeIntent))
+                        .clickable(actionStartActivity(favoritesIntent))
                         .padding(10.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
@@ -208,16 +360,12 @@ class CompanionGlanceWidget : GlanceAppWidget() {
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                 ) {
                     entries.forEach { entry ->
-                        val accountIntent = Intent(context, MainActivity::class.java).apply {
-                            data = Uri.parse("openusage://account/${entry.accountId}")
-                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                            putExtra(CompanionNotificationHelper.EXTRA_ACCOUNT_ID, entry.accountId)
-                        }
+                        val rowIntent = CompanionWidgetIntents.entryIntent(context, entry)
                         Row(
                             modifier = GlanceModifier
                                 .fillMaxWidth()
                                 .defaultWeight()
-                                .clickable(actionStartActivity(accountIntent)),
+                                .clickable(actionStartActivity(rowIntent)),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Box(
