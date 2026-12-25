@@ -4,6 +4,12 @@ on:
   push:
     branches: [main]
   workflow_call:
+    inputs:
+      ref:
+        description: Optional Git ref (branch, tag, or SHA) to check out
+        required: false
+        type: string
+        default: ""
   workflow_dispatch:
 
 permissions:
@@ -17,9 +23,11 @@ jobs:
   hygiene:
     name: Check tracked file sizes and binary extensions
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
 
       - name: Enforce repository hygiene rules
