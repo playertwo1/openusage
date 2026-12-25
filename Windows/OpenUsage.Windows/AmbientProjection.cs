@@ -121,7 +121,7 @@ public static class AmbientProjection
 
             var status = statuses.GetValueOrDefault(account.Id);
             var snapshot = status?.Snapshot;
-            var hasError = !string.IsNullOrEmpty(status?.Error) || status?.NeedsReauth == true;
+            var hasError = !string.IsNullOrWhiteSpace(status?.Error) || status?.NeedsReauth == true;
             var needsReauth = status?.NeedsReauth == true;
             var session = MetricPresentation.Window(
                 snapshot?.Metrics,
@@ -142,7 +142,7 @@ public static class AmbientProjection
                 ? null
                 : WeeklyPace.From(weekly, store.State.History.GetValueOrDefault(account.Id) ?? [], now);
             var errorMessage = hasError
-                ? (!string.IsNullOrEmpty(status?.Error)
+                ? (!string.IsNullOrWhiteSpace(status?.Error)
                     ? status.Error
                     : AppStrings.Get(account.Kind.UsesApiKey(account.Credential) ? "Error.ReauthApiKey" : "Error.ReauthOAuth", display))
                 : null;
@@ -257,7 +257,7 @@ public static class AmbientProjection
         var providerName = account.Kind.Name();
         var accountName = MetricPresentation.AccountName(account, store.State.Accounts, display.HideAccountNames, display);
         var needsReauth = status?.NeedsReauth == true;
-        var hasError = needsReauth || !string.IsNullOrEmpty(status?.Error);
+        var hasError = needsReauth || !string.IsNullOrWhiteSpace(status?.Error);
         var isStale = status?.FetchedAt is DateTimeOffset fetched && display.IsStale(fetched, now);
 
         var errorLabel = needsReauth
