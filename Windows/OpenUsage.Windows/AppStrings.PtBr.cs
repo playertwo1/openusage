@@ -66,6 +66,16 @@ public static partial class AppStrings
         ["Settings.Critical.Hint"] = "Marcar um limite como crítico quando restar este percentual ou menos",
         ["Settings.PercentLeftOption"] = "restam {0}%",
 
+        ["Settings.Group.WorkSchedule"] = "Horário de trabalho",
+        ["Settings.WorkSchedule"] = "Usar horário de trabalho",
+        ["Settings.WorkSchedule.Hint"] = "Calcular o ritmo semanal apenas nas suas horas de trabalho em vez das 168 horas",
+        ["Settings.ExcludeWeekends"] = "Excluir fins de semana",
+        ["Settings.ExcludeWeekends.Hint"] = "Contar apenas de segunda a sexta ao calcular o ritmo semanal",
+        ["Settings.WorkStartHour"] = "Início do expediente",
+        ["Settings.WorkStartHour.Hint"] = "Horário local em que seu expediente começa",
+        ["Settings.WorkEndHour"] = "Fim do expediente",
+        ["Settings.WorkEndHour.Hint"] = "Horário local em que seu expediente termina",
+
         ["Settings.Group.General"] = "Geral",
         ["Settings.LaunchAtSignIn"] = "Iniciar com o Windows",
         ["Settings.LaunchAtSignIn.Hint"] = "Ao entrar na sua conta do Windows, o OpenUsage fica na bandeja",

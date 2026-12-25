@@ -30,7 +30,7 @@ public sealed record MiniRow(Account Account, string Short, Metric? Session, Met
             if (statuses.GetValueOrDefault(account.Id)?.Snapshot is not UsageSnapshot snapshot) continue;
             var session = MetricPresentation.Window(snapshot.Metrics, false, m => !store.IsHidden(account, m)); var weekly = MetricPresentation.Window(snapshot.Metrics, true, m => !store.IsHidden(account, m));
             if (session is null && weekly is null) continue;
-            var pace = weekly is null ? null : WeeklyPace.From(weekly, store.State.History.GetValueOrDefault(account.Id) ?? [], DateTimeOffset.UtcNow);
+            var pace = weekly is null ? null : WeeklyPace.From(weekly, store.State.History.GetValueOrDefault(account.Id) ?? [], DateTimeOffset.UtcNow, store.State.Display);
             rows.Add(new MiniRow(account, ShortName(account, store.State.Accounts), session, weekly, pace, store.State.Display));
         }
         return rows;
