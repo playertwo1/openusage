@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -36,11 +38,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.openusage.companion.BuildConfig
 import com.openusage.companion.data.CompanionUiState
@@ -370,12 +379,25 @@ fun PairingScreen(
 ) {
     val safePadding = WindowInsets.safeDrawing.asPaddingValues()
     val urlValidator = remember { CompanionApiClient() }
+    val codeFocusRequester = remember { FocusRequester() }
     var hostInput by rememberSaveable {
         mutableStateOf(prefilledHost ?: uiState.hostUrl)
     }
     var codeInput by rememberSaveable { mutableStateOf(prefilledCode.orEmpty()) }
     var showScanner by rememberSaveable { mutableStateOf(false) }
     var scannerError by rememberSaveable { mutableStateOf<String?>(null) }
+    val canSubmit = !uiState.isPairing && hostInput.isNotBlank() && codeInput.isNotBlank()
+    val submitPairing = {
+        if (canSubmit) {
+            onEvent(
+                CompanionEvent.SubmitPairing(
+                    hostUrl = hostInput,
+                    code = codeInput,
+                    onSuccess = onPairedSuccess,
+                ),
+            )
+        }
+    }
 
     LaunchedEffect(prefilledHost, prefilledCode) {
         if (!prefilledHost.isNullOrBlank() || !prefilledCode.isNullOrBlank()) {
@@ -472,6 +494,7 @@ fun PairingScreen(
                 ) {
                     OutlinedButton(
                         onClick = { cameraPermission.request() },
+                        enabled = !uiState.isPairing,
                         border = BorderStroke(1.dp, CompanionTokens.ActionAccent),
                         colors = ButtonDefaults.outlinedButtonColors(
                             contentColor = CompanionTokens.ActionAccent,
@@ -491,6 +514,7 @@ fun PairingScreen(
                             text = scannerError!!,
                             style = MaterialTheme.typography.bodySmall,
                             color = CompanionTokens.WarningAccent,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         )
                     }
                     if (cameraPermission.isPermanentlyDenied) {
@@ -517,6 +541,15 @@ fun PairingScreen(
                         label = { Text("Endereço Tailscale do PC") },
                         placeholder = { Text("seu-pc.sua-rede.ts.net:8444") },
                         singleLine = true,
+                        enabled = !uiState.isPairing,
+                        isError = uiState.pairingError != null,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Uri,
+                            imeAction = ImeAction.Next,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onNext = { codeFocusRequester.requestFocus() },
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("input-host-url"),
@@ -527,8 +560,17 @@ fun PairingScreen(
                         label = { Text("Código de pareamento") },
                         placeholder = { Text("Digite o código mostrado no PC") },
                         singleLine = true,
+                        enabled = !uiState.isPairing,
+                        isError = uiState.pairingError != null,
+                        keyboardOptions = KeyboardOptions(
+                            imeAction = ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = { submitPairing() },
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .focusRequester(codeFocusRequester)
                             .testTag("input-pair-code"),
                     )
                     if (uiState.pairingError != null) {
@@ -536,19 +578,30 @@ fun PairingScreen(
                             text = uiState.pairingError,
                             style = MaterialTheme.typography.bodySmall,
                             color = CompanionTokens.WarningAccent,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    }
+                    if (!uiState.isPairing && (hostInput.isBlank() || codeInput.isBlank())) {
+                        val prereqHint = when {
+                            hostInput.isBlank() && codeInput.isBlank() ->
+                                "Informe o endereço Tailscale do PC e o código de pareamento para conectar."
+                            hostInput.isBlank() ->
+                                "Informe o endereço Tailscale do PC para conectar."
+                            else ->
+                                "Digite o código de pareamento exibido no Windows para conectar."
+                        }
+                        Text(
+                            text = prereqHint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CompanionTokens.TextSecondary,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("text-pair-prereq"),
                         )
                     }
                     Button(
-                        onClick = {
-                            onEvent(
-                                CompanionEvent.SubmitPairing(
-                                    hostUrl = hostInput,
-                                    code = codeInput,
-                                    onSuccess = onPairedSuccess,
-                                ),
-                            )
-                        },
-                        enabled = !uiState.isPairing,
+                        onClick = submitPairing,
+                        enabled = canSubmit,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = CompanionTokens.ActionAccent,
                             contentColor = CompanionTokens.Background,
