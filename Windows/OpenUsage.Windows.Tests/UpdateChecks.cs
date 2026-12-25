@@ -922,12 +922,18 @@ public static class UpdateChecks
             "https://github.com/playertwo1/openusage/releases/download/windows-v0.2.14/OpenUsage-Setup-x64.exe",
             "https://github.com/playertwo1/openusage/releases/download/windows-v0.2.14/SHA256SUMS.txt");
 
-        // Installed copy: banner shows Update + Later; Settings shows Updates group, toggle, Check for Updates, Install Update, release notes.
+        // Installed copy: clicking Update on the banner opens Settings directly on the Updates tab with Install Update visible at top.
         shell.SetUpdateState(new UpdateUiState(UpdateUiStatus.UpdateAvailable, "0.2.13", IsInstalledCopy: true, release));
-        shell.Navigate("Settings");
+        shell.Measure(new System.Windows.Size(440, 900));
+        shell.UpdateLayout();
+        var bannerUpdateButton = Descendants(shell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Update");
+        bannerUpdateButton.RaiseEvent(new RoutedEventArgs(C.Button.ClickEvent));
         shell.Measure(new System.Windows.Size(440, 900));
         shell.UpdateLayout();
 
+        Check(shell.CurrentSettingsTab == SettingsTab.Updates, "Clicking Update on the banner must open Settings directly on the Updates tab");
+        var updatesScroll = Descendants(shell).OfType<C.ScrollViewer>().First();
+        Check(updatesScroll.VerticalOffset == 0, "Updates tab must start at the top with zero vertical scrolling");
         var texts = Descendants(shell).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
         Check(texts.Contains("Updates"), "Settings must render Updates group in English");
         Check(texts.Contains("v0.2.13"), "Settings must display current version");
@@ -960,14 +966,33 @@ public static class UpdateChecks
         openReleaseButton.RaiseEvent(new RoutedEventArgs(C.Button.ClickEvent));
         Check(openedUrl == release.ReleaseUrl, "Portable Open Release Page button must open release URL");
 
-        // Portuguese localization
+        // Portuguese localization preserves the active Updates tab on in-page reload
         store.Edit(s => s.Display.Language = AppLanguage.PtBr);
         shell.Navigate("Settings");
         shell.Measure(new System.Windows.Size(440, 900));
         shell.UpdateLayout();
+        Check(shell.CurrentSettingsTab == SettingsTab.Updates, "Reloading Settings must preserve the active Updates tab");
         var ptTexts = Descendants(shell).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
         Check(ptTexts.Contains("Atualizações"), "Settings must render Atualizações group in pt-BR");
         Check(ptTexts.Contains("Verificar automaticamente"), "Settings must render Verificar automaticamente in pt-BR");
+
+        // Tray Check for Updates menu item routes directly to the Updates tab
+        var trayStore = new AccountStore(Path.Combine(directory, "tray-updates"));
+        trayStore.Edit(s => s.Display.Language = AppLanguage.En);
+        using var trayUpdateService = new WindowsUpdateService(
+            new UpdateTestHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("[]", Encoding.UTF8, "application/json")
+            }),
+            currentVersion: "0.2.14");
+        using var api = new Api();
+        using var form = new MainForm(trayStore, api, background: true, updateService: trayUpdateService, isInstalledCopy: true);
+        form.Render();
+        var checkUpdatesItem = form.TrayMenu.Items.OfType<System.Windows.Forms.ToolStripItem>()
+            .Single(item => item.Text == AppStrings.Get("Main.Tray.CheckForUpdates", trayStore.State.Display));
+        checkUpdatesItem.PerformClick();
+        var formShell = (ShellView)form.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
+        Check(formShell.CurrentSettingsTab == SettingsTab.Updates, "Tray Check for Updates must navigate directly to the Updates tab");
     }
 
     private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
