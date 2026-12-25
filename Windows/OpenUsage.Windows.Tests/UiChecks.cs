@@ -1883,7 +1883,7 @@ public static class UiChecks
         Check(shell.CurrentSettingsTab == SettingsTab.Companion, "Clicking Companion Tab Must Activate Companion Tab");
 
         Check(Descendants(shell).OfType<C.CheckBox>().Any(c => AutomationProperties.GetName(c) == "Remote Sync via Tailscale")
-            && Descendants(shell).OfType<C.CheckBox>().Any(c => AutomationProperties.GetName(c) == "Sync via Bluetooth")
+            && Descendants(shell).OfType<C.CheckBox>().Any(c => AutomationProperties.GetName(c) == "Share via Bluetooth")
             && Descendants(shell).OfType<C.CheckBox>().Any(c => AutomationProperties.GetName(c) == "Share on Same Wi-Fi"),
             "Companion Tab Must Use Plain-Language Toggle Labels");
 
@@ -1896,7 +1896,7 @@ public static class UiChecks
             "Share On Same Wi-Fi Must Show Pairing Required Hint When Unpaired");
 
         var bluetoothToggle = Descendants(shell).OfType<C.CheckBox>()
-            .Single(c => AutomationProperties.GetName(c) == "Sync via Bluetooth");
+            .Single(c => AutomationProperties.GetName(c) == "Share via Bluetooth");
         bluetoothToggle.IsChecked = true;
         Render(shell, 520, 620, null);
         Check(shell.CurrentSettingsTab == SettingsTab.Companion,
