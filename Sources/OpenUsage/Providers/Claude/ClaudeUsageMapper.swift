@@ -33,8 +33,8 @@ enum ClaudeUsageMapper {
         }
         if ProviderError.isAuthFailure(response) { return .failed(.signInExpired) }
         guard (200..<300).contains(response.statusCode),
-              let body = ProviderParse.jsonObject(response.body),
-              let result = body["result"] as? String
+            let body = ProviderParse.jsonObject(response.body),
+            let result = body["result"] as? String
         else { return .failed(.refused) }
         let cooldownUntil = resetDate(body["cooldown_until"])
         func outcome(_ code: String) -> ResetClaimOutcome? {
@@ -55,14 +55,14 @@ enum ClaudeUsageMapper {
 
     static func formatPlan(subscriptionType: String?, rateLimitTier: String?) -> String? {
         guard let raw = subscriptionType?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !raw.isEmpty
+            !raw.isEmpty
         else {
             return nil
         }
         let base = raw.titleCased(separator: { $0 == " " }, lowercasingTail: true)
 
         guard let tier = rateLimitTier,
-              let match = tier.range(of: #"\d+x"#, options: .regularExpression)
+            let match = tier.range(of: #"\d+x"#, options: .regularExpression)
         else {
             return base
         }
@@ -77,9 +77,11 @@ enum ClaudeUsageMapper {
         return formatPlan(subscriptionType: subscriptionType, rateLimitTier: organization.rateLimitTier)
     }
 
-    private static func appendUsageWindow(_ value: Any?, label: String, periodDurationMs: Int, to lines: inout [MetricLine]) {
+    private static func appendUsageWindow(
+        _ value: Any?, label: String, periodDurationMs: Int, to lines: inout [MetricLine]
+    ) {
         guard let object = value as? [String: Any],
-              let used = ProviderParse.number(object["utilization"])
+            let used = ProviderParse.number(object["utilization"])
         else {
             return
         }
@@ -90,15 +92,17 @@ enum ClaudeUsageMapper {
     /// `scope.model.display_name` naming the model (e.g. "Fable"). Anthropic moved the per-model
     /// weekly windows off the legacy top-level `seven_day_<model>` keys (which now come back null)
     /// and into this array, so each scoped row is read by display name. `percent` is 0–100.
-    private static func appendScopedWeeklyLimit(_ limits: Any?, modelName: String, label: String, to lines: inout [MetricLine]) {
+    private static func appendScopedWeeklyLimit(
+        _ limits: Any?, modelName: String, label: String, to lines: inout [MetricLine]
+    ) {
         guard let array = limits as? [Any] else { return }
         for entry in array {
             guard let object = entry as? [String: Any],
-                  object["kind"] as? String == "weekly_scoped",
-                  let scope = object["scope"] as? [String: Any],
-                  let model = scope["model"] as? [String: Any],
-                  model["display_name"] as? String == modelName,
-                  let used = ProviderParse.number(object["percent"])
+                object["kind"] as? String == "weekly_scoped",
+                let scope = object["scope"] as? [String: Any],
+                let model = scope["model"] as? [String: Any],
+                model["display_name"] as? String == modelName,
+                let used = ProviderParse.number(object["percent"])
             else { continue }
             lines.append(.percent(label, used, resetsAt: resetDate(object["resets_at"]), periodMs: MetricPeriod.weekMs))
             return
@@ -107,20 +111,21 @@ enum ClaudeUsageMapper {
 
     private static func appendExtraUsage(_ value: Any?, to lines: inout [MetricLine]) {
         guard let object = value as? [String: Any],
-              object["is_enabled"] as? Bool == true,
-              let usedCents = ProviderParse.number(object["used_credits"])
+            object["is_enabled"] as? Bool == true,
+            let usedCents = ProviderParse.number(object["used_credits"])
         else {
             return
         }
 
         let used = ProviderParse.centsToDollars(usedCents)
         if let limitCents = ProviderParse.number(object["monthly_limit"]), limitCents > 0 {
-            lines.append(.progress(
-                label: "Extra usage spent",
-                used: used,
-                limit: ProviderParse.centsToDollars(limitCents),
-                format: .dollars
-            ))
+            lines.append(
+                .progress(
+                    label: "Extra usage spent",
+                    used: used,
+                    limit: ProviderParse.centsToDollars(limitCents),
+                    format: .dollars
+                ))
         } else if used > 0 {
             lines.append(.values(label: "Extra usage spent", values: [MetricValue(number: used, kind: .dollars)]))
         }
@@ -128,8 +133,9 @@ enum ClaudeUsageMapper {
 
     static func resetDate(_ value: Any?) -> Date? {
         if let text = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !text.isEmpty,
-           let date = OpenUsageISO8601.date(from: text) {
+            !text.isEmpty,
+            let date = OpenUsageISO8601.date(from: text)
+        {
             return date
         }
         guard let number = ProviderParse.number(value), number.isFinite else {

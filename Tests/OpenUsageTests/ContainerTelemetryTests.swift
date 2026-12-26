@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import OpenUsage
 
 @MainActor
@@ -16,7 +17,8 @@ final class ContainerTelemetryTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(5))
         }
 
-        let counter = try XCTUnwrap(recorder.providerCounters()["claude"], "the failed fetch is counted under the provider kind")
+        let counter = try XCTUnwrap(
+            recorder.providerCounters()["claude"], "the failed fetch is counted under the provider kind")
         XCTAssertEqual(counter.failure, 1)
         XCTAssertEqual(counter.manual, 1, "a new account's first refresh is forced")
         XCTAssertNil(recorder.providerCounters()[claude.cardID], "counters are kind-scoped, never per account")

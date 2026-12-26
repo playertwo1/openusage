@@ -41,7 +41,8 @@ enum CursorUsageSummaryMapper {
         }
 
         return ProviderUsage(
-            plan: CursorUsageMapper.resolvedPlanLabel(planInfoName: planName, membershipType: summary?["membershipType"] as? String),
+            plan: CursorUsageMapper.resolvedPlanLabel(
+                planInfoName: planName, membershipType: summary?["membershipType"] as? String),
             lines: lines
         )
     }
@@ -52,8 +53,8 @@ enum CursorUsageSummaryMapper {
         to lines: inout [MetricLine]
     ) -> Bool {
         guard let requests = usage?["gpt-4"] as? [String: Any],
-              let limit = ProviderParse.number(requests["maxRequestUsage"]),
-              limit > 0
+            let limit = ProviderParse.number(requests["maxRequestUsage"]),
+            limit > 0
         else {
             return false
         }
@@ -64,14 +65,15 @@ enum CursorUsageSummaryMapper {
                 ?? 0
         )
         for label in ["Total usage", "Requests"] {
-            lines.append(.progress(
-                label: label,
-                used: used,
-                limit: limit,
-                format: .count(suffix: "requests"),
-                resetsAt: cycle.resetsAt,
-                periodDurationMs: cycle.periodDurationMs
-            ))
+            lines.append(
+                .progress(
+                    label: label,
+                    used: used,
+                    limit: limit,
+                    format: .count(suffix: "requests"),
+                    resetsAt: cycle.resetsAt,
+                    periodDurationMs: cycle.periodDurationMs
+                ))
         }
         return true
     }
@@ -148,10 +150,11 @@ enum CursorUsageSummaryMapper {
             return true
         }
         if let usedCents = ProviderParse.number(bucket["used"]), usedCents > 0 {
-            lines.append(.values(
-                label: "On-demand",
-                values: [MetricValue(number: ProviderParse.centsToDollars(usedCents), kind: .dollars)]
-            ))
+            lines.append(
+                .values(
+                    label: "On-demand",
+                    values: [MetricValue(number: ProviderParse.centsToDollars(usedCents), kind: .dollars)]
+                ))
             return true
         }
         return false
@@ -159,9 +162,9 @@ enum CursorUsageSummaryMapper {
 
     private static func dollarMeter(_ value: Any?) -> (used: Double, limit: Double)? {
         guard let bucket = value as? [String: Any],
-              bucket["enabled"] as? Bool != false,
-              let limit = ProviderParse.number(bucket["limit"]),
-              limit > 0
+            bucket["enabled"] as? Bool != false,
+            let limit = ProviderParse.number(bucket["limit"]),
+            limit > 0
         else {
             return nil
         }
@@ -184,14 +187,15 @@ enum CursorUsageSummaryMapper {
         cycle: BillingCycle,
         to lines: inout [MetricLine]
     ) {
-        lines.append(.progress(
-            label: label,
-            used: ProviderParse.centsToDollars(meter.used),
-            limit: ProviderParse.centsToDollars(meter.limit),
-            format: .dollars,
-            resetsAt: cycle.resetsAt,
-            periodDurationMs: cycle.periodDurationMs
-        ))
+        lines.append(
+            .progress(
+                label: label,
+                used: ProviderParse.centsToDollars(meter.used),
+                limit: ProviderParse.centsToDollars(meter.limit),
+                format: .dollars,
+                resetsAt: cycle.resetsAt,
+                periodDurationMs: cycle.periodDurationMs
+            ))
     }
 
     private static func billingCycle(

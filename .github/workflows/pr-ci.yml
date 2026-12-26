@@ -20,6 +20,7 @@ jobs:
       companion: ${{ steps.plan.outputs.companion }}
       mobile: ${{ steps.plan.outputs.mobile }}
       windows: ${{ steps.plan.outputs.windows }}
+      swift: ${{ steps.plan.outputs.swift }}
     steps:
       - uses: actions/github-script@v7
         id: plan
@@ -31,10 +32,16 @@ jobs:
             const paths = files.flatMap(f => [f.filename, f.previous_filename].filter(Boolean))
             const touches = (...prefixes) => paths.some(p => prefixes.some(x => p.startsWith(x)))
             const shared = touches('.github/workflows/', 'assets/', 'script/ci/', '.github/actions/')
-            const companion = shared || touches('Android/', 'AndroidSharedUI/')
-            const mobile = shared || touches('AndroidStandalone/', 'AndroidSharedUI/')
-            const windows = shared || touches('Windows/', 'script/windows.ps1')
-            for (const [key, value] of Object.entries({companion, mobile, windows})) core.setOutput(key, String(value))
+            const androidShared = touches('AndroidSharedUI/', 'AndroidBuildLogic/', 'config/detekt/', '.editorconfig')
+            const companion = shared || androidShared || touches('Android/')
+            const mobile = shared || androidShared || touches('AndroidStandalone/')
+            const windows = shared || touches('Windows/', 'script/windows.ps1', '.editorconfig')
+            const nonSwift = p =>
+              ['Windows/', 'Android/', 'AndroidStandalone/', 'AndroidSharedUI/', 'AndroidBuildLogic/', 'config/detekt/', 'docs/'].some(x => p.startsWith(x)) ||
+              p === 'script/windows.ps1' ||
+              p.endsWith('.md')
+            const swift = shared || paths.some(p => !nonSwift(p))
+            for (const [key, value] of Object.entries({companion, mobile, windows, swift})) core.setOutput(key, String(value))
 
   hygiene:
     uses: ./.github/workflows/hygiene.yml
@@ -54,9 +61,14 @@ jobs:
     if: needs.paths.outputs.windows == 'true'
     uses: ./.github/workflows/windows.yml
 
+  swift:
+    needs: paths
+    if: needs.paths.outputs.swift == 'true'
+    uses: ./.github/workflows/ci.yml
+
   gate:
     name: CI Gate
-    needs: [paths, hygiene, companion, mobile, windows]
+    needs: [paths, hygiene, companion, mobile, windows, swift]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -64,6 +76,6 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
         run: |
           jq -e '. as $r | .paths.result == "success" and .hygiene.result == "success" and
-            all(["companion","mobile","windows"][];
+            all(["companion","mobile","windows","swift"][];
               . as $k | ($r.paths.outputs[$k] == "true" and $r[$k].result == "success") or
               ($r.paths.outputs[$k] == "false" and $r[$k].result == "skipped"))' <<< "$RESULTS"

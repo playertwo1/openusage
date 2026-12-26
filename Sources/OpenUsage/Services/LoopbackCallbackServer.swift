@@ -17,7 +17,9 @@ final class LoopbackCallbackServer: @unchecked Sendable {
         self.path = path
     }
 
-    static func start(state: String, port: UInt16? = nil, path: String = "/callback") async throws -> LoopbackCallbackServer {
+    static func start(state: String, port: UInt16? = nil, path: String = "/callback") async throws
+        -> LoopbackCallbackServer
+    {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(
             host: .ipv4(.loopback),
@@ -75,8 +77,12 @@ final class LoopbackCallbackServer: @unchecked Sendable {
     /// The browser may deliver the request in pieces, so the header is parsed only once its terminator
     /// has arrived; a header cut off by the client or still unterminated at 16 KiB is refused.
     private func receive(_ connection: NWConnection, buffered: Data) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: Self.headerLimit - buffered.count) { [weak self] data, _, isComplete, error in
-            guard let self else { connection.cancel(); return }
+        connection.receive(minimumIncompleteLength: 1, maximumLength: Self.headerLimit - buffered.count) {
+            [weak self] data, _, isComplete, error in
+            guard let self else {
+                connection.cancel()
+                return
+            }
             let buffered = buffered + (data ?? Data())
             if let end = buffered.range(of: Self.headerTerminator) {
                 self.handle(String(decoding: buffered[..<end.lowerBound], as: UTF8.self), connection: connection)
@@ -95,8 +101,9 @@ final class LoopbackCallbackServer: @unchecked Sendable {
 
     private func handle(_ request: String, connection: NWConnection) {
         guard let line = request.components(separatedBy: "\r\n").first,
-              let target = line.split(separator: " ").dropFirst().first,
-              line.hasPrefix("GET ") else {
+            let target = line.split(separator: " ").dropFirst().first,
+            line.hasPrefix("GET ")
+        else {
             reply(connection, status: 405, body: "Only GET is supported.")
             return
         }
@@ -111,7 +118,9 @@ final class LoopbackCallbackServer: @unchecked Sendable {
             return
         }
         if let error = value("error") {
-            reply(connection, status: 400, body: "Sign-in failed.", result: .failure(LoginError.authorizationFailed(error)))
+            reply(
+                connection, status: 400, body: "Sign-in failed.",
+                result: .failure(LoginError.authorizationFailed(error)))
             return
         }
         guard let code = value("code"), !code.isEmpty else {
@@ -132,20 +141,27 @@ final class LoopbackCallbackServer: @unchecked Sendable {
             finish(result)
         }
         let bodyData = Data("<!doctype html><title>OpenUsage</title><p>\(body)</p>".utf8)
-        let response = Data(
-            "HTTP/1.1 \(status) \(status == 200 ? "OK" : "Error")\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(bodyData.count)\r\nConnection: close\r\n\r\n".utf8
-        ) + bodyData
-        connection.send(content: response, completion: .contentProcessed { [listener] _ in
-            connection.cancel()
-            if shouldStop {
-                listener.cancel()
-            }
-        })
+        let response =
+            Data(
+                "HTTP/1.1 \(status) \(status == 200 ? "OK" : "Error")\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(bodyData.count)\r\nConnection: close\r\n\r\n"
+                    .utf8
+            ) + bodyData
+        connection.send(
+            content: response,
+            completion: .contentProcessed { [listener] _ in
+                connection.cancel()
+                if shouldStop {
+                    listener.cancel()
+                }
+            })
     }
 
     private func finish(_ result: Result<String, Error>) {
         lock.lock()
-        guard self.result == nil else { lock.unlock(); return }
+        guard self.result == nil else {
+            lock.unlock()
+            return
+        }
         self.result = result
         let pending = continuation
         continuation = nil

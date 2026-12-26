@@ -7,7 +7,7 @@ extension AntigravityLogin {
             "client_id=\(clientID.urlFormEncoded)",
             "client_secret=\(clientSecret.urlFormEncoded)",
             "refresh_token=\(refreshToken.urlFormEncoded)",
-            "grant_type=refresh_token"
+            "grant_type=refresh_token",
         ].joined(separator: "&")
         let request = HTTPRequest(
             method: "POST",
@@ -20,11 +20,12 @@ extension AntigravityLogin {
         switch response.statusCode {
         case 200..<300:
             guard let token = try? JSONDecoder().decode(OAuthTokenResponse.self, from: response.body),
-                  !token.accessToken.isEmpty
+                !token.accessToken.isEmpty
             else {
                 throw unavailable
             }
-            return OAuthGrant(accessToken: token.accessToken, expiresAt: now.addingTimeInterval(token.expiresIn ?? 3600))
+            return OAuthGrant(
+                accessToken: token.accessToken, expiresAt: now.addingTimeInterval(token.expiresIn ?? 3600))
         case 408, 429:
             throw unavailable
         case 400..<500:
@@ -40,7 +41,7 @@ struct AntigravityUsageClient: Sendable {
     // The daily endpoint can omit Gemini quotas from a successful response; prefer production.
     static let cloudCodeURLs = [
         "https://cloudcode-pa.googleapis.com",
-        "https://daily-cloudcode-pa.googleapis.com"
+        "https://daily-cloudcode-pa.googleapis.com",
     ]
     static let loadCodeAssistPath = "/v1internal:loadCodeAssist"
     static let quotaSummaryPath = "/v1internal:retrieveUserQuotaSummary"
@@ -66,9 +67,9 @@ struct AntigravityUsageClient: Sendable {
     /// language server). Google marks other callers `UNSUPPORTED_CLIENT` and drops `paidTier`.
     static let clientUserAgent: String = {
         #if arch(arm64)
-        let arch = "arm64"
+            let arch = "arm64"
         #else
-        let arch = "amd64"
+            let arch = "amd64"
         #endif
         return "antigravity/2.24.0 (aidev_client; os_type=darwin; arch=\(arch))"
     }()
@@ -86,7 +87,11 @@ struct AntigravityUsageClient: Sendable {
             let request = Self.cloudCodeRequest(url: url, token: token, payload: payload)
             guard let response = try? await http.send(request) else { continue }
             responses.append(response)
-            if index == 0, (200..<300).contains(response.statusCode), AntigravityUsageMapper.isCompleteSummary(response.body) { break }
+            if index == 0, (200..<300).contains(response.statusCode),
+                AntigravityUsageMapper.isCompleteSummary(response.body)
+            {
+                break
+            }
         }
         let bodies = responses.filter { (200..<300).contains($0.statusCode) }.map(\.body)
         if !bodies.isEmpty { return bodies }
@@ -102,7 +107,7 @@ struct AntigravityUsageClient: Sendable {
                 "Accept": "application/json",
                 "Content-Type": "application/json",
                 "Authorization": "Bearer \(token)",
-                "User-Agent": clientUserAgent
+                "User-Agent": clientUserAgent,
             ],
             body: payload,
             timeout: 15

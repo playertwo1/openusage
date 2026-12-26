@@ -11,7 +11,8 @@ enum OpenUsageISO8601 {
         if let match = s.prefixMatch(of: /(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})?/) {
             let (_, day, time, digits, zone) = match.output
             if match.range.upperBound == s.endIndex {
-                let fraction = digits.map { "." + $0.prefix(3) + String(repeating: "0", count: max(0, 3 - $0.count)) } ?? ""
+                let fraction =
+                    digits.map { "." + $0.prefix(3) + String(repeating: "0", count: max(0, 3 - $0.count)) } ?? ""
                 s = "\(day)T\(time)\(fraction)\(zone ?? "Z")"
             } else {
                 s = "\(day)T\(s[time.startIndex...])"
@@ -33,7 +34,8 @@ enum OpenUsageISO8601 {
 
     private static func makeFormatter(fractionalSeconds: Bool) -> ISO8601DateFormatter {
         let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = fractionalSeconds
+        formatter.formatOptions =
+            fractionalSeconds
             ? [.withInternetDateTime, .withFractionalSeconds]
             : [.withInternetDateTime]
         return formatter

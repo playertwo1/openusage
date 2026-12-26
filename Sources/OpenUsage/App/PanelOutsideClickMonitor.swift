@@ -26,26 +26,32 @@ final class PanelOutsideClickMonitor {
     func start() {
         stop()
         let mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-        if let local = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { [weak self] event in
-            let windowID = event.window.map(ObjectIdentifier.init)
-            let windowTypeName = event.window.map { String(describing: type(of: $0)) }
-            MainActor.assumeIsolated {
-                self?.handleClick(
-                    windowID: windowID,
-                    windowTypeName: windowTypeName,
-                    screenPoint: NSEvent.mouseLocation
-                )
-            }
-            return event
-        }) {
+        if let local = NSEvent.addLocalMonitorForEvents(
+            matching: mask,
+            handler: { [weak self] event in
+                let windowID = event.window.map(ObjectIdentifier.init)
+                let windowTypeName = event.window.map { String(describing: type(of: $0)) }
+                MainActor.assumeIsolated {
+                    self?.handleClick(
+                        windowID: windowID,
+                        windowTypeName: windowTypeName,
+                        screenPoint: NSEvent.mouseLocation
+                    )
+                }
+                return event
+            })
+        {
             monitors.append(local)
         }
-        if let global = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] _ in
-            let screenPoint = NSEvent.mouseLocation
-            Task { @MainActor [weak self] in
-                self?.handleClick(windowID: nil, windowTypeName: nil, screenPoint: screenPoint)
-            }
-        }) {
+        if let global = NSEvent.addGlobalMonitorForEvents(
+            matching: mask,
+            handler: { [weak self] _ in
+                let screenPoint = NSEvent.mouseLocation
+                Task { @MainActor [weak self] in
+                    self?.handleClick(windowID: nil, windowTypeName: nil, screenPoint: screenPoint)
+                }
+            })
+        {
             monitors.append(global)
         }
     }

@@ -28,14 +28,15 @@ class LoopbackServer(
     private fun acceptLoop(): String {
         while (true) {
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
-            val connection = try {
-                socket.accept()
-            } catch (_: SocketTimeoutException) {
-                continue
-            } catch (error: IOException) {
-                if (socket.isClosed) throw InterruptedException()
-                throw error
-            }
+            val connection =
+                try {
+                    socket.accept()
+                } catch (_: SocketTimeoutException) {
+                    continue
+                } catch (error: IOException) {
+                    if (socket.isClosed) throw InterruptedException()
+                    throw error
+                }
             connection.use { client ->
                 val result = handle(client)
                 if (result != null) return result
@@ -46,11 +47,15 @@ class LoopbackServer(
     /** Returns the code once a valid callback arrives, or null to keep waiting. */
     private fun handle(client: Socket): String? {
         client.soTimeout = 10_000
-        val request = try {
-            readHead(client)
-        } catch (_: IOException) {
-            return null
-        } ?: run { reply(client, 400, "Pedido de login inválido."); return null }
+        val request =
+            try {
+                readHead(client)
+            } catch (_: IOException) {
+                return null
+            } ?: run {
+                reply(client, 400, "Pedido de login inválido.")
+                return null
+            }
         val parts = request.substringBefore("\r\n").split(' ')
         if (parts.size != 3 || parts[0] != "GET") {
             reply(client, 400, "Pedido de login inválido.")
@@ -62,12 +67,13 @@ class LoopbackServer(
             reply(client, 404, "Endereço não encontrado.")
             return null
         }
-        val values = try {
-            parseQuery(uri.rawQuery)
-        } catch (_: ProviderException) {
-            reply(client, 400, "Resposta de login inválida.")
-            return null
-        }
+        val values =
+            try {
+                parseQuery(uri.rawQuery)
+            } catch (_: ProviderException) {
+                reply(client, 400, "Resposta de login inválida.")
+                return null
+            }
         if (values["state"] != state) {
             reply(client, 400, "O login não corresponde a este pedido.")
             return null
@@ -76,10 +82,11 @@ class LoopbackServer(
             reply(client, 400, "A autorização foi negada.")
             throw ProviderException("A autorização foi negada no navegador.")
         }
-        val code = values["code"]?.takeIf { it.isNotBlank() } ?: run {
-            reply(client, 400, "O código de autorização não veio.")
-            return null
-        }
+        val code =
+            values["code"]?.takeIf { it.isNotBlank() } ?: run {
+                reply(client, 400, "O código de autorização não veio.")
+                return null
+            }
         reply(client, 200, "Resposta recebida. Volte ao OpenUsage Mobile para conferir o login.")
         return code
     }
@@ -98,14 +105,25 @@ class LoopbackServer(
         return null
     }
 
-    private fun reply(client: Socket, status: Int, message: String) {
-        val link = returnLink?.let { "<p><a href=\"$it\" style=\"font-size:1.2em\">Voltar ao OpenUsage Mobile</a></p><p>Se o botão não abrir o app, use Voltar no Android.</p>" } ?: ""
-        val body = ("<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width\">" +
-            "<title>OpenUsage</title><body style=\"font-family:sans-serif;padding:2em\"><p>$message</p>$link</body>")
-            .toByteArray(Charsets.UTF_8)
-        val head = "HTTP/1.1 $status ${if (status == 200) "OK" else "Error"}\r\n" +
-            "Content-Type: text/html; charset=utf-8\r\nContent-Length: ${body.size}\r\n" +
-            "Referrer-Policy: no-referrer\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+    private fun reply(
+        client: Socket,
+        status: Int,
+        message: String,
+    ) {
+        val link =
+            returnLink?.let {
+                "<p><a href=\"$it\" style=\"font-size:1.2em\">Voltar ao OpenUsage Mobile</a></p><p>Se o botão não abrir o app, use Voltar no Android.</p>"
+            }
+                ?: ""
+        val body =
+            (
+                "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width\">" +
+                    "<title>OpenUsage</title><body style=\"font-family:sans-serif;padding:2em\"><p>$message</p>$link</body>"
+            ).toByteArray(Charsets.UTF_8)
+        val head =
+            "HTTP/1.1 $status ${if (status == 200) "OK" else "Error"}\r\n" +
+                "Content-Type: text/html; charset=utf-8\r\nContent-Length: ${body.size}\r\n" +
+                "Referrer-Policy: no-referrer\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
         try {
             client.getOutputStream().apply {
                 write(head.toByteArray(Charsets.US_ASCII))

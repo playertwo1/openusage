@@ -1,6 +1,7 @@
 import Foundation
-import os
 import XCTest
+import os
+
 @testable import OpenUsage
 
 final class ProviderLoginTests: XCTestCase {
@@ -51,9 +52,10 @@ final class ProviderLoginTests: XCTestCase {
         let idToken = Self.jwt(#"{"email":"codex@example.com"}"#)
         let http = RoutingHTTPClient { request in
             guard request.url.path == "/oauth/token" else { return Self.response("{}", status: 404) }
-            return Self.response("""
-            {"access_token":"\(accessToken)","refresh_token":"codex-refresh","id_token":"\(idToken)","expires_in":3600}
-            """)
+            return Self.response(
+                """
+                {"access_token":"\(accessToken)","refresh_token":"codex-refresh","id_token":"\(idToken)","expires_in":3600}
+                """)
         }
         let prompt = PromptCapture()
         let callback = CallbackStatus()
@@ -86,7 +88,9 @@ final class ProviderLoginTests: XCTestCase {
         let http = RoutingHTTPClient { request in
             switch request.url.path {
             case "/login/device/code":
-                Self.response(#"{"device_code":"device","user_code":"ABCD-EFGH","verification_uri":"https://github.com/login/device","expires_in":600,"interval":1}"#)
+                Self.response(
+                    #"{"device_code":"device","user_code":"ABCD-EFGH","verification_uri":"https://github.com/login/device","expires_in":600,"interval":1}"#
+                )
             case "/login/oauth/access_token":
                 Self.response(#"{"access_token":"copilot-access"}"#)
             case "/user":
@@ -116,11 +120,14 @@ final class ProviderLoginTests: XCTestCase {
         let http = RoutingHTTPClient { request in
             switch request.url.path {
             case "/oauth2/device/code":
-                Self.response(#"{"device_code":"device","user_code":"GROK-CODE","verification_uri":"https://auth.x.ai/activate","expires_in":600,"interval":1}"#)
+                Self.response(
+                    #"{"device_code":"device","user_code":"GROK-CODE","verification_uri":"https://auth.x.ai/activate","expires_in":600,"interval":1}"#
+                )
             case "/oauth2/token":
-                Self.response("""
-                {"access_token":"\(accessToken)","refresh_token":"grok-refresh","expires_in":3600}
-                """)
+                Self.response(
+                    """
+                    {"access_token":"\(accessToken)","refresh_token":"grok-refresh","expires_in":3600}
+                    """)
             default:
                 Self.response("{}", status: 404)
             }
@@ -144,7 +151,9 @@ final class ProviderLoginTests: XCTestCase {
 
     func testCursorLoginPollsForTokens() async throws {
         let http = RoutingHTTPClient { _ in
-            Self.response(#"{"accessToken":"\#(Self.jwt(#"{"sub":"auth0|user_abc"}"#))","refreshToken":"cursor-refresh","authId":"auth0|user_abc"}"#)
+            Self.response(
+                #"{"accessToken":"\#(Self.jwt(#"{"sub":"auth0|user_abc"}"#))","refreshToken":"cursor-refresh","authId":"auth0|user_abc"}"#
+            )
         }
         let prompt = PromptCapture()
 
@@ -154,7 +163,9 @@ final class ProviderLoginTests: XCTestCase {
         )
 
         XCTAssertEqual(result.label, "Cursor Account")
-        XCTAssertEqual(result.credential.identity, "cursor:user_abc", "the id comes from the token's subject; the poll carries no user id")
+        XCTAssertEqual(
+            result.credential.identity, "cursor:user_abc",
+            "the id comes from the token's subject; the poll carries no user id")
         let authorizeURL = try XCTUnwrap(prompt.value?.browserURL)
         XCTAssertEqual(authorizeURL.host, "cursor.com")
         XCTAssertEqual(authorizeURL.path, "/loginDeepControl")
@@ -234,7 +245,7 @@ final class ProviderLoginTests: XCTestCase {
         callback.host = "127.0.0.1"
         callback.queryItems = [
             URLQueryItem(name: "code", value: "fake-authorization-code"),
-            URLQueryItem(name: "state", value: state)
+            URLQueryItem(name: "state", value: state),
         ]
         guard let url = callback.url else { return nil }
         do {
@@ -259,7 +270,8 @@ final class ProviderLoginTests: XCTestCase {
             let body = request.body.flatMap({ String(data: $0, encoding: .utf8) }),
             let items = URLComponents(string: "https://example.invalid/?\(body)")?.queryItems
         else { return [:] }
-        return Dictionary(items.compactMap { item in item.value.map { (item.name, $0) } }, uniquingKeysWith: { _, last in last })
+        return Dictionary(
+            items.compactMap { item in item.value.map { (item.name, $0) } }, uniquingKeysWith: { _, last in last })
     }
 
     private static func jwt(_ payload: String) -> String {
@@ -281,13 +293,13 @@ private final class PromptCapture: @unchecked Sendable {
     }
 }
 
-private extension LoginPrompt {
-    var browserURL: URL? {
+extension LoginPrompt {
+    fileprivate var browserURL: URL? {
         guard case .browser(let url, _) = self else { return nil }
         return url
     }
 
-    var deviceCode: (userCode: String, verificationURL: URL)? {
+    fileprivate var deviceCode: (userCode: String, verificationURL: URL)? {
         guard case .deviceCode(let userCode, let verificationURL) = self else { return nil }
         return (userCode, verificationURL)
     }

@@ -43,18 +43,18 @@ struct OpenUsageCLI {
     }
 
     private static let help = """
-    Usage: openusage [provider]
+        Usage: openusage [provider]
 
-    Print the usage OpenUsage last fetched, as openusage.limits.v1 JSON, and exit. The app refreshes
-    on its own schedule; this command never refreshes or signs in.
+        Print the usage OpenUsage last fetched, as openusage.limits.v1 JSON, and exit. The app refreshes
+        on its own schedule; this command never refreshes or signs in.
 
-    provider      An account id (codex@1a2b3c4d) or a provider kind (claude, codex) for every
-                  account of that kind. Omit it for every account.
+        provider      An account id (codex@1a2b3c4d) or a provider kind (claude, codex) for every
+                      account of that kind. Omit it for every account.
 
-    Options:
-      -v, --version
-      -h, --help
+        Options:
+          -v, --version
+          -h, --help
 
-    Exit codes: 0 printed, 2 bad arguments or unknown provider, 4 nothing fetched yet.
-    """
+        Exit codes: 0 printed, 2 bad arguments or unknown provider, 4 nothing fetched yet.
+        """
 }

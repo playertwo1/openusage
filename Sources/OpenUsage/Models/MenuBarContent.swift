@@ -30,12 +30,15 @@ struct MenuBarContent: Equatable {
 
 @MainActor
 enum MenuBarContentBuilder {
-    static func build(groups: [ProviderMetrics], isStale: Bool = false, data: (WidgetDescriptor) -> WidgetData) -> MenuBarContent {
+    static func build(groups: [ProviderMetrics], isStale: Bool = false, data: (WidgetDescriptor) -> WidgetData)
+        -> MenuBarContent
+    {
         let resolvedGroups = groups.compactMap { group -> MenuBarContent.Group? in
             let metrics = group.metrics.compactMap { descriptor -> MenuBarContent.Metric? in
                 let data = data(descriptor)
                 guard data.hasData else { return nil }
-                return MenuBarContent.Metric(id: descriptor.id, label: trayLabel(descriptor.metricLabel), value: data.menuBarValue)
+                return MenuBarContent.Metric(
+                    id: descriptor.id, label: trayLabel(descriptor.metricLabel), value: data.menuBarValue)
             }
             guard !metrics.isEmpty else { return nil }
             return MenuBarContent.Group(provider: group.provider, metrics: metrics)

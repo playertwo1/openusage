@@ -14,7 +14,8 @@ struct DashboardLiveRow: View {
     var body: some View {
         Group {
             if line.data.resetsAt != nil || !line.data.expiriesAt.isEmpty {
-                TimelineView(VisibilityGatedPeriodicTimelineSchedule(isVisible: isPopoverVisible, interval: 30)) { context in
+                TimelineView(VisibilityGatedPeriodicTimelineSchedule(isVisible: isPopoverVisible, interval: 30)) {
+                    context in
                     row(now: context.date)
                 }
             } else {
@@ -94,9 +95,10 @@ struct DashboardLiveRow: View {
                 onHoverChange: { inside in hover.detailHover(inside) },
                 onPinChange: { pinned in hover.setPinned(pinned) },
                 claim: resetClaim.flatMap { service in
-                    service.isClaimable ? { expiry, redeemRequestID in
-                        await service.claim(creditExpiringAt: expiry, redeemRequestID: redeemRequestID)
-                    } : nil
+                    service.isClaimable
+                        ? { expiry, redeemRequestID in
+                            await service.claim(creditExpiringAt: expiry, redeemRequestID: redeemRequestID)
+                        } : nil
                 },
                 confirmDetail: resetClaim?.confirmDetail
             )

@@ -18,7 +18,9 @@ struct ProviderMark {
     let bounds: CGRect
 
     init?(contentsOf url: URL) {
-        guard let rep = NSImage(contentsOf: url)?.representations.first, rep.size.width > 0, rep.size.height > 0 else { return nil }
+        guard let rep = NSImage(contentsOf: url)?.representations.first, rep.size.width > 0, rep.size.height > 0 else {
+            return nil
+        }
         let pixels = 1024
         guard
             let raster = NSBitmapImageRep(
@@ -32,7 +34,9 @@ struct ProviderMark {
         NSGraphicsContext.current = context
         rep.draw(in: NSRect(x: 0, y: 0, width: pixels, height: pixels))
         NSGraphicsContext.restoreGraphicsState()
-        guard let cgImage = raster.cgImage, let box = MenuBarStripRenderer.visibleBounds(of: cgImage) else { return nil }
+        guard let cgImage = raster.cgImage, let box = MenuBarStripRenderer.visibleBounds(of: cgImage) else {
+            return nil
+        }
         let unit = CGSize(width: rep.size.width / CGFloat(pixels), height: rep.size.height / CGFloat(pixels))
         self.rep = rep
         self.bounds = CGRect(
@@ -68,7 +72,8 @@ enum ProviderMarks {
     static func mark(for id: String) -> ProviderMark {
         if let cached = marks[id] { return cached }
         guard
-            let url = Bundle.openUsageResources.url(forResource: id, withExtension: "svg", subdirectory: "ProviderIcons"),
+            let url = Bundle.openUsageResources.url(
+                forResource: id, withExtension: "svg", subdirectory: "ProviderIcons"),
             let mark = ProviderMark(contentsOf: url)
         else { preconditionFailure("The bundled mark \(id).svg failed to load") }
         marks[id] = mark

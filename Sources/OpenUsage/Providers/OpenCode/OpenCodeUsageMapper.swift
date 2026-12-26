@@ -22,18 +22,19 @@ enum OpenCodeUsageMapper {
             throw ProviderError.invalidResponse
         }
         return [
-            try window(usage["rolling"], label: "Session", periodMs: MetricPeriod.sessionMs,
-                       capturedAt: capturedAt, dropsPlaceholderReset: true),
+            try window(
+                usage["rolling"], label: "Session", periodMs: MetricPeriod.sessionMs,
+                capturedAt: capturedAt, dropsPlaceholderReset: true),
             try window(usage["weekly"], label: "Weekly", periodMs: MetricPeriod.weekMs, capturedAt: capturedAt),
-            try window(usage["monthly"], label: "Monthly", periodMs: MetricPeriod.monthMs, capturedAt: capturedAt)
+            try window(usage["monthly"], label: "Monthly", periodMs: MetricPeriod.monthMs, capturedAt: capturedAt),
         ]
     }
 
     static func errorType(in response: HTTPResponse) -> String? {
         guard let body = ProviderParse.jsonObject(response.body),
-              let error = body["error"] as? [String: Any],
-              let type = (error["type"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !type.isEmpty
+            let error = body["error"] as? [String: Any],
+            let type = (error["type"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !type.isEmpty
         else { return nil }
         return type
     }
@@ -58,9 +59,9 @@ enum OpenCodeUsageMapper {
         dropsPlaceholderReset: Bool = false
     ) throws -> MetricLine {
         guard let object = raw as? [String: Any],
-              let percent = ProviderParse.number(object["percent"]),
-              let resetString = object["resetsAt"] as? String,
-              let reportedReset = OpenUsageISO8601.date(from: resetString)
+            let percent = ProviderParse.number(object["percent"]),
+            let resetString = object["resetsAt"] as? String,
+            let reportedReset = OpenUsageISO8601.date(from: resetString)
         else {
             throw ProviderError.invalidResponse
         }

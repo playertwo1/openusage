@@ -9,27 +9,29 @@ import kotlin.math.roundToInt
 private val ptBr: Locale = Locale.forLanguageTag("pt-BR")
 
 /** Provider metric names in Portuguese; unknown names pass through unchanged. */
-fun metricLabel(label: String): String = when (label) {
-    "Session" -> "Sessão (5h)"
-    "Weekly" -> "Semanal"
-    "Sonnet" -> "Sonnet semanal"
-    "Fable" -> "Fable semanal"
-    "Extra Usage" -> "Uso extra"
-    "Limit Resets" -> "Resets de limite"
-    "Spark" -> "Spark (5h)"
-    "Spark Weekly" -> "Spark semanal"
-    "Gemini" -> "Gemini semanal"
-    "Argon" -> "Argon semanal"
-    "Claude Weekly" -> "Claude semanal"
-    else -> label
-}
+fun metricLabel(label: String): String =
+    when (label) {
+        "Session" -> "Sessão (5h)"
+        "Weekly" -> "Semanal"
+        "Sonnet" -> "Sonnet semanal"
+        "Fable" -> "Fable semanal"
+        "Extra Usage" -> "Uso extra"
+        "Limit Resets" -> "Resets de limite"
+        "Spark" -> "Spark (5h)"
+        "Spark Weekly" -> "Spark semanal"
+        "Gemini" -> "Gemini semanal"
+        "Argon" -> "Argon semanal"
+        "Claude Weekly" -> "Claude semanal"
+        else -> label
+    }
 
-fun signInHint(provider: Provider): String = when (provider) {
-    Provider.CODEX -> "Código de dispositivo ou login pelo navegador"
-    Provider.CLAUDE -> "Login do claude.ai no navegador"
-    Provider.ANTIGRAVITY -> "Login do Google no navegador"
-    Provider.GROK -> "Código de dispositivo da xAI"
-}
+fun signInHint(provider: Provider): String =
+    when (provider) {
+        Provider.CODEX -> "Código de dispositivo ou login pelo navegador"
+        Provider.CLAUDE -> "Login do claude.ai no navegador"
+        Provider.ANTIGRAVITY -> "Login do Google no navegador"
+        Provider.GROK -> "Código de dispositivo da xAI"
+    }
 
 private fun usd(value: Double): String = NumberFormat.getCurrencyInstance(Locale.US).format(value)
 
@@ -45,22 +47,29 @@ fun metricValue(metric: Metric): String {
 }
 
 /** "renova em 2h 10min", "renova em 3d 4h". */
-fun resetText(resetsAt: Long?, now: Long): String? {
+fun resetText(
+    resetsAt: Long?,
+    now: Long,
+): String? {
     resetsAt ?: return null
     val minutes = ((resetsAt - now) / 60_000).coerceAtLeast(0)
     if (minutes < 1) return "renova agora"
     val days = minutes / 1440
     val hours = (minutes % 1440) / 60
     val mins = minutes % 60
-    val span = when {
-        days > 0 -> "${days}d ${hours}h"
-        hours > 0 -> "${hours}h ${mins}min"
-        else -> "${mins}min"
-    }
+    val span =
+        when {
+            days > 0 -> "${days}d ${hours}h"
+            hours > 0 -> "${hours}h ${mins}min"
+            else -> "${mins}min"
+        }
     return "renova em $span"
 }
 
-fun updatedText(updatedAt: Long?, now: Long): String {
+fun updatedText(
+    updatedAt: Long?,
+    now: Long,
+): String {
     updatedAt ?: return "Ainda não atualizado"
     val minutes = ((now - updatedAt) / 60_000).coerceAtLeast(0)
     return when {

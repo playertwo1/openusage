@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import XCTest
+
 @testable import OpenUsage
 
 @MainActor
@@ -9,21 +10,27 @@ final class DashboardLabelFitTests: XCTestCase {
 
     func testEveryProvidersMetricTitlesFitTheLabelColumn() {
         for kind in ProviderKind.allCases {
-            let runtime = AccountProviderRuntime(account: Account(kind: kind, label: kind.displayName), vault: InMemoryCredentialVault())
+            let runtime = AccountProviderRuntime(
+                account: Account(kind: kind, label: kind.displayName), vault: InMemoryCredentialVault())
             for title in runtime.widgetDescriptors.map(\.sample.title) {
-                XCTAssertLessThanOrEqual(idealWidth(Text(title).font(DashboardMetricRow.font)), DashboardGrid.labelWidth, "\(kind.displayName): \(title)")
+                XCTAssertLessThanOrEqual(
+                    idealWidth(Text(title).font(DashboardMetricRow.font)), DashboardGrid.labelWidth,
+                    "\(kind.displayName): \(title)")
             }
         }
     }
 
     func testEveryProvidersMetricTitlesAreDistinct() {
         for kind in ProviderKind.allCases {
-            let runtime = AccountProviderRuntime(account: Account(kind: kind, label: kind.displayName), vault: InMemoryCredentialVault())
+            let runtime = AccountProviderRuntime(
+                account: Account(kind: kind, label: kind.displayName), vault: InMemoryCredentialVault())
             let titles = runtime.widgetDescriptors.map(\.sample.title)
             XCTAssertEqual(Set(titles).count, titles.count, "\(kind.displayName): \(titles)")
         }
-        let antigravity = AccountProviderRuntime(account: Account(kind: .antigravity, label: "Antigravity"), vault: InMemoryCredentialVault())
-        XCTAssertEqual(antigravity.widgetDescriptors.map(\.sample.title), ["Gemini 5h", "Gemini", "Argon", "Claude 5h", "Claude"])
+        let antigravity = AccountProviderRuntime(
+            account: Account(kind: .antigravity, label: "Antigravity"), vault: InMemoryCredentialVault())
+        XCTAssertEqual(
+            antigravity.widgetDescriptors.map(\.sample.title), ["Gemini 5h", "Gemini", "Argon", "Claude 5h", "Claude"])
     }
 
     func testEveryPlanFitsOnItsCaption() throws {
@@ -31,8 +38,10 @@ final class DashboardLabelFitTests: XCTestCase {
             XCTAssertFalse(plans.isEmpty, kind.displayName)
             let account = account(kind, kind.displayName)
             for plan in plans {
-                let caption = DashboardAccountCaption(account: account, plan: plan, status: AccountStatus(notice: "Refresh failed"))
-                XCTAssertLessThanOrEqual(idealWidth(caption), cardWidth - 2 * DashboardGrid.cardPadding, "\(kind.displayName): \(plan)")
+                let caption = DashboardAccountCaption(
+                    account: account, plan: plan, status: AccountStatus(notice: "Refresh failed"))
+                XCTAssertLessThanOrEqual(
+                    idealWidth(caption), cardWidth - 2 * DashboardGrid.cardPadding, "\(kind.displayName): \(plan)")
             }
         }
     }
@@ -52,19 +61,25 @@ final class DashboardLabelFitTests: XCTestCase {
                 ClaudeUsageMapper.formatPlan(subscriptionType: type, rateLimitTier: $0)
             }
         }
-        let codex = ["free", "plus", "pro", "prolite", "promax", "team", "business", "enterprise", "edu",
-                     "self_serve_business_prolite"].compactMap(CodexUsageMapper.formatCodexPlan)
+        let codex = [
+            "free", "plus", "pro", "prolite", "promax", "team", "business", "enterprise", "edu",
+            "self_serve_business_prolite",
+        ].compactMap(CodexUsageMapper.formatCodexPlan)
         let cursor = ["Free", "Pro", "Pro Plus", "Ultra", "Team", "Enterprise"].compactMap {
             CursorUsageMapper.resolvedPlanLabel(planInfoName: $0, membershipType: nil)
         }
-        let antigravity = ["Antigravity Starter Quota", "Google AI Pro", "Google AI Ultra",
-                           "Gemini Code Assist in Google One AI Pro"].compactMap(AntigravityUsageMapper.formatPlan)
+        let antigravity =
+            [
+                "Antigravity Starter Quota", "Google AI Pro", "Google AI Ultra",
+                "Gemini Code Assist in Google One AI Pro",
+            ].compactMap(AntigravityUsageMapper.formatPlan)
             + AntigravityUsageMapper.paidTierPlans.values
         let copilot = try ["individual", "business", "enterprise", "free", "individual_pro"].compactMap {
             try CopilotUsageMapper.map(body: ["copilot_plan": $0, "token_based_billing": true]).plan
         }
         let grok = try ["SuperGrok", "SuperGrok Heavy", "X Premium+", "Free"].compactMap {
-            GrokUsageMapper.planName(from: HTTPResponse(statusCode: 200, headers: [:], body: try json(["subscription_tier_display": $0])))
+            GrokUsageMapper.planName(
+                from: HTTPResponse(statusCode: 200, headers: [:], body: try json(["subscription_tier_display": $0])))
         }
         let ollama = try ["free", "pro", "max"].compactMap { OllamaUsageMapper.plan(from: try json(["plan": $0])) }
         let openRouter = [true, false].compactMap { OpenRouterUsageMapper.keyMetrics(from: ["is_free_tier": $0]).plan }
@@ -74,9 +89,11 @@ final class DashboardLabelFitTests: XCTestCase {
         XCTAssertEqual(antigravity.first, "Antigravity Starter Quota")
         XCTAssertEqual(openRouter, ["Free", "Pay-as-you-go"])
         XCTAssertEqual(zai, ["GLM Coding Lite", "GLM Coding Pro", "GLM Coding Max"])
-        return [(.claude, claude), (.codex, codex), (.cursor, cursor), (.antigravity, antigravity), (.copilot, copilot),
-                (.grok, grok), (.ollama, ollama), (.opencodeGo, [OpenCodeUsageMapper.plan]), (.openrouter, openRouter),
-                (.zai, zai)]
+        return [
+            (.claude, claude), (.codex, codex), (.cursor, cursor), (.antigravity, antigravity), (.copilot, copilot),
+            (.grok, grok), (.ollama, ollama), (.opencodeGo, [OpenCodeUsageMapper.plan]), (.openrouter, openRouter),
+            (.zai, zai),
+        ]
     }
 
     private func account(_ kind: ProviderKind, _ name: String) -> DashboardAccount {

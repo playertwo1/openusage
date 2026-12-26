@@ -19,9 +19,11 @@ import com.openusage.companion.notifications.CompanionNotificationHelper
 import com.openusage.companion.ui.CompanionEvent
 import com.openusage.companion.ui.CompanionRouteRoot
 import com.openusage.companion.ui.CompanionViewModel
+import com.openusage.companion.ui.ExternalDestination
 import com.openusage.companion.ui.theme.CompanionTheme
 
 class MainActivity : ComponentActivity() {
+    private var requestedDestination by mutableStateOf<ExternalDestination?>(null)
     private var requestedAccountId by mutableStateOf<String?>(null)
     private var requestedPairing by mutableStateOf<PairingQrPayload?>(null)
     private var externalNavigationToken by mutableLongStateOf(0L)
@@ -29,14 +31,38 @@ class MainActivity : ComponentActivity() {
     private val hostValidator by lazy { CompanionApiClient() }
 
     private fun handleIntent(intent: Intent?) {
-        val accountId = intent?.getStringExtra(CompanionNotificationHelper.EXTRA_ACCOUNT_ID)
-            ?.takeIf { it.isNotBlank() }
+        val accountId =
+            intent
+                ?.getStringExtra(CompanionNotificationHelper.EXTRA_ACCOUNT_ID)
+                ?.takeIf { it.isNotBlank() }
+        val destination = ExternalDestination.fromWire(intent?.getStringExtra(EXTRA_DESTINATION))
         val rawUri = intent?.dataString
         val pairing = rawUri?.let { PairingQrParser.parse(it, hostValidator::validateHostUrl) }
-        if (pairing != null || accountId != null) {
-            requestedPairing = pairing
-            requestedAccountId = if (pairing != null) null else accountId
-            externalNavigationToken += 1L
+        when {
+            pairing != null -> {
+                requestedDestination = ExternalDestination.PAIRING
+                requestedPairing = pairing
+                requestedAccountId = null
+                externalNavigationToken += 1L
+            }
+            destination == ExternalDestination.PAIRING -> {
+                requestedDestination = ExternalDestination.PAIRING
+                requestedPairing = null
+                requestedAccountId = null
+                externalNavigationToken += 1L
+            }
+            destination == ExternalDestination.FAVORITES -> {
+                requestedDestination = ExternalDestination.FAVORITES
+                requestedPairing = null
+                requestedAccountId = null
+                externalNavigationToken += 1L
+            }
+            (destination == null || destination == ExternalDestination.ACCOUNT_DETAIL) && accountId != null -> {
+                requestedDestination = ExternalDestination.ACCOUNT_DETAIL
+                requestedPairing = null
+                requestedAccountId = accountId
+                externalNavigationToken += 1L
+            }
         }
     }
 
@@ -51,16 +77,19 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             CompanionTheme {
-                val viewModel: CompanionViewModel = viewModel(
-                    factory = CompanionViewModel.factory(applicationContext),
-                )
+                val viewModel: CompanionViewModel =
+                    viewModel(
+                        factory = CompanionViewModel.factory(applicationContext),
+                    )
                 attachedViewModel = viewModel
                 CompanionRouteRoot(
                     viewModel = viewModel,
+                    externalDestination = requestedDestination,
                     externalAccountId = requestedAccountId,
                     externalPairing = requestedPairing,
                     externalNavigationToken = externalNavigationToken,
                     onExternalNavigationHandled = {
+                        requestedDestination = null
                         requestedAccountId = null
                         requestedPairing = null
                     },
@@ -78,5 +107,12 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         attachedViewModel?.onEvent(CompanionEvent.RefreshOnForeground)
+    }
+
+    companion object {
+        const val EXTRA_DESTINATION = "com.openusage.companion.EXTRA_DESTINATION"
+        const val DESTINATION_PAIRING = "pairing"
+        const val DESTINATION_FAVORITES = "favorites"
+        const val DESTINATION_ACCOUNT_DETAIL = "account_detail"
     }
 }

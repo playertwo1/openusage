@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import OpenUsage
 
 @MainActor
@@ -63,8 +64,9 @@ final class LayoutStoreTests: XCTestCase {
         XCTAssertNotEqual(store.orderedSupportedMetrics(for: "claude").map(\.id), orderBefore)
 
         XCTAssertTrue(store.undo())
-        XCTAssertEqual(store.orderedSupportedMetrics(for: "claude").map(\.id), orderBefore,
-                       "undo restores the exact prior metric order")
+        XCTAssertEqual(
+            store.orderedSupportedMetrics(for: "claude").map(\.id), orderBefore,
+            "undo restores the exact prior metric order")
     }
 
     func testUndoReversesProviderReorder() {
@@ -75,8 +77,9 @@ final class LayoutStoreTests: XCTestCase {
         XCTAssertNotEqual(store.orderedProviders().map(\.id), orderBefore)
 
         XCTAssertTrue(store.undo())
-        XCTAssertEqual(store.orderedProviders().map(\.id), orderBefore,
-                       "undo restores the exact prior provider order")
+        XCTAssertEqual(
+            store.orderedProviders().map(\.id), orderBefore,
+            "undo restores the exact prior provider order")
     }
 
     func testUndoReversesPinAndUnpin() {
@@ -250,8 +253,9 @@ final class LayoutStoreTests: XCTestCase {
         store.setMetricEnabled("claude.session", false)
         XCTAssertFalse(store.isPinned("claude.session"))
         XCTAssertFalse(trayMetricIDs(store).contains("claude.session"), "the tray drops a hidden metric")
-        XCTAssertFalse(makeStore(defaults).isPinned("claude.session"),
-                       "the unstar is saved")
+        XCTAssertFalse(
+            makeStore(defaults).isPinned("claude.session"),
+            "the unstar is saved")
 
         XCTAssertTrue(store.undo())
         XCTAssertTrue(store.isMetricEnabled("claude.session"))
@@ -303,7 +307,8 @@ final class LayoutStoreTests: XCTestCase {
 
         let group = store.displayGroups.first { $0.provider.id == "claude" }
         XCTAssertEqual(group?.metrics.map(\.id), ["claude.weekly", "claude.session"])
-        XCTAssertEqual(store.customizeDetail(for: "claude")?.metrics.prefix(2).map(\.id), ["claude.weekly", "claude.session"])
+        XCTAssertEqual(
+            store.customizeDetail(for: "claude")?.metrics.prefix(2).map(\.id), ["claude.weekly", "claude.session"])
     }
 
     func testAccountListFollowsReorder() {
@@ -342,7 +347,8 @@ final class LayoutStoreTests: XCTestCase {
         guard initial.count >= 3 else { return XCTFail("expected at least 3 Claude metrics") }
 
         XCTAssertFalse(store.moveMetric(initial[0], in: "claude", by: -1), "first metric cannot move up")
-        XCTAssertFalse(store.moveMetric(initial[initial.count - 1], in: "claude", by: 1), "last metric cannot move down")
+        XCTAssertFalse(
+            store.moveMetric(initial[initial.count - 1], in: "claude", by: 1), "last metric cannot move down")
         XCTAssertFalse(store.moveMetric("claude.missing", in: "claude", by: 1), "unknown metric is a no-op")
         XCTAssertFalse(store.moveMetric(initial[1], in: "claude", by: 0), "zero offset is a no-op")
         XCTAssertFalse(store.canUndo, "boundary no-ops must not record undo steps")
@@ -392,11 +398,15 @@ final class LayoutStoreTests: XCTestCase {
         hidden: [String] = ["claude.today", "codex.today", "cursor.today"]
     ) -> LayoutStore {
         let defaults = defaults ?? isolatedDefaults()
-        if defaults.object(forKey: "layout.hiddenMetrics") == nil { defaults.set(hidden, forKey: "layout.hiddenMetrics") }
+        if defaults.object(forKey: "layout.hiddenMetrics") == nil {
+            defaults.set(hidden, forKey: "layout.hiddenMetrics")
+        }
         return LayoutStore(registry: registry, defaults: defaults, storageKey: "layout")
     }
 
     private func trayMetricIDs(_ store: LayoutStore) -> [String] {
-        MenuBarContentBuilder.build(groups: store.pinnedGroups, data: { $0.sample }).groups.flatMap { $0.metrics.map(\.id) }
+        MenuBarContentBuilder.build(groups: store.pinnedGroups, data: { $0.sample }).groups.flatMap {
+            $0.metrics.map(\.id)
+        }
     }
 }

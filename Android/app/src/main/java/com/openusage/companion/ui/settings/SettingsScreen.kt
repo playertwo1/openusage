@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -36,11 +38,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.openusage.companion.BuildConfig
 import com.openusage.companion.data.CompanionUiState
@@ -66,25 +75,27 @@ fun SettingsScreen(
     onOpenPairing: () -> Unit,
     onOpenBluetoothPairing: () -> Unit,
     onOpenFavorites: () -> Unit,
-    onOpenAlerts: () -> Unit = {},
     onEvent: (CompanionEvent) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenAlerts: () -> Unit = {},
     showDebugTools: Boolean = BuildConfig.DEBUG,
 ) {
     val safePadding = WindowInsets.safeDrawing.asPaddingValues()
     var showDisconnectConfirmDialog by rememberSaveable { mutableStateOf(false) }
 
     LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .background(CompanionTokens.Background)
-            .testTag("screen-settings"),
-        contentPadding = PaddingValues(
-            start = CompanionTokens.ScreenHorizontalPadding,
-            end = CompanionTokens.ScreenHorizontalPadding,
-            top = safePadding.calculateTopPadding() + 4.dp,
-            bottom = safePadding.calculateBottomPadding() + 28.dp,
-        ),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(CompanionTokens.Background)
+                .testTag("screen-settings"),
+        contentPadding =
+            PaddingValues(
+                start = CompanionTokens.ScreenHorizontalPadding,
+                end = CompanionTokens.ScreenHorizontalPadding,
+                top = safePadding.calculateTopPadding() + 4.dp,
+                bottom = safePadding.calculateBottomPadding() + 28.dp,
+            ),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item(key = "header") {
@@ -118,24 +129,26 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        text = when {
-                            uiState.isPaired && uiState.demoMode -> "Host pareado (simulado)"
-                            uiState.isBluetoothPaired && uiState.isTailscalePaired -> "Bluetooth e Tailscale pareados"
-                            uiState.isBluetoothPaired -> "Host pareado via Bluetooth"
-                            uiState.isTailscalePaired -> "Host pareado via Tailscale"
-                            else -> "Não conectado"
-                        },
+                        text =
+                            when {
+                                uiState.isPaired && uiState.demoMode -> "Host pareado (simulado)"
+                                uiState.isBluetoothPaired && uiState.isTailscalePaired -> "Bluetooth e Tailscale pareados"
+                                uiState.isBluetoothPaired -> "Host pareado via Bluetooth"
+                                uiState.isTailscalePaired -> "Host pareado via Tailscale"
+                                else -> "Não conectado"
+                            },
                         style = MaterialTheme.typography.bodyLarge,
                         color = CompanionTokens.TextPrimary,
                     )
                     Text(
-                        text = when {
-                            uiState.hostUrl.isNotBlank() && uiState.hostId.isNotBlank() ->
-                                "${uiState.hostUrl} · ${uiState.hostId}"
-                            uiState.hostUrl.isNotBlank() -> uiState.hostUrl
-                            uiState.hostId.isNotBlank() -> "${uiState.bluetoothHostLabel.ifBlank { "Notebook" }} · ${uiState.hostId}"
-                            else -> "Nenhum PC pareado neste celular."
-                        },
+                        text =
+                            when {
+                                uiState.hostUrl.isNotBlank() && uiState.hostId.isNotBlank() ->
+                                    "${uiState.hostUrl} · ${uiState.hostId}"
+                                uiState.hostUrl.isNotBlank() -> uiState.hostUrl
+                                uiState.hostId.isNotBlank() -> "${uiState.bluetoothHostLabel.ifBlank { "Notebook" }} · ${uiState.hostId}"
+                                else -> "Nenhum PC pareado neste celular."
+                            },
                         style = MaterialTheme.typography.bodySmall,
                         color = CompanionTokens.TextSecondary,
                     )
@@ -150,11 +163,12 @@ fun SettingsScreen(
                 GroupItemDivider()
                 SettingsNavRow(
                     title = "Adicionar por Bluetooth",
-                    subtitle = if (uiState.isBluetoothPaired) {
-                        "Pareado: ${uiState.bluetoothHostLabel.ifBlank { "Notebook Windows" }}"
-                    } else {
-                        "Conectar perto do notebook sem Wi-Fi ou internet"
-                    },
+                    subtitle =
+                        if (uiState.isBluetoothPaired) {
+                            "Pareado: ${uiState.bluetoothHostLabel.ifBlank { "Notebook Windows" }}"
+                        } else {
+                            "Conectar perto do notebook sem Wi-Fi ou internet"
+                        },
                     onClick = onOpenBluetoothPairing,
                     testTag = "nav-bluetooth-pairing",
                 )
@@ -235,11 +249,12 @@ fun SettingsScreen(
             GroupedCard {
                 CompanionSwitchRow(
                     title = "Alertas de cota restante",
-                    subtitle = if (uiState.alertPrefs.alertsEnabled) {
-                        "Ativados para janelas e faixas selecionadas"
-                    } else {
-                        "Desativados neste aparelho"
-                    },
+                    subtitle =
+                        if (uiState.alertPrefs.alertsEnabled) {
+                            "Ativados para janelas e faixas selecionadas"
+                        } else {
+                            "Desativados neste aparelho"
+                        },
                     checked = uiState.alertPrefs.alertsEnabled,
                     onCheckedChange = { onEvent(CompanionEvent.SetAlertsEnabled(it)) },
                     modifier = Modifier.testTag("settings-switch-alerts-enabled"),
@@ -287,14 +302,14 @@ fun SettingsScreen(
         item(key = "danger-card") {
             GroupedCard {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 56.dp)
-                        .clickable(role = Role.Button) {
-                            showDisconnectConfirmDialog = true
-                        }
-                        .testTag("btn-disconnect-wipe")
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 56.dp)
+                            .clickable(role = Role.Button) {
+                                showDisconnectConfirmDialog = true
+                            }.testTag("btn-disconnect-wipe")
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -370,12 +385,25 @@ fun PairingScreen(
 ) {
     val safePadding = WindowInsets.safeDrawing.asPaddingValues()
     val urlValidator = remember { CompanionApiClient() }
+    val codeFocusRequester = remember { FocusRequester() }
     var hostInput by rememberSaveable {
         mutableStateOf(prefilledHost ?: uiState.hostUrl)
     }
     var codeInput by rememberSaveable { mutableStateOf(prefilledCode.orEmpty()) }
     var showScanner by rememberSaveable { mutableStateOf(false) }
     var scannerError by rememberSaveable { mutableStateOf<String?>(null) }
+    val canSubmit = !uiState.isPairing && hostInput.isNotBlank() && codeInput.isNotBlank()
+    val submitPairing = {
+        if (canSubmit) {
+            onEvent(
+                CompanionEvent.SubmitPairing(
+                    hostUrl = hostInput,
+                    code = codeInput,
+                    onSuccess = onPairedSuccess,
+                ),
+            )
+        }
+    }
 
     LaunchedEffect(prefilledHost, prefilledCode) {
         if (!prefilledHost.isNullOrBlank() || !prefilledCode.isNullOrBlank()) {
@@ -385,23 +413,25 @@ fun PairingScreen(
         }
     }
 
-    val cameraPermission = rememberRuntimePermissionState(
-        permission = Manifest.permission.CAMERA,
-        onGranted = {
-            scannerError = null
-            showScanner = true
-        },
-        onResult = { result ->
-            scannerError = when (result) {
-                PermissionStatus.Granted -> null
-                PermissionStatus.RetryableDenied ->
-                    "Permissão de câmera negada. Você pode digitar o endereço e o código manualmente."
-                PermissionStatus.PermanentlyDenied ->
-                    "O Android bloqueou novos pedidos de câmera. Abra os ajustes do app para permitir a câmera ou digite o endereço e o código manualmente."
-                PermissionStatus.NotRequested -> scannerError
-            }
-        },
-    )
+    val cameraPermission =
+        rememberRuntimePermissionState(
+            permission = Manifest.permission.CAMERA,
+            onGranted = {
+                scannerError = null
+                showScanner = true
+            },
+            onResult = { result ->
+                scannerError =
+                    when (result) {
+                        PermissionStatus.Granted -> null
+                        PermissionStatus.RetryableDenied ->
+                            "Permissão de câmera negada. Você pode digitar o endereço e o código manualmente."
+                        PermissionStatus.PermanentlyDenied ->
+                            "O Android bloqueou novos pedidos de câmera. Abra os ajustes do app para permitir a câmera ou digite o endereço e o código manualmente."
+                        PermissionStatus.NotRequested -> scannerError
+                    }
+            },
+        )
 
     if (showScanner) {
         QrScannerOverlay(
@@ -436,16 +466,18 @@ fun PairingScreen(
     }
 
     LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .background(CompanionTokens.Background)
-            .testTag("screen-pairing"),
-        contentPadding = PaddingValues(
-            start = CompanionTokens.ScreenHorizontalPadding,
-            end = CompanionTokens.ScreenHorizontalPadding,
-            top = safePadding.calculateTopPadding() + 4.dp,
-            bottom = safePadding.calculateBottomPadding() + 28.dp,
-        ),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(CompanionTokens.Background)
+                .testTag("screen-pairing"),
+        contentPadding =
+            PaddingValues(
+                start = CompanionTokens.ScreenHorizontalPadding,
+                end = CompanionTokens.ScreenHorizontalPadding,
+                top = safePadding.calculateTopPadding() + 4.dp,
+                bottom = safePadding.calculateBottomPadding() + 28.dp,
+            ),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item(key = "header") {
@@ -472,14 +504,17 @@ fun PairingScreen(
                 ) {
                     OutlinedButton(
                         onClick = { cameraPermission.request() },
+                        enabled = !uiState.isPairing,
                         border = BorderStroke(1.dp, CompanionTokens.ActionAccent),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = CompanionTokens.ActionAccent,
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
-                            .testTag("btn-scan-qr"),
+                        colors =
+                            ButtonDefaults.outlinedButtonColors(
+                                contentColor = CompanionTokens.ActionAccent,
+                            ),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                                .testTag("btn-scan-qr"),
                     ) {
                         Text(
                             text = "Escanear QR Code",
@@ -491,19 +526,22 @@ fun PairingScreen(
                             text = scannerError!!,
                             style = MaterialTheme.typography.bodySmall,
                             color = CompanionTokens.WarningAccent,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         )
                     }
                     if (cameraPermission.isPermanentlyDenied) {
                         OutlinedButton(
                             onClick = { cameraPermission.openAppSettings() },
                             border = BorderStroke(1.dp, CompanionTokens.WarningAccent),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = CompanionTokens.WarningAccent,
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
-                                .testTag("btn-camera-open-settings"),
+                            colors =
+                                ButtonDefaults.outlinedButtonColors(
+                                    contentColor = CompanionTokens.WarningAccent,
+                                ),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                                    .testTag("btn-camera-open-settings"),
                         ) {
                             Text(
                                 text = "Abrir ajustes",
@@ -517,9 +555,21 @@ fun PairingScreen(
                         label = { Text("Endereço Tailscale do PC") },
                         placeholder = { Text("seu-pc.sua-rede.ts.net:8444") },
                         singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("input-host-url"),
+                        enabled = !uiState.isPairing,
+                        isError = uiState.pairingError != null,
+                        keyboardOptions =
+                            KeyboardOptions(
+                                keyboardType = KeyboardType.Uri,
+                                imeAction = ImeAction.Next,
+                            ),
+                        keyboardActions =
+                            KeyboardActions(
+                                onNext = { codeFocusRequester.requestFocus() },
+                            ),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .testTag("input-host-url"),
                     )
                     OutlinedTextField(
                         value = codeInput,
@@ -527,36 +577,63 @@ fun PairingScreen(
                         label = { Text("Código de pareamento") },
                         placeholder = { Text("Digite o código mostrado no PC") },
                         singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("input-pair-code"),
+                        enabled = !uiState.isPairing,
+                        isError = uiState.pairingError != null,
+                        keyboardOptions =
+                            KeyboardOptions(
+                                imeAction = ImeAction.Done,
+                            ),
+                        keyboardActions =
+                            KeyboardActions(
+                                onDone = { submitPairing() },
+                            ),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .focusRequester(codeFocusRequester)
+                                .testTag("input-pair-code"),
                     )
                     if (uiState.pairingError != null) {
                         Text(
                             text = uiState.pairingError,
                             style = MaterialTheme.typography.bodySmall,
                             color = CompanionTokens.WarningAccent,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                    }
+                    if (!uiState.isPairing && (hostInput.isBlank() || codeInput.isBlank())) {
+                        val prereqHint =
+                            when {
+                                hostInput.isBlank() && codeInput.isBlank() ->
+                                    "Informe o endereço Tailscale do PC e o código de pareamento para conectar."
+                                hostInput.isBlank() ->
+                                    "Informe o endereço Tailscale do PC para conectar."
+                                else ->
+                                    "Digite o código de pareamento exibido no Windows para conectar."
+                            }
+                        Text(
+                            text = prereqHint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CompanionTokens.TextSecondary,
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .testTag("text-pair-prereq"),
                         )
                     }
                     Button(
-                        onClick = {
-                            onEvent(
-                                CompanionEvent.SubmitPairing(
-                                    hostUrl = hostInput,
-                                    code = codeInput,
-                                    onSuccess = onPairedSuccess,
-                                ),
-                            )
-                        },
-                        enabled = !uiState.isPairing,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = CompanionTokens.ActionAccent,
-                            contentColor = CompanionTokens.Background,
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
-                            .testTag("btn-submit-pair"),
+                        onClick = submitPairing,
+                        enabled = canSubmit,
+                        colors =
+                            ButtonDefaults.buttonColors(
+                                containerColor = CompanionTokens.ActionAccent,
+                                contentColor = CompanionTokens.Background,
+                            ),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                                .testTag("btn-submit-pair"),
                     ) {
                         if (uiState.isPairing) {
                             Row(
@@ -564,9 +641,10 @@ fun PairingScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 CircularProgressIndicator(
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .testTag("spinner-submit-pair"),
+                                    modifier =
+                                        Modifier
+                                            .size(16.dp)
+                                            .testTag("spinner-submit-pair"),
                                     strokeWidth = 2.dp,
                                     color = LocalContentColor.current,
                                 )
@@ -626,23 +704,25 @@ private fun formatSettingsAlertSummary(prefs: com.openusage.companion.data.Alert
     }
     val parts = mutableListOf<String>()
     if (prefs.alertsEnabled) {
-        val bandSummary = if (prefs.enabledRemainingBands.isEmpty()) {
-            "nenhuma faixa"
-        } else {
-            prefs.enabledRemainingBands
-                .sortedByDescending { it.remainingPercent }
-                .joinToString(", ") { "${it.remainingPercent}%" }
-        }
+        val bandSummary =
+            if (prefs.enabledRemainingBands.isEmpty()) {
+                "nenhuma faixa"
+            } else {
+                prefs.enabledRemainingBands
+                    .sortedByDescending { it.remainingPercent }
+                    .joinToString(", ") { "${it.remainingPercent}%" }
+            }
         parts.add("Restantes: $bandSummary")
     }
     if (prefs.enableResetNotifications) {
         parts.add("Reinício ativado")
     }
-    val windows = when {
-        prefs.enable5hWindow && prefs.enableWeeklyWindow -> "Janelas: 5 h e semanal"
-        prefs.enable5hWindow -> "Janela: 5 h"
-        else -> "Janela: semanal"
-    }
+    val windows =
+        when {
+            prefs.enable5hWindow && prefs.enableWeeklyWindow -> "Janelas: 5 h e semanal"
+            prefs.enable5hWindow -> "Janela: 5 h"
+            else -> "Janela: semanal"
+        }
     parts.add(windows)
     return parts.joinToString(" · ")
 }
@@ -655,19 +735,21 @@ private fun SettingsNavRow(
     testTag: String,
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 60.dp)
-            .clickable(role = Role.Button, onClick = onClick)
-            .testTag(testTag)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 60.dp)
+                .clickable(role = Role.Button, onClick = onClick)
+                .testTag(testTag)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(end = 12.dp),
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .padding(end = 12.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(

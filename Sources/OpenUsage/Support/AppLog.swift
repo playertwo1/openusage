@@ -42,7 +42,7 @@ enum AppLog {
     static func info(_ tag: String, _ message: @autoclosure () -> String) { emit(.info, tag, message) }
     static func debug(_ tag: String, _ message: @autoclosure () -> String) {
         #if DEBUG
-        emit(.debug, tag, message)
+            emit(.debug, tag, message)
         #endif
     }
 
@@ -55,7 +55,7 @@ enum AppLog {
     static func notice(_ tag: LogTag, _ message: @autoclosure () -> String) { emit(.notice, tag.rawValue, message) }
     static func debug(_ tag: LogTag, _ message: @autoclosure () -> String) {
         #if DEBUG
-        emit(.debug, tag.rawValue, message)
+            emit(.debug, tag.rawValue, message)
         #endif
     }
 

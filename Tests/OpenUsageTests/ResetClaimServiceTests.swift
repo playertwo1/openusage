@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import OpenUsage
 
 @MainActor
@@ -21,7 +22,10 @@ final class ResetClaimServiceTests: XCTestCase {
             confirmDetail: nil,
             claimReset: { _, _ in outcome },
             refreshAccount: {
-                defer { recorder.refreshes += 1; refreshed.fulfill() }
+                defer {
+                    recorder.refreshes += 1
+                    refreshed.fulfill()
+                }
                 return refreshOutcomes[min(recorder.refreshes, refreshOutcomes.count - 1)]
             },
             refreshDelay: .seconds(5),
@@ -31,7 +35,7 @@ final class ResetClaimServiceTests: XCTestCase {
 
     func testClaimRefreshesTheAccountAfterTheDelayUnlessItFailed() async {
         let outcomes: [ResetClaimOutcome] = [
-            .success, .nothingToReset, .noCredit, .unconfirmed, .unavailableNow(until: nil), .failed(.connection)
+            .success, .nothingToReset, .noCredit, .unconfirmed, .unavailableNow(until: nil), .failed(.connection),
         ]
         for outcome in outcomes {
             let recorder = Recorder()
@@ -53,7 +57,8 @@ final class ResetClaimServiceTests: XCTestCase {
         for refresh in [WidgetDataStore.RefreshOutcome.skipped, .failed, .backedOff] {
             let recorder = Recorder()
             let refreshed = expectation(description: "the post-claim refresh answering \(refresh)")
-            let service = makeService(outcome: .success, refreshOutcomes: [refresh], recorder: recorder, refreshed: refreshed)
+            let service = makeService(
+                outcome: .success, refreshOutcomes: [refresh], recorder: recorder, refreshed: refreshed)
 
             _ = await service.claim(creditExpiringAt: Date(), redeemRequestID: "redeem-1")
 
@@ -64,7 +69,8 @@ final class ResetClaimServiceTests: XCTestCase {
 
     func testOnlyClaudeAndCodexAccountsGetAClaimService() {
         for kind in ProviderKind.allCases {
-            let runtime = AccountProviderRuntime(account: Account(kind: kind, label: "Work"), vault: InMemoryCredentialVault())
+            let runtime = AccountProviderRuntime(
+                account: Account(kind: kind, label: "Work"), vault: InMemoryCredentialVault())
             let service = runtime.resetClaimService { .refreshed }
             switch kind {
             case .claude:
@@ -115,11 +121,14 @@ final class ResetClaimServiceTests: XCTestCase {
             (.noCredit, "That reset is no longer available"),
             (.unconfirmed, "Your reset may still be going through. Check again in a minute."),
             (.unavailableNow(until: nil), "Resets can't be used right now."),
-            (.unavailableNow(until: now.addingTimeInterval(90 * 60)), "Resets can't be used right now. Try again in 1h 30m."),
+            (
+                .unavailableNow(until: now.addingTimeInterval(90 * 60)),
+                "Resets can't be used right now. Try again in 1h 30m."
+            ),
             (.failed(.signInExpired), "Your sign-in expired. Remove the account and add it again."),
             (.failed(.notPermitted), "This sign-in can't use resets. Use the reset in Claude Code instead."),
             (.failed(.connection), "Couldn't connect. Check your internet connection and try again."),
-            (.failed(.refused), "Couldn't reset usage. Please try again.")
+            (.failed(.refused), "Couldn't reset usage. Please try again."),
         ]
         for (outcome, text) in messages {
             XCTAssertEqual(outcome.message(now: now), text, "\(outcome)")
@@ -137,10 +146,11 @@ final class ResetClaimServiceTests: XCTestCase {
         XCTAssertEqual(store.data(for: descriptor).expiriesAt, [expiry])
 
         let refreshed = expectation(description: "the post-claim refresh")
-        var service = try XCTUnwrap(runtime.resetClaimService {
-            defer { refreshed.fulfill() }
-            return await store.refresh(providerID: runtime.provider.id, force: true)
-        })
+        var service = try XCTUnwrap(
+            runtime.resetClaimService {
+                defer { refreshed.fulfill() }
+                return await store.refresh(providerID: runtime.provider.id, force: true)
+            })
         service.pause = { _ in }
         let outcome = await service.claim(creditExpiringAt: expiry, redeemRequestID: "redeem-1")
         await fulfillment(of: [refreshed], timeout: 5)
@@ -156,11 +166,12 @@ final class ResetClaimServiceTests: XCTestCase {
         let recorder = Recorder()
         let gate = Gate()
         let refreshed = expectation(description: "the post-claim refresh")
-        var service = try XCTUnwrap(runtime.resetClaimService {
-            recorder.refreshes += 1
-            refreshed.fulfill()
-            return .refreshed
-        })
+        var service = try XCTUnwrap(
+            runtime.resetClaimService {
+                recorder.refreshes += 1
+                refreshed.fulfill()
+                return .refreshed
+            })
         service.pause = { delay in
             recorder.pauses.append(delay)
             await gate.wait()
@@ -205,12 +216,17 @@ final class ResetClaimServiceTests: XCTestCase {
             let available = claimed.value ? 0 : 1
             switch request.url {
             case CodexUsageClient.usageURL:
-                return HTTPResponse(statusCode: 200, headers: [:], body: Data(
-                    #"{"rate_limit_reset_credits":{"available_count":\#(available)}}"#.utf8))
+                return HTTPResponse(
+                    statusCode: 200, headers: [:],
+                    body: Data(
+                        #"{"rate_limit_reset_credits":{"available_count":\#(available)}}"#.utf8))
             case CodexUsageClient.resetCreditsURL:
-                let credit = #"{"id":"RateLimitResetCredit_1","status":"available","expires_at":"\#(OpenUsageISO8601.string(from: expiry))"}"#
-                return HTTPResponse(statusCode: 200, headers: [:], body: Data(
-                    #"{"available_count":\#(available),"credits":[\#(available == 1 ? credit : "")]}"#.utf8))
+                let credit =
+                    #"{"id":"RateLimitResetCredit_1","status":"available","expires_at":"\#(OpenUsageISO8601.string(from: expiry))"}"#
+                return HTTPResponse(
+                    statusCode: 200, headers: [:],
+                    body: Data(
+                        #"{"available_count":\#(available),"credits":[\#(available == 1 ? credit : "")]}"#.utf8))
             case CodexUsageClient.consumeResetCreditURL:
                 claimed.value = true
                 return HTTPResponse(statusCode: 200, headers: [:], body: Data(#"{"code":"reset"}"#.utf8))

@@ -5,21 +5,21 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -34,7 +34,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -96,7 +95,11 @@ fun MainScreen(
     }
     NotificationPermissionRequest(hasAccounts = accounts.isNotEmpty())
     val app = LocalContext.current.applicationContext as? MobileApp
-    val savedOrder by (app?.providerOrder?.order ?: remember { MutableStateFlow(emptyList<String>()) }).collectAsStateWithLifecycle()
+    val savedOrder by (
+        app?.providerOrder?.order ?: remember {
+            MutableStateFlow(emptyList<String>())
+        }
+    ).collectAsStateWithLifecycle()
     var notificationsAllowed by remember { mutableStateOf(app?.notifier?.systemAllows() ?: true) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { notificationsAllowed = app?.notifier?.systemAllows() ?: true }
     if (showingSettings) {
@@ -114,7 +117,14 @@ fun MainScreen(
         val content: @Composable () -> Unit = {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 28.dp),
+                contentPadding =
+                    PaddingValues(
+                        start = 20.dp,
+                        end = 20.dp,
+                        top = padding.calculateTopPadding() + 8.dp,
+                        bottom =
+                            padding.calculateBottomPadding() + 28.dp,
+                    ),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 item(key = "header") {
@@ -146,7 +156,10 @@ fun MainScreen(
                     }
                 } else if (accounts.isEmpty()) {
                     item(key = "empty") {
-                        EmptyState(Modifier.fillMaxWidth().padding(vertical = 32.dp), loadError) { choosingProvider = true }
+                        EmptyState(Modifier.fillMaxWidth().padding(vertical = 32.dp), loadError) {
+                            choosingProvider =
+                                true
+                        }
                     }
                 }
 
@@ -163,12 +176,17 @@ fun MainScreen(
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Box(
-                                        Modifier.padding(end = 9.dp)
+                                        Modifier
+                                            .padding(end = 9.dp)
                                             .size(9.dp)
                                             .clip(CircleShape)
                                             .background(visual.accentColor),
                                     )
-                                    Text(visual.displayName, style = MaterialTheme.typography.titleMedium, color = visual.accentColor)
+                                    Text(
+                                        visual.displayName,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = visual.accentColor,
+                                    )
                                 }
                                 Text(
                                     "${providerAccounts.size} ${if (providerAccounts.size == 1) "conta" else "contas"}",
@@ -277,10 +295,11 @@ internal fun MainHeader(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (refreshing) {
                     CircularProgressIndicator(
-                        modifier = Modifier
-                            .padding(12.dp)
-                            .size(24.dp)
-                            .semantics { contentDescription = "Atualizando cotas" },
+                        modifier =
+                            Modifier
+                                .padding(12.dp)
+                                .size(24.dp)
+                                .semantics { contentDescription = "Atualizando cotas" },
                         strokeWidth = 2.dp,
                     )
                 } else if (hasAccounts) {
@@ -307,9 +326,10 @@ internal fun NotificationsBlockedBanner(onClick: () -> Unit) {
             .clickable(role = Role.Button, onClick = onClick),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -317,7 +337,11 @@ internal fun NotificationsBlockedBanner(onClick: () -> Unit) {
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text("Notificações Bloqueadas", style = MaterialTheme.typography.titleMedium, color = CompanionTokens.WarningAccent)
+                Text(
+                    "Notificações Bloqueadas",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = CompanionTokens.WarningAccent,
+                )
                 Text(
                     "Toque para permitir os alertas de cota e de renovação semanal.",
                     style = MaterialTheme.typography.bodyMedium,
@@ -328,9 +352,10 @@ internal fun NotificationsBlockedBanner(onClick: () -> Unit) {
                 text = "›",
                 style = MaterialTheme.typography.titleMedium,
                 color = CompanionTokens.TextSecondary,
-                modifier = Modifier.clearAndSetSemantics {
-                    testTag = "notifications-blocked-chevron"
-                },
+                modifier =
+                    Modifier.clearAndSetSemantics {
+                        testTag = "notifications-blocked-chevron"
+                    },
             )
         }
     }
@@ -348,11 +373,20 @@ private fun HeaderAction(
 }
 
 @Composable
-private fun EmptyState(modifier: Modifier, loadError: String?, onAdd: () -> Unit) {
+private fun EmptyState(
+    modifier: Modifier,
+    loadError: String?,
+    onAdd: () -> Unit,
+) {
     Box(modifier.padding(16.dp), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             loadError?.let {
-                Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                Text(
+                    it,
+                    color = MaterialTheme.colorScheme.error,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 Spacer(Modifier.height(16.dp))
             }
             Text("Nenhuma conta ainda", style = MaterialTheme.typography.titleLarge)
@@ -378,7 +412,9 @@ private fun NotificationPermissionRequest(hasAccounts: Boolean) {
     val store = (context.applicationContext as? MobileApp)?.notificationSettings ?: return
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     LaunchedEffect(hasAccounts) {
-        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        val granted =
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
         if (hasAccounts && !granted && !store.permissionPromptShown) {
             store.permissionPromptShown = true
             launcher.launch(Manifest.permission.POST_NOTIFICATIONS)

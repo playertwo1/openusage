@@ -66,7 +66,8 @@ private struct HoverTooltipModifier: ViewModifier {
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        let hovered = content
+        let hovered =
+            content
             .background { if resolved != nil { TooltipAnchorView(anchor: anchor) } }
             .onContinuousHover { phase in
                 switch phase {
@@ -124,7 +125,7 @@ private final class TooltipPresenter {
     private let host = NSHostingView(rootView: AnyView(EmptyView()))
     private let panel = NonKeyPanel(
         contentRect: .zero,
-        styleMask: [.borderless, .nonactivatingPanel],   // set once at init; toggling later desyncs activation
+        styleMask: [.borderless, .nonactivatingPanel],  // set once at init; toggling later desyncs activation
         backing: .buffered,
         defer: false
     )
@@ -212,7 +213,8 @@ private final class TooltipPresenter {
         let size = measuredSize(for: target)
         panel.setContentSize(size)
         let cursor = NSEvent.mouseLocation
-        let anchorRect = target.anchor.screenRect
+        let anchorRect =
+            target.anchor.screenRect
             ?? NSRect(x: cursor.x, y: cursor.y, width: 0, height: 0)
         panel.setFrameOrigin(origin(for: size, anchor: anchorRect))
         panel.orderFrontRegardless()
@@ -255,7 +257,8 @@ private final class TooltipPresenter {
         // The `contains` leg matters for the cursor fallback's zero-size anchor: an empty rect
         // intersects nothing, so without it clamping would fall back to `NSScreen.main` instead of
         // the screen under the cursor.
-        let screen = NSScreen.screens.first { $0.frame.intersects(anchor) || $0.frame.contains(anchor.origin) }
+        let screen =
+            NSScreen.screens.first { $0.frame.intersects(anchor) || $0.frame.contains(anchor.origin) }
             ?? NSScreen.main
         if let visible = screen?.visibleFrame {
             x = max(visible.minX, min(x, visible.maxX - size.width))

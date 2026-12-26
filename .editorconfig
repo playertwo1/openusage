@@ -39,3 +39,13 @@ dotnet_diagnostic.CA1847.severity = none
 dotnet_diagnostic.CA1860.severity = none
 dotnet_diagnostic.CA1862.severity = none
 dotnet_diagnostic.CA2201.severity = none
+
+[*.{kt,kts}]
+indent_size = 4
+continuation_indent_size = 4
+max_line_length = 120
+ktlint_code_style = ktlint_official
+ktlint_function_naming_ignore_when_annotated_with = Composable
+# Keep max_line_length = 120 for auto-wrapping rules while allowing long JSON fixtures and UI copy strings.
+ktlint_standard_max-line-length = disabled
+

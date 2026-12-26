@@ -12,14 +12,17 @@ import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.format.DateTimeParseException
 
-internal val LenientJson = Json { ignoreUnknownKeys = true; isLenient = true }
+internal val LenientJson =
+    Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+    }
 
 internal operator fun JsonElement?.get(key: String): JsonElement? = (this as? JsonObject)?.get(key)
 
 internal fun JsonElement?.items(): List<JsonElement> = (this as? JsonArray)?.toList() ?: emptyList()
 
-internal fun JsonElement?.text(): String? =
-    (this as? JsonPrimitive)?.takeIf { it.isString }?.content
+internal fun JsonElement?.text(): String? = (this as? JsonPrimitive)?.takeIf { it.isString }?.content
 
 internal fun JsonElement?.number(): Double? {
     val primitive = this as? JsonPrimitive ?: return null
@@ -57,13 +60,13 @@ internal fun JsonElement?.flexibleDateMillis(): Long? {
     return if (kotlin.math.abs(n) >= 1e10) n.toLong() else secondsToMillis(n)
 }
 
-private fun secondsToMillis(seconds: Double): Long? =
-    if (seconds > -1e15 && seconds < 1e15) (seconds * 1000).toLong() else null
+private fun secondsToMillis(seconds: Double): Long? = if (seconds > -1e15 && seconds < 1e15) (seconds * 1000).toLong() else null
 
-internal fun parseJson(body: String): JsonElement = try {
-    LenientJson.parseToJsonElement(body)
-} catch (_: Exception) {
-    throw ProviderException("O provedor devolveu uma resposta inválida.")
-}
+internal fun parseJson(body: String): JsonElement =
+    try {
+        LenientJson.parseToJsonElement(body)
+    } catch (_: Exception) {
+        throw ProviderException("O provedor devolveu uma resposta inválida.")
+    }
 
 internal fun invalid() = ProviderException("O provedor devolveu dados de uso incompletos ou desconhecidos.")
