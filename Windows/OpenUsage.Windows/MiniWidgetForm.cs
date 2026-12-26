@@ -446,7 +446,8 @@ public sealed class MiniWidgetForm : Form
         else
         {
             flyout.ClearKeyboardFocus();
-            flyout.Show();
+            if (!flyout.Visible) flyout.Show();
+            if (flyout.ContainsFocus) flyout.ClearKeyboardFocus();
             leave.Start();
         }
     }
@@ -616,8 +617,7 @@ public sealed class MiniWidgetForm : Form
             keyboardFocusActive = false;
             ActiveControl = null;
             System.Windows.Input.Keyboard.ClearFocus();
-            if (Visible && ContainsFocus) Hide();
-            if (ContainsFocus) _ = WindowsIntegration.SetFocus(IntPtr.Zero);
+            _ = WindowsIntegration.SetFocus(IntPtr.Zero);
         }
         public void HandleDeactivate()
         {
