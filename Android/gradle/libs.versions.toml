@@ -14,6 +14,7 @@ robolectric = "4.16.1"
 roborazzi = "1.59.0"
 
 [libraries]
+openusage-shared-ui = { group = "com.openusage.ui", name = "shared-ui" }
 androidx-compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
 androidx-compose-ui = { group = "androidx.compose.ui", name = "ui" }
 androidx-compose-ui-graphics = { group = "androidx.compose.ui", name = "ui-graphics" }

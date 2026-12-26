@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
@@ -23,6 +25,9 @@ public static class UpdateChecks
         CheckRateLimitAndOfflineStates();
         CheckTrustedHostAndRedirectEnforcement();
         CheckSha256VerificationAndSilentInstall(directory);
+        CheckInstallerProcessTrackingAndDisposal(directory);
+        CheckStaleInstallerPruning(directory);
+        CheckMainFormInstallerRecoveryOnSta(directory);
         CheckInstalledVsPortableDetection();
         CheckStorePersistence(directory);
         CheckUpdateUiOnSta(directory);
@@ -311,7 +316,10 @@ public static class UpdateChecks
 
     private static void CheckSha256VerificationAndSilentInstall(string directory)
     {
-        var payload = Encoding.UTF8.GetBytes("fake-inno-setup-installer-binary-payload-v0.2.14");
+        // Multi-chunk payload (> 81920 bytes) to exercise streaming single-pass SHA-256 across multiple read buffers.
+        var payload = new byte[200_000];
+        for (var i = 0; i < payload.Length; i++)
+            payload[i] = (byte)((i * 31 + 17) & 0xFF);
         var expectedHex = Convert.ToHexString(SHA256.HashData(payload)).ToLowerInvariant();
         var wrongHex = new string('a', 64);
 
@@ -327,8 +335,17 @@ public static class UpdateChecks
             "Must return false when target file is missing from SHA256SUMS.txt");
 
         var updatesDir = Path.Combine(directory, "updates-valid");
+        Directory.CreateDirectory(updatesDir);
+        var staleExePath = Path.Combine(updatesDir, "OpenUsage-Setup-x64-0.2.12.exe");
+        var staleTmpPath = Path.Combine(updatesDir, "OpenUsage-Setup-x64-0.2.12.deadbeef.tmp");
+        var unrelatedPath = Path.Combine(updatesDir, "keep.txt");
+        File.WriteAllText(staleExePath, "stale installer");
+        File.WriteAllText(staleTmpPath, "stale temp");
+        File.WriteAllText(unrelatedPath, "keep");
+
         string? launchedPath = null;
         string? launchedArgs = null;
+        var stages = new List<UpdateInstallStage>();
         var release = new UpdateRelease(
             "windows-v0.2.14",
             new SemVer(0, 2, 14),
@@ -337,7 +354,7 @@ public static class UpdateChecks
             "https://github.com/playertwo1/openusage/releases/download/windows-v0.2.14/OpenUsage-Setup-x64.exe",
             "https://github.com/playertwo1/openusage/releases/download/windows-v0.2.14/SHA256SUMS.txt");
 
-        // 1. Valid match (with redirect to objects.githubusercontent.com)
+        // 1. Valid match (with redirect to objects.githubusercontent.com), stale cleanup, stage order, and byte-exact payload
         using (var validService = new WindowsUpdateService(
             new UpdateTestHandler(req =>
             {
@@ -355,16 +372,44 @@ public static class UpdateChecks
             updatesDirectory: updatesDir,
             launchInstaller: (path, args) => { launchedPath = path; launchedArgs = args; }))
         {
-            var install = validService.DownloadAndInstallAsync(release).GetAwaiter().GetResult();
+            var install = validService.DownloadAndInstallAsync(release, stages.Add).GetAwaiter().GetResult();
             Check(install.Kind == UpdateInstallKind.Launched, $"Valid checksum must launch installer, got {install.Kind}");
             Check(launchedPath is not null && File.Exists(launchedPath), "Verified installer file must exist when launched");
+            Check(File.ReadAllBytes(launchedPath!).SequenceEqual(payload), "Downloaded installer bytes must match streamed payload");
             Check(launchedArgs == WindowsUpdateService.SilentInstallerArguments, $"Unexpected silent args: {launchedArgs}");
+            Check(!File.Exists(staleExePath), "Stale OpenUsage-Setup-x64-*.exe installer must be pruned before download");
+            Check(!File.Exists(staleTmpPath), "Stale .tmp file must be pruned before download");
+            Check(File.Exists(unrelatedPath), "Unrelated files in updates directory must not be deleted");
             Check(Directory.GetFiles(updatesDir, "*.tmp").Length == 0, "No .tmp files should remain after verified move");
+            Check(stages.SequenceEqual([
+                UpdateInstallStage.DownloadingChecksums,
+                UpdateInstallStage.DownloadingInstaller,
+                UpdateInstallStage.VerifyingChecksum,
+                UpdateInstallStage.LaunchingInstaller
+            ]), $"Unexpected install stage order: {string.Join(", ", stages)}");
+
+            // Direct startup cleanup must prune verified installer and any leftover .tmp while keeping unrelated files.
+            var leftoverTmpPath = Path.Combine(updatesDir, "leftover.tmp");
+            File.WriteAllText(leftoverTmpPath, "leftover");
+            validService.CleanupOldFiles();
+            Check(!File.Exists(launchedPath!), "CleanupOldFiles must prune old OpenUsage-Setup-x64-*.exe installers");
+            Check(!File.Exists(leftoverTmpPath), "CleanupOldFiles must prune leftover .tmp files");
+            Check(File.Exists(unrelatedPath), "CleanupOldFiles must preserve unrelated files");
+        }
+
+        // CleanupOldFiles on a non-existent directory must be a safe no-op.
+        using (var missingDirService = new WindowsUpdateService(
+            new UpdateTestHandler(_ => throw new Exception("Should not issue HTTP request during cleanup")),
+            currentVersion: "0.2.13",
+            updatesDirectory: Path.Combine(directory, "updates-nonexistent")))
+        {
+            missingDirService.CleanupOldFiles();
         }
 
         // 2. Checksum mismatch must delete temp file and refuse launch
         var mismatchDir = Path.Combine(directory, "updates-mismatch");
         var mismatchLaunched = false;
+        var mismatchStages = new List<UpdateInstallStage>();
         using (var mismatchService = new WindowsUpdateService(
             new UpdateTestHandler(req =>
             {
@@ -376,10 +421,15 @@ public static class UpdateChecks
             updatesDirectory: mismatchDir,
             launchInstaller: (_, _) => mismatchLaunched = true))
         {
-            var install = mismatchService.DownloadAndInstallAsync(release).GetAwaiter().GetResult();
+            var install = mismatchService.DownloadAndInstallAsync(release, mismatchStages.Add).GetAwaiter().GetResult();
             Check(install.Kind == UpdateInstallKind.ChecksumMismatch, $"Expected ChecksumMismatch, got {install.Kind}");
             Check(!mismatchLaunched, "Installer must never launch on checksum mismatch");
             Check(Directory.GetFiles(mismatchDir).Length == 0, "Temporary installer file must be deleted on checksum mismatch");
+            Check(mismatchStages.SequenceEqual([
+                UpdateInstallStage.DownloadingChecksums,
+                UpdateInstallStage.DownloadingInstaller,
+                UpdateInstallStage.VerifyingChecksum
+            ]), $"Unexpected mismatch stage order: {string.Join(", ", mismatchStages)}");
         }
 
         // 3. Missing entry in SHA256SUMS.txt must refuse download/launch
@@ -483,6 +533,336 @@ public static class UpdateChecks
         }
     }
 
+    private static void CheckInstallerProcessTrackingAndDisposal(string directory)
+    {
+        var payload = Encoding.UTF8.GetBytes("fake-inno-setup-installer-binary-payload-v0.2.14");
+        var expectedHex = Convert.ToHexString(SHA256.HashData(payload)).ToLowerInvariant();
+        var release = CreateSampleRelease();
+
+        // 1. Null Process.Start return must throw and map to LaunchFailed.
+        var threwOnNull = false;
+        try
+        {
+            _ = WindowsUpdateService.LaunchInstallerProcess(
+                "OpenUsage-Setup-x64.exe",
+                WindowsUpdateService.SilentInstallerArguments,
+                CancellationToken.None,
+                _ => null);
+        }
+        catch (InvalidOperationException)
+        {
+            threwOnNull = true;
+        }
+        Check(threwOnNull, "LaunchInstallerProcess must throw InvalidOperationException when Process.Start returns null");
+
+        using (var nullStartService = new WindowsUpdateService(
+            CreateDownloadHandler(expectedHex, payload),
+            currentVersion: "0.2.13",
+            updatesDirectory: Path.Combine(directory, "updates-null-launch"),
+            launchInstallerAsync: (path, args, ct) => WindowsUpdateService.LaunchInstallerProcess(path, args, ct, _ => null)))
+        {
+            var install = nullStartService.DownloadAndInstallAsync(release).GetAwaiter().GetResult();
+            Check(install.Kind == UpdateInstallKind.LaunchFailed && install.InstallerExitTask is null,
+                $"Null Process.Start must return LaunchFailed without an exit task, got {install.Kind}");
+        }
+
+        // 2. Exit code 0 and non-zero exit code must be observed and dispose the tracked Process handle.
+        foreach (var expectedCode in new[] { 0, 5 })
+        {
+            Process? captured = null;
+            bool? usedShellExecute = null;
+            var exitTask = WindowsUpdateService.LaunchInstallerProcess(
+                "cmd.exe",
+                $"/c exit {expectedCode}",
+                CancellationToken.None,
+                psi =>
+                {
+                    usedShellExecute = psi.UseShellExecute;
+                    captured = Process.Start(psi);
+                    return captured;
+                });
+
+            var actualCode = exitTask.WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+            Check(usedShellExecute == false, "Installer launch must set UseShellExecute = false");
+            Check(actualCode == expectedCode, $"Expected installer exit code {expectedCode}, got {actualCode}");
+            Check(captured is not null && IsProcessDisposed(captured),
+                $"Tracked Process handle must be disposed after exit code {expectedCode}");
+        }
+
+        // 3. Canceling the monitor token while the installer is still running must stop waiting and dispose the Process handle.
+        Process? runningProcess = null;
+        int? runningPid = null;
+        using var cts = new CancellationTokenSource();
+        try
+        {
+            var waitTask = WindowsUpdateService.LaunchInstallerProcess(
+                "ping.exe",
+                "-n 30 127.0.0.1",
+                cts.Token,
+                psi =>
+                {
+                    psi.CreateNoWindow = true;
+                    runningProcess = Process.Start(psi);
+                    runningPid = runningProcess?.Id;
+                    return runningProcess;
+                });
+
+            cts.Cancel();
+            var canceled = false;
+            try
+            {
+                waitTask.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+            }
+            catch (OperationCanceledException)
+            {
+                canceled = true;
+            }
+            Check(canceled, "Canceling lifetime token must cancel the installer exit wait");
+            Check(runningProcess is not null && IsProcessDisposed(runningProcess),
+                "Tracked Process handle must be disposed when exit monitoring is canceled");
+        }
+        finally
+        {
+            if (runningPid is { } pid)
+            {
+                try
+                {
+                    using var orphan = Process.GetProcessById(pid);
+                    orphan.Kill(entireProcessTree: true);
+                }
+                catch (ArgumentException) { }
+                catch (InvalidOperationException) { }
+            }
+        }
+    }
+
+    private static void CheckStaleInstallerPruning(string directory)
+    {
+        var updatesDir = Path.Combine(directory, "updates-prune");
+        Directory.CreateDirectory(updatesDir);
+
+        var staleExeOld = Path.Combine(updatesDir, "OpenUsage-Setup-x64-0.2.12.exe");
+        var staleExePrev = Path.Combine(updatesDir, "OpenUsage-Setup-x64-0.2.13.exe");
+        var staleTmp = Path.Combine(updatesDir, "OpenUsage-Setup-x64-0.2.13.abcd.tmp");
+        var unrelated = Path.Combine(updatesDir, "keep-me.txt");
+        File.WriteAllText(staleExeOld, "old-installer");
+        File.WriteAllText(staleExePrev, "prev-installer");
+        File.WriteAllText(staleTmp, "temp-installer");
+        File.WriteAllText(unrelated, "unrelated");
+
+        var payload = Encoding.UTF8.GetBytes("fake-inno-setup-installer-binary-payload-v0.2.14");
+        var expectedHex = Convert.ToHexString(SHA256.HashData(payload)).ToLowerInvariant();
+        var release = CreateSampleRelease();
+
+        // 1. CheckForUpdatesAsync must prune stale OpenUsage-Setup-x64-*.exe and *.tmp files.
+        using (var checkService = new WindowsUpdateService(
+            new UpdateTestHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("[]", Encoding.UTF8, "application/json")
+            }),
+            currentVersion: "0.2.14",
+            updatesDirectory: updatesDir))
+        {
+            var check = checkService.CheckForUpdatesAsync().GetAwaiter().GetResult();
+            Check(check.Kind == UpdateCheckKind.UpToDate, $"Expected UpToDate, got {check.Kind}");
+            Check(!File.Exists(staleExeOld) && !File.Exists(staleExePrev),
+                "CheckForUpdatesAsync must prune stale OpenUsage-Setup-x64-*.exe files");
+            Check(!File.Exists(staleTmp), "CheckForUpdatesAsync must prune stale *.tmp files");
+            Check(File.Exists(unrelated), "CleanupOldFiles must not delete unrelated files");
+        }
+
+        // 2. DownloadAndInstallAsync must prune prior OpenUsage-Setup-x64-*.exe before saving the new installer.
+        File.WriteAllText(staleExePrev, "prev-installer-again");
+        File.WriteAllText(staleTmp, "temp-installer-again");
+        using (var downloadService = new WindowsUpdateService(
+            CreateDownloadHandler(expectedHex, payload),
+            currentVersion: "0.2.13",
+            updatesDirectory: updatesDir,
+            launchInstaller: (_, _) => { }))
+        {
+            var install = downloadService.DownloadAndInstallAsync(release).GetAwaiter().GetResult();
+            Check(install.Kind == UpdateInstallKind.Launched, $"Expected Launched, got {install.Kind}");
+            Check(!File.Exists(staleExePrev) && !File.Exists(staleTmp),
+                "DownloadAndInstallAsync must prune prior installer binaries and temp files");
+            Check(install.InstallerPath is not null && File.Exists(install.InstallerPath),
+                "Newly downloaded installer must remain on disk for launch");
+            Check(File.Exists(unrelated), "Download cleanup must preserve unrelated files");
+        }
+    }
+
+    private static void CheckMainFormInstallerRecoveryOnSta(string directory)
+    {
+        var payload = Encoding.UTF8.GetBytes("fake-inno-setup-installer-binary-payload-v0.2.14");
+        var expectedHex = Convert.ToHexString(SHA256.HashData(payload)).ToLowerInvariant();
+        var release = CreateSampleRelease();
+
+        StaSyncContext.RunAsync(async () =>
+        {
+            // 1. Non-zero early exit transitions LaunchingInstaller -> LaunchFailed and unlocks controls.
+            {
+                var store = new AccountStore(Path.Combine(directory, "mainform-nonzero"));
+                store.Edit(s => s.Display.Language = AppLanguage.En);
+                using var api = CreateNoopApi();
+                var launched = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var exitTcs = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+                using var service = new WindowsUpdateService(
+                    CreateDownloadHandler(expectedHex, payload),
+                    currentVersion: "0.2.13",
+                    updatesDirectory: Path.Combine(directory, "mainform-nonzero-updates"),
+                    launchInstallerAsync: (_, _, _) =>
+                    {
+                        launched.TrySetResult();
+                        return exitTcs.Task;
+                    });
+                using var form = new MainForm(store, api, background: true, updateService: service, isInstalledCopy: true, installerExitTimeout: TimeSpan.FromSeconds(5));
+                form.Shell.Navigate("Settings", SettingsTab.Updates);
+                form.Shell.Measure(new System.Windows.Size(440, 900));
+                form.Shell.Arrange(new Rect(0, 0, 440, 900));
+                form.Shell.UpdateLayout();
+
+                var installTask = form.InstallUpdateAsync(release);
+                await launched.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                Check(form.UpdateUiState.Status == UpdateUiStatus.LaunchingInstaller && form.UpdateUiState.IsBusy,
+                    "Form must enter busy LaunchingInstaller state while installer is running");
+
+                var checkButton = Descendants(form.Shell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Check for Updates");
+                var installButton = Descendants(form.Shell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Install Update");
+                Check(!checkButton.IsEnabled && !installButton.IsEnabled,
+                    "Update controls must be disabled while LaunchingInstaller");
+
+                exitTcs.TrySetResult(1);
+                await installTask;
+                Check(form.UpdateUiState.Status == UpdateUiStatus.LaunchFailed && !form.UpdateUiState.IsBusy,
+                    $"Non-zero installer exit must recover to LaunchFailed, got {form.UpdateUiState.Status}");
+                Check(checkButton.IsEnabled && installButton.IsEnabled,
+                    "Update controls must re-enable after non-zero installer exit recovery");
+            }
+
+            // 2. Exit code 0 without closing the app transitions LaunchingInstaller -> UpdateAvailable and unlocks controls.
+            {
+                var store = new AccountStore(Path.Combine(directory, "mainform-zero"));
+                store.Edit(s => s.Display.Language = AppLanguage.En);
+                using var api = CreateNoopApi();
+                var exitTcs = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+                using var service = new WindowsUpdateService(
+                    CreateDownloadHandler(expectedHex, payload),
+                    currentVersion: "0.2.13",
+                    updatesDirectory: Path.Combine(directory, "mainform-zero-updates"),
+                    launchInstallerAsync: (_, _, _) => exitTcs.Task);
+                using var form = new MainForm(store, api, background: true, updateService: service, isInstalledCopy: true, installerExitTimeout: TimeSpan.FromSeconds(5));
+                form.Shell.Navigate("Settings", SettingsTab.Updates);
+                form.Shell.Measure(new System.Windows.Size(440, 900));
+                form.Shell.Arrange(new Rect(0, 0, 440, 900));
+                form.Shell.UpdateLayout();
+
+                exitTcs.TrySetResult(0);
+                await form.InstallUpdateAsync(release);
+                Check(form.UpdateUiState.Status == UpdateUiStatus.UpdateAvailable && !form.UpdateUiState.IsBusy,
+                    $"Zero exit without app shutdown must recover to UpdateAvailable, got {form.UpdateUiState.Status}");
+                var checkButton = Descendants(form.Shell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Check for Updates");
+                var installButton = Descendants(form.Shell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Install Update");
+                Check(checkButton.IsEnabled && installButton.IsEnabled,
+                    "Update controls must re-enable after exit code 0 recovery");
+            }
+
+            // 3. Stalled installer expires bounded timeout -> recovers to LaunchFailed and unlocks controls.
+            {
+                var store = new AccountStore(Path.Combine(directory, "mainform-timeout"));
+                store.Edit(s => s.Display.Language = AppLanguage.En);
+                using var api = CreateNoopApi();
+                var neverExits = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+                using var service = new WindowsUpdateService(
+                    CreateDownloadHandler(expectedHex, payload),
+                    currentVersion: "0.2.13",
+                    updatesDirectory: Path.Combine(directory, "mainform-timeout-updates"),
+                    launchInstallerAsync: (_, _, _) => neverExits.Task);
+                using var form = new MainForm(store, api, background: true, updateService: service, isInstalledCopy: true, installerExitTimeout: TimeSpan.FromMilliseconds(80));
+                form.Shell.Navigate("Settings", SettingsTab.Updates);
+                form.Shell.Measure(new System.Windows.Size(440, 900));
+                form.Shell.Arrange(new Rect(0, 0, 440, 900));
+                form.Shell.UpdateLayout();
+
+                await form.InstallUpdateAsync(release);
+                Check(form.UpdateUiState.Status == UpdateUiStatus.LaunchFailed && !form.UpdateUiState.IsBusy,
+                    $"Timed-out installer must recover to LaunchFailed, got {form.UpdateUiState.Status}");
+                var checkButton = Descendants(form.Shell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Check for Updates");
+                var installButton = Descendants(form.Shell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Install Update");
+                Check(checkButton.IsEnabled && installButton.IsEnabled,
+                    "Update controls must re-enable after timeout recovery");
+            }
+
+            // 4. Disposing MainForm while waiting cancels lifetime token cleanly without touching disposed UI.
+            {
+                var store = new AccountStore(Path.Combine(directory, "mainform-dispose"));
+                store.Edit(s => s.Display.Language = AppLanguage.En);
+                using var api = CreateNoopApi();
+                var launched = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                var ctCanceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                using var service = new WindowsUpdateService(
+                    CreateDownloadHandler(expectedHex, payload),
+                    currentVersion: "0.2.13",
+                    updatesDirectory: Path.Combine(directory, "mainform-dispose-updates"),
+                    launchInstallerAsync: (_, _, ct) =>
+                    {
+                        launched.TrySetResult();
+                        return WaitUntilCanceledAsync(ct, () => ctCanceled.TrySetResult());
+                    });
+                var form = new MainForm(store, api, background: true, updateService: service, isInstalledCopy: true, installerExitTimeout: TimeSpan.FromSeconds(30));
+                var installTask = form.InstallUpdateAsync(release);
+                await launched.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                form.Dispose();
+                await installTask.WaitAsync(TimeSpan.FromSeconds(5));
+                await ctCanceled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                Check(ctCanceled.Task.IsCompletedSuccessfully, "Disposing MainForm must cancel installer monitoring token");
+            }
+        }).GetAwaiter().GetResult();
+    }
+
+    private static async Task<int> WaitUntilCanceledAsync(CancellationToken ct, Action onCanceled)
+    {
+        try
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            return 0;
+        }
+        catch (OperationCanceledException)
+        {
+            onCanceled();
+            throw;
+        }
+    }
+
+    private static bool IsProcessDisposed(Process process)
+    {
+        try
+        {
+            _ = process.HasExited;
+            return false;
+        }
+        catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException)
+        {
+            return true;
+        }
+    }
+
+    private static UpdateRelease CreateSampleRelease() => new(
+        "windows-v0.2.14",
+        new SemVer(0, 2, 14),
+        "https://github.com/playertwo1/openusage/releases/tag/windows-v0.2.14",
+        "Release notes",
+        "https://github.com/playertwo1/openusage/releases/download/windows-v0.2.14/OpenUsage-Setup-x64.exe",
+        "https://github.com/playertwo1/openusage/releases/download/windows-v0.2.14/SHA256SUMS.txt");
+
+    private static UpdateTestHandler CreateDownloadHandler(string expectedHex, byte[] payload) => new(req =>
+    {
+        if (req.RequestUri!.AbsolutePath.EndsWith("SHA256SUMS.txt", StringComparison.Ordinal))
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent($"{expectedHex}  OpenUsage-Setup-x64.exe\n") };
+        return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(payload) };
+    });
+
+    private static Api CreateNoopApi() => new(new UpdateTestHandler(_ =>
+        new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}", Encoding.UTF8, "application/json") }));
+
     private static void CheckInstalledVsPortableDetection()
     {
         Check(!WindowsIntegration.IsInstalledViaInnoSetup(uninstallKeyExists: false, null, @"C:\Users\alice\Downloads\OpenUsage.exe"),
@@ -545,12 +925,16 @@ public static class UpdateChecks
             "https://github.com/playertwo1/openusage/releases/download/windows-v0.2.14/OpenUsage-Setup-x64.exe",
             "https://github.com/playertwo1/openusage/releases/download/windows-v0.2.14/SHA256SUMS.txt");
 
-        // Installed copy: banner shows Update + Later; Settings shows Updates group, toggle, Check for Updates, Install Update, release notes.
+        // Installed copy: clicking Update on the banner opens Settings directly on the Updates tab with Install Update visible at top.
         shell.SetUpdateState(new UpdateUiState(UpdateUiStatus.UpdateAvailable, "0.2.13", IsInstalledCopy: true, release));
-        shell.Navigate("Settings");
-        shell.Measure(new System.Windows.Size(440, 900));
-        shell.UpdateLayout();
+        LayoutShell(shell);
+        var bannerUpdateButton = Descendants(shell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Update");
+        bannerUpdateButton.RaiseEvent(new RoutedEventArgs(C.Button.ClickEvent));
+        LayoutShell(shell);
 
+        Check(shell.CurrentSettingsTab == SettingsTab.Updates, "Clicking Update on the banner must open Settings directly on the Updates tab");
+        var updatesScroll = Descendants(shell).OfType<C.ScrollViewer>().First();
+        Check(updatesScroll.VerticalOffset == 0, "Updates tab must start at the top with zero vertical scrolling");
         var texts = Descendants(shell).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
         Check(texts.Contains("Updates"), "Settings must render Updates group in English");
         Check(texts.Contains("v0.2.13"), "Settings must display current version");
@@ -575,22 +959,46 @@ public static class UpdateChecks
         shell.OpenReleasePageRequested += url => openedUrl = url;
         store.Edit(s => s.Updates.SnoozedTag = null);
         shell.SetUpdateState(new UpdateUiState(UpdateUiStatus.UpdateAvailable, "0.2.13", IsInstalledCopy: false, release));
-        shell.Measure(new System.Windows.Size(440, 900));
-        shell.UpdateLayout();
+        LayoutShell(shell);
         var portableInstall = Descendants(shell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Install Update");
         Check(portableInstall.Visibility == Visibility.Collapsed, "Portable copy must hide Install Update button");
         var openReleaseButton = Descendants(shell).OfType<C.Button>().First(b => AutomationProperties.GetName(b) == "Open Release Page" && b.Visibility == Visibility.Visible);
         openReleaseButton.RaiseEvent(new RoutedEventArgs(C.Button.ClickEvent));
         Check(openedUrl == release.ReleaseUrl, "Portable Open Release Page button must open release URL");
 
-        // Portuguese localization
+        // Portuguese localization preserves the active Updates tab on in-page reload
         store.Edit(s => s.Display.Language = AppLanguage.PtBr);
         shell.Navigate("Settings");
-        shell.Measure(new System.Windows.Size(440, 900));
-        shell.UpdateLayout();
+        LayoutShell(shell);
+        Check(shell.CurrentSettingsTab == SettingsTab.Updates, "Reloading Settings must preserve the active Updates tab");
         var ptTexts = Descendants(shell).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
         Check(ptTexts.Contains("Atualizações"), "Settings must render Atualizações group in pt-BR");
         Check(ptTexts.Contains("Verificar automaticamente"), "Settings must render Verificar automaticamente in pt-BR");
+
+        // Tray Check for Updates menu item routes directly to the Updates tab
+        var trayStore = new AccountStore(Path.Combine(directory, "tray-updates"));
+        trayStore.Edit(s => s.Display.Language = AppLanguage.En);
+        using var trayUpdateService = new WindowsUpdateService(
+            new UpdateTestHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("[]", Encoding.UTF8, "application/json")
+            }),
+            currentVersion: "0.2.14");
+        using var api = new Api();
+        using var form = new MainForm(trayStore, api, background: true, updateService: trayUpdateService, isInstalledCopy: true);
+        form.Render();
+        var checkUpdatesItem = form.TrayMenu.Items.OfType<System.Windows.Forms.ToolStripItem>()
+            .Single(item => item.Text == AppStrings.Get("Main.Tray.CheckForUpdates", trayStore.State.Display));
+        checkUpdatesItem.PerformClick();
+        var formShell = (ShellView)form.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
+        Check(formShell.CurrentSettingsTab == SettingsTab.Updates, "Tray Check for Updates must navigate directly to the Updates tab");
+    }
+
+    private static void LayoutShell(ShellView shell)
+    {
+        shell.Measure(new System.Windows.Size(440, 900));
+        shell.Arrange(new Rect(0, 0, 440, 900));
+        shell.UpdateLayout();
     }
 
     private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
@@ -607,5 +1015,39 @@ public static class UpdateChecks
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
             => Task.FromResult(respond(request));
+    }
+
+    private sealed class StaSyncContext : SynchronizationContext
+    {
+        private readonly BlockingCollection<(SendOrPostCallback Callback, object? State)> queue = new();
+
+        public override void Post(SendOrPostCallback d, object? state)
+        {
+            try { queue.Add((d, state)); }
+            catch (InvalidOperationException) when (queue.IsAddingCompleted) { }
+        }
+
+        public static Task RunAsync(Func<Task> body)
+        {
+            var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var thread = new Thread(() =>
+            {
+                var ctx = new StaSyncContext();
+                SetSynchronizationContext(ctx);
+                Task task;
+                try { task = body(); }
+                catch (Exception ex) { tcs.SetException(ex); return; }
+                task.ContinueWith(_ => ctx.queue.CompleteAdding(), TaskScheduler.Default);
+                foreach (var (callback, state) in ctx.queue.GetConsumingEnumerable())
+                    callback(state);
+                try { task.GetAwaiter().GetResult(); tcs.SetResult(); }
+                catch (Exception ex) { tcs.SetException(ex); }
+            })
+            { IsBackground = true, Name = "UpdateChecksSta" };
+            if (OperatingSystem.IsWindows())
+                thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            return tcs.Task;
+        }
     }
 }

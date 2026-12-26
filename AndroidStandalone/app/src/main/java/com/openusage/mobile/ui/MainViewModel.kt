@@ -43,6 +43,7 @@ import java.io.IOException
 
 sealed interface SignInState {
     data object Idle : SignInState
+
     data class Browser(
         val provider: Provider,
         val url: String,
@@ -51,9 +52,21 @@ sealed interface SignInState {
         /** Restored after the process ended: the page is already open, so don't open it again. */
         val restored: Boolean = false,
     ) : SignInState
-    data class Device(val provider: Provider, val userCode: String, val url: String) : SignInState
-    data class Working(val provider: Provider) : SignInState
-    data class Failed(val provider: Provider, val message: String) : SignInState
+
+    data class Device(
+        val provider: Provider,
+        val userCode: String,
+        val url: String,
+    ) : SignInState
+
+    data class Working(
+        val provider: Provider,
+    ) : SignInState
+
+    data class Failed(
+        val provider: Provider,
+        val message: String,
+    ) : SignInState
 }
 
 class MainViewModel(
@@ -98,11 +111,12 @@ class MainViewModel(
                     if (limited.isNotEmpty()) {
                         val maxRetryAfter = limited.maxOf { it.retryAfterMillis }
                         val waitText = formatCooldownRemaining(maxRetryAfter - clock())
-                        val message = if (limited.size == 1) {
-                            "Aguardando limite de requisições (tente novamente em $waitText)."
-                        } else {
-                            "${limited.size} contas aguardando limite de requisições (tente novamente em $waitText)."
-                        }
+                        val message =
+                            if (limited.size == 1) {
+                                "Aguardando limite de requisições (tente novamente em $waitText)."
+                            } else {
+                                "${limited.size} contas aguardando limite de requisições (tente novamente em $waitText)."
+                            }
                         userMessagesChannel.trySend(message)
                     }
                 }
@@ -172,48 +186,53 @@ class MainViewModel(
     // After every property above is set, because a restored sign-in starts right away.
     init {
         viewModelScope.launch { repository.ensureLoaded() }
-        restorePendingJob = viewModelScope.launch {
-            readPending()?.let { pending ->
-                if (signInJob == null && signInState.value == SignInState.Idle) {
-                    beginLogin(pending.provider, device = false, targetAccountId = pending.targetAccountId, pending = pending)
+        restorePendingJob =
+            viewModelScope.launch {
+                readPending()?.let { pending ->
+                    if (signInJob == null && signInState.value == SignInState.Idle) {
+                        beginLogin(pending.provider, device = false, targetAccountId = pending.targetAccountId, pending = pending)
+                    }
                 }
             }
-        }
     }
 
     fun startSignIn(provider: Provider) = beginLogin(provider, device = login.supportsDevice(provider), targetAccountId = null)
 
-    fun reauthenticate(account: Account) =
-        beginLogin(account.provider, device = login.supportsDevice(account.provider), targetAccountId = account.id)
+    fun reauthenticate(account: Account) = beginLogin(account.provider, device = login.supportsDevice(account.provider), targetAccountId = account.id)
 
-    fun retrySignIn(provider: Provider) =
-        beginLogin(provider, device = login.supportsDevice(provider), targetAccountId = pendingTargetAccountId)
+    fun retrySignIn(provider: Provider) = beginLogin(provider, device = login.supportsDevice(provider), targetAccountId = pendingTargetAccountId)
 
-    private fun beginLogin(provider: Provider, device: Boolean, targetAccountId: String? = null, pending: PendingBrowserSignIn? = null) {
+    private fun beginLogin(
+        provider: Provider,
+        device: Boolean,
+        targetAccountId: String? = null,
+        pending: PendingBrowserSignIn? = null,
+    ) {
         if (pending == null) cancelSignIn()
         pendingTargetAccountId = targetAccountId
         signInState.value = SignInState.Working(provider)
         pastes = Channel(Channel.CONFLATED)
-        signInJob = viewModelScope.launch {
-            try {
-                val result = if (device) deviceSignIn(provider) else browserSignIn(provider, targetAccountId, pending)
-                signInState.value = SignInState.Working(provider)
-                val account = repository.add(provider, result, targetAccountId = targetAccountId)
-                pendingTargetAccountId = null
-                signInState.value = SignInState.Idle
-                repository.refresh(account.id)
-            } catch (error: ProviderException) {
-                Log.w(MobileApp.TAG, "${provider.displayName} sign-in failed (HTTP ${error.statusCode ?: "-"})")
-                signInState.value = SignInState.Failed(provider, error.message ?: "O login falhou.")
-            } catch (error: kotlinx.coroutines.CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                // Includes Keystore and file errors while saving, which are not RuntimeExceptions.
-                clearPending()
-                Log.e(MobileApp.TAG, "${provider.displayName} sign-in failed (${error.javaClass.simpleName})")
-                signInState.value = SignInState.Failed(provider, "O login falhou por um erro inesperado. Tente de novo.")
+        signInJob =
+            viewModelScope.launch {
+                try {
+                    val result = if (device) deviceSignIn(provider) else browserSignIn(provider, targetAccountId, pending)
+                    signInState.value = SignInState.Working(provider)
+                    val account = repository.add(provider, result, targetAccountId = targetAccountId)
+                    pendingTargetAccountId = null
+                    signInState.value = SignInState.Idle
+                    repository.refresh(account.id)
+                } catch (error: ProviderException) {
+                    Log.w(MobileApp.TAG, "${provider.displayName} sign-in failed (HTTP ${error.statusCode ?: "-"})")
+                    signInState.value = SignInState.Failed(provider, error.message ?: "O login falhou.")
+                } catch (error: kotlinx.coroutines.CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    // Includes Keystore and file errors while saving, which are not RuntimeExceptions.
+                    clearPending()
+                    Log.e(MobileApp.TAG, "${provider.displayName} sign-in failed (${error.javaClass.simpleName})")
+                    signInState.value = SignInState.Failed(provider, "O login falhou por um erro inesperado. Tente de novo.")
+                }
             }
-        }
     }
 
     fun useDeviceCode(provider: Provider) = beginLogin(provider, device = true, targetAccountId = pendingTargetAccountId)
@@ -234,19 +253,23 @@ class MainViewModel(
         viewModelScope.launch { clearPending() }
     }
 
-    private suspend fun readPending(): PendingBrowserSignIn? = pendingStoreMutex.withLock {
-        withContext(ioDispatcher) {
-            try {
-                pendingStore.read()?.takeIf { it.isNotBlank() }?.let(PendingBrowserSignIn::decode)
-                    ?.takeIf { it.isFresh(System.currentTimeMillis()) }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                Log.w(MobileApp.TAG, "Saved sign-in could not be read (${error.javaClass.simpleName})")
-                null
+    private suspend fun readPending(): PendingBrowserSignIn? =
+        pendingStoreMutex.withLock {
+            withContext(ioDispatcher) {
+                try {
+                    pendingStore
+                        .read()
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let(PendingBrowserSignIn::decode)
+                        ?.takeIf { it.isFresh(System.currentTimeMillis()) }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    Log.w(MobileApp.TAG, "Saved sign-in could not be read (${error.javaClass.simpleName})")
+                    null
+                }
             }
         }
-    }
 
     private suspend fun savePending(text: String) {
         currentCoroutineContext().ensureActive()
@@ -280,24 +303,29 @@ class MainViewModel(
         targetAccountId: String?,
         pending: PendingBrowserSignIn?,
     ): LoginResult {
-        val signIn: BrowserSignIn = try {
-            withContext(ioDispatcher) {
-                if (pending != null) login.resumeBrowser(pending, RETURN_LINK) else login.startBrowser(provider, RETURN_LINK)
+        val signIn: BrowserSignIn =
+            try {
+                withContext(ioDispatcher) {
+                    if (pending != null) login.resumeBrowser(pending, RETURN_LINK) else login.startBrowser(provider, RETURN_LINK)
+                }
+            } catch (error: ProviderException) {
+                if (pending != null) {
+                    clearPending()
+                    throw ProviderException("O login foi interrompido. Tente de novo.")
+                }
+                // ChatGPT's redirect needs port 1455; when it is taken, the device code still works.
+                if (provider == Provider.CODEX) return deviceSignIn(provider)
+                throw error
             }
-        } catch (error: ProviderException) {
-            if (pending != null) {
-                clearPending()
-                throw ProviderException("O login foi interrompido. Tente de novo.")
-            }
-            // ChatGPT's redirect needs port 1455; when it is taken, the device code still works.
-            if (provider == Provider.CODEX) return deviceSignIn(provider)
-            throw error
-        }
         try {
             if (pending == null) savePending(signIn.pending(targetAccountId, System.currentTimeMillis()).encode())
-            val state = SignInState.Browser(
-                provider, signIn.authorizeUrl, login.supportsDevice(provider), restored = pending != null,
-            )
+            val state =
+                SignInState.Browser(
+                    provider,
+                    signIn.authorizeUrl,
+                    login.supportsDevice(provider),
+                    restored = pending != null,
+                )
             signInState.value = state
             val code = awaitCode(signIn, state)
             signInState.value = SignInState.Working(provider)
@@ -313,36 +341,42 @@ class MainViewModel(
     }
 
     /** Whichever comes first: the browser's redirect, or a pasted callback URL / code the user copied. */
-    private suspend fun awaitCode(signIn: BrowserSignIn, state: SignInState.Browser): String = coroutineScope {
-        val code = CompletableDeferred<String>()
-        val loopback = launch {
-            try {
-                code.complete(signIn.loopback.awaitCode())
-            } catch (error: ProviderException) {
-                clearPending()
-                code.completeExceptionally(error)
-            } catch (error: IOException) {
-                // Android can close the listener in the background; pasting the address still works.
-                Log.w(MobileApp.TAG, "Sign-in listener stopped (${error.javaClass.simpleName})")
-            }
-        }
-        val pasted = launch {
-            for (text in pastes) {
-                try {
-                    code.complete(ProviderLogin.parseAuthorizationCode(text, signIn.state))
-                    break
-                } catch (error: ProviderException) {
-                    signInState.value = state.copy(pasteError = error.message)
+    private suspend fun awaitCode(
+        signIn: BrowserSignIn,
+        state: SignInState.Browser,
+    ): String =
+        coroutineScope {
+            val code = CompletableDeferred<String>()
+            val loopback =
+                launch {
+                    try {
+                        code.complete(signIn.loopback.awaitCode())
+                    } catch (error: ProviderException) {
+                        clearPending()
+                        code.completeExceptionally(error)
+                    } catch (error: IOException) {
+                        // Android can close the listener in the background; pasting the address still works.
+                        Log.w(MobileApp.TAG, "Sign-in listener stopped (${error.javaClass.simpleName})")
+                    }
                 }
+            val pasted =
+                launch {
+                    for (text in pastes) {
+                        try {
+                            code.complete(ProviderLogin.parseAuthorizationCode(text, signIn.state))
+                            break
+                        } catch (error: ProviderException) {
+                            signInState.value = state.copy(pasteError = error.message)
+                        }
+                    }
+                }
+            try {
+                code.await()
+            } finally {
+                loopback.cancel()
+                pasted.cancel()
             }
         }
-        try {
-            code.await()
-        } finally {
-            loopback.cancel()
-            pasted.cancel()
-        }
-    }
 
     private suspend fun deviceSignIn(provider: Provider): LoginResult {
         val device = withContext(ioDispatcher) { login.startDevice(provider) }
@@ -353,11 +387,12 @@ class MainViewModel(
     companion object {
         const val RETURN_LINK = "intent://signed-in#Intent;scheme=openusage-mobile;package=com.openusage.mobile;end"
 
-        val Factory: ViewModelProvider.Factory = viewModelFactory {
-            initializer {
-                val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as MobileApp
-                MainViewModel(app.repository, app.login, app.pendingSignIn)
+        val Factory: ViewModelProvider.Factory =
+            viewModelFactory {
+                initializer {
+                    val app = this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] as MobileApp
+                    MainViewModel(app.repository, app.login, app.pendingSignIn)
+                }
             }
-        }
     }
 }

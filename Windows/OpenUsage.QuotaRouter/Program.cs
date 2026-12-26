@@ -154,10 +154,11 @@ catch (Exception ex)
     if (Opt("--now") is not null) throw new RouterException("now_requires_fixture", "--now só vale com --snapshot-file.");
     var baseUrl = BridgeClient.RequireLoopback(config.BridgeUrl);
     var bridgeClient = new BridgeClient(baseUrl);
+    var fetcher = new BridgeSnapshotFetcher(config, bridgeClient);
     var service = new SuggestService(config, async ct =>
     {
         var token = CredentialStore.Read() ?? throw new RouterException("not_paired", "Roteador não pareado. Rode: OpenUsage.QuotaRouter pair.");
-        return Snapshot.Parse(await bridgeClient.GetSnapshotWithFallbackAsync(config, token, ct));
+        return Snapshot.Parse(await fetcher.FetchAsync(token, ct));
     }, () => DateTimeOffset.UtcNow, "bridge",
     // Re-read the switch on every call so on/off takes effect without restarting the MCP server.
     RouterConfig.CreateEnabledReloadProbe(configPath, config.Enabled));

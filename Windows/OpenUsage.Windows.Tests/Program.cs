@@ -107,6 +107,92 @@ try
     }
     store.Edit(s => s.Display.RefreshInterval = RefreshInterval.FiveMinutes);
 
+    // Work schedule preferences: defaults, clamping, validation, and persistence.
+    var sched = new DisplayPreferences();
+    Check(!sched.WorkScheduleEnabled && sched.ExcludeWeekends && sched.WorkStartHour == 9 && sched.WorkEndHour == 17 && sched.IsValid,
+        "Work Schedule Must Default To Disabled Mon-Fri 09:00-17:00");
+    sched.SetWorkStartHour(17);
+    Check(sched.WorkStartHour == 17 && sched.WorkEndHour == 18 && sched.IsValid, "Setting WorkStartHour At Or Above End Must Push End Up");
+    sched.SetWorkEndHour(17);
+    Check(sched.WorkEndHour == 17 && sched.WorkStartHour == 16 && sched.IsValid, "Setting WorkEndHour At Or Below Start Must Push Start Down");
+    sched.SetWorkStartHour(99);
+    Check(sched.WorkStartHour == 23 && sched.WorkEndHour == 24 && sched.IsValid, "Out Of Range WorkStartHour Must Clamp To 23 And Push End To 24");
+    sched.SetWorkEndHour(0);
+    Check(sched.WorkEndHour == 1 && sched.WorkStartHour == 0 && sched.IsValid, "Out Of Range WorkEndHour Must Clamp To 1 And Push Start To 0");
+    sched.SetWorkStartHour(-5);
+    Check(sched.WorkStartHour == 0 && sched.IsValid, "Negative WorkStartHour Must Clamp To 0");
+    sched.SetWorkEndHour(30);
+    Check(sched.WorkEndHour == 24 && sched.IsValid, "High WorkEndHour Must Clamp To 24");
+    Check(!new DisplayPreferences { WorkStartHour = 17, WorkEndHour = 17 }.IsValid, "Equal WorkStartHour And WorkEndHour Must Be Rejected");
+    Check(!new DisplayPreferences { WorkStartHour = 18, WorkEndHour = 9 }.IsValid, "Inverted WorkStartHour And WorkEndHour Must Be Rejected");
+    Check(!new DisplayPreferences { WorkStartHour = -1, WorkEndHour = 17 }.IsValid, "Negative WorkStartHour Must Be Rejected");
+    Check(!new DisplayPreferences { WorkStartHour = 9, WorkEndHour = 25 }.IsValid, "WorkEndHour Above 24 Must Be Rejected");
+    store.Edit(s =>
+    {
+        s.Display.WorkScheduleEnabled = true;
+        s.Display.ExcludeWeekends = false;
+        s.Display.SetWorkStartHour(8);
+        s.Display.SetWorkEndHour(18);
+    });
+    var reloadedSchedule = new AccountStore(directory).State.Display;
+    Check(reloadedSchedule.WorkScheduleEnabled && !reloadedSchedule.ExcludeWeekends && reloadedSchedule.WorkStartHour == 8 && reloadedSchedule.WorkEndHour == 18,
+        "Work Schedule Preferences Must Persist Across Restarts");
+    store.Edit(s =>
+    {
+        s.Display.WorkScheduleEnabled = false;
+        s.Display.ExcludeWeekends = true;
+        s.Display.SetWorkStartHour(DisplayPreferences.DefaultWorkStartHour);
+        s.Display.SetWorkEndHour(DisplayPreferences.DefaultWorkEndHour);
+    });
+
+    // Work schedule pace: weekday-only math, chart calendar elapsed alignment, off-hours guard, post-workday floor, and weekend-skipping RunOutDay.
+    static DateTimeOffset LocalTime(int year, int month, int day, int hour)
+    {
+        var local = new DateTime(year, month, day, hour, 0, 0, DateTimeKind.Unspecified);
+        return new DateTimeOffset(local, TimeZoneInfo.Local.GetUtcOffset(local));
+    }
+    var weekdayDisplay = new DisplayPreferences { Language = AppLanguage.En, WorkScheduleEnabled = true, ExcludeWeekends = true, WorkStartHour = 9, WorkEndHour = 17 };
+    var allDaysDisplay = new DisplayPreferences { Language = AppLanguage.En, WorkScheduleEnabled = true, ExcludeWeekends = false, WorkStartHour = 9, WorkEndHour = 17 };
+    var monReset = LocalTime(2026, 1, 12, 0); // Monday 00:00 local (window: Mon Jan 5 00:00 -> Mon Jan 12 00:00)
+    var tueEnd = LocalTime(2026, 1, 6, 17);   // Tuesday 17:00 local: 41 calendar hours, 16/40 active hours
+    var tueCalendar = WeeklyPace.From(new Metric("Weekly", 40, ResetsAt: monReset), [], tueEnd)!;
+    var tueWork = WeeklyPace.From(new Metric("Weekly", 40, ResetsAt: monReset), [], tueEnd, weekdayDisplay)!;
+    Check(tueCalendar.RunsOut && !tueWork.RunsOut, "Weekday Schedule Must Avoid False Run-Out When Usage Matches Active Work Hours");
+    Check(Math.Abs(tueWork.ElapsedHours - 41) < 0.01, "Work Schedule Pace Must Keep ElapsedHours In Calendar Hours For Chart Alignment");
+    Check(Math.Abs(tueWork.Expected - 40) < 0.01 && Math.Abs(tueWork.Projection - 100) < 0.01 && Math.Abs(tueWork.PerDayLeft - 20) < 0.01,
+        "Weekday Schedule Must Compute Expected, Projection, And PerDayLeft Over Active Work Hours");
+    var tueAllDays = WeeklyPace.From(new Metric("Weekly", 40, ResetsAt: monReset), [], tueEnd, allDaysDisplay)!;
+    Check(Math.Abs(tueAllDays.Expected - (16d / 56d * 100d)) < 0.01 && tueAllDays.RunsOut,
+        "Including Weekends Must Count All Seven Days Of Active Hours");
+    var monBeforeWork = LocalTime(2026, 1, 5, 8); // Before Monday 09:00 -> 0 active hours elapsed
+    var offHoursPace = WeeklyPace.From(new Metric("Weekly", 12, ResetsAt: monReset), [], monBeforeWork, weekdayDisplay)!;
+    Check(Math.Abs(offHoursPace.Projection - 12) < 0.01 && offHoursPace.RunOutHours is null,
+        "Sub-Hour Active Elapsed Time Must Return Projection Equal To Used And Null RunOutHours");
+    var satNoon = LocalTime(2026, 1, 10, 12); // After Friday 17:00 before Monday reset -> 0 active hours remaining
+    var postWorkPace = WeeklyPace.From(new Metric("Weekly", 50, ResetsAt: monReset), [], satNoon, weekdayDisplay)!;
+    Check(double.IsFinite(postWorkPace.PerDayLeft) && postWorkPace.PerDayLeft > 0,
+        "Zero Remaining Active Hours Must Clamp PerDayLeft To A Finite Positive Value");
+    // Weekend-skipping RunOutDay: Thu Jan 8 09:00 -> Thu Jan 15 09:00; on Fri Jan 9 13:00 (12 active hours), 60% used -> 20 active hours to run out -> Mon Jan 12 13:00.
+    var thuReset = LocalTime(2026, 1, 15, 9);
+    var friMidday = LocalTime(2026, 1, 9, 13);
+    var skipWeekendPace = WeeklyPace.From(new Metric("Weekly", 60, ResetsAt: thuReset), [], friMidday, weekdayDisplay)!;
+    Check(skipWeekendPace.RunsOut && skipWeekendPace.RunOutDay(weekdayDisplay) == "Mon",
+        $"Work Schedule RunOutDay Must Skip Weekends (Expected Mon, Got '{skipWeekendPace.RunOutDay(weekdayDisplay)}')");
+
+    // Schedule-aware UsageAlertTracker: Wednesday 17:00 with 50% used is on pace under Mon-Fri 09:00-17:00 (24/40 active hours) but runs out under 168h calendar pace.
+    var wedEnd = LocalTime(2026, 1, 7, 17);
+    var paceAlertStore = new AccountStore(Path.Combine(directory, "pace-alerts"));
+    var paceAccount = new Account(Guid.NewGuid(), ProviderKind.Claude, "Work Claude", new Credential("token-pace"));
+    paceAlertStore.Add(paceAccount);
+    paceAlertStore.Edit(s => { s.Notifications = true; s.Display.Language = AppLanguage.En; s.Display.WorkScheduleEnabled = false; });
+    var calendarAlerts = new UsageAlertTracker().Evaluate(paceAlertStore, paceAccount, new UsageSnapshot("Max", [new("Weekly", 50, ResetsAt: monReset)]), wedEnd);
+    Check(calendarAlerts.Count == 1 && calendarAlerts[0].Body.Contains("runs out", StringComparison.OrdinalIgnoreCase),
+        $"Calendar Alert Must Warn Of Run-Out Mid-Week, Got: {(calendarAlerts.Count > 0 ? calendarAlerts[0].Body : "<none>")}");
+    paceAlertStore.Edit(s => { s.Display.WorkScheduleEnabled = true; s.Display.ExcludeWeekends = true; s.Display.SetWorkStartHour(9); s.Display.SetWorkEndHour(17); });
+    var scheduleAlerts = new UsageAlertTracker().Evaluate(paceAlertStore, paceAccount, new UsageSnapshot("Max", [new("Weekly", 50, ResetsAt: monReset)]), wedEnd);
+    Check(scheduleAlerts.Count == 1 && scheduleAlerts[0].Body.Contains("on pace", StringComparison.OrdinalIgnoreCase),
+        $"Work Schedule Alert Must Report On Pace Mid-Week, Got: {(scheduleAlerts.Count > 0 ? scheduleAlerts[0].Body : "<none>")}");
+
     var alertStore = new AccountStore(Path.Combine(directory, "alerts"));
     var profileOne = new Account(Guid.NewGuid(), ProviderKind.Codex, "Profile One", new Credential("token-one"));
     var profileTwo = new Account(Guid.NewGuid(), ProviderKind.Claude, "Profile Two", new Credential("token-two"));
@@ -380,6 +466,7 @@ try
     OpenCodeChecks.Run();
     ResetClaimChecks.Run();
     UnifiedAccountsChecks.Run();
+    AmbientProjectionChecks.Run(directory);
     AmpChecks.Run();
     CapyChecks.Run();
     LegacyMigrationChecks.Run();

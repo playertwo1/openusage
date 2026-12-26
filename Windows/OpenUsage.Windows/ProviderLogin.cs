@@ -235,6 +235,14 @@ public sealed partial class ProviderLogin(Api api)
         }
         catch (Exception error) when (error is FormatException or System.Text.Json.JsonException) { return null; }
     }
+    internal static string? CursorUserId(JsonNode? claims)
+    {
+        var subject = claims?["sub"].Text()?.Trim();
+        if (string.IsNullOrEmpty(subject)) return null;
+        var parts = subject.Split('|');
+        var user = parts.Length > 1 ? parts[1] : parts[0];
+        return string.IsNullOrWhiteSpace(user) ? null : user;
+    }
     private static Dictionary<string, string> Identity(string? identity) => identity is null ? [] : new() { ["account_identity"] = identity };
     internal static string QueryUrl(string url, Dictionary<string, string> values) => url + "?" + string.Join("&", values.Select(pair => Uri.EscapeDataString(pair.Key) + "=" + Uri.EscapeDataString(pair.Value)));
     internal static Dictionary<string, string> Query(string query)
