@@ -451,6 +451,7 @@ public static class UiChecks
         CheckDialogPolishAccountsLayoutAndOverviewRecovery(directory);
         CheckMiniWidgetKeyboardErrorsAndSizing(directory, renderPath);
         CheckAmbientHealthAndFlyoutRecovery(directory);
+        CheckSecretFieldCopyableCodesAndSettingsGuards(directory, renderPath);
     }
 
     private static void CheckReauthenticationAndInlineRecovery(string directory, string? renderPath)
@@ -2686,6 +2687,270 @@ public static class UiChecks
         Render(flyout, 420, 420, null);
         Click(Descendants(flyout).OfType<C.Button>().Single(b => Equals(b.Content, "Open Accounts")));
         Check(manageClicked, "Unified multi-reauth row in flyout must invoke ManageRequested via Open Accounts");
+    }
+
+    private static void CheckSecretFieldCopyableCodesAndSettingsGuards(string directory, string? renderPath)
+    {
+        static void WaitUntil(System.Windows.Threading.Dispatcher dispatcher, Func<bool> condition, string message)
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            while (DateTime.UtcNow < deadline)
+            {
+                dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+                if (condition()) return;
+                Thread.Sleep(10);
+            }
+            Check(condition(), message);
+        }
+
+        var checkDir = Path.Combine(directory, "secret-copy-guards");
+        var checkStore = new AccountStore(checkDir);
+        var openRouter = new Account(Guid.NewGuid(), ProviderKind.OpenRouter, "Work", new Credential("sk-or-v1-initial"));
+        checkStore.Add(openRouter);
+
+        // 1. AddAccountForm & ReauthenticateForm SecretField reveal/hide sync, busy disable, and live-region announcements (En & PtBr).
+        foreach (var language in new[] { AppLanguage.En, AppLanguage.PtBr })
+        {
+            checkStore.Edit(s => { s.Display.Language = language; s.Display.Theme = ColorTheme.Dark; });
+            var display = checkStore.State.Display;
+            var showLabel = AppStrings.Get("AddAccount.ShowApiKeyA11y", display);
+            var hideLabel = AppStrings.Get("AddAccount.HideApiKeyA11y", display);
+            var apiKeyLabel = AppStrings.Get("AddAccount.ApiKey", display);
+
+            using (var api = new Api())
+            using (var addDialog = new AddAccountForm(checkStore, api))
+            {
+                var surface = (FrameworkElement)addDialog.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
+                var providerCombo = Descendants(surface).OfType<C.ComboBox>().Single();
+                providerCombo.SelectedIndex = Array.IndexOf(Enum.GetValues<ProviderKind>(), ProviderKind.OpenRouter);
+                Render(surface, 430, 540, null);
+
+                var initialBoxes = Descendants(surface).OfType<C.TextBox>().ToArray();
+                Check(initialBoxes.Length == 1 && AutomationProperties.GetName(initialBoxes[0]) == AppStrings.Get("AddAccount.AccountNameA11y", display),
+                    $"AddAccountForm ({language}) Must Mount Reveal TextBox Lazily When Masked");
+
+                var passwordBox = Descendants(surface).OfType<C.PasswordBox>().Single();
+                var toggleButton = Descendants(surface).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == showLabel);
+                var statusText = Descendants(surface).OfType<C.TextBlock>().Single(t => t.Text == AppStrings.Get("AddAccount.StatusApiKey", display));
+                Check(AutomationProperties.GetLiveSetting(statusText) == AutomationLiveSetting.Polite,
+                    $"AddAccountForm ({language}) Neutral Status Must Use Polite LiveSetting");
+
+                passwordBox.Password = "sk-or-v1-masked";
+                Click(toggleButton);
+                Render(surface, 430, 540, null);
+
+                Check(AutomationProperties.GetName(toggleButton) == hideLabel,
+                    $"AddAccountForm ({language}) Reveal Toggle Must Update Name To Hide Label");
+                var revealBox = Descendants(surface).OfType<C.TextBox>().Single(t => AutomationProperties.GetName(t) == apiKeyLabel);
+                Check(revealBox.Text == "sk-or-v1-masked" && passwordBox.Visibility == Visibility.Collapsed,
+                    $"AddAccountForm ({language}) Reveal TextBox Must Sync Value From PasswordBox");
+
+                revealBox.Text = "sk-or-v1-edited";
+                Click(toggleButton);
+                Render(surface, 430, 540, null);
+
+                Check(AutomationProperties.GetName(toggleButton) == showLabel && passwordBox.Visibility == Visibility.Visible,
+                    $"AddAccountForm ({language}) Hide Toggle Must Restore Masked PasswordBox");
+                Check(passwordBox.Password == "sk-or-v1-edited",
+                    $"AddAccountForm ({language}) PasswordBox Must Sync Edits Made While Revealed");
+                Check(!Descendants(surface).OfType<C.TextBox>().Any(t => AutomationProperties.GetName(t) == apiKeyLabel),
+                    $"AddAccountForm ({language}) Hiding Secret Must Unmount Reveal TextBox");
+
+                passwordBox.Password = "   ";
+                addDialog.SubmitAsync().GetAwaiter().GetResult();
+                Check(statusText.Text == AppStrings.Get("AddAccount.InvalidApiKey", display)
+                    && AutomationProperties.GetLiveSetting(statusText) == AutomationLiveSetting.Assertive,
+                    $"AddAccountForm ({language}) Validation Error Must Announce With Assertive LiveSetting");
+            }
+
+            var validateGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using (var reauthDialog = new ReauthenticateForm(
+                checkStore,
+                openRouter,
+                (_, _, _) => throw new InvalidOperationException("Unexpected OAuth call"),
+                (_, ct) => validateGate.Task.WaitAsync(ct)))
+            {
+                var surface = (FrameworkElement)reauthDialog.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
+                Render(surface, 420, 420, null);
+                Check(!Descendants(surface).OfType<C.TextBox>().Any(),
+                    $"ReauthenticateForm ({language}) Must Have No TextBox Mounted By Default");
+
+                var statusText = Descendants(surface).OfType<C.TextBlock>().Single(t =>
+                    t.Text == AppStrings.Format("Reauth.StatusApiKey", display, openRouter.Kind.Name()));
+                Check(AutomationProperties.GetLiveSetting(statusText) == AutomationLiveSetting.Polite,
+                    $"ReauthenticateForm ({language}) Initial Status Must Configure Polite LiveSetting");
+
+                var passwordBox = Descendants(surface).OfType<C.PasswordBox>().Single();
+                var toggleButton = Descendants(surface).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == showLabel);
+                passwordBox.Password = "sk-or-v1-before";
+                Click(toggleButton);
+                Render(surface, 420, 420, language == AppLanguage.En ? Variant(renderPath, "reauth-apikey-revealed") : null);
+
+                var revealBox = Descendants(surface).OfType<C.TextBox>().Single(t => AutomationProperties.GetName(t) == apiKeyLabel);
+                Check(revealBox.Text == "sk-or-v1-before" && AutomationProperties.GetName(toggleButton) == hideLabel,
+                    $"ReauthenticateForm ({language}) Toggle Must Reveal Synced API Key");
+                revealBox.Text = "sk-or-v1-revealed-submit";
+
+                var inFlight = reauthDialog.SubmitAsync();
+                Check(!revealBox.IsEnabled && !toggleButton.IsEnabled && !passwordBox.IsEnabled,
+                    $"ReauthenticateForm ({language}) Must Disable Secret Input And Toggle While In Flight");
+                validateGate.SetResult();
+                inFlight.GetAwaiter().GetResult();
+                Check(reauthDialog.Result is { Kind: ProviderKind.OpenRouter, Credential.AccessToken: "sk-or-v1-revealed-submit" },
+                    $"ReauthenticateForm ({language}) Must Submit Value Edited While Revealed");
+            }
+
+            using (var reauthErrorDialog = new ReauthenticateForm(
+                checkStore,
+                openRouter,
+                (_, _, _) => throw new InvalidOperationException("Unexpected OAuth call")))
+            {
+                var surface = (FrameworkElement)reauthErrorDialog.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
+                Render(surface, 420, 420, null);
+                var statusText = Descendants(surface).OfType<C.TextBlock>().Single(t =>
+                    t.Text == AppStrings.Format("Reauth.StatusApiKey", display, openRouter.Kind.Name()));
+                reauthErrorDialog.SubmitAsync().GetAwaiter().GetResult();
+                Check(statusText.Text == AppStrings.Get("AddAccount.InvalidApiKey", display)
+                    && AutomationProperties.GetLiveSetting(statusText) == AutomationLiveSetting.Assertive,
+                    $"ReauthenticateForm ({language}) Validation Error Must Announce With Assertive LiveSetting");
+            }
+        }
+
+        // 2. Selectable read-only pairing codes, Copy Code feedback, clipboard errors, and live regions (En & PtBr).
+        var originalClipboardWriter = WindowsIntegration.ClipboardTextWriter;
+        try
+        {
+            var fixedExpires = new DateTimeOffset(2026, 12, 26, 14, 35, 0, TimeSpan.Zero);
+            foreach (var language in new[] { AppLanguage.En, AppLanguage.PtBr })
+            {
+                checkStore.Edit(s =>
+                {
+                    s.Display.Language = language;
+                    s.Display.Theme = ColorTheme.Dark;
+                    s.Companion.Enabled = true;
+                    s.Companion.BluetoothEnabled = true;
+                });
+                var display = checkStore.State.Display;
+                var copiedValues = new List<string>();
+                var errors = new List<(string Message, string Title)>();
+                WindowsIntegration.ClipboardTextWriter = text => copiedValues.Add(text);
+
+                var shell = new ShellView(checkStore, false)
+                {
+                    FindServeHttpsUrlAsync = (_, _) => Task.FromResult<string?>("https://host.tail.ts.net:8444"),
+                    BluetoothPairRequested = () => ("839-412", fixedExpires),
+                    CompanionPairRequested = () => ("482-915", fixedExpires),
+                    ErrorRequested = (message, title) => errors.Add((message, title)),
+                };
+                shell.Navigate("Settings", SettingsTab.Companion);
+                Render(shell, 440, 820, null);
+                WaitUntil(shell.Dispatcher,
+                    () => Descendants(shell).OfType<C.TextBlock>().Any(t => t.Text == "https://host.tail.ts.net:8444"),
+                    $"Companion Settings ({language}) Must Resolve Discovered Serve URL");
+
+                var bleCodeBox = Descendants(shell).OfType<C.TextBox>()
+                    .Single(t => AutomationProperties.GetName(t) == AppStrings.Get("Settings.Companion.BluetoothCodeA11y", display));
+                var pairCodeBox = Descendants(shell).OfType<C.TextBox>()
+                    .Single(t => AutomationProperties.GetName(t) == AppStrings.Get("Settings.Companion.PairingCodeA11y", display));
+                Check(bleCodeBox.Visibility == Visibility.Collapsed && pairCodeBox.Visibility == Visibility.Collapsed,
+                    $"Pairing Code TextBoxes ({language}) Must Start Collapsed Before Generation");
+
+                Click(Descendants(shell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == AppStrings.Get("Settings.Companion.GenerateBluetoothCode", display)));
+                Click(Descendants(shell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == AppStrings.Get("Settings.Companion.GenerateCode", display)));
+                Render(shell, 440, 820, language == AppLanguage.En ? Variant(renderPath, "settings-companion-codes") : null);
+
+                Check(bleCodeBox.Visibility == Visibility.Visible && bleCodeBox.IsReadOnly && bleCodeBox.Text == "839-412",
+                    $"Bluetooth Pairing Code ({language}) Must Render In Visible Read-Only Selectable TextBox");
+                Check(pairCodeBox.Visibility == Visibility.Visible && pairCodeBox.IsReadOnly && pairCodeBox.Text == "482-915",
+                    $"HTTPS Pairing Code ({language}) Must Render In Visible Read-Only Selectable TextBox");
+
+                var bleLiveStatus = Descendants(shell).OfType<C.TextBlock>().Single(t => t.Text.Contains("839-412"));
+                var pairLiveStatus = Descendants(shell).OfType<C.TextBlock>().Single(t => t.Text.Contains("482-915"));
+                Check(AutomationProperties.GetLiveSetting(bleLiveStatus) == AutomationLiveSetting.Polite
+                    && AutomationProperties.GetLiveSetting(pairLiveStatus) == AutomationLiveSetting.Polite,
+                    $"Pairing Code Status Blocks ({language}) Must Use Polite LiveSetting");
+
+                var copyLabel = AppStrings.Get("LoginPrompt.CopyCode", display);
+                var copiedLabel = AppStrings.Get("Common.Copied", display);
+                var copyButtons = Descendants(shell).OfType<C.Button>()
+                    .Where(b => b.Visibility == Visibility.Visible && AutomationProperties.GetName(b) == copyLabel)
+                    .ToArray();
+                Check(copyButtons.Length == 2, $"Both Pairing Sections ({language}) Must Render Visible Copy Code Buttons");
+
+                Click(copyButtons[0]);
+                Click(copyButtons[1]);
+                Check(copiedValues.SequenceEqual(["839-412", "482-915"]),
+                    $"Copy Code Buttons ({language}) Must Copy Exact Bluetooth And HTTPS Pairing Codes");
+                Check(Equals(copyButtons[0].Content, copiedLabel) && AutomationProperties.GetName(copyButtons[0]) == copiedLabel
+                    && Equals(copyButtons[1].Content, copiedLabel) && AutomationProperties.GetName(copyButtons[1]) == copiedLabel,
+                    $"Copy Code Buttons ({language}) Must Show Localized Copied Feedback");
+
+                // Clipboard failure routes via ErrorRequested and assertive live region.
+                WindowsIntegration.ClipboardTextWriter = _ => throw new System.Runtime.InteropServices.COMException("Clipboard locked");
+                errors.Clear();
+                Click(copyButtons[0]);
+                var expectedClipboardError = AppStrings.Get("Error.Clipboard", display);
+                Check(errors.Count == 1 && errors[0].Title == "OpenUsage" && errors[0].Message == expectedClipboardError,
+                    $"Pairing Copy Failure ({language}) Must Route Clipboard Error Through ErrorRequested");
+                var clipboardErrorBlock = Descendants(shell).OfType<C.TextBlock>()
+                    .Single(t => t.Visibility == Visibility.Visible && t.Text == expectedClipboardError);
+                Check(AutomationProperties.GetLiveSetting(clipboardErrorBlock) == AutomationLiveSetting.Assertive,
+                    $"Pairing Copy Failure ({language}) Must Announce Clipboard Error With Assertive LiveSetting");
+            }
+        }
+        finally
+        {
+            WindowsIntegration.ClipboardTextWriter = originalClipboardWriter;
+        }
+
+        // 3. ResetNotifications routes persistence errors through HandleSettingsError and ErrorRequested.
+        checkStore.Edit(s => { s.Display.Language = AppLanguage.En; s.ResetNotifications = false; });
+        var resetErrors = new List<(string Message, string Title)>();
+        var resetShell = new ShellView(checkStore, false)
+        {
+            ErrorRequested = (message, title) => resetErrors.Add((message, title)),
+        };
+        resetShell.Navigate("Settings", SettingsTab.General);
+        Render(resetShell, 440, 600, null);
+        var resetToggle = Descendants(resetShell).OfType<C.CheckBox>()
+            .Single(c => AutomationProperties.GetName(c) == AppStrings.Get("Settings.ResetNotifications", checkStore.State.Display));
+        Check(resetToggle.IsChecked == false && !checkStore.State.ResetNotifications,
+            "Reset Notifications Must Start Disabled Before Error Routing Check");
+        using (new FileStream(Path.Combine(checkDir, "accounts.dat"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            resetToggle.IsChecked = true;
+        }
+        Render(resetShell, 440, 600, null);
+        var afterResetToggle = Descendants(resetShell).OfType<C.CheckBox>()
+            .Single(c => AutomationProperties.GetName(c) == AppStrings.Get("Settings.ResetNotifications", checkStore.State.Display));
+        Check(afterResetToggle.IsChecked == false && !checkStore.State.ResetNotifications,
+            "Failed Reset Notifications Toggle Must Reset CheckBox And Preserve Persisted State");
+        Check(resetErrors.Count == 1
+            && resetErrors[0].Title == "OpenUsage"
+            && resetErrors[0].Message == AppStrings.Get("Error.Storage", checkStore.State.Display),
+            "Failed Reset Notifications Toggle Must Route Friendly Storage Error Through ErrorRequested");
+
+        // 4. Unloading Settings before BluetoothAvailabilityRequested resolves must not mutate UI or invoke ContentChanged.
+        var btTcs = new TaskCompletionSource<BluetoothAvailability>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var btShell = new ShellView(checkStore, false)
+        {
+            BluetoothAvailabilityRequested = () => btTcs.Task,
+        };
+        btShell.Navigate("Settings", SettingsTab.Companion);
+        Render(btShell, 440, 600, null);
+        var btToggle = Descendants(btShell).OfType<C.CheckBox>()
+            .Single(c => AutomationProperties.GetName(c) == AppStrings.Get("Settings.Companion.Bluetooth", checkStore.State.Display));
+        var btHint = Descendants(btShell).OfType<C.TextBlock>()
+            .First(t => t.Visibility == Visibility.Collapsed && t.Text == AppStrings.Get("Settings.Companion.Bluetooth.Hint", checkStore.State.Display));
+
+        btShell.Navigate("Overview");
+        var contentChangedAfterUnload = 0;
+        btShell.ContentChanged += () => contentChangedAfterUnload++;
+        btTcs.SetResult(new BluetoothAvailability(false, "Bluetooth unavailable"));
+        Thread.Sleep(50);
+        btShell.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+        Check(contentChangedAfterUnload == 0 && btToggle.IsEnabled && btHint.Visibility == Visibility.Collapsed,
+            "Unloading Settings Before BluetoothAvailabilityRequested Resolves Must Not Mutate Controls Or Fire ContentChanged");
     }
 
     private static void Render(FrameworkElement element, double width, double height, string? path)

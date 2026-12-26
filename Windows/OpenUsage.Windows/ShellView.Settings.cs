@@ -38,10 +38,13 @@ public sealed partial class ShellView
         Action? pageSyncUpdateState = null;
         syncSettingsDisplayState = null;
         syncSettingsUpdateState = null;
-        page.Unloaded += (_, _) =>
+        Action? unloadPage = null;
+        unloadPage = () =>
         {
             if (pageUnloaded) return;
             pageUnloaded = true;
+            if (ReferenceEquals(unloadSettingsPage, unloadPage))
+                unloadSettingsPage = null;
             if (pageSyncDisplayState is not null && ReferenceEquals(syncSettingsDisplayState, pageSyncDisplayState))
                 syncSettingsDisplayState = null;
             if (pageSyncUpdateState is not null && ReferenceEquals(syncSettingsUpdateState, pageSyncUpdateState))
@@ -49,6 +52,8 @@ public sealed partial class ShellView
             pageCts.Cancel();
             pageCts.Dispose();
         };
+        unloadSettingsPage = unloadPage;
+        page.Unloaded += (_, _) => unloadPage();
 
         switch (currentSettingsTab)
         {
@@ -146,12 +151,7 @@ public sealed partial class ShellView
         Row(general, S("Settings.ResetNotifications"), S("Settings.ResetNotifications.Hint"), Toggle(S("Settings.ResetNotifications"), store.State.ResetNotifications, value =>
         {
             try { store.Edit(state => state.ResetNotifications = value); }
-            catch (Exception error)
-            {
-                AppLog.Error("ResetNotifications", error);
-                System.Windows.MessageBox.Show(AppLog.Friendly(error, store.State.Display), "OpenUsage", MessageBoxButton.OK, MessageBoxImage.Error);
-                Navigate("Settings");
-            }
+            catch (Exception error) { HandleSettingsError("ResetNotifications", error, "Settings"); }
         }));
         var shortcut = new StackPanel { Orientation = WpfOrientation.Horizontal };
         foreach (var key in new[] { "Ctrl", "Alt", "U" })
@@ -318,7 +318,6 @@ public sealed partial class ShellView
         string F(string key, params object[] args) => AppStrings.Format(key, display, args);
 
         var companionGroup = Group(page, S("Settings.Group.AndroidCompanion"));
-        TextBlock? pairCodeText = null;
         WpfCheckBox? localBridgeToggle = null;
         var revertingLocalBridge = false;
         localBridgeToggle = Toggle(S("Settings.Companion.LocalBridge"), store.State.Companion.Enabled, value =>
@@ -451,21 +450,22 @@ public sealed partial class ShellView
 
         if (store.State.Companion.BluetoothEnabled)
         {
-            TextBlock? bleCodeText = null;
+            var bleCodeStrip = CreatePairingCodeStrip(
+                display,
+                pageToken,
+                S("Settings.Companion.BluetoothInstruction"),
+                S("Settings.Companion.BluetoothCodeA11y"),
+                "CompanionCopyBluetoothCode");
             var bleActions = new WrapPanel { Orientation = WpfOrientation.Horizontal };
             bleActions.Children.Add(Button(S("Settings.Companion.GenerateBluetoothCode"), "QuietButton", () =>
             {
-                if (BluetoothPairRequested is null || bleCodeText is null) return;
+                if (BluetoothPairRequested is null || pageToken.IsCancellationRequested) return;
                 var (code, expires) = BluetoothPairRequested();
-                bleCodeText.Text = F("Settings.Companion.BluetoothCodeActive", code, expires.ToLocalTime().ToString("HH:mm", culture));
+                bleCodeStrip.Show(code, F("Settings.Companion.BluetoothCodeActive", code, expires.ToLocalTime().ToString("HH:mm", culture)));
                 ContentChanged?.Invoke();
             }));
             Row(companionGroup, S("Settings.Companion.PairViaBluetooth"), S("Settings.Companion.PairViaBluetooth.Hint"), bleActions);
-            bleCodeText = Text(S("Settings.Companion.BluetoothInstruction"), 11);
-            bleCodeText.TextWrapping = TextWrapping.Wrap;
-            bleCodeText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-            bleCodeText.Margin = new Thickness(0, 4, 0, 6);
-            companionGroup.Children.Add(bleCodeText);
+            companionGroup.Children.Add(bleCodeStrip.Root);
         }
 
         if (store.State.Companion.Enabled)
@@ -665,6 +665,13 @@ public sealed partial class ShellView
             }
             _ = LoadServeStatusAsync();
 
+            var pairCodeStrip = CreatePairingCodeStrip(
+                display,
+                pageToken,
+                S("Settings.Companion.PairInstruction"),
+                S("Settings.Companion.PairingCodeA11y"),
+                "CompanionCopyPairingCode");
+
             async Task PreparePairingQrAsync(int generation, string code, string expiresTime)
             {
                 try
@@ -674,9 +681,9 @@ public sealed partial class ShellView
                     {
                         if (pairGeneration != generation) return;
                         UpdateServeUi(result.Url, result.Error);
-                        pairCodeText!.Text = !string.IsNullOrWhiteSpace(result.Url)
+                        pairCodeStrip.Show(code, !string.IsNullOrWhiteSpace(result.Url)
                             ? F("Settings.Companion.CodeWithQr", code, expiresTime)
-                            : F("Settings.Companion.CodeOnly", code, expiresTime);
+                            : F("Settings.Companion.CodeOnly", code, expiresTime));
                         ShowPairingQr(result.Url, code, result.Error);
                     });
                 }
@@ -689,7 +696,7 @@ public sealed partial class ShellView
                     {
                         if (pairGeneration != generation) return;
                         UpdateServeUi(null, friendly);
-                        pairCodeText!.Text = F("Settings.Companion.CodeOnly", code, expiresTime);
+                        pairCodeStrip.Show(code, F("Settings.Companion.CodeOnly", code, expiresTime));
                         ShowPairingQr(null, code, friendly);
                     });
                 }
@@ -698,20 +705,21 @@ public sealed partial class ShellView
             var pairActions = new WrapPanel { Orientation = WpfOrientation.Horizontal };
             var generate = Button(S("Settings.Companion.GenerateCode"), "QuietButton", () =>
             {
-                if (CompanionPairRequested is null || pairCodeText is null || pageToken.IsCancellationRequested) return;
+                if (CompanionPairRequested is null || pageToken.IsCancellationRequested) return;
                 var generation = ++pairGeneration;
                 var (code, expires) = CompanionPairRequested();
                 var expiresTime = expires.ToLocalTime().ToString("HH:mm", culture);
                 if (!string.IsNullOrWhiteSpace(discoveredServeUrl))
                 {
-                    pairCodeText.Text = F("Settings.Companion.CodeWithQr", code, expiresTime);
+                    pairCodeStrip.Show(code, F("Settings.Companion.CodeWithQr", code, expiresTime));
                     ShowPairingQr(discoveredServeUrl, code);
                     return;
                 }
 
                 qrCard.Visibility = Visibility.Collapsed;
                 qrImage.Source = null;
-                pairCodeText.Text = F("Settings.Companion.CodePreparingQr", code, expiresTime);
+                pairCodeStrip.Show(code, F("Settings.Companion.CodePreparingQr", code, expiresTime));
+                ContentChanged?.Invoke();
                 _ = PreparePairingQrAsync(generation, code, expiresTime);
             });
             pairActions.Children.Add(generate);
@@ -732,11 +740,7 @@ public sealed partial class ShellView
             revoke.Margin = new Thickness(6, 0, 0, 0);
             pairActions.Children.Add(revoke);
             Row(companionGroup, S("Settings.Companion.PairAndroid"), S("Settings.Companion.PairAndroid.Hint"), pairActions);
-            pairCodeText = Text(S("Settings.Companion.PairInstruction"), 11);
-            pairCodeText.TextWrapping = TextWrapping.Wrap;
-            pairCodeText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-            pairCodeText.Margin = new Thickness(0, 4, 0, 6);
-            companionGroup.Children.Add(pairCodeText);
+            companionGroup.Children.Add(pairCodeStrip.Root);
             companionGroup.Children.Add(qrCard);
         }
 
@@ -761,6 +765,140 @@ public sealed partial class ShellView
         }
 
         AddCompanionAdvancedDetails(page, display);
+    }
+
+    private sealed class PairingCodeStrip(Border root, Action<string, string> updateCode)
+    {
+        public Border Root { get; } = root;
+        public void Show(string code, string statusMessage) => updateCode(code, statusMessage);
+    }
+
+    private PairingCodeStrip CreatePairingCodeStrip(
+        DisplayPreferences display,
+        CancellationToken pageToken,
+        string instructionText,
+        string codeA11yName,
+        string copyOperation)
+    {
+        string S(string key) => AppStrings.Get(key, display);
+        string? activeCode = null;
+        var copyGeneration = 0;
+        var copyLabel = S("LoginPrompt.CopyCode");
+        var copiedLabel = S("Common.Copied");
+
+        var codeBox = new System.Windows.Controls.TextBox
+        {
+            IsReadOnly = true,
+            BorderThickness = new Thickness(0),
+            Background = WpfBrushes.Transparent,
+            Padding = new Thickness(0),
+            FontSize = 15,
+            FontWeight = FontWeights.SemiBold,
+            FontFamily = new System.Windows.Media.FontFamily("Consolas, Cascadia Mono, Segoe UI Variable"),
+            Margin = new Thickness(0, 0, 0, 2),
+            Visibility = Visibility.Collapsed
+        };
+        AutomationProperties.SetName(codeBox, codeA11yName);
+
+        var statusText = Text(instructionText, 11);
+        statusText.TextWrapping = TextWrapping.Wrap;
+        statusText.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        AutomationProperties.SetLiveSetting(statusText, AutomationLiveSetting.Polite);
+
+        var copyErrorText = Text("", 11);
+        copyErrorText.TextWrapping = TextWrapping.Wrap;
+        copyErrorText.SetResourceReference(TextBlock.ForegroundProperty, "Danger");
+        copyErrorText.Margin = new Thickness(0, 4, 0, 0);
+        copyErrorText.Visibility = Visibility.Collapsed;
+        AutomationProperties.SetLiveSetting(copyErrorText, AutomationLiveSetting.Assertive);
+
+        System.Windows.Controls.Button? copyButton = null;
+        async Task ResetCopyFeedbackAsync(int generation)
+        {
+            try { await Task.Delay(1800, pageToken); }
+            catch (OperationCanceledException) { return; }
+            void Restore()
+            {
+                if (pageToken.IsCancellationRequested || copyGeneration != generation || copyButton is null) return;
+                copyButton.Content = copyLabel;
+                AutomationProperties.SetName(copyButton, copyLabel);
+            }
+            if (Dispatcher.CheckAccess()) Restore();
+            else _ = Dispatcher.BeginInvoke(Restore);
+        }
+
+        copyButton = Button(copyLabel, "QuietButton", () =>
+        {
+            if (string.IsNullOrEmpty(activeCode) || pageToken.IsCancellationRequested) return;
+            if (WindowsIntegration.TryCopyToClipboard(activeCode, copyOperation, out _))
+            {
+                var generation = ++copyGeneration;
+                copyErrorText.Text = "";
+                copyErrorText.Visibility = Visibility.Collapsed;
+                copyButton!.Content = copiedLabel;
+                AutomationProperties.SetName(copyButton, copiedLabel);
+                DialogSurface.Announce(copyButton, AutomationLiveSetting.Polite);
+                _ = ResetCopyFeedbackAsync(generation);
+            }
+            else
+            {
+                var clipboardError = S("Error.Clipboard");
+                copyErrorText.Text = clipboardError;
+                copyErrorText.Visibility = Visibility.Visible;
+                DialogSurface.Announce(copyErrorText, AutomationLiveSetting.Assertive);
+                ErrorRequested(clipboardError, "OpenUsage");
+                ContentChanged?.Invoke();
+            }
+        });
+        copyButton.SetResourceReference(System.Windows.Controls.Control.BorderBrushProperty, "Border");
+        copyButton.VerticalAlignment = VerticalAlignment.Center;
+        copyButton.Margin = new Thickness(10, 0, 0, 0);
+        copyButton.Visibility = Visibility.Collapsed;
+
+        var leftStack = new StackPanel();
+        leftStack.Children.Add(codeBox);
+        leftStack.Children.Add(statusText);
+        leftStack.Children.Add(copyErrorText);
+
+        var rowGrid = new Grid();
+        rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        rowGrid.Children.Add(leftStack);
+        Grid.SetColumn(copyButton, 1);
+        rowGrid.Children.Add(copyButton);
+
+        var card = new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(0),
+            Background = WpfBrushes.Transparent,
+            Padding = new Thickness(0),
+            Margin = new Thickness(0, 4, 0, 6),
+            Child = rowGrid
+        };
+
+        return new PairingCodeStrip(card, (code, statusMessage) =>
+        {
+            var codeChanged = !string.Equals(activeCode, code, StringComparison.Ordinal);
+            activeCode = code;
+            card.SetResourceReference(Border.BackgroundProperty, "Raised");
+            card.SetResourceReference(Border.BorderBrushProperty, "Border");
+            card.BorderThickness = new Thickness(1);
+            card.Padding = new Thickness(12, 8, 12, 8);
+            codeBox.Text = code;
+            codeBox.Visibility = Visibility.Visible;
+            copyButton.Visibility = Visibility.Visible;
+            if (codeChanged)
+            {
+                copyGeneration++;
+                copyButton.Content = copyLabel;
+                AutomationProperties.SetName(copyButton, copyLabel);
+            }
+            copyErrorText.Text = "";
+            copyErrorText.Visibility = Visibility.Collapsed;
+            statusText.Text = statusMessage;
+            DialogSurface.Announce(statusText, AutomationLiveSetting.Polite);
+        });
     }
 
     private void AddCompanionAdvancedDetails(StackPanel page, DisplayPreferences display)

@@ -67,6 +67,7 @@ public sealed partial class ShellView : WpfUserControl
     private string? localizedChromeSignature;
     private bool pendingLayoutFit;
     private Action? syncSettingsDisplayState;
+    private Action? unloadSettingsPage;
 
     internal SettingsTab CurrentSettingsTab => currentSettingsTab;
 
@@ -192,6 +193,7 @@ public sealed partial class ShellView : WpfUserControl
         if (page == "Settings") SetSettingsPage(preserveScroll: preserveSettingsScroll);
         else if (page == "Accounts")
         {
+            unloadSettingsPage?.Invoke();
             settingsScroll = null;
             syncSettingsDisplayState = null;
             syncSettingsUpdateState = null;
@@ -200,6 +202,7 @@ public sealed partial class ShellView : WpfUserControl
         }
         else
         {
+            unloadSettingsPage?.Invoke();
             settingsScroll = null;
             syncSettingsDisplayState = null;
             syncSettingsUpdateState = null;
@@ -279,6 +282,7 @@ public sealed partial class ShellView : WpfUserControl
     private void SetSettingsPage(bool preserveScroll)
     {
         var offset = preserveScroll && settingsScroll is not null ? settingsScroll.VerticalOffset : 0;
+        unloadSettingsPage?.Invoke();
         pageHost.Content = SettingsPage(offset);
     }
 
