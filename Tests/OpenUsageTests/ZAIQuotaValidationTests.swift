@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import OpenUsage
 
 final class ZAIQuotaValidationMapperTests: XCTestCase {
@@ -8,7 +9,7 @@ final class ZAIQuotaValidationMapperTests: XCTestCase {
             #"{"data":{"limits":[{"type":"TOKENS_LIMIT","unit":3,"number":5,"percentage":true}]}}"#,
             #"{"data":{"limits":[{"type":"TIME_LIMIT","usage":1000}]}}"#,
             #"{"data":{"limits":[{"type":"TIME_LIMIT","currentValue":10}]}}"#,
-            #"{"data":{"limits":[{"type":"TIME_LIMIT","currentValue":-1,"usage":1000}]}}"#
+            #"{"data":{"limits":[{"type":"TIME_LIMIT","currentValue":-1,"usage":1000}]}}"#,
         ]
 
         for body in malformedLimits {
@@ -31,7 +32,8 @@ final class ZAIQuotaValidationMapperTests: XCTestCase {
 
     func testUnknownEntriesDoNotHideKnownMeters() throws {
         let body = Data(
-            #"{"data":{"limits":[{"type":"FUTURE_LIMIT"},{"type":"TOKENS_LIMIT","unit":99,"number":1,"percentage":70},{"type":"TOKENS_LIMIT","unit":3,"number":5,"percentage":25}]}}"#.utf8
+            #"{"data":{"limits":[{"type":"FUTURE_LIMIT"},{"type":"TOKENS_LIMIT","unit":99,"number":1,"percentage":70},{"type":"TOKENS_LIMIT","unit":3,"number":5,"percentage":25}]}}"#
+                .utf8
         )
 
         let lines = try ZAIUsageMapper.mapQuota(body)
@@ -42,7 +44,8 @@ final class ZAIQuotaValidationMapperTests: XCTestCase {
 
     func testOnlyUnknownLimitsRemainForwardCompatibleNoData() throws {
         let body = Data(
-            #"{"data":{"limits":[{"type":"FUTURE_LIMIT"},{"type":"TOKENS_LIMIT","unit":99,"number":1,"percentage":70}]}}"#.utf8
+            #"{"data":{"limits":[{"type":"FUTURE_LIMIT"},{"type":"TOKENS_LIMIT","unit":99,"number":1,"percentage":70}]}}"#
+                .utf8
         )
 
         let lines = try ZAIUsageMapper.mapQuota(body)

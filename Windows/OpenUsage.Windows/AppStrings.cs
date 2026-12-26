@@ -51,11 +51,11 @@ public static partial class AppStrings
         catch (FormatException) { return template; }
     }
 
-    public static string LanguageOptionLabel(AppLanguage language) => language switch
+    public static string LanguageOptionLabel(AppLanguage language, DisplayPreferences? display = null) => language switch
     {
-        AppLanguage.Auto => Get("Language.Option.Auto", AppLanguage.En),
-        AppLanguage.PtBr => Get("Language.Option.PtBr", AppLanguage.En),
-        AppLanguage.En => Get("Language.Option.En", AppLanguage.En),
+        AppLanguage.Auto => Get("Language.Option.Auto", display),
+        AppLanguage.PtBr => Get("Language.Option.PtBr", display),
+        AppLanguage.En => Get("Language.Option.En", display),
         _ => language.ToString()
     };
 

@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 import os
+
 @testable import OpenUsage
 
 final class FakeHTTPClient: HTTPClient, @unchecked Sendable {
@@ -65,7 +66,10 @@ final class StubRuntime: ProviderRuntime {
     var answer: @MainActor (Int) -> Result<ProviderSnapshot, RefreshFailure>
     private(set) var refreshCount = 0
 
-    init(provider: Provider, descriptors: [WidgetDescriptor], answer: @escaping @MainActor (Int) -> Result<ProviderSnapshot, RefreshFailure>) {
+    init(
+        provider: Provider, descriptors: [WidgetDescriptor],
+        answer: @escaping @MainActor (Int) -> Result<ProviderSnapshot, RefreshFailure>
+    ) {
         self.provider = provider
         self.widgetDescriptors = descriptors
         self.answer = answer
@@ -79,7 +83,9 @@ final class StubRuntime: ProviderRuntime {
         self.init(provider: provider, descriptors: descriptors) { _ in .failure(failure) }
     }
 
-    convenience init(provider: Provider, descriptors: [WidgetDescriptor], results: [Result<ProviderSnapshot, RefreshFailure>]) {
+    convenience init(
+        provider: Provider, descriptors: [WidgetDescriptor], results: [Result<ProviderSnapshot, RefreshFailure>]
+    ) {
         self.init(provider: provider, descriptors: descriptors) { results[min($0, results.count - 1)] }
     }
 

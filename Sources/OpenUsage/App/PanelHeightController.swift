@@ -39,13 +39,16 @@ final class PanelHeightController {
                 Task { @MainActor in self?.fitAttachedSheet() }
             }
         }
-        sheetObservers.append(center.addObserver(forName: NSWindow.didResizeNotification, object: nil, queue: .main) { [weak self] note in
-            let windowID = (note.object as AnyObject?).map(ObjectIdentifier.init)
-            MainActor.assumeIsolated {
-                guard let self, let sheet = self.panel.attachedSheet, windowID == ObjectIdentifier(sheet) else { return }
-                self.fitAttachedSheet()
-            }
-        })
+        sheetObservers.append(
+            center.addObserver(forName: NSWindow.didResizeNotification, object: nil, queue: .main) { [weak self] note in
+                let windowID = (note.object as AnyObject?).map(ObjectIdentifier.init)
+                MainActor.assumeIsolated {
+                    guard let self, let sheet = self.panel.attachedSheet, windowID == ObjectIdentifier(sheet) else {
+                        return
+                    }
+                    self.fitAttachedSheet()
+                }
+            })
     }
 
     func prepareForOpening(below buttonRect: NSRect) {
@@ -96,7 +99,8 @@ final class PanelHeightController {
             return
         }
         contentHeight = rawHeight
-        let height = clampedHeight(PanelGeometry.height(content: rawHeight, attachedSheet: panel.attachedSheet?.frame.height))
+        let height = clampedHeight(
+            PanelGeometry.height(content: rawHeight, attachedSheet: panel.attachedSheet?.frame.height))
         guard abs(panel.frame.height - height) > 1 else { return }
         panel.setFrame(
             PanelGeometry.frame(topLeft: anchorTopLeft, width: PanelMetrics.width, height: height),
@@ -118,7 +122,8 @@ final class PanelHeightController {
     }
 
     private func clampedHeight(_ rawHeight: CGFloat) -> CGFloat {
-        PanelGeometry.clampedHeight(rawHeight, minimum: PanelGeometry.minimumHeight(for: currentScreen()), maximum: maximumHeight())
+        PanelGeometry.clampedHeight(
+            rawHeight, minimum: PanelGeometry.minimumHeight(for: currentScreen()), maximum: maximumHeight())
     }
 
     private func maximumHeight() -> CGFloat {

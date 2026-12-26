@@ -28,13 +28,16 @@ enum SingleInstanceLock {
     }
 
     static func acquire(bundleIdentifier: String) -> Acquisition {
-        guard let appSupport = FileManager.default.urls(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask
-        ).first else {
+        guard
+            let appSupport = FileManager.default.urls(
+                for: .applicationSupportDirectory,
+                in: .userDomainMask
+            ).first
+        else {
             return .failed("Application Support directory unavailable")
         }
-        let lockURL = appSupport
+        let lockURL =
+            appSupport
             .appendingPathComponent("OpenUsage", isDirectory: true)
             .appendingPathComponent("\(bundleIdentifier).lock")
         return acquire(at: lockURL)

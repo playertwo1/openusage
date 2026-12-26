@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import OpenUsage
 
 @MainActor
@@ -51,9 +52,12 @@ final class UsageReaderTests: XCTestCase {
             cache(weekly(account, used: 10), in: defaults)
         }
 
-        XCTAssertEqual(Set(try providers(in: UsageReader.read(defaults, providerID: "codex")).keys), [first.cardID, second.cardID])
-        XCTAssertEqual(Set(try providers(in: UsageReader.read(defaults, providerID: "Codex")).keys), [first.cardID, second.cardID])
-        XCTAssertEqual(Set(try providers(in: UsageReader.read(defaults, providerID: second.cardID)).keys), [second.cardID])
+        XCTAssertEqual(
+            Set(try providers(in: UsageReader.read(defaults, providerID: "codex")).keys), [first.cardID, second.cardID])
+        XCTAssertEqual(
+            Set(try providers(in: UsageReader.read(defaults, providerID: "Codex")).keys), [first.cardID, second.cardID])
+        XCTAssertEqual(
+            Set(try providers(in: UsageReader.read(defaults, providerID: second.cardID)).keys), [second.cardID])
         XCTAssertEqual(Set(try providers(in: UsageReader.read(defaults, providerID: "claude")).keys), [claude.cardID])
     }
 

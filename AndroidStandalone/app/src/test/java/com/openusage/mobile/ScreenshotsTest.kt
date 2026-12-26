@@ -90,57 +90,78 @@ class ScreenshotsTest {
 
     private val codexWeeklyReset = now + 4 * day
 
-    private val codexAccountWithHistory = Account(
-        "1",
-        Provider.CODEX,
-        "codex@exemplo.com",
-        Credential("demo"),
-        UsageSnapshot(
-            "Plus",
-            listOf(
-                Metric("Session", 34.0, resetsAtMillis = now + 3 * hour + 12 * 60_000),
-                Metric("Weekly", 71.0, resetsAtMillis = codexWeeklyReset),
-                Metric("Extra Usage", 120.0, unit = "credits"),
+    private val codexAccountWithHistory =
+        Account(
+            "1",
+            Provider.CODEX,
+            "codex@exemplo.com",
+            Credential("demo"),
+            UsageSnapshot(
+                "Plus",
+                listOf(
+                    Metric("Session", 34.0, resetsAtMillis = now + 3 * hour + 12 * 60_000),
+                    Metric("Weekly", 71.0, resetsAtMillis = codexWeeklyReset),
+                    Metric("Extra Usage", 120.0, unit = "credits"),
+                ),
             ),
-        ),
-        lastUpdatedMillis = now - 2 * 60_000,
-        usageHistory = listOf(
-            UsageHistoryPoint(now - 3 * day, listOf(Metric("Weekly", 12.0, resetsAtMillis = codexWeeklyReset))),
-            UsageHistoryPoint(now - 2 * day, listOf(Metric("Weekly", 35.0, resetsAtMillis = codexWeeklyReset))),
-            UsageHistoryPoint(now - 1 * day, listOf(Metric("Weekly", 54.0, resetsAtMillis = codexWeeklyReset))),
-            UsageHistoryPoint(now, listOf(Metric("Weekly", 71.0, resetsAtMillis = codexWeeklyReset))),
-        ),
-    )
-
-    private val accounts = listOf(
-        Account(
-            "1", Provider.CODEX, "voce@exemplo.com", Credential("demo"),
-            UsageSnapshot("Plus", listOf(
-                Metric("Session", 34.0, resetsAtMillis = now + 3 * hour + 12 * 60_000),
-                Metric("Weekly", 71.0, resetsAtMillis = codexWeeklyReset),
-                Metric("Extra Usage", 120.0, unit = "credits"),
-            )),
             lastUpdatedMillis = now - 2 * 60_000,
-        ),
-        Account(
-            "2", Provider.CLAUDE, "voce@exemplo.com", Credential("demo"),
-            UsageSnapshot("Max 5x", listOf(
-                Metric("Session", 92.0, resetsAtMillis = now + 47 * 60_000),
-                Metric("Weekly", 48.0, resetsAtMillis = now + 2 * day),
-                Metric("Extra Usage", 12.5, 50.0, "usd"),
-            )),
-            lastUpdatedMillis = now - 60_000,
-        ),
-        Account(
-            "3", Provider.ANTIGRAVITY, "voce@gmail.com", Credential("demo"),
-            UsageSnapshot("Google AI Pro", listOf(
-                Metric("Gemini 5h", 15.0, resetsAtMillis = now + 2 * hour),
-                Metric("Gemini", 40.0, resetsAtMillis = now + 5 * day),
-            )),
-            lastUpdatedMillis = now,
-            lastError = "O provedor está limitando as consultas. Tente mais tarde.",
-        ),
-    )
+            usageHistory =
+                listOf(
+                    UsageHistoryPoint(now - 3 * day, listOf(Metric("Weekly", 12.0, resetsAtMillis = codexWeeklyReset))),
+                    UsageHistoryPoint(now - 2 * day, listOf(Metric("Weekly", 35.0, resetsAtMillis = codexWeeklyReset))),
+                    UsageHistoryPoint(now - 1 * day, listOf(Metric("Weekly", 54.0, resetsAtMillis = codexWeeklyReset))),
+                    UsageHistoryPoint(now, listOf(Metric("Weekly", 71.0, resetsAtMillis = codexWeeklyReset))),
+                ),
+        )
+
+    private val accounts =
+        listOf(
+            Account(
+                "1",
+                Provider.CODEX,
+                "voce@exemplo.com",
+                Credential("demo"),
+                UsageSnapshot(
+                    "Plus",
+                    listOf(
+                        Metric("Session", 34.0, resetsAtMillis = now + 3 * hour + 12 * 60_000),
+                        Metric("Weekly", 71.0, resetsAtMillis = codexWeeklyReset),
+                        Metric("Extra Usage", 120.0, unit = "credits"),
+                    ),
+                ),
+                lastUpdatedMillis = now - 2 * 60_000,
+            ),
+            Account(
+                "2",
+                Provider.CLAUDE,
+                "voce@exemplo.com",
+                Credential("demo"),
+                UsageSnapshot(
+                    "Max 5x",
+                    listOf(
+                        Metric("Session", 92.0, resetsAtMillis = now + 47 * 60_000),
+                        Metric("Weekly", 48.0, resetsAtMillis = now + 2 * day),
+                        Metric("Extra Usage", 12.5, 50.0, "usd"),
+                    ),
+                ),
+                lastUpdatedMillis = now - 60_000,
+            ),
+            Account(
+                "3",
+                Provider.ANTIGRAVITY,
+                "voce@gmail.com",
+                Credential("demo"),
+                UsageSnapshot(
+                    "Google AI Pro",
+                    listOf(
+                        Metric("Gemini 5h", 15.0, resetsAtMillis = now + 2 * hour),
+                        Metric("Gemini", 40.0, resetsAtMillis = now + 5 * day),
+                    ),
+                ),
+                lastUpdatedMillis = now,
+                lastError = "O provedor está limitando as consultas. Tente mais tarde.",
+            ),
+        )
 
     @Test
     fun accountList() {
@@ -186,12 +207,28 @@ class ScreenshotsTest {
         }
 
         val rootBounds = compose.onRoot().getUnclippedBoundsInRoot()
-        val labelBounds = compose.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Text, listOf(androidx.compose.ui.text.AnnotatedString("5h"))), useUnmergedTree = true)[0]
-            .getUnclippedBoundsInRoot()
-        val dotsBounds = compose.onAllNodes(SemanticsMatcher.keyIsDefined(QuotaFilledDotsFractionKey), useUnmergedTree = true)[0]
-            .getUnclippedBoundsInRoot()
+        val labelBounds =
+            compose
+                .onAllNodes(
+                    SemanticsMatcher.expectValue(
+                        SemanticsProperties.Text,
+                        listOf(
+                            androidx.compose.ui.text
+                                .AnnotatedString("5h"),
+                        ),
+                    ),
+                    useUnmergedTree = true,
+                )[0]
+                .getUnclippedBoundsInRoot()
+        val dotsBounds =
+            compose
+                .onAllNodes(SemanticsMatcher.keyIsDefined(QuotaFilledDotsFractionKey), useUnmergedTree = true)[0]
+                .getUnclippedBoundsInRoot()
 
-        assertTrue("Expected stacked QuotaDotsIndicator below 5h label on 320dp screen", dotsBounds.top >= labelBounds.bottom)
+        assertTrue(
+            "Expected stacked QuotaDotsIndicator below 5h label on 320dp screen",
+            dotsBounds.top >= labelBounds.bottom,
+        )
         assertTrue("Expected QuotaDotsIndicator to fit within 320dp root width", dotsBounds.right <= rootBounds.right)
 
         compose.onRoot().captureRoboImage("screenshots/04-contas-compacto.png")
@@ -217,11 +254,19 @@ class ScreenshotsTest {
 
         val rootBounds = compose.onRoot().getUnclippedBoundsInRoot()
         val labelBounds = compose.onNodeWithText("5h", useUnmergedTree = true).getUnclippedBoundsInRoot()
-        val dotsBounds = compose.onAllNodes(SemanticsMatcher.keyIsDefined(QuotaFilledDotsFractionKey), useUnmergedTree = true)[0]
-            .getUnclippedBoundsInRoot()
+        val dotsBounds =
+            compose
+                .onAllNodes(SemanticsMatcher.keyIsDefined(QuotaFilledDotsFractionKey), useUnmergedTree = true)[0]
+                .getUnclippedBoundsInRoot()
 
-        assertTrue("Expected stacked QuotaDotsIndicator below 5h label at 1.5x font scale", dotsBounds.top >= labelBounds.bottom)
-        assertTrue("Expected QuotaDotsIndicator to fit within root width at 1.5x font scale", dotsBounds.right <= rootBounds.right)
+        assertTrue(
+            "Expected stacked QuotaDotsIndicator below 5h label at 1.5x font scale",
+            dotsBounds.top >= labelBounds.bottom,
+        )
+        assertTrue(
+            "Expected QuotaDotsIndicator to fit within root width at 1.5x font scale",
+            dotsBounds.right <= rootBounds.right,
+        )
 
         compose.onRoot().captureRoboImage("screenshots/05-contas-fonte-grande.png")
     }
@@ -250,18 +295,23 @@ class ScreenshotsTest {
 
         // 2 percent metrics on collapsed Codex + 2 percent metrics on collapsed Claude = 4 total QuotaDotsIndicator nodes.
         // Expanded MetricDetail must NOT add extra QuotaDotsIndicator nodes.
-        compose.onAllNodes(SemanticsMatcher.keyIsDefined(QuotaFilledDotsFractionKey), useUnmergedTree = true)
+        compose
+            .onAllNodes(SemanticsMatcher.keyIsDefined(QuotaFilledDotsFractionKey), useUnmergedTree = true)
             .assertCountEquals(4)
 
         // Expanded Codex card renders 2 LinearProgressIndicators (Session + Weekly) + 1 inline spinner on Claude card = 3 progress bars.
-        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo), useUnmergedTree = true)
-            .assertCountEquals(3)
+        compose
+            .onAllNodes(
+                SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo),
+                useUnmergedTree = true,
+            ).assertCountEquals(3)
 
         // Axis labels are visible and chart exposes non-empty Portuguese semantics description.
         compose.onNodeWithText("100%").assertIsDisplayed()
         compose.onNodeWithText("50%").assertIsDisplayed()
         compose.onNodeWithText("0%").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Gráfico de uso semanal", substring = true)
+        compose
+            .onNodeWithContentDescription("Gráfico de uso semanal", substring = true)
             .assertIsDisplayed()
 
         // Refreshing Claude card displays 24.dp inline spinner with Portuguese content description and hides overflow menu.
@@ -329,13 +379,16 @@ class ScreenshotsTest {
             }
         }
 
-        compose.onNodeWithText("Notificações Bloqueadas")
+        compose
+            .onNodeWithText("Notificações Bloqueadas")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
-        compose.onNodeWithTag("notifications-blocked-chevron", useUnmergedTree = true)
+        compose
+            .onNodeWithTag("notifications-blocked-chevron", useUnmergedTree = true)
             .assertIsDisplayed()
 
         Provider.entries.forEach { provider ->
-            compose.onNodeWithText(provider.displayName)
+            compose
+                .onNodeWithText(provider.displayName)
                 .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
         }
     }
@@ -358,7 +411,8 @@ class ScreenshotsTest {
         compose.onNodeWithText("100%").assertIsDisplayed()
         compose.onNodeWithText("50%").assertIsDisplayed()
         compose.onNodeWithText("0%").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Gráfico de uso semanal coletando histórico.", substring = true)
+        compose
+            .onNodeWithContentDescription("Gráfico de uso semanal coletando histórico.", substring = true)
             .assertIsDisplayed()
     }
 
@@ -369,7 +423,11 @@ class ScreenshotsTest {
             MobileTheme {
                 SignInDialog(
                     state = SignInState.Device(Provider.GROK, "ABCD-EFGH", "https://accounts.x.ai/device"),
-                    onPaste = {}, onUseDeviceCode = {}, onRetry = {}, onCancel = {}, openUrl = {},
+                    onPaste = {},
+                    onUseDeviceCode = {},
+                    onRetry = {},
+                    onCancel = {},
+                    openUrl = {},
                 )
             }
         }
@@ -390,8 +448,15 @@ class ScreenshotsTest {
                             Text("Entrar em ChatGPT", style = MaterialTheme.typography.headlineSmall)
                             Spacer(Modifier.height(16.dp))
                             SignInContent(
-                                state = SignInState.Browser(Provider.CODEX, "https://auth.openai.com/oauth/authorize", canUseDeviceCode = true),
-                                onPaste = {}, onUseDeviceCode = {}, open = {},
+                                state =
+                                    SignInState.Browser(
+                                        Provider.CODEX,
+                                        "https://auth.openai.com/oauth/authorize",
+                                        canUseDeviceCode = true,
+                                    ),
+                                onPaste = {},
+                                onUseDeviceCode = {},
+                                open = {},
                             )
                         }
                     }
@@ -403,52 +468,58 @@ class ScreenshotsTest {
 
     @Test
     fun inlineErrorSummaryAndReauthActions() {
-        val expiredCodex = Account(
-            id = "codex-expired",
-            provider = Provider.CODEX,
-            label = "ana@empresa.com",
-            credential = Credential("expired"),
-            lastSnapshot = UsageSnapshot(
-                "Plus",
-                listOf(
-                    Metric("Session", 34.0, resetsAtMillis = now + 3 * hour),
-                    Metric("Weekly", 62.0, resetsAtMillis = codexWeeklyReset),
-                ),
-            ),
-            lastUpdatedMillis = now - 2 * 60_000,
-            lastError = "Sessão expirada. Entre de novo para atualizar esta conta.",
-            needsReauth = true,
-        )
-        val rateLimitedClaude = Account(
-            id = "claude-limited",
-            provider = Provider.CLAUDE,
-            label = "dev@claude.ai",
-            credential = Credential("active"),
-            lastSnapshot = UsageSnapshot(
-                "Max 5x",
-                listOf(
-                    Metric("Session", 82.0, resetsAtMillis = now + 45 * 60_000),
-                    Metric("Weekly", 48.0, resetsAtMillis = now + 2 * day),
-                ),
-            ),
-            lastUpdatedMillis = now - 60_000,
-            lastError = "O provedor está limitando as consultas. Tente mais tarde.",
-            needsReauth = false,
-        )
-        val healthyGrok = Account(
-            id = "grok-ok",
-            provider = Provider.GROK,
-            label = "ops@x.ai",
-            credential = Credential("ok"),
-            lastSnapshot = UsageSnapshot(
-                "SuperGrok",
-                listOf(
-                    Metric("Session", 20.0, resetsAtMillis = now + 2 * hour),
-                    Metric("Weekly", 15.0, resetsAtMillis = now + 5 * day),
-                ),
-            ),
-            lastUpdatedMillis = now - 30_000,
-        )
+        val expiredCodex =
+            Account(
+                id = "codex-expired",
+                provider = Provider.CODEX,
+                label = "ana@empresa.com",
+                credential = Credential("expired"),
+                lastSnapshot =
+                    UsageSnapshot(
+                        "Plus",
+                        listOf(
+                            Metric("Session", 34.0, resetsAtMillis = now + 3 * hour),
+                            Metric("Weekly", 62.0, resetsAtMillis = codexWeeklyReset),
+                        ),
+                    ),
+                lastUpdatedMillis = now - 2 * 60_000,
+                lastError = "Sessão expirada. Entre de novo para atualizar esta conta.",
+                needsReauth = true,
+            )
+        val rateLimitedClaude =
+            Account(
+                id = "claude-limited",
+                provider = Provider.CLAUDE,
+                label = "dev@claude.ai",
+                credential = Credential("active"),
+                lastSnapshot =
+                    UsageSnapshot(
+                        "Max 5x",
+                        listOf(
+                            Metric("Session", 82.0, resetsAtMillis = now + 45 * 60_000),
+                            Metric("Weekly", 48.0, resetsAtMillis = now + 2 * day),
+                        ),
+                    ),
+                lastUpdatedMillis = now - 60_000,
+                lastError = "O provedor está limitando as consultas. Tente mais tarde.",
+                needsReauth = false,
+            )
+        val healthyGrok =
+            Account(
+                id = "grok-ok",
+                provider = Provider.GROK,
+                label = "ops@x.ai",
+                credential = Credential("ok"),
+                lastSnapshot =
+                    UsageSnapshot(
+                        "SuperGrok",
+                        listOf(
+                            Metric("Session", 20.0, resetsAtMillis = now + 2 * hour),
+                            Metric("Weekly", 15.0, resetsAtMillis = now + 5 * day),
+                        ),
+                    ),
+                lastUpdatedMillis = now - 30_000,
+            )
         val reauthCalls = mutableListOf<String>()
 
         compose.setContent {
@@ -483,9 +554,17 @@ class ScreenshotsTest {
                                             .clip(CircleShape)
                                             .background(visual.accentColor),
                                     )
-                                    Text(visual.displayName, style = MaterialTheme.typography.titleMedium, color = visual.accentColor)
+                                    Text(
+                                        visual.displayName,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = visual.accentColor,
+                                    )
                                 }
-                                Text("1 conta", style = MaterialTheme.typography.labelMedium, color = CompanionTokens.TextSecondary)
+                                Text(
+                                    "1 conta",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = CompanionTokens.TextSecondary,
+                                )
                             }
                             GroupedCard {
                                 AccountCard(
@@ -519,18 +598,23 @@ class ScreenshotsTest {
         // Tapping inline "Entrar de novo" triggers re-authentication without expanding the card.
         reauthButtons[0].performClick()
         assertEquals(listOf("codex-expired"), reauthCalls)
-        compose.onNodeWithText("ana@empresa.com")
+        compose
+            .onNodeWithText("ana@empresa.com")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Recolhido"))
 
         // Expanding the expired card still exposes the full error copy and "Entrar de novo" button.
         compose.onNodeWithText("ana@empresa.com", useUnmergedTree = true).performClick()
-        compose.onNodeWithText("ana@empresa.com")
+        compose
+            .onNodeWithText("ana@empresa.com")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expandido"))
         compose.onNodeWithText("Entrar de novo").assertIsDisplayed().performClick()
         assertEquals(listOf("codex-expired", "codex-expired"), reauthCalls)
 
         // Overflow menu also exposes "Entrar de novo" for non-expired accounts.
-        compose.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf("Opções da conta")))[1]
+        compose
+            .onAllNodes(
+                SemanticsMatcher.expectValue(SemanticsProperties.ContentDescription, listOf("Opções da conta")),
+            )[1]
             .performClick()
         compose.onAllNodesWithText("Entrar de novo").assertCountEquals(2)
         compose.onAllNodesWithText("Entrar de novo")[1].performClick()

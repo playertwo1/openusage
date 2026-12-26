@@ -1,11 +1,15 @@
 import Foundation
 import XCTest
+
 @testable import OpenUsage
 
-private let openCodeUsage = #"{"usage":{"rolling":{"percent":12,"resetsAt":"2026-07-12T13:30:00Z"},"weekly":{"percent":8,"resetsAt":"2026-07-13T00:00:00Z"},"monthly":{"percent":40,"resetsAt":"2026-08-04T11:18:32Z"}}}"#
-private let ollamaBalance = #"{"included":{"balance_usd":72.5,"allowance_usd":100,"period":{"from":"2026-09-15T09:30:00Z","until":"2026-10-15T09:30:00Z"}},"purchased":{"balance_usd":25}}"#
+private let openCodeUsage =
+    #"{"usage":{"rolling":{"percent":12,"resetsAt":"2026-07-12T13:30:00Z"},"weekly":{"percent":8,"resetsAt":"2026-07-13T00:00:00Z"},"monthly":{"percent":40,"resetsAt":"2026-08-04T11:18:32Z"}}}"#
+private let ollamaBalance =
+    #"{"included":{"balance_usd":72.5,"allowance_usd":100,"period":{"from":"2026-09-15T09:30:00Z","until":"2026-10-15T09:30:00Z"}},"purchased":{"balance_usd":25}}"#
 private let openRouterCredits = #"{"data":{"total_credits":100,"total_usage":22.23}}"#
-private let openRouterKey = #"{"data":{"usage_daily":1.5,"usage_weekly":4,"usage_monthly":12,"limit":1,"limit_remaining":0.25,"is_free_tier":false}}"#
+private let openRouterKey =
+    #"{"data":{"usage_daily":1.5,"usage_weekly":4,"usage_monthly":12,"limit":1,"limit_remaining":0.25,"is_free_tier":false}}"#
 
 private func response(_ status: Int, _ body: String = "") -> HTTPResponse {
     HTTPResponse(statusCode: status, headers: [:], body: Data(body.utf8))
@@ -18,7 +22,7 @@ final class ProviderErrorBoundaryTests: XCTestCase {
         (.ollama, .apiKey("key")),
         (.opencodeGo, .apiKey("key")),
         (.openrouter, .apiKey("key")),
-        (.zai, .apiKey("key"))
+        (.zai, .apiKey("key")),
     ]
 
     private func refresh(
@@ -28,7 +32,8 @@ final class ProviderErrorBoundaryTests: XCTestCase {
         let account = Account(kind: kind, label: "Work")
         let vault = InMemoryCredentialVault()
         try vault.save(credential, for: account.id)
-        return await AccountProviderRuntime(account: account, vault: vault, http: RoutingHTTPClient(handler: handler)).refresh()
+        return await AccountProviderRuntime(account: account, vault: vault, http: RoutingHTTPClient(handler: handler))
+            .refresh()
     }
 
     func testAnUnauthorizedResponseIsAnExpiredSignInWhateverTheBodySays() async throws {
@@ -40,7 +45,8 @@ final class ProviderErrorBoundaryTests: XCTestCase {
 
     func testAMissingKeychainItemIsAnExpiredSignIn() async {
         let account = Account(kind: .claude, label: "Work")
-        let runtime = AccountProviderRuntime(account: account, vault: InMemoryCredentialVault(), http: RoutingHTTPClient { _ in response(200) })
+        let runtime = AccountProviderRuntime(
+            account: account, vault: InMemoryCredentialVault(), http: RoutingHTTPClient { _ in response(200) })
 
         let snapshot = await runtime.refresh()
 
@@ -87,7 +93,9 @@ final class ProviderErrorBoundaryTests: XCTestCase {
     }
 
     func testOpenRouterCallsTheKeyInvalidOnlyWhenBothEndpointsRejectIt() async throws {
-        let rejected = try await refresh(.openrouter) { _ in response(401, #"{"error":{"message":"No auth credentials found","code":401}}"#) }
+        let rejected = try await refresh(.openrouter) { _ in
+            response(401, #"{"error":{"message":"No auth credentials found","code":401}}"#)
+        }
         XCTAssertEqual(rejected.failure?.message, ProviderError.signInExpired(.openrouter).localizedDescription)
 
         let gated = try await refresh(.openrouter) { request in

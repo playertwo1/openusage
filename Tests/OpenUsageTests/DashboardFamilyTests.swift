@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import OpenUsage
 
 final class DashboardFamilyTests: XCTestCase {
@@ -13,7 +14,9 @@ final class DashboardFamilyTests: XCTestCase {
         }
         let samples = ["session": data("Session"), "fable": data("Fable"), "weekly": data("Weekly", hasData: false)]
         func descriptor(_ id: String) -> WidgetDescriptor {
-            WidgetDescriptor(provider: Provider(id: "claude", kind: .claude), key: id, metricLabel: samples[id]!.title, sample: samples[id]!)
+            WidgetDescriptor(
+                provider: Provider(id: "claude", kind: .claude), key: id, metricLabel: samples[id]!.title,
+                sample: samples[id]!)
         }
         let groups = [
             ProviderMetrics(provider: provider("claude@1"), metrics: ["session", "fable", "weekly"].map(descriptor)),
@@ -26,16 +29,21 @@ final class DashboardFamilyTests: XCTestCase {
 
     func testEachCaptionNamesItsAccountAndTheImageLeavesEmailsOut() {
         func family(_ accounts: [Provider]) -> DashboardFamily {
-            DashboardFamily(id: "codex", provider: accounts[0], accounts: accounts.map { DashboardAccount(provider: $0, lines: []) })
+            DashboardFamily(
+                id: "codex", provider: accounts[0], accounts: accounts.map { DashboardAccount(provider: $0, lines: []) }
+            )
         }
         func codex(_ label: String?) -> Provider {
             Provider(id: "codex@\(label ?? "plain")", kind: .codex, accountLabel: label)
         }
         XCTAssertEqual(family([codex("Sunstory")]).accounts.map(\.name), ["Sunstory"])
-        XCTAssertEqual(family([codex("Sunstory"), codex("sam@hey.com"), codex("Codex"), codex(nil)]).accounts.map(\.name),
-                       ["Sunstory", "sam@hey.com", "Codex", "ChatGPT"])
+        XCTAssertEqual(
+            family([codex("Sunstory"), codex("sam@hey.com"), codex("Codex"), codex(nil)]).accounts.map(\.name),
+            ["Sunstory", "sam@hey.com", "Codex", "ChatGPT"])
         XCTAssertEqual(family([codex("sam@hey.com")]).hidingEmails.accounts.map(\.name), ["ChatGPT"])
-        XCTAssertEqual(family([codex("Sunstory"), codex("sam@hey.com")]).hidingEmails.accounts.map(\.name), ["Sunstory", "ChatGPT"])
+        XCTAssertEqual(
+            family([codex("Sunstory"), codex("sam@hey.com")]).hidingEmails.accounts.map(\.name),
+            ["Sunstory", "ChatGPT"])
     }
 
     func testTheLimitResetsRowShowsOnlyWhileAResetIsAvailable() {
@@ -50,9 +58,14 @@ final class DashboardFamilyTests: XCTestCase {
             let samples = ["resets": resets(resetCount), "weekly": weekly]
             let group = ProviderMetrics(
                 provider: Provider(id: "codex@1", kind: .codex),
-                metrics: ["resets", "weekly"].map { WidgetDescriptor(provider: Provider(id: "codex", kind: .codex), key: $0, metricLabel: samples[$0]!.title, sample: samples[$0]!) }
+                metrics: ["resets", "weekly"].map {
+                    WidgetDescriptor(
+                        provider: Provider(id: "codex", kind: .codex), key: $0, metricLabel: samples[$0]!.title,
+                        sample: samples[$0]!)
+                }
             )
-            return DashboardFamily.make(groups: [group]) { DashboardLine(descriptor: $0, data: $0.sample) }[0].accounts[0]
+            return DashboardFamily.make(groups: [group]) { DashboardLine(descriptor: $0, data: $0.sample) }[0].accounts[
+                0]
         }
         XCTAssertEqual(account(resetCount: 2).lines.map(\.descriptor.key), ["resets", "weekly"])
         XCTAssertEqual(account(resetCount: 0).lines.map(\.descriptor.key), ["weekly"])

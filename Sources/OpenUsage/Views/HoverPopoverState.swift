@@ -40,12 +40,19 @@ final class HoverPopoverState {
 
     func detailHover(_ inside: Bool) {
         overDetail = inside
-        if inside { hideTask?.cancel(); hideTask = nil } else { scheduleHide() }
+        if inside {
+            hideTask?.cancel()
+            hideTask = nil
+        } else {
+            scheduleHide()
+        }
     }
 
     func presentPinned() {
-        showTask?.cancel(); showTask = nil
-        hideTask?.cancel(); hideTask = nil
+        showTask?.cancel()
+        showTask = nil
+        hideTask?.cancel()
+        hideTask = nil
         presentationPinned = true
         isPresented = true
     }
@@ -53,12 +60,19 @@ final class HoverPopoverState {
     func setPinned(_ active: Bool) {
         guard detailPinned != active else { return }
         detailPinned = active
-        if isPinned { hideTask?.cancel(); hideTask = nil } else { scheduleHide() }
+        if isPinned {
+            hideTask?.cancel()
+            hideTask = nil
+        } else {
+            scheduleHide()
+        }
     }
 
     func dismiss() {
-        showTask?.cancel(); showTask = nil
-        hideTask?.cancel(); hideTask = nil
+        showTask?.cancel()
+        showTask = nil
+        hideTask?.cancel()
+        hideTask = nil
         overInline = false
         overDetail = false
         detailPinned = false
@@ -67,7 +81,8 @@ final class HoverPopoverState {
     }
 
     private func scheduleShow() {
-        hideTask?.cancel(); hideTask = nil
+        hideTask?.cancel()
+        hideTask = nil
         guard !isPresented, showTask == nil else { return }
         let delay = revealDelay
         showTask = Task { [weak self] in
@@ -80,7 +95,8 @@ final class HoverPopoverState {
 
     private func scheduleHide() {
         guard !isPinned else { return }
-        showTask?.cancel(); showTask = nil
+        showTask?.cancel()
+        showTask = nil
         hideTask?.cancel()
         let delay = hideGrace
         hideTask = Task { [weak self] in

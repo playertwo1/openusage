@@ -14,7 +14,8 @@ enum MetricFormatter {
             return "\(Int(ProviderParse.clampPercent(value).rounded()))%"
         case .dollars:
             if abs(value) >= 1000 {
-                return "$" + value.formatted(.number.notation(.compactName).precision(.fractionLength(0...1)).locale(locale))
+                return "$"
+                    + value.formatted(.number.notation(.compactName).precision(.fractionLength(0...1)).locale(locale))
             }
             switch style {
             case .tray:

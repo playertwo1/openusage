@@ -14,8 +14,9 @@ struct AppBundleLocator: Sendable {
         }
 
         if let appURL = ContainingAppBundle.url(for: executableURL),
-           let info = NSDictionary(contentsOf: appURL.appendingPathComponent("Contents/Info.plist")),
-           let bundleIdentifier = info["CFBundleIdentifier"] as? String {
+            let info = NSDictionary(contentsOf: appURL.appendingPathComponent("Contents/Info.plist")),
+            let bundleIdentifier = info["CFBundleIdentifier"] as? String
+        {
             return AppBundleLocator(
                 bundleIdentifier: bundleIdentifier,
                 version: info["CFBundleShortVersionString"] as? String

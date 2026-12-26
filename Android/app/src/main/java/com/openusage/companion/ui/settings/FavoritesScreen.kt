@@ -53,25 +53,28 @@ fun FavoritesScreen(
     val safePadding = WindowInsets.safeDrawing.asPaddingValues()
     val resolvedFavorites = uiState.resolvedFavorites()
     val selectedSet = uiState.favorites.toSet()
-    val candidatePairs: List<Pair<AccountSnapshot, LimitSnapshot>> = uiState.snapshot
-        ?.accounts
-        .orEmpty()
-        .flatMap { acc -> acc.limits.map { lim -> acc to lim } }
-        .filterNot { (acc, lim) -> FavoriteMetricRef(acc.accountId, lim.metricId) in selectedSet }
+    val candidatePairs: List<Pair<AccountSnapshot, LimitSnapshot>> =
+        uiState.snapshot
+            ?.accounts
+            .orEmpty()
+            .flatMap { acc -> acc.limits.map { lim -> acc to lim } }
+            .filterNot { (acc, lim) -> FavoriteMetricRef(acc.accountId, lim.metricId) in selectedSet }
 
     var pendingSwapCandidate by remember { mutableStateOf<FavoriteMetricRef?>(null) }
 
     LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .background(CompanionTokens.Background)
-            .testTag("screen-favorites"),
-        contentPadding = PaddingValues(
-            start = CompanionTokens.ScreenHorizontalPadding,
-            end = CompanionTokens.ScreenHorizontalPadding,
-            top = safePadding.calculateTopPadding() + 4.dp,
-            bottom = safePadding.calculateBottomPadding() + 28.dp,
-        ),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(CompanionTokens.Background)
+                .testTag("screen-favorites"),
+        contentPadding =
+            PaddingValues(
+                start = CompanionTokens.ScreenHorizontalPadding,
+                end = CompanionTokens.ScreenHorizontalPadding,
+                top = safePadding.calculateTopPadding() + 4.dp,
+                bottom = safePadding.calculateBottomPadding() + 28.dp,
+            ),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item(key = "header") {
@@ -171,27 +174,28 @@ fun FavoritesScreen(
 
                         Column(modifier = Modifier.fillMaxWidth()) {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minHeight = 58.dp)
-                                    .clickable(role = Role.Button) {
-                                        if (!isFull) {
-                                            pendingSwapCandidate = null
-                                            onEvent(CompanionEvent.AddOrReplaceFavorite(candidateRef))
-                                        } else {
-                                            pendingSwapCandidate =
-                                                if (isSwapExpanded) null else candidateRef
-                                        }
-                                    }
-                                    .testTag("fav-candidate-${account.accountId}-${limit.metricId}")
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 58.dp)
+                                        .clickable(role = Role.Button) {
+                                            if (!isFull) {
+                                                pendingSwapCandidate = null
+                                                onEvent(CompanionEvent.AddOrReplaceFavorite(candidateRef))
+                                            } else {
+                                                pendingSwapCandidate =
+                                                    if (isSwapExpanded) null else candidateRef
+                                            }
+                                        }.testTag("fav-candidate-${account.accountId}-${limit.metricId}")
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(end = 12.dp),
+                                    modifier =
+                                        Modifier
+                                            .weight(1f)
+                                            .padding(end = 12.dp),
                                     verticalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
                                     Text(
@@ -214,27 +218,28 @@ fun FavoritesScreen(
 
                             if (isSwapExpanded) {
                                 FlowRow(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
                                     resolvedFavorites.forEachIndexed { slotIndex, _ ->
                                         Row(
-                                            modifier = Modifier
-                                                .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
-                                                .clickable(role = Role.Button) {
-                                                    pendingSwapCandidate = null
-                                                    onEvent(
-                                                        CompanionEvent.AddOrReplaceFavorite(
-                                                            ref = candidateRef,
-                                                            replaceIndex = slotIndex,
-                                                        ),
-                                                    )
-                                                }
-                                                .testTag("fav-replace-slot-$slotIndex")
-                                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            modifier =
+                                                Modifier
+                                                    .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                                                    .clickable(role = Role.Button) {
+                                                        pendingSwapCandidate = null
+                                                        onEvent(
+                                                            CompanionEvent.AddOrReplaceFavorite(
+                                                                ref = candidateRef,
+                                                                replaceIndex = slotIndex,
+                                                            ),
+                                                        )
+                                                    }.testTag("fav-replace-slot-$slotIndex")
+                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
                                             Text(
@@ -274,19 +279,21 @@ private fun SelectedFavoriteRow(
     onMoveDown: () -> Unit,
     onRemove: () -> Unit,
 ) {
-    val title = if (item.account != null) {
-        val visual = resolveProviderVisual(item.account.provider)
-        "${visual.displayName} · ${item.account.label}"
-    } else {
-        "Conta removida (${item.ref.accountId})"
-    }
+    val title =
+        if (item.account != null) {
+            val visual = resolveProviderVisual(item.account.provider)
+            "${visual.displayName} · ${item.account.label}"
+        } else {
+            "Conta removida (${item.ref.accountId})"
+        }
     val subtitle = item.limit?.label ?: "Indisponível (${item.ref.metricId})"
 
     FlowRow(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("fav-slot-$index")
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("fav-slot-$index")
+                .padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalArrangement = Arrangement.Center,
     ) {

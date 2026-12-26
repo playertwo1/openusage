@@ -10,14 +10,15 @@ struct OpenCodeUsageClient: Sendable {
     }
 
     func fetchUsage(apiKey: String) async throws -> HTTPResponse {
-        try await http.send(HTTPRequest(
-            method: "GET",
-            url: Self.usageURL,
-            headers: [
-                "Authorization": "Bearer \(apiKey)",
-                "Accept": "application/json"
-            ],
-            timeout: 15
-        ))
+        try await http.send(
+            HTTPRequest(
+                method: "GET",
+                url: Self.usageURL,
+                headers: [
+                    "Authorization": "Bearer \(apiKey)",
+                    "Accept": "application/json",
+                ],
+                timeout: 15
+            ))
     }
 }

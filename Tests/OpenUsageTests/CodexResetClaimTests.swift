@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import OpenUsage
 
 @MainActor
@@ -6,14 +7,15 @@ final class CodexResetClaimTests: XCTestCase {
     private nonisolated static let expiry = Date(timeIntervalSince1970: 1_800_000_000)
 
     private nonisolated static func listBody(expiry: Date = expiry, status: String = "available") -> Data {
-        Data("""
-        {"credits": [
-            {"id": "RateLimitResetCredit_other", "status": "available",
-             "expires_at": "\(OpenUsageISO8601.string(from: expiry.addingTimeInterval(999_999)))"},
-            {"id": "RateLimitResetCredit_target", "status": "\(status)",
-             "expires_at": "\(OpenUsageISO8601.string(from: expiry))"}
-        ], "available_count": 2}
-        """.utf8)
+        Data(
+            """
+            {"credits": [
+                {"id": "RateLimitResetCredit_other", "status": "available",
+                 "expires_at": "\(OpenUsageISO8601.string(from: expiry.addingTimeInterval(999_999)))"},
+                {"id": "RateLimitResetCredit_target", "status": "\(status)",
+                 "expires_at": "\(OpenUsageISO8601.string(from: expiry))"}
+            ], "available_count": 2}
+            """.utf8)
     }
 
     private nonisolated static func consumeBody(code: String) -> Data {
@@ -36,15 +38,18 @@ final class CodexResetClaimTests: XCTestCase {
         XCTAssertEqual(request.headers["ChatGPT-Account-Id"], "acct-456")
         XCTAssertEqual(request.headers["Content-Type"], "application/json")
         let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.body)) as? [String: String])
-        XCTAssertEqual(payload, [
-            "redeem_request_id": "11111111-2222-3333-4444-555555555555",
-            "credit_id": "RateLimitResetCredit_target"
-        ])
+        XCTAssertEqual(
+            payload,
+            [
+                "redeem_request_id": "11111111-2222-3333-4444-555555555555",
+                "credit_id": "RateLimitResetCredit_target",
+            ])
     }
 
     func testConsumeOutcomeDecodesAllProtocolCodes() {
         func outcome(_ code: String, status: Int = 200) -> ResetClaimOutcome {
-            CodexUsageMapper.resetClaimOutcome(from: HTTPResponse(statusCode: status, headers: [:], body: Self.consumeBody(code: code)))
+            CodexUsageMapper.resetClaimOutcome(
+                from: HTTPResponse(statusCode: status, headers: [:], body: Self.consumeBody(code: code)))
         }
         XCTAssertEqual(outcome("reset"), .success)
         // The idempotency key already spent this credit on a lost-response retry, so it's still a success.
@@ -55,7 +60,8 @@ final class CodexResetClaimTests: XCTestCase {
         XCTAssertEqual(outcome("reset", status: 500), .failed(.refused))
         XCTAssertEqual(outcome("reset", status: 401), .failed(.signInExpired))
         XCTAssertEqual(
-            CodexUsageMapper.resetClaimOutcome(from: HTTPResponse(statusCode: 200, headers: [:], body: Data("not json".utf8))),
+            CodexUsageMapper.resetClaimOutcome(
+                from: HTTPResponse(statusCode: 200, headers: [:], body: Data("not json".utf8))),
             .failed(.refused)
         )
     }
@@ -74,10 +80,14 @@ final class CodexResetClaimTests: XCTestCase {
         let redeemed = try XCTUnwrap(ProviderParse.jsonObject(Self.listBody(status: "redeemed")))
         XCTAssertNil(CodexUsageMapper.resetCreditID(in: redeemed, expiringAt: Self.expiry))
 
-        let noStatus = try XCTUnwrap(ProviderParse.jsonObject(Data(
-            #"{"credits": [{"id": "RateLimitResetCredit_bare", "expires_at": \#(Self.expiry.timeIntervalSince1970)}]}"#.utf8
-        )))
-        XCTAssertEqual(CodexUsageMapper.resetCreditID(in: noStatus, expiringAt: Self.expiry), "RateLimitResetCredit_bare")
+        let noStatus = try XCTUnwrap(
+            ProviderParse.jsonObject(
+                Data(
+                    #"{"credits": [{"id": "RateLimitResetCredit_bare", "expires_at": \#(Self.expiry.timeIntervalSince1970)}]}"#
+                        .utf8
+                )))
+        XCTAssertEqual(
+            CodexUsageMapper.resetCreditID(in: noStatus, expiringAt: Self.expiry), "RateLimitResetCredit_bare")
     }
 
     func testClaimMatchesCreditAndConsumesItWithTheAccountsLogin() async throws {
@@ -87,10 +97,12 @@ final class CodexResetClaimTests: XCTestCase {
         let outcome = await runtime.claimCodexResetCredit(expiringAt: Self.expiry, redeemRequestID: "redeem-1")
 
         XCTAssertEqual(outcome, .success)
-        XCTAssertEqual(http.requests.map(\.url), [CodexUsageClient.resetCreditsURL, CodexUsageClient.consumeResetCreditURL])
+        XCTAssertEqual(
+            http.requests.map(\.url), [CodexUsageClient.resetCreditsURL, CodexUsageClient.consumeResetCreditURL])
         XCTAssertEqual(http.requests.map { $0.headers["Authorization"] }, ["Bearer token-123", "Bearer token-123"])
         XCTAssertEqual(http.requests.map { $0.headers["ChatGPT-Account-Id"] }, ["acct-456", "acct-456"])
-        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(http.requests.last?.body)) as? [String: String])
+        let payload = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: XCTUnwrap(http.requests.last?.body)) as? [String: String])
         XCTAssertEqual(payload["credit_id"], "RateLimitResetCredit_target", "the freshly matched id, by expiry")
         XCTAssertEqual(payload["redeem_request_id"], "redeem-1", "the caller's idempotency key, verbatim")
     }
@@ -113,13 +125,17 @@ final class CodexResetClaimTests: XCTestCase {
         let cases: [(name: String, runtime: AccountProviderRuntime, expected: ResetClaimOutcome)] = [
             ("list down", try makeRuntime(http: makeHTTP(listStatus: 503)), .failed(.refused)),
             ("list rejected", try makeRuntime(http: makeHTTP(listStatus: 401)), .failed(.signInExpired)),
-            ("consume down", try makeRuntime(http: makeHTTP(consumeStatus: 500, consumeBody: Data("gateway error".utf8))),
-             .failed(.refused)),
-            ("signed out", try makeRuntime(http: noRequests, credential: nil), .failed(.signInExpired))
+            (
+                "consume down",
+                try makeRuntime(http: makeHTTP(consumeStatus: 500, consumeBody: Data("gateway error".utf8))),
+                .failed(.refused)
+            ),
+            ("signed out", try makeRuntime(http: noRequests, credential: nil), .failed(.signInExpired)),
         ]
 
         for entry in cases {
-            let outcome = await entry.runtime.claimCodexResetCredit(expiringAt: Self.expiry, redeemRequestID: "redeem-1")
+            let outcome = await entry.runtime.claimCodexResetCredit(
+                expiringAt: Self.expiry, redeemRequestID: "redeem-1")
             XCTAssertEqual(outcome, entry.expected, entry.name)
         }
     }
@@ -157,7 +173,8 @@ final class CodexResetClaimTests: XCTestCase {
 
         XCTAssertEqual(first, .failed(.connection))
         XCTAssertEqual(retry, .success, "already_redeemed proves the original claim landed")
-        XCTAssertEqual(http.requests.filter { $0.url == CodexUsageClient.resetCreditsURL }.count, 1, "the replay skips matching")
+        XCTAssertEqual(
+            http.requests.filter { $0.url == CodexUsageClient.resetCreditsURL }.count, 1, "the replay skips matching")
         let replay = try XCTUnwrap(http.requests.last)
         let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(replay.body)) as? [String: String])
         XCTAssertEqual(payload["credit_id"], "RateLimitResetCredit_target", "the originally matched credit id")
@@ -168,7 +185,9 @@ final class CodexResetClaimTests: XCTestCase {
         let http = RoutingHTTPClient { request in
             switch request.url {
             case CodexUsageClient.usageURL:
-                return HTTPResponse(statusCode: 200, headers: [:], body: Data(#"{"rate_limit_reset_credits":{"available_count":2}}"#.utf8))
+                return HTTPResponse(
+                    statusCode: 200, headers: [:],
+                    body: Data(#"{"rate_limit_reset_credits":{"available_count":2}}"#.utf8))
             case CodexUsageClient.resetCreditsURL:
                 return HTTPResponse(statusCode: 200, headers: [:], body: Self.listBody())
             default:
@@ -195,7 +214,9 @@ final class CodexResetClaimTests: XCTestCase {
             switch request.url {
             case CodexUsageClient.usageURL:
                 let count = spent.value ? 0 : 1
-                return HTTPResponse(statusCode: 200, headers: [:], body: Data(#"{"rate_limit_reset_credits":{"available_count":\#(count)}}"#.utf8))
+                return HTTPResponse(
+                    statusCode: 200, headers: [:],
+                    body: Data(#"{"rate_limit_reset_credits":{"available_count":\#(count)}}"#.utf8))
             case CodexUsageClient.resetCreditsURL:
                 let body = spent.value ? Data(#"{"credits": [], "available_count": 0}"#.utf8) : Self.listBody()
                 return HTTPResponse(statusCode: 200, headers: [:], body: body)
@@ -211,7 +232,9 @@ final class CodexResetClaimTests: XCTestCase {
         let snapshot = try await runtime.refresh().get()
 
         XCTAssertEqual(outcome, .noCredit)
-        XCTAssertEqual(http.requests.count { $0.url == CodexUsageClient.resetCreditsURL }, 3, "the pass, the claim, and the claim's refresh")
+        XCTAssertEqual(
+            http.requests.count { $0.url == CodexUsageClient.resetCreditsURL }, 3,
+            "the pass, the claim, and the claim's refresh")
         guard case .values(_, let values, let expiries) = snapshot.line(label: "Rate Limit Resets") else {
             return XCTFail("expected the Rate Limit Resets row")
         }
@@ -223,7 +246,9 @@ final class CodexResetClaimTests: XCTestCase {
         let http = RoutingHTTPClient { request in
             switch request.url {
             case CodexUsageClient.usageURL:
-                return HTTPResponse(statusCode: 200, headers: [:], body: Data(#"{"rate_limit_reset_credits":{"available_count":1}}"#.utf8))
+                return HTTPResponse(
+                    statusCode: 200, headers: [:],
+                    body: Data(#"{"rate_limit_reset_credits":{"available_count":1}}"#.utf8))
             case CodexUsageClient.resetCreditsURL:
                 throw URLError(.timedOut)
             default:
@@ -262,7 +287,8 @@ final class CodexResetClaimTests: XCTestCase {
 
     private func makeRuntime(
         http: RoutingHTTPClient,
-        credential: AccountCredential? = .oauth(OAuthTokens(accessToken: "token-123", extras: ["chatgpt_account_id": "acct-456"]))
+        credential: AccountCredential? = .oauth(
+            OAuthTokens(accessToken: "token-123", extras: ["chatgpt_account_id": "acct-456"]))
     ) throws -> AccountProviderRuntime {
         let account = Account(kind: .codex, label: "Work")
         let vault = InMemoryCredentialVault()

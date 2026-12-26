@@ -27,7 +27,9 @@ final class ClaudeSession {
         return until.timeIntervalSince(now)
     }
 
-    func send(at now: Date, _ request: @escaping @MainActor () async throws -> HTTPResponse) async throws -> HTTPResponse {
+    func send(at now: Date, _ request: @escaping @MainActor () async throws -> HTTPResponse) async throws
+        -> HTTPResponse
+    {
         if let wait = wait(at: now) { throw ProviderError.rateLimited(retryAfter: wait) }
         let response = try await request()
         if response.statusCode == 429 {
@@ -40,7 +42,9 @@ final class ClaudeSession {
         return response
     }
 
-    func usage(at now: Date, _ request: @escaping @MainActor () async throws -> HTTPResponse) async throws -> HTTPResponse {
+    func usage(at now: Date, _ request: @escaping @MainActor () async throws -> HTTPResponse) async throws
+        -> HTTPResponse
+    {
         if let usageInFlight { return try await usageInFlight.value }
         let task = Task { try await self.send(at: now, request) }
         usageInFlight = task
@@ -58,7 +62,8 @@ final class ClaudeSessions {
 
     init(defaults: UserDefaults? = nil) {
         self.defaults = defaults
-        windows = defaults?.data(forKey: Self.storageKey)
+        windows =
+            defaults?.data(forKey: Self.storageKey)
             .flatMap { try? JSONDecoder().decode([String: ClaudeRateLimitWindow].self, from: $0) } ?? [:]
     }
 

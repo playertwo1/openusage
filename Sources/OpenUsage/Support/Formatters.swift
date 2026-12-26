@@ -18,11 +18,12 @@ enum Formatters {
             return compactDuration(seconds)
         case .absolute:
             guard date.timeIntervalSince(now) > 0 else { return imminent }
-            let dayDiff = calendar.dateComponents(
-                [.day],
-                from: calendar.startOfDay(for: now),
-                to: calendar.startOfDay(for: date)
-            ).day ?? 0
+            let dayDiff =
+                calendar.dateComponents(
+                    [.day],
+                    from: calendar.startOfDay(for: now),
+                    to: calendar.startOfDay(for: date)
+                ).day ?? 0
             let time = TimeFormatSetting.current.shortTime(date)
             if dayDiff <= 0 { return "today at \(time)" }
             if dayDiff == 1 { return "tomorrow at \(time)" }
@@ -33,9 +34,10 @@ enum Formatters {
     static let imminent = "soon"
 
     static func compactClock(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
-        let days = calendar.dateComponents(
-            [.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)
-        ).day ?? 0
+        let days =
+            calendar.dateComponents(
+                [.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: date)
+            ).day ?? 0
         if days <= 0 { return TimeFormatSetting.current.shortTime(date) }
         if days < 7 { return TimeFormatSetting.current.weekdayHour(date) }
         return monthDayLabel(date)

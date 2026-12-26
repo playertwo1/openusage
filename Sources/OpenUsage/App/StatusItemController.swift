@@ -44,7 +44,8 @@ class MenuBarPanel: NSPanel {
     /// the pointer never sees it, so a double-click on a name reads as one click and opens no rename.
     override func sendEvent(_ event: NSEvent) {
         if !isKeyWindow, attachedSheet == nil,
-           [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type) {
+            [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type)
+        {
             makeKey()
         }
         super.sendEvent(event)
@@ -92,12 +93,13 @@ final class StatusItemController: NSObject {
         )
         self.hostingController = hosting
 
-        let panel = MenuBarPanel(contentRect: NSRect(
-            x: 0,
-            y: 0,
-            width: PanelMetrics.width,
-            height: PanelHeightController.defaultHeight
-        ))
+        let panel = MenuBarPanel(
+            contentRect: NSRect(
+                x: 0,
+                y: 0,
+                width: PanelMetrics.width,
+                height: PanelHeightController.defaultHeight
+            ))
         self.panel = panel
         self.heightController = PanelHeightController(panel: panel) { container.popover.screen }
 
@@ -128,7 +130,10 @@ final class StatusItemController: NSObject {
 
         heightController.installBridge()
 
-        AppLog.info(.statusItem, "Status item ready (button: \(self.statusItem.button != nil), shortcut: \(KeyboardShortcuts.getShortcut(for: .togglePopover)?.description ?? "none"))")
+        AppLog.info(
+            .statusItem,
+            "Status item ready (button: \(self.statusItem.button != nil), shortcut: \(KeyboardShortcuts.getShortcut(for: .togglePopover)?.description ?? "none"))"
+        )
     }
 
     private func configurePanel() {
@@ -181,14 +186,16 @@ final class StatusItemController: NSObject {
             }
         }
         stripGate.show(content) { content in
-            statusItem.button?.image = MenuBarStripRenderer.image(for: content)
+            statusItem.button?.image =
+                MenuBarStripRenderer.image(for: content)
                 ?? MenuBarStripRenderer.appIcon(for: content)
         }
     }
 
     @objc private func statusButtonClicked() {
         let event = NSApp.currentEvent
-        let isContextClick = event?.type == .rightMouseUp
+        let isContextClick =
+            event?.type == .rightMouseUp
             || event?.modifierFlags.contains(.control) == true
         if isContextClick {
             showContextMenu()
@@ -205,13 +212,15 @@ final class StatusItemController: NSObject {
         if panel.isVisible { hidePanel() }
 
         let menu = NSMenu()
-        menu.addItem(ClosureMenuItem(title: "Settings", systemSymbol: "gearshape", keyEquivalent: ",") { [weak self] in
-            self?.openSettings()
-        })
+        menu.addItem(
+            ClosureMenuItem(title: "Settings", systemSymbol: "gearshape", keyEquivalent: ",") { [weak self] in
+                self?.openSettings()
+            })
         menu.addItem(.separator())
-        menu.addItem(ClosureMenuItem(title: "Quit OpenUsage", systemSymbol: "power", keyEquivalent: "q") {
-            NSApplication.shared.terminate(nil)
-        })
+        menu.addItem(
+            ClosureMenuItem(title: "Quit OpenUsage", systemSymbol: "power", keyEquivalent: "q") {
+                NSApplication.shared.terminate(nil)
+            })
 
         statusItem.menu = menu
         statusItem.button?.performClick(nil)
@@ -270,7 +279,8 @@ final class StatusItemController: NSObject {
     /// user's intent — mirrors the `NSText` guard `PopoverKeyReader` uses for the same reason.
     private func clearStrayFocus() {
         guard !ShortcutRecorderField.isRecordingActive,
-              !(panel.firstResponder is NSText) else { return }
+            !(panel.firstResponder is NSText)
+        else { return }
         panel.makeFirstResponder(nil)
     }
 

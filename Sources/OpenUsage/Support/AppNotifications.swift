@@ -89,7 +89,7 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
         guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-              response.notification.request.content.threadIdentifier == "openusage"
+            response.notification.request.content.threadIdentifier == "openusage"
         else {
             completionHandler()
             return

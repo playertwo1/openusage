@@ -21,8 +21,9 @@ extension WidgetDescriptor {
         limit: Double,
         valueWord: String? = nil
     ) -> WidgetDescriptor {
-        make(key: key, provider: provider, metricLabel: metricLabel ?? title,
-             sample: WidgetData(title: title, kind: .dollars, used: 0, limit: limit, unboundedValueWord: valueWord))
+        make(
+            key: key, provider: provider, metricLabel: metricLabel ?? title,
+            sample: WidgetData(title: title, kind: .dollars, used: 0, limit: limit, unboundedValueWord: valueWord))
     }
 
     static func boundedCount(
@@ -33,9 +34,11 @@ extension WidgetDescriptor {
         limit: Double,
         periodDurationMs: Int? = nil
     ) -> WidgetDescriptor {
-        make(key: key, provider: provider, metricLabel: metricLabel ?? title,
-             sample: WidgetData(title: title, kind: .count, used: 0, limit: limit,
-                                periodDurationMs: periodDurationMs))
+        make(
+            key: key, provider: provider, metricLabel: metricLabel ?? title,
+            sample: WidgetData(
+                title: title, kind: .count, used: 0, limit: limit,
+                periodDurationMs: periodDurationMs))
     }
 
     static func values(
@@ -47,8 +50,9 @@ extension WidgetDescriptor {
         traySuffix: String? = nil,
         showsResetExpiries: Bool = false
     ) -> WidgetDescriptor {
-        var sample = WidgetData(title: title, kind: .dollars, used: 0, limit: nil,
-                                unboundedValueWord: valueWord)
+        var sample = WidgetData(
+            title: title, kind: .dollars, used: 0, limit: nil,
+            unboundedValueWord: valueWord)
         sample.traySuffix = traySuffix
         sample.showsResetExpiries = showsResetExpiries
         return make(key: key, provider: provider, metricLabel: metricLabel ?? title, sample: sample)
@@ -61,8 +65,9 @@ extension WidgetDescriptor {
         metricLabel: String? = nil,
         valueWord: String
     ) -> WidgetDescriptor {
-        make(key: key, provider: provider, metricLabel: metricLabel ?? title,
-             sample: WidgetData(title: title, kind: .dollars, used: 0, limit: nil, unboundedValueWord: valueWord))
+        make(
+            key: key, provider: provider, metricLabel: metricLabel ?? title,
+            sample: WidgetData(title: title, kind: .dollars, used: 0, limit: nil, unboundedValueWord: valueWord))
     }
 
     static func badge(
@@ -71,8 +76,9 @@ extension WidgetDescriptor {
         title: String,
         metricLabel: String? = nil
     ) -> WidgetDescriptor {
-        make(key: key, provider: provider, metricLabel: metricLabel ?? title,
-             sample: WidgetData(title: title, kind: .count, used: 0, limit: nil))
+        make(
+            key: key, provider: provider, metricLabel: metricLabel ?? title,
+            sample: WidgetData(title: title, kind: .count, used: 0, limit: nil))
     }
 
     private static func make(

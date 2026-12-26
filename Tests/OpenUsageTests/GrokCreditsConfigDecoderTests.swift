@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import OpenUsage
 
 /// Grok's credits config is proto-JSON, so a zero-valued field is omitted rather than written; the
@@ -6,8 +7,10 @@ import XCTest
 /// not move forward, or a body without the config as `ProviderError.invalidResponse`.
 final class GrokCreditsConfigDecoderTests: XCTestCase {
     func testAbsentZeroValuedFieldsDecodeAsZero() throws {
-        XCTAssertEqual(try GrokCreditsConfigDecoder.decode(responseBody: Self.responseBody(percent: nil)).usedPercent, 0)
-        XCTAssertEqual(try GrokCreditsConfigDecoder.decode(responseBody: Self.responseBody(onDemandCap: nil)).onDemandCap, 0)
+        XCTAssertEqual(
+            try GrokCreditsConfigDecoder.decode(responseBody: Self.responseBody(percent: nil)).usedPercent, 0)
+        XCTAssertEqual(
+            try GrokCreditsConfigDecoder.decode(responseBody: Self.responseBody(onDemandCap: nil)).onDemandCap, 0)
     }
 
     func testRejectsNonNumericFields() {
@@ -19,7 +22,8 @@ final class GrokCreditsConfigDecoderTests: XCTestCase {
     }
 
     func testRejectsPeriodThatDoesNotMoveForward() {
-        let reversed = Self.responseBody(start: "2026-07-07T21:36:52.140114+00:00", end: "2026-06-30T21:36:52.140114+00:00")
+        let reversed = Self.responseBody(
+            start: "2026-07-07T21:36:52.140114+00:00", end: "2026-06-30T21:36:52.140114+00:00")
         XCTAssertThrowsError(try GrokCreditsConfigDecoder.decode(responseBody: reversed)) { error in
             XCTAssertEqual(error as? ProviderError, .invalidResponse)
         }

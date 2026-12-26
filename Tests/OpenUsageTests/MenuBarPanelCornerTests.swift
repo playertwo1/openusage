@@ -1,5 +1,6 @@
 import AppKit
 import XCTest
+
 @testable import OpenUsage
 
 /// The panel's rounded corners hold for everything drawn in the window, including the dimming AppKit
@@ -55,16 +56,20 @@ final class MenuBarPanelCornerTests: QuietWindowTestCase {
         let scale: CGFloat = 2
         let width = Int(frameLayer.bounds.width * scale)
         let height = Int(frameLayer.bounds.height * scale)
-        let context = try XCTUnwrap(CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
+        let context = try XCTUnwrap(
+            CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
         context.scaleBy(x: scale, y: scale)
         frameLayer.render(in: context)
         let data = try XCTUnwrap(context.data)
-        return Snapshot(width: width, height: height, bytes: Array(UnsafeBufferPointer(
-            start: data.assumingMemoryBound(to: UInt8.self), count: width * height * 4
-        )))
+        return Snapshot(
+            width: width, height: height,
+            bytes: Array(
+                UnsafeBufferPointer(
+                    start: data.assumingMemoryBound(to: UInt8.self), count: width * height * 4
+                )))
     }
 }
 

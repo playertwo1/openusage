@@ -20,25 +20,47 @@ import com.openusage.companion.ui.settings.FavoritesScreen
 import com.openusage.companion.ui.settings.PairingScreen
 import com.openusage.companion.ui.settings.SettingsScreen
 
+enum class ExternalDestination(
+    val wireValue: String,
+) {
+    PAIRING("pairing"),
+    FAVORITES("favorites"),
+    ACCOUNT_DETAIL("account_detail"),
+    ;
+
+    companion object {
+        fun fromWire(value: String?): ExternalDestination? = entries.firstOrNull { it.wireValue == value }
+    }
+}
+
 sealed interface CompanionRoute {
     data object Cotas : CompanionRoute
-    data class AccountDetail(val accountId: String) : CompanionRoute
+
+    data class AccountDetail(
+        val accountId: String,
+    ) : CompanionRoute
+
     data object Alerts : CompanionRoute
+
     data object Settings : CompanionRoute
+
     data object Pairing : CompanionRoute
+
     data object BluetoothPairing : CompanionRoute
+
     data object Favorites : CompanionRoute
 }
 
-internal fun CompanionRoute.navigationLabel(): String = when (this) {
-    CompanionRoute.Cotas -> "Cotas"
-    is CompanionRoute.AccountDetail -> "Detalhes"
-    CompanionRoute.Alerts -> "Alertas"
-    CompanionRoute.Settings -> "Ajustes"
-    CompanionRoute.Pairing -> "Conectar ao PC"
-    CompanionRoute.BluetoothPairing -> "Bluetooth"
-    CompanionRoute.Favorites -> "Favoritos"
-}
+internal fun CompanionRoute.navigationLabel(): String =
+    when (this) {
+        CompanionRoute.Cotas -> "Cotas"
+        is CompanionRoute.AccountDetail -> "Detalhes"
+        CompanionRoute.Alerts -> "Alertas"
+        CompanionRoute.Settings -> "Ajustes"
+        CompanionRoute.Pairing -> "Conectar ao PC"
+        CompanionRoute.BluetoothPairing -> "Bluetooth"
+        CompanionRoute.Favorites -> "Favoritos"
+    }
 
 private const val ROUTE_COTAS = "cotas"
 private const val ROUTE_ACCOUNT_DETAIL_PREFIX = "account_detail:"
@@ -48,46 +70,50 @@ private const val ROUTE_PAIRING = "pairing"
 private const val ROUTE_BLUETOOTH_PAIRING = "bluetooth_pairing"
 private const val ROUTE_FAVORITES = "favorites"
 
-private fun CompanionRoute.encodeRoute(): String = when (this) {
-    CompanionRoute.Cotas -> ROUTE_COTAS
-    is CompanionRoute.AccountDetail -> "$ROUTE_ACCOUNT_DETAIL_PREFIX$accountId"
-    CompanionRoute.Alerts -> ROUTE_ALERTS
-    CompanionRoute.Settings -> ROUTE_SETTINGS
-    CompanionRoute.Pairing -> ROUTE_PAIRING
-    CompanionRoute.BluetoothPairing -> ROUTE_BLUETOOTH_PAIRING
-    CompanionRoute.Favorites -> ROUTE_FAVORITES
-}
+private fun CompanionRoute.encodeRoute(): String =
+    when (this) {
+        CompanionRoute.Cotas -> ROUTE_COTAS
+        is CompanionRoute.AccountDetail -> "$ROUTE_ACCOUNT_DETAIL_PREFIX$accountId"
+        CompanionRoute.Alerts -> ROUTE_ALERTS
+        CompanionRoute.Settings -> ROUTE_SETTINGS
+        CompanionRoute.Pairing -> ROUTE_PAIRING
+        CompanionRoute.BluetoothPairing -> ROUTE_BLUETOOTH_PAIRING
+        CompanionRoute.Favorites -> ROUTE_FAVORITES
+    }
 
-private fun decodeRoute(encoded: String): CompanionRoute = when {
-    encoded == ROUTE_COTAS -> CompanionRoute.Cotas
-    encoded.startsWith(ROUTE_ACCOUNT_DETAIL_PREFIX) ->
-        CompanionRoute.AccountDetail(encoded.removePrefix(ROUTE_ACCOUNT_DETAIL_PREFIX))
-    encoded == ROUTE_ALERTS -> CompanionRoute.Alerts
-    encoded == ROUTE_SETTINGS -> CompanionRoute.Settings
-    encoded == ROUTE_PAIRING -> CompanionRoute.Pairing
-    encoded == ROUTE_BLUETOOTH_PAIRING -> CompanionRoute.BluetoothPairing
-    encoded == ROUTE_FAVORITES -> CompanionRoute.Favorites
-    else -> CompanionRoute.Cotas
-}
+private fun decodeRoute(encoded: String): CompanionRoute =
+    when {
+        encoded == ROUTE_COTAS -> CompanionRoute.Cotas
+        encoded.startsWith(ROUTE_ACCOUNT_DETAIL_PREFIX) ->
+            CompanionRoute.AccountDetail(encoded.removePrefix(ROUTE_ACCOUNT_DETAIL_PREFIX))
+        encoded == ROUTE_ALERTS -> CompanionRoute.Alerts
+        encoded == ROUTE_SETTINGS -> CompanionRoute.Settings
+        encoded == ROUTE_PAIRING -> CompanionRoute.Pairing
+        encoded == ROUTE_BLUETOOTH_PAIRING -> CompanionRoute.BluetoothPairing
+        encoded == ROUTE_FAVORITES -> CompanionRoute.Favorites
+        else -> CompanionRoute.Cotas
+    }
 
-private val CompanionBackStackSaver = listSaver<SnapshotStateList<CompanionRoute>, String>(
-    save = { stack -> stack.map { it.encodeRoute() } },
-    restore = { encodedRoutes ->
-        mutableStateListOf<CompanionRoute>().apply {
-            if (encodedRoutes.isEmpty()) {
-                add(CompanionRoute.Cotas)
-            } else {
-                addAll(encodedRoutes.map(::decodeRoute))
+private val CompanionBackStackSaver =
+    listSaver<SnapshotStateList<CompanionRoute>, String>(
+        save = { stack -> stack.map { it.encodeRoute() } },
+        restore = { encodedRoutes ->
+            mutableStateListOf<CompanionRoute>().apply {
+                if (encodedRoutes.isEmpty()) {
+                    add(CompanionRoute.Cotas)
+                } else {
+                    addAll(encodedRoutes.map(::decodeRoute))
+                }
             }
-        }
-    },
-)
+        },
+    )
 
 @Composable
 fun CompanionRouteRoot(
     viewModel: CompanionViewModel,
     modifier: Modifier = Modifier,
     initialRoute: CompanionRoute = CompanionRoute.Cotas,
+    externalDestination: ExternalDestination? = null,
     externalAccountId: String? = null,
     externalPairing: PairingQrPayload? = null,
     externalNavigationToken: Long = 0L,
@@ -99,6 +125,7 @@ fun CompanionRouteRoot(
         onEvent = viewModel::onEvent,
         modifier = modifier,
         initialRoute = initialRoute,
+        externalDestination = externalDestination,
         externalAccountId = externalAccountId,
         externalPairing = externalPairing,
         externalNavigationToken = externalNavigationToken,
@@ -112,29 +139,49 @@ fun CompanionApp(
     onEvent: (CompanionEvent) -> Unit,
     modifier: Modifier = Modifier,
     initialRoute: CompanionRoute = CompanionRoute.Cotas,
+    externalDestination: ExternalDestination? = null,
     externalAccountId: String? = null,
     externalPairing: PairingQrPayload? = null,
     externalNavigationToken: Long = 0L,
     onExternalNavigationHandled: () -> Unit = {},
 ) {
-    val backStack = rememberSaveable(initialRoute, saver = CompanionBackStackSaver) {
-        mutableStateListOf(initialRoute)
-    }
+    val backStack =
+        rememberSaveable(initialRoute, saver = CompanionBackStackSaver) {
+            mutableStateListOf(initialRoute)
+        }
     val currentRoute = backStack.lastOrNull() ?: CompanionRoute.Cotas
     val previousRoute = backStack.getOrNull(backStack.lastIndex - 1)
 
-    LaunchedEffect(externalNavigationToken, externalAccountId, externalPairing) {
-        if (externalPairing != null) {
-            backStack.clear()
-            backStack.add(CompanionRoute.Cotas)
-            backStack.add(CompanionRoute.Settings)
-            backStack.add(CompanionRoute.Pairing)
-        } else if (!externalAccountId.isNullOrBlank()) {
-            val target = CompanionRoute.AccountDetail(externalAccountId)
-            backStack.clear()
-            backStack.add(CompanionRoute.Cotas)
-            backStack.add(target)
-            onExternalNavigationHandled()
+    LaunchedEffect(externalNavigationToken, externalDestination, externalAccountId, externalPairing) {
+        when {
+            externalPairing != null -> {
+                backStack.clear()
+                backStack.add(CompanionRoute.Cotas)
+                backStack.add(CompanionRoute.Settings)
+                backStack.add(CompanionRoute.Pairing)
+            }
+            externalDestination == ExternalDestination.PAIRING -> {
+                backStack.clear()
+                backStack.add(CompanionRoute.Cotas)
+                backStack.add(CompanionRoute.Settings)
+                backStack.add(CompanionRoute.Pairing)
+                onExternalNavigationHandled()
+            }
+            externalDestination == ExternalDestination.FAVORITES -> {
+                backStack.clear()
+                backStack.add(CompanionRoute.Cotas)
+                backStack.add(CompanionRoute.Settings)
+                backStack.add(CompanionRoute.Favorites)
+                onExternalNavigationHandled()
+            }
+            (externalDestination == null || externalDestination == ExternalDestination.ACCOUNT_DETAIL) &&
+                !externalAccountId.isNullOrBlank() -> {
+                val target = CompanionRoute.AccountDetail(externalAccountId)
+                backStack.clear()
+                backStack.add(CompanionRoute.Cotas)
+                backStack.add(target)
+                onExternalNavigationHandled()
+            }
         }
     }
 

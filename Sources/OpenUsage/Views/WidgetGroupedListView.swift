@@ -40,9 +40,10 @@ struct WidgetGroupedListView: View {
     }
 
     private func plans(for family: DashboardFamily) -> [String: String] {
-        Dictionary(uniqueKeysWithValues: family.accounts.compactMap { account in
-            dataStore.plan(for: account.id).map { (account.id, $0) }
-        })
+        Dictionary(
+            uniqueKeysWithValues: family.accounts.compactMap { account in
+                dataStore.plan(for: account.id).map { (account.id, $0) }
+            })
     }
 
     private func status(for accountID: String) -> AccountStatus {
@@ -55,8 +56,10 @@ struct WidgetGroupedListView: View {
 
     private func section(_ family: DashboardFamily) -> some View {
         DashboardProviderSection(family: family) {
-            DashboardProviderHeader(provider: family.provider, onCopyScreenshot: { shareScreenshot(family.accounts.map(\.id)) })
-                .highPriorityGesture(familyDragGesture(for: family))
+            DashboardProviderHeader(
+                provider: family.provider, onCopyScreenshot: { shareScreenshot(family.accounts.map(\.id)) }
+            )
+            .highPriorityGesture(familyDragGesture(for: family))
         } account: { account in
             accountSection(account, in: family)
         }
@@ -65,8 +68,10 @@ struct WidgetGroupedListView: View {
 
     private func accountSection(_ account: DashboardAccount, in family: DashboardFamily) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            DashboardAccountCaption(account: account, plan: dataStore.plan(for: account.id), status: status(for: account.id))
-                .highPriorityGesture(accountDragGesture(for: account, in: family))
+            DashboardAccountCaption(
+                account: account, plan: dataStore.plan(for: account.id), status: status(for: account.id)
+            )
+            .highPriorityGesture(accountDragGesture(for: account, in: family))
             rows(of: account)
         }
         .contextMenu {
@@ -92,15 +97,16 @@ struct WidgetGroupedListView: View {
                     onToggleMeterStyle: { dataStore.meterStyle.toggle() },
                     onToggleResetDisplay: { dataStore.resetDisplayMode.toggle() }
                 )
-                    .opacity(activeMetricID == line.id ? 0 : 1)
-                    .highPriorityGesture(metricDragGesture(for: line, accountID: account.id))
-                    .contextMenu {
-                        DashboardMenu(
-                            sections: DashboardMenus.metric(line.descriptor, isStarred: layout.isPinned(line.descriptor.id)),
-                            perform: perform
-                        )
-                    }
-                    .reorderFrame(id: line.id, in: .named(reorderSpaceName))
+                .opacity(activeMetricID == line.id ? 0 : 1)
+                .highPriorityGesture(metricDragGesture(for: line, accountID: account.id))
+                .contextMenu {
+                    DashboardMenu(
+                        sections: DashboardMenus.metric(
+                            line.descriptor, isStarred: layout.isPinned(line.descriptor.id)),
+                        perform: perform
+                    )
+                }
+                .reorderFrame(id: line.id, in: .named(reorderSpaceName))
             }
         }
     }
@@ -144,10 +150,14 @@ struct WidgetGroupedListView: View {
 
     @discardableResult
     private func shareScreenshot(_ accountIDs: [String]) -> Bool {
-        guard let live = liveFamilies().first(where: { $0.accounts.contains { accountIDs.contains($0.id) } }) else { return false }
+        guard let live = liveFamilies().first(where: { $0.accounts.contains { accountIDs.contains($0.id) } }) else {
+            return false
+        }
         let accounts = live.accounts.filter { accountIDs.contains($0.id) }
         let family = DashboardFamily(id: live.id, provider: accounts[0].provider, accounts: accounts)
-        guard ShareCardRenderer.share(family: family, plans: plans(for: family), appearance: colorScheme) else { return false }
+        guard ShareCardRenderer.share(family: family, plans: plans(for: family), appearance: colorScheme) else {
+            return false
+        }
         popover.shareNotice.present(true)
         return true
     }
@@ -187,7 +197,8 @@ struct WidgetGroupedListView: View {
                 let preview = DashboardAccountRows(account: account, plan: dataStore.plan(for: account.id))
                     .padding(DashboardGrid.cardPadding)
                     .liftedRowSurface()
-                return ReorderLift.make(id: account.id, preview: AnyView(preview), value: value, frames: frameStore.frames)
+                return ReorderLift.make(
+                    id: account.id, preview: AnyView(preview), value: value, frames: frameStore.frames)
             },
             orderedIDs: { liveFamilies().first { $0.id == family.id }?.accounts.map(\.id) ?? [] },
             reorder: { layout.reorderProvider(dragged: account.id, target: $0) }

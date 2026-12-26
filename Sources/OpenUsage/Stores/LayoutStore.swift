@@ -1,5 +1,5 @@
-import SwiftUI
 import Observation
+import SwiftUI
 
 @MainActor
 @Observable
@@ -34,12 +34,14 @@ final class LayoutStore {
     private func loadLayout(newCardIDs: [String]) {
         hiddenMetricIDs = Set(persistence.loadHidden() ?? []).filter { registry.descriptor(id: $0) != nil }
         providerOrder = persistence.loadProviderOrder() ?? []
-        metricOrderByProvider = persistence.loadMetricOrder().map {
-            LayoutOrdering.normalizedMetricOrder($0, registry: registry)
-        } ?? LayoutOrdering.defaultMetricOrder(registry: registry)
+        metricOrderByProvider =
+            persistence.loadMetricOrder().map {
+                LayoutOrdering.normalizedMetricOrder($0, registry: registry)
+            } ?? LayoutOrdering.defaultMetricOrder(registry: registry)
 
         let savedPins = persistence.loadPins().map { Set($0).filter { registry.descriptor(id: $0) != nil } }
-        let pins = savedPins.map { $0.union(newCardIDs.flatMap(defaultPins(forCard:))) }
+        let pins =
+            savedPins.map { $0.union(newCardIDs.flatMap(defaultPins(forCard:))) }
             ?? Set(registry.providers.flatMap { defaultPins(forCard: $0.id) })
         pinnedMetricIDs = pins.filter { registry.descriptor(id: $0) != nil && !hiddenMetricIDs.contains($0) }
         if let savedPins, pinnedMetricIDs != savedPins { persistPins() }
@@ -123,7 +125,8 @@ final class LayoutStore {
     func pinDenialReason(_ descriptorID: String) -> String? {
         guard !canPin(descriptorID) else { return nil }
         if let providerID = registry.descriptor(id: descriptorID)?.providerID,
-           pinnedCount(forProvider: providerID) >= Self.maxPinsPerProvider {
+            pinnedCount(forProvider: providerID) >= Self.maxPinsPerProvider
+        {
             return "Up to \(Self.maxPinsPerProvider) stars per provider"
         }
         return nil
@@ -156,7 +159,9 @@ final class LayoutStore {
     }
 
     func hide(_ descriptorID: String) {
-        guard registry.descriptor(id: descriptorID) != nil, hiddenMetricIDs.insert(descriptorID).inserted else { return }
+        guard registry.descriptor(id: descriptorID) != nil, hiddenMetricIDs.insert(descriptorID).inserted else {
+            return
+        }
         persistHidden()
         if pinnedMetricIDs.remove(descriptorID) != nil { persistPins() }
     }

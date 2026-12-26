@@ -71,11 +71,24 @@ two defaults with the owner before choosing — never pick silently:
 ### macOS
 
 ```sh
+swift format --in-place --recursive Sources Tests
 swift format lint --strict --recursive Sources Tests
 swift build
 script/test_quiet.sh [--filter <Suite>]
 ./script/build_and_run.sh verify
 ```
+
+Before code signing begins, `.github/workflows/release.yml` runs the macOS release pre-flight checks
+against the release tag. Run the same checks locally before tagging:
+
+```sh
+python3 script/check_hygiene.py
+swift test # or script/test_quiet.sh on an active Mac
+```
+
+`script/release.sh` bounds both `xcrun notarytool submit --wait` calls with `--timeout "${NOTARY_TIMEOUT:-20m}"`,
+and `.github/workflows/release.yml` validates `dist/SHA256SUMS.txt` via `shasum -a 256 -c SHA256SUMS.txt`
+in both `build` and `publish`.
 
 `script/test_quiet.sh` is the only way to run the tests on a Mac someone is using: the suite hosts real
 windows, and the script runs it niced, keeps it from taking the keyboard or the screen, and fails the
@@ -93,11 +106,11 @@ Requires Temurin Java 17 (matches `.github/workflows/android-companion.yml`):
 
 ```sh
 cd Android
-./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :AndroidSharedUI:lintDebug :app:assembleDebug
+./gradlew --no-daemon :app:spotlessApply :AndroidSharedUI:spotlessApply
+./gradlew --no-daemon :app:spotlessCheck :AndroidSharedUI:spotlessCheck :app:detekt :AndroidSharedUI:detekt :app:testDebugUnitTest :app:lintDebug :AndroidSharedUI:lintDebug :app:assembleDebug
 ```
 
-Runs all Robolectric unit tests, strict Android lint (including `AndroidSharedUI`), and debug APK
-assembly, writing Roborazzi screenshots under `Android/app/screenshots/`.
+Runs Spotless (ktlint via root `.editorconfig`), Detekt (`config/detekt/detekt.yml`), strict Kotlin compilation (`allWarningsAsErrors`), all Robolectric unit tests, strict Android lint (including `AndroidSharedUI`), and debug APK assembly, writing Roborazzi screenshots under `Android/app/screenshots/`. Release builds also run `:app:lintRelease :AndroidSharedUI:lintRelease`.
 
 ### Android Standalone (`AndroidStandalone/`)
 
@@ -105,11 +118,11 @@ Requires Temurin Java 17 (matches `.github/workflows/android-mobile.yml`):
 
 ```sh
 cd AndroidStandalone
-./gradlew --no-daemon :core:test :app:testDebugUnitTest :app:lintDebug :AndroidSharedUI:lintDebug :app:assembleDebug
+./gradlew --no-daemon :core:spotlessApply :app:spotlessApply :AndroidSharedUI:spotlessApply
+./gradlew --no-daemon :core:spotlessCheck :app:spotlessCheck :AndroidSharedUI:spotlessCheck :core:detekt :app:detekt :AndroidSharedUI:detekt :core:test :app:testDebugUnitTest :app:lintDebug :AndroidSharedUI:lintDebug :app:assembleDebug
 ```
 
-Runs core JVM tests, Robolectric Compose tests, strict Android lint (including `AndroidSharedUI`),
-and debug APK assembly.
+Runs Spotless (ktlint via root `.editorconfig`), Detekt (`config/detekt/detekt.yml`), strict Kotlin compilation (`allWarningsAsErrors`), core JVM tests, Robolectric Compose tests, strict Android lint (including `AndroidSharedUI`), and debug APK assembly. Release builds also run `:app:lintRelease :AndroidSharedUI:lintRelease`.
 
 ### Windows, CLI, and QuotaRouter (`Windows/`)
 

@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import OpenUsage
 
 final class RetainedProviderUsageTests: XCTestCase {
@@ -7,12 +8,13 @@ final class RetainedProviderUsageTests: XCTestCase {
             "copilot_plan": "pro",
             "quota_snapshots": [
                 "premium_interactions": ["entitlement": 100, "remaining": 75]
-            ]
+            ],
         ])
 
         XCTAssertEqual(mapped.plan, "Pro")
-        guard case .progress(_, let used, let limit, _, _, _) =
-            mapped.lines.first(where: { $0.label == "Credits" })
+        guard
+            case .progress(_, let used, let limit, _, _, _) =
+                mapped.lines.first(where: { $0.label == "Credits" })
         else { return XCTFail("expected Credits meter") }
         XCTAssertEqual(used, 25)
         XCTAssertEqual(limit, 100)
@@ -22,7 +24,9 @@ final class RetainedProviderUsageTests: XCTestCase {
         let response = HTTPResponse(
             statusCode: 200,
             headers: [:],
-            body: Data(#"{"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":"2026-07-03T04:01:09Z","end":"2026-07-10T04:01:09Z"},"creditUsagePercent":37.5,"onDemandCap":{"val":2500}}}"#.utf8)
+            body: Data(
+                #"{"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":"2026-07-03T04:01:09Z","end":"2026-07-10T04:01:09Z"},"creditUsagePercent":37.5,"onDemandCap":{"val":2500}}}"#
+                    .utf8)
         )
 
         let mapped = try GrokUsageMapper.mapCreditsConfig(response)
@@ -43,13 +47,16 @@ final class RetainedProviderUsageTests: XCTestCase {
     }
 
     func testOllamaMapperKeepsProviderReturnedMonthlyDollarLimit() throws {
-        let lines = try OllamaUsageMapper.balanceLines(Data(#"""
-        {"included":{"allowance_usd":100,"balance_usd":72.5,
-          "period":{"from":"2026-06-01T00:00:00Z","until":"2026-07-01T00:00:00Z"}}}
-        """#.utf8))
+        let lines = try OllamaUsageMapper.balanceLines(
+            Data(
+                #"""
+                {"included":{"allowance_usd":100,"balance_usd":72.5,
+                  "period":{"from":"2026-06-01T00:00:00Z","until":"2026-07-01T00:00:00Z"}}}
+                """#.utf8))
 
-        guard case .progress(_, let used, let limit, let format, _, _) =
-            lines.first(where: { $0.label == "Monthly" })
+        guard
+            case .progress(_, let used, let limit, let format, _, _) =
+                lines.first(where: { $0.label == "Monthly" })
         else { return XCTFail("expected Monthly meter") }
         XCTAssertEqual(used, 27.5)
         XCTAssertEqual(limit, 100)

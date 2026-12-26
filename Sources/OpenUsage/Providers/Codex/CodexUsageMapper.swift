@@ -14,24 +14,26 @@ enum CodexUsageMapper {
 
         var lines: [MetricLine] = []
         let rateLimit = body["rate_limit"] as? [String: Any]
-        lines.append(contentsOf: windowLines(
-            rateLimit: rateLimit,
-            labels: (session: "Session", weekly: "Weekly"),
-            headerPercents: (
-                primary: ProviderParse.number(response.header("x-codex-primary-used-percent")),
-                secondary: ProviderParse.number(response.header("x-codex-secondary-used-percent"))
-            ),
-            now: now
-        ))
+        lines.append(
+            contentsOf: windowLines(
+                rateLimit: rateLimit,
+                labels: (session: "Session", weekly: "Weekly"),
+                headerPercents: (
+                    primary: ProviderParse.number(response.header("x-codex-primary-used-percent")),
+                    secondary: ProviderParse.number(response.header("x-codex-secondary-used-percent"))
+                ),
+                now: now
+            ))
 
         lines.append(contentsOf: sparkLines(body: body, now: now))
 
         if let resets = readResetCredits(body: body, resetCredits: resetCredits) {
-            lines.append(.values(
-                label: "Rate Limit Resets",
-                values: [MetricValue(number: Double(resets.count), kind: .count, label: "available")],
-                expiriesAt: resets.expiries
-            ))
+            lines.append(
+                .values(
+                    label: "Rate Limit Resets",
+                    values: [MetricValue(number: Double(resets.count), kind: .count, label: "available")],
+                    expiriesAt: resets.expiries
+                ))
         }
 
         if let remaining = readCreditsRemaining(response: response, body: body) {
@@ -55,12 +57,15 @@ enum CodexUsageMapper {
     ) -> [MetricLine] {
         let slots = [
             (rateLimit?["primary_window"], headerPercents.primary),
-            (rateLimit?["secondary_window"], headerPercents.secondary)
+            (rateLimit?["secondary_window"], headerPercents.secondary),
         ].map { value, headerPercent -> (window: [String: Any], usedPercent: Double?)? in
             guard let window = value as? [String: Any] ?? (headerPercent == nil ? nil : [:]) else { return nil }
             return (window, ProviderParse.number(window["used_percent"]) ?? headerPercent)
         }
-        let meters = [(label: labels.session, periodMs: MetricPeriod.sessionMs), (label: labels.weekly, periodMs: MetricPeriod.weekMs)]
+        let meters = [
+            (label: labels.session, periodMs: MetricPeriod.sessionMs),
+            (label: labels.weekly, periodMs: MetricPeriod.weekMs),
+        ]
         let familiarPeriods = meters.map(\.periodMs)
         return meters.enumerated().compactMap { slot, meter in
             let exact = slots.compactMap { $0 }.first { readPeriodMs($0.window) == meter.periodMs }
@@ -77,7 +82,7 @@ enum CodexUsageMapper {
         guard let rawEntries = body["additional_rate_limits"] as? [Any] else { return [] }
         let entries = rawEntries.compactMap { $0 as? [String: Any] }
         guard let spark = entries.first(where: isSparkEntry),
-              let rateLimit = spark["rate_limit"] as? [String: Any]
+            let rateLimit = spark["rate_limit"] as? [String: Any]
         else {
             return []
         }
@@ -127,7 +132,7 @@ enum CodexUsageMapper {
         let embedded = body["rate_limit_reset_credits"] as? [String: Any]
         let dedicated = resetCredits.flatMap { response -> [String: Any]? in
             guard (200..<300).contains(response.statusCode), let body = ProviderParse.jsonObject(response.body),
-                  availableCount(in: body) != nil
+                availableCount(in: body) != nil
             else { return nil }
             return body
         }
@@ -153,7 +158,8 @@ enum CodexUsageMapper {
 
     private static func availableResetCredits(in source: [String: Any]) -> [(id: String?, expiry: Date?)] {
         guard let credits = source["credits"] as? [[String: Any]] else { return [] }
-        return credits
+        return
+            credits
             .filter { credit in
                 guard let status = credit["status"] as? String else { return true }
                 return status == "available"
@@ -177,8 +183,8 @@ enum CodexUsageMapper {
     static func resetClaimOutcome(from response: HTTPResponse) -> ResetClaimOutcome {
         if ProviderError.isAuthFailure(response) { return .failed(.signInExpired) }
         guard (200..<300).contains(response.statusCode),
-              let body = ProviderParse.jsonObject(response.body),
-              let code = body["code"] as? String
+            let body = ProviderParse.jsonObject(response.body),
+            let code = body["code"] as? String
         else {
             return .failed(.refused)
         }
@@ -204,7 +210,7 @@ enum CodexUsageMapper {
 
     static func formatCodexPlan(_ value: Any?) -> String? {
         guard let raw = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !raw.isEmpty
+            !raw.isEmpty
         else {
             return nil
         }

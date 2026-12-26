@@ -34,15 +34,16 @@ struct DashboardMetricRow: View {
                 resetColumn(reset)
                     .frame(width: DashboardGrid.resetWidth, alignment: .trailing)
             case .value(let text, let severity):
-                figure(AnyView(
-                    Text(text)
-                        .foregroundStyle(Self.figureStyle(severity))
-                        .monospacedDigit()
-                        .lineLimit(1)
-                        .contentTransition(.numericText())
-                        .fixedSize()
-                        .accessibilityValue(Self.expiryAccessibilityValue(severity) ?? "")
-                ))
+                figure(
+                    AnyView(
+                        Text(text)
+                            .foregroundStyle(Self.figureStyle(severity))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .contentTransition(.numericText())
+                            .fixedSize()
+                            .accessibilityValue(Self.expiryAccessibilityValue(severity) ?? "")
+                    ))
                 Spacer(minLength: 0)
             }
         }

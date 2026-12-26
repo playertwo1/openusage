@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import OpenUsage
 
 final class AccountInitialsTests: XCTestCase {
@@ -15,7 +16,8 @@ final class AccountInitialsTests: XCTestCase {
         func group(_ id: String, _ label: String) -> ProviderMetrics {
             let provider = Provider(id: id, kind: id.hasPrefix("codex") ? .codex : .claude, accountLabel: label)
             let sample = WidgetData(title: "Session", kind: .percent, used: 10, limit: 100)
-            let descriptor = WidgetDescriptor(provider: provider, key: "session", metricLabel: "Session", sample: sample)
+            let descriptor = WidgetDescriptor(
+                provider: provider, key: "session", metricLabel: "Session", sample: sample)
             return ProviderMetrics(provider: provider, metrics: [descriptor])
         }
         let content = MenuBarContentBuilder.build(

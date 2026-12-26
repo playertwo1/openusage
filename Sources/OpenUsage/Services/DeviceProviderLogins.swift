@@ -7,7 +7,9 @@ struct CopilotLogin: ProviderLogin {
     static let scopes = "read:user"
     var http: any HTTPClient = URLSessionHTTPClient()
 
-    func login(prompt: @Sendable (LoginPrompt) async -> Void, pastedCode: AsyncStream<String>) async throws -> (label: String, credential: AccountCredential) {
+    func login(prompt: @Sendable (LoginPrompt) async -> Void, pastedCode: AsyncStream<String>) async throws -> (
+        label: String, credential: AccountCredential
+    ) {
         let token = try await deviceAuthorization(
             provider: "GitHub",
             startURL: URL(string: "https://github.com/login/device/code")!,
@@ -20,16 +22,22 @@ struct CopilotLogin: ProviderLogin {
             prompt: prompt
         )
         let profileURL = URL(string: "https://api.github.com/user")!
-        let profile = try await LoginHTTP.get(profileURL, bearerToken: token.accessToken, using: http, headers: [
-            "Accept": "application/vnd.github+json",
-            "User-Agent": "OpenUsage",
-            "X-GitHub-Api-Version": "2022-11-28"
-        ])
+        let profile = try await LoginHTTP.get(
+            profileURL, bearerToken: token.accessToken, using: http,
+            headers: [
+                "Accept": "application/vnd.github+json",
+                "User-Agent": "OpenUsage",
+                "X-GitHub-Api-Version": "2022-11-28",
+            ])
         let user = try LoginHTTP.decode(GitHubUser.self, from: profile)
-        return (user.login, .oauth(OAuthTokens(
-            accessToken: token.accessToken,
-            extras: [OAuthTokens.identityKey: user.id.map { "github:\($0)" } ?? "github:\(user.login)"]
-        )))
+        return (
+            user.login,
+            .oauth(
+                OAuthTokens(
+                    accessToken: token.accessToken,
+                    extras: [OAuthTokens.identityKey: user.id.map { "github:\($0)" } ?? "github:\(user.login)"]
+                ))
+        )
     }
 }
 
@@ -39,7 +47,9 @@ struct GrokLogin: ProviderLogin {
     static let scopes = "openid profile email offline_access grok-cli:access api:access"
     var http: any HTTPClient = URLSessionHTTPClient()
 
-    func login(prompt: @Sendable (LoginPrompt) async -> Void, pastedCode: AsyncStream<String>) async throws -> (label: String, credential: AccountCredential) {
+    func login(prompt: @Sendable (LoginPrompt) async -> Void, pastedCode: AsyncStream<String>) async throws -> (
+        label: String, credential: AccountCredential
+    ) {
         let token = try await deviceAuthorization(
             provider: "xAI",
             startURL: URL(string: "https://auth.x.ai/oauth2/device/code")!,
@@ -51,19 +61,25 @@ struct GrokLogin: ProviderLogin {
             prompt: prompt
         )
         let claims = token.accessToken.jwtPayload(as: GrokIDClaims.self)
-        return (claims?.email ?? "Grok Account", .oauth(OAuthTokens(
-            accessToken: token.accessToken,
-            refreshToken: token.refreshToken,
-            expiresAt: token.expiry,
-            extras: (claims?.sub ?? claims?.email).map { [OAuthTokens.identityKey: $0] } ?? [:]
-        )))
+        return (
+            claims?.email ?? "Grok Account",
+            .oauth(
+                OAuthTokens(
+                    accessToken: token.accessToken,
+                    refreshToken: token.refreshToken,
+                    expiresAt: token.expiry,
+                    extras: (claims?.sub ?? claims?.email).map { [OAuthTokens.identityKey: $0] } ?? [:]
+                ))
+        )
     }
 }
 
 struct CursorLogin: ProviderLogin {
     var http: any HTTPClient = URLSessionHTTPClient()
 
-    func login(prompt: @Sendable (LoginPrompt) async -> Void, pastedCode: AsyncStream<String>) async throws -> (label: String, credential: AccountCredential) {
+    func login(prompt: @Sendable (LoginPrompt) async -> Void, pastedCode: AsyncStream<String>) async throws -> (
+        label: String, credential: AccountCredential
+    ) {
         let pkce = PKCE.generate()
         let uuid = UUID().uuidString
         var components = URLComponents(string: "https://cursor.com/loginDeepControl")!
@@ -71,7 +87,7 @@ struct CursorLogin: ProviderLogin {
             URLQueryItem(name: "challenge", value: pkce.challenge),
             URLQueryItem(name: "uuid", value: uuid),
             URLQueryItem(name: "mode", value: "login"),
-            URLQueryItem(name: "redirectTarget", value: "cli")
+            URLQueryItem(name: "redirectTarget", value: "cli"),
         ]
         guard let authorizeURL = components.url else { throw LoginError.invalidResponse }
         await prompt(.browser(authorizeURL, acceptsPastedCode: false))
@@ -79,32 +95,39 @@ struct CursorLogin: ProviderLogin {
             var poll = URLComponents(string: "https://api2.cursor.sh/auth/poll")!
             poll.queryItems = [
                 URLQueryItem(name: "uuid", value: uuid),
-                URLQueryItem(name: "verifier", value: pkce.verifier)
+                URLQueryItem(name: "verifier", value: pkce.verifier),
             ]
             guard let url = poll.url else { return .failed("Cursor sign-in URL was invalid.") }
             let response = try await LoginHTTP.get(url, using: http)
             if (200..<300).contains(response.statusCode),
-               let token = try? LoginHTTP.decode(CursorTokenResponse.self, from: response),
-               !token.accessToken.isEmpty, !token.refreshToken.isEmpty {
+                let token = try? LoginHTTP.decode(CursorTokenResponse.self, from: response),
+                !token.accessToken.isEmpty, !token.refreshToken.isEmpty
+            {
                 return .complete(token)
             }
             if response.statusCode == 404 || response.statusCode == 202 { return .pending }
             return .failed("Cursor sign-in failed.")
         }
         let userID = CursorUsageClient.session(from: token.accessToken)?.userID
-        return ("Cursor Account", .oauth(OAuthTokens(
-            accessToken: token.accessToken,
-            refreshToken: token.refreshToken,
-            expiresAt: ProviderParse.jwtExpiry(token.accessToken),
-            extras: userID.map { [OAuthTokens.identityKey: "cursor:\($0)"] } ?? [:]
-        )))
+        return (
+            "Cursor Account",
+            .oauth(
+                OAuthTokens(
+                    accessToken: token.accessToken,
+                    refreshToken: token.refreshToken,
+                    expiresAt: ProviderParse.jwtExpiry(token.accessToken),
+                    extras: userID.map { [OAuthTokens.identityKey: "cursor:\($0)"] } ?? [:]
+                ))
+        )
     }
 }
 
 struct APIKeyLogin: ProviderLogin {
     let kind: ProviderKind
 
-    func login(prompt: @Sendable (LoginPrompt) async -> Void, pastedCode: AsyncStream<String>) async throws -> (label: String, credential: AccountCredential) {
+    func login(prompt: @Sendable (LoginPrompt) async -> Void, pastedCode: AsyncStream<String>) async throws -> (
+        label: String, credential: AccountCredential
+    ) {
         var iterator = pastedCode.makeAsyncIterator()
         guard let value = await iterator.next() else { throw LoginError.cancelled }
         let key = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -138,18 +161,21 @@ private func deviceAuthorization(
     http: any HTTPClient,
     prompt: @Sendable (LoginPrompt) async -> Void
 ) async throws -> OAuthTokenResponse {
-    let start = try await LoginHTTP.postForm(startURL, fields: ["client_id": clientID, "scope": scopes], using: http, headers: headers)
+    let start = try await LoginHTTP.postForm(
+        startURL, fields: ["client_id": clientID, "scope": scopes], using: http, headers: headers)
     let device = try LoginHTTP.decode(DeviceCode.self, from: start)
     guard let verificationURL = URL(string: device.verificationURI), verificationURL.scheme == "https" else {
         throw LoginError.invalidResponse
     }
     await prompt(.deviceCode(userCode: device.userCode, verificationURL: verificationURL))
     return try await DeviceCodePoller.poll(interval: device.interval ?? 5, expiresIn: TimeInterval(device.expiresIn)) {
-        let response = try await LoginHTTP.postForm(tokenURL, fields: [
-            "client_id": clientID,
-            "device_code": device.deviceCode,
-            "grant_type": "urn:ietf:params:oauth:grant-type:device_code"
-        ], using: http, headers: headers)
+        let response = try await LoginHTTP.postForm(
+            tokenURL,
+            fields: [
+                "client_id": clientID,
+                "device_code": device.deviceCode,
+                "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+            ], using: http, headers: headers)
         if let token = try? JSONDecoder().decode(OAuthTokenResponse.self, from: response.body) {
             return .complete(token)
         }

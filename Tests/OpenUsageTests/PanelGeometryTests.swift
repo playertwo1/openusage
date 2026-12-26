@@ -1,5 +1,6 @@
 import AppKit
 import XCTest
+
 @testable import OpenUsage
 
 final class PanelGeometryTests: XCTestCase {
@@ -48,11 +49,15 @@ final class PanelGeometryTests: XCTestCase {
     }
 
     func testTheDashboardsFloorSitsUnderAOneRowCard() {
-        let oneRowCard = 2 * PanelMetrics.margin + DashboardGrid.headerHeight + DashboardGrid.headerGap
+        let oneRowCard =
+            2 * PanelMetrics.margin + DashboardGrid.headerHeight + DashboardGrid.headerGap
             + 2 * DashboardGrid.cardPadding + DashboardGrid.captionHeight + DashboardGrid.rowHeight
         let footer: CGFloat = 52
         XCTAssertLessThanOrEqual(PanelGeometry.minimumHeight(for: .dashboard), oneRowCard + footer)
-        XCTAssertEqual(PanelGeometry.clampedHeight(oneRowCard + footer, minimum: PanelGeometry.minimumHeight(for: .dashboard), maximum: 700), oneRowCard + footer)
+        XCTAssertEqual(
+            PanelGeometry.clampedHeight(
+                oneRowCard + footer, minimum: PanelGeometry.minimumHeight(for: .dashboard), maximum: 700),
+            oneRowCard + footer)
         XCTAssertEqual(PanelGeometry.minimumHeight(for: .accounts), 200)
         XCTAssertEqual(PanelGeometry.minimumHeight(for: .settings), 200)
     }
