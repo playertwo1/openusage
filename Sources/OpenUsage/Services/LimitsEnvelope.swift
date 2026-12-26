@@ -85,7 +85,7 @@ enum LimitsEnvelope {
 
             switch (resource.source, line) {
             case (.progress, .progress(_, let rawUsed, let rawLimit, _, let reset, let periodMs)),
-                 (.progressOrValue, .progress(_, let rawUsed, let rawLimit, _, let reset, let periodMs)):
+                (.progressOrValue, .progress(_, let rawUsed, let rawLimit, _, let reset, let periodMs)):
                 let boundedLimit = max(0, rawLimit)
                 let boundedUsed = max(0, rawUsed)
                 used = resource.kind == .consumption ? boundedUsed : nil
@@ -97,10 +97,12 @@ enum LimitsEnvelope {
                 windowSeconds = periodMs.map { Double($0) / 1_000 }
 
             case (.value(let expectedKind, let expectedLabel), .values(_, let values, let expiries)),
-                 (.progressOrValue(let expectedKind, let expectedLabel), .values(_, let values, let expiries)):
-                guard let metric = values.first(where: { value in
-                    value.kind == expectedKind && (expectedLabel == nil || value.label == expectedLabel)
-                }) else { return nil }
+                (.progressOrValue(let expectedKind, let expectedLabel), .values(_, let values, let expiries)):
+                guard
+                    let metric = values.first(where: { value in
+                        value.kind == expectedKind && (expectedLabel == nil || value.label == expectedLabel)
+                    })
+                else { return nil }
                 if resource.kind == .balance {
                     available = metric.number
                 } else {

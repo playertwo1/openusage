@@ -35,6 +35,7 @@ enum ProviderError: Error, LocalizedError, Equatable {
     }
 
     static func failed(_ response: HTTPResponse, now: Date = Date()) -> ProviderError {
-        response.statusCode == 429 ? .rateLimited(retryAfter: response.retryAfter(now: now)) : .requestFailed(response.statusCode)
+        response.statusCode == 429
+            ? .rateLimited(retryAfter: response.retryAfter(now: now)) : .requestFailed(response.statusCode)
     }
 }

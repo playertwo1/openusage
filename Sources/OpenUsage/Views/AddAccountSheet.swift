@@ -66,9 +66,12 @@ private struct ProviderChoiceStep: View {
         .frame(height: CGFloat(ProviderKind.allCases.count) * 28 + 20)
         .padding(.horizontal, 20)
         .focused($isListFocused)
-        .contextMenu(forSelectionType: ProviderKind.self, menu: { _ in }, primaryAction: { providers in
-            if let provider = providers.first { flow.choose(provider) }
-        })
+        .contextMenu(
+            forSelectionType: ProviderKind.self, menu: { _ in },
+            primaryAction: { providers in
+                if let provider = providers.first { flow.choose(provider) }
+            }
+        )
         .onAppear { isListFocused = true }
         HStack {
             Spacer()

@@ -17,18 +17,19 @@ struct CopilotUsageClient: Sendable {
             throw ProviderError.invalidResponse
         }
 
-        return try await http.send(HTTPRequest(
-            method: "GET",
-            url: url,
-            headers: [
-                "Authorization": "token \(token)",
-                "Accept": "application/json",
-                "Editor-Version": "vscode/1.96.2",
-                "Editor-Plugin-Version": "copilot-chat/0.26.7",
-                "User-Agent": "GitHubCopilotChat/0.26.7",
-                "X-Github-Api-Version": "2025-04-01"
-            ],
-            timeout: 15
-        ))
+        return try await http.send(
+            HTTPRequest(
+                method: "GET",
+                url: url,
+                headers: [
+                    "Authorization": "token \(token)",
+                    "Accept": "application/json",
+                    "Editor-Version": "vscode/1.96.2",
+                    "Editor-Plugin-Version": "copilot-chat/0.26.7",
+                    "User-Agent": "GitHubCopilotChat/0.26.7",
+                    "X-Github-Api-Version": "2025-04-01",
+                ],
+                timeout: 15
+            ))
     }
 }

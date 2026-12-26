@@ -14,12 +14,17 @@ struct RefreshBackoff: Equatable {
         let failures = previous?.failures ?? 0
         switch failure.kind {
         case .unreachable:
-            return RefreshBackoff(failures: failures, retryAt: now + RefreshSetting.failureBackoffBase, providerAsked: false, message: failure.message)
+            return RefreshBackoff(
+                failures: failures, retryAt: now + RefreshSetting.failureBackoffBase, providerAsked: false,
+                message: failure.message)
         case .refused:
-            return RefreshBackoff(failures: failures + 1, retryAt: now + delay(failures: failures + 1), providerAsked: false, message: failure.message)
+            return RefreshBackoff(
+                failures: failures + 1, retryAt: now + delay(failures: failures + 1), providerAsked: false,
+                message: failure.message)
         case .rateLimited(let retryAfter):
             let wait = retryAfter ?? delay(failures: failures + 1)
-            return RefreshBackoff(failures: failures + 1, retryAt: now + wait, providerAsked: true, message: failure.message)
+            return RefreshBackoff(
+                failures: failures + 1, retryAt: now + wait, providerAsked: true, message: failure.message)
         }
     }
 

@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import OpenUsage
 
 @MainActor
@@ -20,21 +21,25 @@ final class ClaudeResetClaimTests: XCTestCase {
 
         let request = try XCTUnwrap(http.requests.first)
         XCTAssertEqual(request.method, "POST")
-        XCTAssertEqual(request.url.absoluteString, "https://api.anthropic.com/api/organizations/\(Self.orgUUID)/reset_rate_limits")
+        XCTAssertEqual(
+            request.url.absoluteString, "https://api.anthropic.com/api/organizations/\(Self.orgUUID)/reset_rate_limits")
         XCTAssertEqual(request.timeout, 25)
         XCTAssertEqual(request.headers["Authorization"], "Bearer token-a")
         XCTAssertEqual(request.headers["anthropic-beta"], "oauth-2025-04-20")
         XCTAssertEqual(request.headers["Content-Type"], "application/json")
         XCTAssertEqual(request.headers["User-Agent"], "claude-cli/2.1.294 (external, cli)")
         let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.body)) as? [String: String])
-        XCTAssertEqual(payload, [
-            "program": "cedar_ember", "grant_id": "opus55-launch-promax-20260921", "request_id": Self.requestID
-        ])
+        XCTAssertEqual(
+            payload,
+            [
+                "program": "cedar_ember", "grant_id": "opus55-launch-promax-20260921", "request_id": Self.requestID,
+            ])
     }
 
     func testOutcomeTable() {
         func outcome(_ json: String, status: Int = 200) -> ResetClaimOutcome {
-            ClaudeUsageMapper.resetClaimOutcome(from: HTTPResponse(statusCode: status, headers: [:], body: Data(json.utf8)))
+            ClaudeUsageMapper.resetClaimOutcome(
+                from: HTTPResponse(statusCode: status, headers: [:], body: Data(json.utf8)))
         }
         let cooldown = OpenUsageISO8601.date(from: "2026-10-18T13:00:00Z")!
         XCTAssertEqual(outcome(#"{"result":"reset","resets_left":0,"cleared":["five_hour","seven_day"]}"#), .success)
@@ -46,9 +51,12 @@ final class ClaudeResetClaimTests: XCTestCase {
         }
         XCTAssertEqual(outcome(#"{"result":"reset_unconfirmed"}"#), .unconfirmed)
         XCTAssertEqual(outcome(#"{"result":"unavailable","reason":"stamp_indeterminate"}"#), .unconfirmed)
-        XCTAssertEqual(outcome(#"{"result":"cooldown","cooldown_until":"2026-10-18T13:00:00Z"}"#), .unavailableNow(until: cooldown))
+        XCTAssertEqual(
+            outcome(#"{"result":"cooldown","cooldown_until":"2026-10-18T13:00:00Z"}"#), .unavailableNow(until: cooldown)
+        )
         XCTAssertEqual(outcome(#"{"result":"unavailable","reason":"paused"}"#), .unavailableNow(until: nil))
-        XCTAssertEqual(outcome(#"{"result":"unavailable","reason":"low_priority_active"}"#), .unavailableNow(until: nil))
+        XCTAssertEqual(
+            outcome(#"{"result":"unavailable","reason":"low_priority_active"}"#), .unavailableNow(until: nil))
         XCTAssertEqual(outcome(#"{"result":"unavailable","reason":"not_authorized"}"#), .failed(.refused))
         XCTAssertEqual(outcome(#"{"result":"something_new"}"#), .failed(.refused))
         XCTAssertEqual(outcome("not json"), .failed(.refused))
@@ -56,7 +64,8 @@ final class ClaudeResetClaimTests: XCTestCase {
         XCTAssertEqual(outcome(#"{"result":"reset"}"#, status: 500), .failed(.refused))
         XCTAssertEqual(outcome("", status: 401), .failed(.signInExpired))
         XCTAssertEqual(outcome("", status: 403), .failed(.signInExpired))
-        let scopeRefusal = #"{"type":"error","error":{"type":"permission_error","message":"OAuth token does not meet scope requirement user:inference"}}"#
+        let scopeRefusal =
+            #"{"type":"error","error":{"type":"permission_error","message":"OAuth token does not meet scope requirement user:inference"}}"#
         XCTAssertEqual(outcome(scopeRefusal, status: 403), .failed(.notPermitted))
     }
 
@@ -82,7 +91,9 @@ final class ClaudeResetClaimTests: XCTestCase {
     }
 
     func testClaimSpendsNextGrantWithTheAccountsLoginAndUpdatesTheRowFromItsAnswer() async throws {
-        let http = makeHTTP(claim: { _ in Self.json(#"{"result":"reset","resets_left":0,"cleared":["five_hour","seven_day"]}"#) })
+        let http = makeHTTP(claim: { _ in
+            Self.json(#"{"result":"reset","resets_left":0,"cleared":["five_hour","seven_day"]}"#)
+        })
         let runtime = try makeRuntime(http: http)
         await prime(runtime)
         let service = try XCTUnwrap(runtime.resetClaimService { .refreshed })
@@ -94,7 +105,8 @@ final class ClaudeResetClaimTests: XCTestCase {
 
         XCTAssertEqual(outcome, .success)
         let sent = http.requests.dropFirst(readsBefore)
-        XCTAssertEqual(sent.map(\.url.path), ["/api/organizations/\(Self.orgUUID)/reset_rate_limits"], "no grants or profile read")
+        XCTAssertEqual(
+            sent.map(\.url.path), ["/api/organizations/\(Self.orgUUID)/reset_rate_limits"], "no grants or profile read")
         XCTAssertEqual(sent.first?.headers["Authorization"], "Bearer token-a")
         XCTAssertEqual(try requestID(sent[sent.startIndex]), Self.requestID)
         XCTAssertEqual(runtime.resetClaimService { .refreshed }?.isClaimable, false)
@@ -112,7 +124,9 @@ final class ClaudeResetClaimTests: XCTestCase {
         _ = await runtime.claimClaudeResetGrant(redeemRequestID: Self.requestID)
         _ = await runtime.claimClaudeResetGrant(redeemRequestID: "second-confirm")
 
-        XCTAssertEqual(http.requests.filter { $0.url.path == "/api/oauth/profile" }.count, 2, "the slot's read and one at claim time")
+        XCTAssertEqual(
+            http.requests.filter { $0.url.path == "/api/oauth/profile" }.count, 2,
+            "the slot's read and one at claim time")
     }
 
     func testClaimRefreshesAnExpiredTokenAndSavesItFirst() async throws {
@@ -147,7 +161,8 @@ final class ClaudeResetClaimTests: XCTestCase {
     }
 
     func testScopeRefusedClaimSaysTheSignInCantUseResetsAndKeepsTheCheck() async throws {
-        let refusal = #"{"type":"error","error":{"type":"permission_error","message":"OAuth token does not meet scope requirement user:inference"}}"#
+        let refusal =
+            #"{"type":"error","error":{"type":"permission_error","message":"OAuth token does not meet scope requirement user:inference"}}"#
         let http = makeHTTP(claim: { _ in HTTPResponse(statusCode: 403, headers: [:], body: Data(refusal.utf8)) })
         let runtime = try makeRuntime(http: http)
         await prime(runtime)
@@ -358,7 +373,7 @@ final class ClaudeResetClaimTests: XCTestCase {
         let cases: [(String, ResetClaimOutcome)] = [
             (#"{"result":"not_limited"}"#, .nothingToReset),
             (#"{"result":"unavailable","reason":"no_grant"}"#, .noCredit),
-            (#"{"result":"unavailable","reason":"paused"}"#, .unavailableNow(until: nil))
+            (#"{"result":"unavailable","reason":"paused"}"#, .unavailableNow(until: nil)),
         ]
         for (payload, expected) in cases {
             runtime.claude.session?.resetGrants.unsettledClaim = ("opus55-launch-promax-20260921", "prior-request")
@@ -372,10 +387,12 @@ final class ClaudeResetClaimTests: XCTestCase {
     }
 
     func testNoClaimWithoutAClaimableGrant() async throws {
-        let http = makeHTTP(grants: #"{"eligible":false,"ineligible_reason":"tier","grants":[]}"#, claim: { _ in
-            XCTFail("must not claim")
-            return HTTPResponse(statusCode: 500, headers: [:], body: Data())
-        })
+        let http = makeHTTP(
+            grants: #"{"eligible":false,"ineligible_reason":"tier","grants":[]}"#,
+            claim: { _ in
+                XCTFail("must not claim")
+                return HTTPResponse(statusCode: 500, headers: [:], body: Data())
+            })
         let runtime = try makeRuntime(http: http)
         await prime(runtime)
 
@@ -405,7 +422,9 @@ final class ClaudeResetClaimTests: XCTestCase {
         let outcome = await runtime.claimClaudeResetGrant(redeemRequestID: Self.requestID)
 
         XCTAssertEqual(outcome, .nothingToReset)
-        XCTAssertNotNil(runtime.claude.session?.resetGrants.check?.status, "a refused claim changed nothing, so the hourly check stands")
+        XCTAssertNotNil(
+            runtime.claude.session?.resetGrants.check?.status,
+            "a refused claim changed nothing, so the hourly check stands")
     }
 
     func testFailedClaimKeepsTheCheck() async throws {
@@ -429,7 +448,9 @@ final class ClaudeResetClaimTests: XCTestCase {
                     ? Self.json(#"{"cedar_ember":\#(grants)}"#)
                     : Self.json(#"{"five_hour":{"utilization":100,"resets_at":"2099-01-01T00:00:00.000Z"}}"#)
             case "/api/oauth/profile":
-                return Self.json(#"{"account":{"uuid":"acct"},"organization":{"uuid":"\#(Self.orgUUID)","organization_type":"claude_max"}}"#)
+                return Self.json(
+                    #"{"account":{"uuid":"acct"},"organization":{"uuid":"\#(Self.orgUUID)","organization_type":"claude_max"}}"#
+                )
             case "/v1/oauth/token":
                 return Self.json(#"{"access_token":"token-b","refresh_token":"refresh-b","expires_in":3600}"#)
             case "/api/organizations/\(Self.orgUUID)/reset_rate_limits":
@@ -441,7 +462,9 @@ final class ClaudeResetClaimTests: XCTestCase {
     }
 
     private func prime(_ runtime: AccountProviderRuntime) async {
-        guard case .success(let snapshot) = await runtime.refresh() else { return XCTFail("the priming refresh failed") }
+        guard case .success(let snapshot) = await runtime.refresh() else {
+            return XCTFail("the priming refresh failed")
+        }
         _ = await runtime.refreshHourlyReads(of: snapshot)
     }
 

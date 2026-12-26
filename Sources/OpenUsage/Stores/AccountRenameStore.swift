@@ -30,8 +30,9 @@ final class AccountRenameStore {
         guard let open = close(edit) else { return }
         let label = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !label.isEmpty,
-              let account = accounts.account(cardID: open.providerID),
-              account.label != label else { return }
+            let account = accounts.account(cardID: open.providerID),
+            account.label != label
+        else { return }
         accounts.rename(account.id, to: label)
     }
 

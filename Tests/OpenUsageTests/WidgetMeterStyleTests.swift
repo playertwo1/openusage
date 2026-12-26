@@ -1,14 +1,17 @@
 import XCTest
+
 @testable import OpenUsage
 
 @MainActor
 final class WidgetMeterStyleTests: XCTestCase {
     func testMeterStyleFlipsEveryBoundedFormat() async {
-        let cases: [(name: String, format: ProgressFormat, used: Double, limit: Double, remaining: String, consumed: String)] = [
-            ("percent", .percent, 80, 100, "20%", "80%"),
-            ("dollars", .dollars, 80, 100, "$20", "$80"),
-            ("count", .count(suffix: "credits"), 320, 1_000, "680", "320")
-        ]
+        let cases:
+            [(name: String, format: ProgressFormat, used: Double, limit: Double, remaining: String, consumed: String)] =
+                [
+                    ("percent", .percent, 80, 100, "20%", "80%"),
+                    ("dollars", .dollars, 80, 100, "$20", "$80"),
+                    ("count", .count(suffix: "credits"), 320, 1_000, "680", "320"),
+                ]
 
         for item in cases {
             let (store, descriptor) = await makeRefreshedStore(
@@ -79,9 +82,13 @@ final class WidgetMeterStyleTests: XCTestCase {
             snapshot: ProviderSnapshot(
                 providerID: provider.id,
                 displayName: provider.displayName,
-                lines: [.values(label: "Today", values: [
-                    MetricValue(number: 42.50, kind: .dollars)
-                ])]
+                lines: [
+                    .values(
+                        label: "Today",
+                        values: [
+                            MetricValue(number: 42.50, kind: .dollars)
+                        ])
+                ]
             )
         )
         let store = WidgetDataStore.forTesting([runtime], defaults: isolatedDefaults())
@@ -175,6 +182,5 @@ final class WidgetMeterStyleTests: XCTestCase {
             defaults: defaults
         )
     }
-
 
 }

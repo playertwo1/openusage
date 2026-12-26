@@ -1,56 +1,61 @@
 import XCTest
+
 @testable import OpenUsage
 
 @MainActor
 final class CursorMetricsTests: XCTestCase {
     /// A JWT whose subject carries the user id the cursor.com cookie endpoints need.
-    nonisolated private static let accessToken = "e30." + Data(#"{"sub":"auth0|user_fake"}"#.utf8).base64EncodedString()
+    nonisolated private static let accessToken =
+        "e30."
+        + Data(#"{"sub":"auth0|user_fake"}"#.utf8).base64EncodedString()
         .replacingOccurrences(of: "=", with: "") + ".sig"
 
     nonisolated private static let individualUsage = #"""
-    {"autoBucketModels":["fake-model"],"autoModelSelectedDisplayMessage":"fake","billingCycleEnd":"1764547200000",
-     "billingCycleStart":"1761955200000","displayMessage":"fake","displayThreshold":50,"enabled":true,
-     "namedModelSelectedDisplayMessage":"fake",
-     "planUsage":{"apiPercentUsed":40,"autoPercentUsed":20,"bonusTooltip":"fake","limit":40000,"remaining":30000,
-                  "remainingBonus":false,"totalPercentUsed":25},
-     "spendLimitUsage":{"individualLimit":50000,"individualRemaining":38000,"limitType":"user"}}
-    """#
+        {"autoBucketModels":["fake-model"],"autoModelSelectedDisplayMessage":"fake","billingCycleEnd":"1764547200000",
+         "billingCycleStart":"1761955200000","displayMessage":"fake","displayThreshold":50,"enabled":true,
+         "namedModelSelectedDisplayMessage":"fake",
+         "planUsage":{"apiPercentUsed":40,"autoPercentUsed":20,"bonusTooltip":"fake","limit":40000,"remaining":30000,
+                      "remainingBonus":false,"totalPercentUsed":25},
+         "spendLimitUsage":{"individualLimit":50000,"individualRemaining":38000,"limitType":"user"}}
+        """#
 
     nonisolated private static let planInfo = #"""
-    {"planInfo":{"billingCycleEnd":"1764547200000","includedUsagePeriod":"fake","planName":"Ultra","planOwner":"fake","price":"fake"}}
-    """#
+        {"planInfo":{"billingCycleEnd":"1764547200000","includedUsagePeriod":"fake","planName":"Ultra","planOwner":"fake","price":"fake"}}
+        """#
 
     nonisolated private static let stripe = #"""
-    {"customerBalance":-2500,"individualMembershipType":"ultra","isOnBillableAuto":false,"isOnStudentPlan":false,
-     "isTeamMember":false,"isYearlyPlan":false,"lastPaymentFailed":false,"membershipType":"ultra","paymentId":"fake",
-     "studentDiscountApplied":false,"subscriptionStatus":"active","trialEligible":false,"trialLengthDays":0,
-     "trialWasCancelled":false,"verifiedStudent":false}
-    """#
+        {"customerBalance":-2500,"individualMembershipType":"ultra","isOnBillableAuto":false,"isOnStudentPlan":false,
+         "isTeamMember":false,"isYearlyPlan":false,"lastPaymentFailed":false,"membershipType":"ultra","paymentId":"fake",
+         "studentDiscountApplied":false,"subscriptionStatus":"active","trialEligible":false,"trialLengthDays":0,
+         "trialWasCancelled":false,"verifiedStudent":false}
+        """#
 
     nonisolated private static let creditGrants = #"{"hasCreditGrants":true,"totalCents":10000,"usedCents":4000}"#
 
     nonisolated private static let grokBot = #"""
-    {"billingBrand":"fake","currentPeriodStart":"2026-10-20T00:00:00Z","cursorPlanName":"fake","grokPlanLabel":"fake",
-     "hasAvailableUsage":true,"hasNonZeroIncludedLimit":true,"nextResetTimestampUtc":"2026-10-27T00:00:00Z",
-     "unifiedPlanMigration":{"href":"fake"},"upgradeRecommendations":[],"usagePercent":30}
-    """#
+        {"billingBrand":"fake","currentPeriodStart":"2026-10-20T00:00:00Z","cursorPlanName":"fake","grokPlanLabel":"fake",
+         "hasAvailableUsage":true,"hasNonZeroIncludedLimit":true,"nextResetTimestampUtc":"2026-10-27T00:00:00Z",
+         "unifiedPlanMigration":{"href":"fake"},"upgradeRecommendations":[],"usagePercent":30}
+        """#
 
-    nonisolated private static let enterpriseUsage = #"{"billingCycleEnd":"1764547200000","billingCycleStart":"1761955200000","enabled":true,"planUsage":{}}"#
-    nonisolated private static let requestUsage = #"{"gpt-4":{"numRequests":120,"maxRequestUsage":500},"startOfMonth":"2026-10-01T00:00:00Z"}"#
+    nonisolated private static let enterpriseUsage =
+        #"{"billingCycleEnd":"1764547200000","billingCycleStart":"1761955200000","enabled":true,"planUsage":{}}"#
+    nonisolated private static let requestUsage =
+        #"{"gpt-4":{"numRequests":120,"maxRequestUsage":500},"startOfMonth":"2026-10-01T00:00:00Z"}"#
     nonisolated private static let enterpriseSummary = #"""
-    {"billingCycleStart":"2026-10-01T00:00:00Z","billingCycleEnd":"2026-11-01T00:00:00Z","membershipType":"enterprise",
-     "individualUsage":{"onDemand":{"enabled":true,"used":2500,"limit":10000}}}
-    """#
+        {"billingCycleStart":"2026-10-01T00:00:00Z","billingCycleEnd":"2026-11-01T00:00:00Z","membershipType":"enterprise",
+         "individualUsage":{"onDemand":{"enabled":true,"used":2500,"limit":10000}}}
+        """#
 
     nonisolated private static let teamUsage = #"""
-    {"billingCycleEnd":"1764547200000","billingCycleStart":"1761955200000","enabled":true,
-     "planUsage":{"apiPercentUsed":10,"autoPercentUsed":5,"limit":2000,"totalSpend":300,"totalPercentUsed":7},
-     "spendLimitUsage":{"limitType":"team"}}
-    """#
+        {"billingCycleEnd":"1764547200000","billingCycleStart":"1761955200000","enabled":true,
+         "planUsage":{"apiPercentUsed":10,"autoPercentUsed":5,"limit":2000,"totalSpend":300,"totalPercentUsed":7},
+         "spendLimitUsage":{"limitType":"team"}}
+        """#
     nonisolated private static let teamSummary = #"""
-    {"billingCycleStart":"2026-10-01T00:00:00Z","billingCycleEnd":"2026-11-01T00:00:00Z","membershipType":"team",
-     "individualUsage":{"onDemand":{"enabled":true,"used":1500,"limit":20000}}}
-    """#
+        {"billingCycleStart":"2026-10-01T00:00:00Z","billingCycleEnd":"2026-11-01T00:00:00Z","membershipType":"team",
+         "individualUsage":{"onDemand":{"enabled":true,"used":1500,"limit":20000}}}
+        """#
 
     private func refresh(
         usage: String,
@@ -63,16 +68,17 @@ final class CursorMetricsTests: XCTestCase {
         try vault.save(.oauth(OAuthTokens(accessToken: Self.accessToken, refreshToken: "refresh")), for: account.id)
         let plan = Self.planInfo.replacingOccurrences(of: "Ultra", with: planName)
         let http = RoutingHTTPClient { request in
-            let body: String? = switch request.url.path {
-            case CursorUsageClient.usageURL.path: usage
-            case CursorUsageClient.planURL.path: plan
-            case CursorUsageClient.creditsURL.path: Self.creditGrants
-            case CursorUsageClient.stripeURL.path: Self.stripe
-            case CursorUsageClient.grokBotUsageURL.path: Self.grokBot
-            case CursorUsageClient.usageSummaryURL.path: summary
-            case CursorUsageClient.restUsageURL.path: requests
-            default: nil
-            }
+            let body: String? =
+                switch request.url.path {
+                case CursorUsageClient.usageURL.path: usage
+                case CursorUsageClient.planURL.path: plan
+                case CursorUsageClient.creditsURL.path: Self.creditGrants
+                case CursorUsageClient.stripeURL.path: Self.stripe
+                case CursorUsageClient.grokBotUsageURL.path: Self.grokBot
+                case CursorUsageClient.usageSummaryURL.path: summary
+                case CursorUsageClient.restUsageURL.path: requests
+                default: nil
+                }
             guard let body else { return HTTPResponse(statusCode: 404, headers: [:], body: Data()) }
             return HTTPResponse(statusCode: 200, headers: [:], body: Data(body.utf8))
         }
@@ -92,16 +98,19 @@ final class CursorMetricsTests: XCTestCase {
     func testTheCardHasEveryOriginalMetricTitle() throws {
         let account = Account(kind: .cursor, label: "Cursor")
         let runtime = AccountProviderRuntime(account: account, vault: InMemoryCredentialVault())
-        XCTAssertEqual(runtime.widgetDescriptors.map(\.sample.title), [
-            "Total Usage", "Cursor Models", "Other Models", "Extra Usage", "Grok Bot", "Requests", "Credits"
-        ])
+        XCTAssertEqual(
+            runtime.widgetDescriptors.map(\.sample.title),
+            [
+                "Total Usage", "Cursor Models", "Other Models", "Extra Usage", "Grok Bot", "Requests", "Credits",
+            ])
     }
 
     func testAnIndividualSeatShowsUsagePoolsExtraUsageGrokBotAndCredits() async throws {
         let (plan, data, paths) = try await refresh(usage: Self.individualUsage, planName: "Ultra")
 
         XCTAssertEqual(plan, "Ultra")
-        XCTAssertEqual(Set(data.keys), ["Total Usage", "Cursor Models", "Other Models", "Extra Usage", "Grok Bot", "Credits"])
+        XCTAssertEqual(
+            Set(data.keys), ["Total Usage", "Cursor Models", "Other Models", "Extra Usage", "Grok Bot", "Credits"])
         XCTAssertEqual(data["Total Usage"]?.used, 25)
         XCTAssertEqual(data["Cursor Models"]?.used, 20)
         XCTAssertEqual(data["Other Models"]?.used, 40)
@@ -112,7 +121,8 @@ final class CursorMetricsTests: XCTestCase {
         XCTAssertEqual(data["Grok Bot"]?.resetsAt, OpenUsageISO8601.date(from: "2026-10-27T00:00:00Z"))
         XCTAssertNil(data["Credits"]?.limit)
         XCTAssertEqual(data["Credits"]?.values.first?.number, 85, "grants $100 - $40 used + $25 prepaid")
-        XCTAssertFalse(paths.contains(CursorUsageClient.usageSummaryURL.path), "a personal seat never asks usage-summary")
+        XCTAssertFalse(
+            paths.contains(CursorUsageClient.usageSummaryURL.path), "a personal seat never asks usage-summary")
         XCTAssertFalse(paths.contains(CursorUsageClient.restUsageURL.path))
     }
 
@@ -133,7 +143,8 @@ final class CursorMetricsTests: XCTestCase {
     }
 
     func testASeatOnTheGenericRequestFallbackShowsItsRequestsAsTotalUsage() async throws {
-        let (plan, data, _) = try await refresh(usage: Self.enterpriseUsage, planName: "Pro", requests: Self.requestUsage)
+        let (plan, data, _) = try await refresh(
+            usage: Self.enterpriseUsage, planName: "Pro", requests: Self.requestUsage)
 
         XCTAssertEqual(plan, "Pro")
         XCTAssertEqual(data["Requests"]?.used, 120)
@@ -156,7 +167,8 @@ final class CursorMetricsTests: XCTestCase {
             usage: Self.enterpriseUsage, planName: "Enterprise",
             summary: Self.enterpriseSummary, requests: Self.requestUsage
         )
-        let runtime = AccountProviderRuntime(account: Account(kind: .cursor, label: "Cursor"), vault: InMemoryCredentialVault())
+        let runtime = AccountProviderRuntime(
+            account: Account(kind: .cursor, label: "Cursor"), vault: InMemoryCredentialVault())
         XCTAssertEqual(
             Set(individual.data.keys).union(enterprise.data.keys),
             Set(runtime.widgetDescriptors.map(\.sample.title))

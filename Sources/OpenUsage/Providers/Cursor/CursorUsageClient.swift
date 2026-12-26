@@ -26,15 +26,16 @@ struct CursorUsageClient: Sendable {
         let body: [String: Any] = [
             "grant_type": "refresh_token",
             "client_id": Self.clientID,
-            "refresh_token": refreshToken
+            "refresh_token": refreshToken,
         ]
-        return try await http.send(HTTPRequest(
-            method: "POST",
-            url: Self.refreshURL,
-            headers: ["Content-Type": "application/json"],
-            body: try JSONSerialization.data(withJSONObject: body),
-            timeout: 15
-        ))
+        return try await http.send(
+            HTTPRequest(
+                method: "POST",
+                url: Self.refreshURL,
+                headers: ["Content-Type": "application/json"],
+                body: try JSONSerialization.data(withJSONObject: body),
+                timeout: 15
+            ))
     }
 
     func fetchUsage(accessToken: String) async throws -> HTTPResponse {
@@ -59,46 +60,50 @@ struct CursorUsageClient: Sendable {
         components?.queryItems = [URLQueryItem(name: "user", value: session.userID)]
         guard let url = components?.url else { return nil }
 
-        return try await http.send(HTTPRequest(
-            method: "GET",
-            url: url,
-            headers: ["Cookie": "WorkosCursorSessionToken=\(session.sessionToken)"],
-            timeout: 10
-        ))
+        return try await http.send(
+            HTTPRequest(
+                method: "GET",
+                url: url,
+                headers: ["Cookie": "WorkosCursorSessionToken=\(session.sessionToken)"],
+                timeout: 10
+            ))
     }
 
     func fetchUsageSummary(accessToken: String) async throws -> HTTPResponse? {
         guard let session = Self.session(from: accessToken) else { return nil }
-        return try await http.send(HTTPRequest(
-            method: "GET",
-            url: Self.usageSummaryURL,
-            headers: ["Cookie": "WorkosCursorSessionToken=\(session.sessionToken)"],
-            timeout: 10
-        ))
+        return try await http.send(
+            HTTPRequest(
+                method: "GET",
+                url: Self.usageSummaryURL,
+                headers: ["Cookie": "WorkosCursorSessionToken=\(session.sessionToken)"],
+                timeout: 10
+            ))
     }
 
     func fetchStripeBalance(accessToken: String) async throws -> HTTPResponse? {
         guard let session = Self.session(from: accessToken) else { return nil }
-        return try await http.send(HTTPRequest(
-            method: "GET",
-            url: Self.stripeURL,
-            headers: ["Cookie": "WorkosCursorSessionToken=\(session.sessionToken)"],
-            timeout: 10
-        ))
+        return try await http.send(
+            HTTPRequest(
+                method: "GET",
+                url: Self.stripeURL,
+                headers: ["Cookie": "WorkosCursorSessionToken=\(session.sessionToken)"],
+                timeout: 10
+            ))
     }
 
     private func connectPost(_ url: URL, accessToken: String) async throws -> HTTPResponse {
-        try await http.send(HTTPRequest(
-            method: "POST",
-            url: url,
-            headers: [
-                "Authorization": "Bearer \(accessToken)",
-                "Content-Type": "application/json",
-                "Connect-Protocol-Version": "1"
-            ],
-            body: Data("{}".utf8),
-            timeout: 10
-        ))
+        try await http.send(
+            HTTPRequest(
+                method: "POST",
+                url: url,
+                headers: [
+                    "Authorization": "Bearer \(accessToken)",
+                    "Content-Type": "application/json",
+                    "Connect-Protocol-Version": "1",
+                ],
+                body: Data("{}".utf8),
+                timeout: 10
+            ))
     }
 
     static func session(from accessToken: String) -> CursorSession? {

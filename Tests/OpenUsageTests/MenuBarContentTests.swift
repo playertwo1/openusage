@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import OpenUsage
 
 @MainActor
@@ -23,10 +24,13 @@ final class MenuBarContentTests: XCTestCase {
 
     func testStripKeepsBoundedAndUnboundedMetrics() {
         let content = MenuBarContentBuilder.build(
-            groups: [group("a",
-                percent("a.pct", "Pct", 40),
-                boundedDollars("a.credits", "Credits", used: 12000, limit: 18000),
-                unbounded("a.spend", "Spend"))],
+            groups: [
+                group(
+                    "a",
+                    percent("a.pct", "Pct", 40),
+                    boundedDollars("a.credits", "Credits", used: 12000, limit: 18000),
+                    unbounded("a.spend", "Spend"))
+            ],
             data: { $0.sample }
         )
 
@@ -37,7 +41,7 @@ final class MenuBarContentTests: XCTestCase {
         let content = MenuBarContentBuilder.build(
             groups: [
                 group("a", percent("a.live", "Session", 41), noDataPercent("a.dark", "Weekly")),
-                group("b", noDataPercent("b.nd", "ND"))
+                group("b", noDataPercent("b.nd", "ND")),
             ],
             data: { $0.sample }
         )
@@ -63,7 +67,8 @@ final class MenuBarContentTests: XCTestCase {
     }
 
     func testTodayReadsT() {
-        let content = MenuBarContentBuilder.build(groups: [group("a", percent("a.today", "Today", 5))], data: { $0.sample })
+        let content = MenuBarContentBuilder.build(
+            groups: [group("a", percent("a.today", "Today", 5))], data: { $0.sample })
         XCTAssertEqual(content.groups[0].metrics.map(\.label), ["T"])
     }
 
@@ -72,7 +77,8 @@ final class MenuBarContentTests: XCTestCase {
         let credits = boundedDollars("a.credits", "Credits", used: 12000, limit: 18000)
         let requests = boundedCount("a.requests", "Requests", used: 412, limit: 500)
         let spend = unbounded("a.spend", "Spend")
-        let content = MenuBarContentBuilder.build(groups: [group("a", usage, credits, requests, spend)], data: { $0.sample })
+        let content = MenuBarContentBuilder.build(
+            groups: [group("a", usage, credits, requests, spend)], data: { $0.sample })
 
         XCTAssertEqual(content.groups[0].metrics.map(\.value), ["67%", "$12K", "412", "$42"])
     }

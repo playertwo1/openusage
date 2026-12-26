@@ -36,8 +36,10 @@ final class QuotaNotificationEvaluator {
             var paceDelivered = false
             var underDelivered = false
             for milestone in result.fire {
-                let delivered = isOn(milestone)
-                    ? await deliver(milestone, data: data, providerID: descriptor.providerID, providerName: providerName)
+                let delivered =
+                    isOn(milestone)
+                    ? await deliver(
+                        milestone, data: data, providerID: descriptor.providerID, providerName: providerName)
                     : false
                 if delivered {
                     if milestone == .underTenPercent { underDelivered = true } else { paceDelivered = true }
@@ -52,7 +54,10 @@ final class QuotaNotificationEvaluator {
                 next.wasUnderTenPercent = held.wasUnderTenPercent
             }
             if !result.fire.isEmpty {
-                AppLog.debug(.notifications, "\(key): \(previous.previousBucket) -> \(next.previousBucket), fired \(result.fire.map(\.rawValue)), delivered pace=\(paceDelivered) under10=\(underDelivered)")
+                AppLog.debug(
+                    .notifications,
+                    "\(key): \(previous.previousBucket) -> \(next.previousBucket), fired \(result.fire.map(\.rawValue)), delivered pace=\(paceDelivered) under10=\(underDelivered)"
+                )
             }
             nextState[key] = next
         }

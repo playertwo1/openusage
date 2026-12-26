@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import OpenUsage
 
 @MainActor
@@ -19,13 +20,16 @@ final class DefaultStarsTests: XCTestCase {
 
         app.layout.setPinned(false, for: "\(codex.cardID).session")
         app.relaunch()
-        XCTAssertEqual(app.layout.pinnedMetricIDs, ["\(claude.cardID).weekly", "\(codex.cardID).weekly"],
-                       "a star the user took off is not put back")
+        XCTAssertEqual(
+            app.layout.pinnedMetricIDs, ["\(claude.cardID).weekly", "\(codex.cardID).weekly"],
+            "a star the user took off is not put back")
     }
 
     func testPinsSavedUnderTheOldFamilyIDsDoNotStandInForAnAccountsOwn() {
         let defaults = isolatedDefaults()
-        LayoutPersistence(defaults: defaults, storageKey: "openusage.layout.v1").savePins(["claude.session", "claude.weekly"])
+        LayoutPersistence(defaults: defaults, storageKey: "openusage.layout.v1").savePins([
+            "claude.session", "claude.weekly",
+        ])
         let app = StarsApp(defaults: defaults)
 
         let account = app.add(.claude)

@@ -61,7 +61,7 @@ struct KeychainCredentialVault: CredentialVault {
         [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: Self.service,
-            kSecAttrAccount as String: id.uuidString
+            kSecAttrAccount as String: id.uuidString,
         ]
     }
 }

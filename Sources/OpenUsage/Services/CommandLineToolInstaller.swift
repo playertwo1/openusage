@@ -18,7 +18,10 @@ final class CommandLineToolInstaller {
         case install(replacing: String?)
         case uninstall
     }
-    enum OperationResult { case success, cancelled, failure(String) }
+    enum OperationResult {
+        case success, cancelled
+        case failure(String)
+    }
 
     private(set) var status: Status
     private(set) var errorMessage: String?
@@ -38,13 +41,14 @@ final class CommandLineToolInstaller {
         self.sourcePath = sourcePath
         self.destinationPath = destinationPath
         self.fileManager = fileManager
-        self.performPrivileged = performPrivileged ?? { operation, source, destination in
-            CommandLineToolInstaller.runPrivileged(
-                operation: operation,
-                sourcePath: source,
-                destinationPath: destination
-            )
-        }
+        self.performPrivileged =
+            performPrivileged ?? { operation, source, destination in
+                CommandLineToolInstaller.runPrivileged(
+                    operation: operation,
+                    sourcePath: source,
+                    destinationPath: destination
+                )
+            }
         self.status = Self.currentStatus(
             sourcePath: sourcePath,
             destinationPath: destinationPath,
@@ -85,7 +89,9 @@ final class CommandLineToolInstaller {
     /// Every OpenUsage installer, main's included, links the command to `<OpenUsage….app>/Contents/Helpers/openusage`.
     static func isOpenUsageHelper(_ path: String) -> Bool {
         let components = (path as NSString).pathComponents
-        guard components.count >= 4, Array(components.suffix(3)) == ["Contents", "Helpers", "openusage"] else { return false }
+        guard components.count >= 4, Array(components.suffix(3)) == ["Contents", "Helpers", "openusage"] else {
+            return false
+        }
         let bundle = components[components.count - 4]
         return bundle.hasPrefix("OpenUsage") && bundle.hasSuffix(".app")
     }
@@ -117,26 +123,28 @@ final class CommandLineToolInstaller {
 
     /// The script that runs as root. `ln -h` never follows a link planted at the destination between the
     /// check and the write, so a link to a directory fails with "File exists" instead of writing into it.
-    static func shellCommand(for operation: Operation, source sourcePath: String, destination destinationPath: String) -> String {
+    static func shellCommand(for operation: Operation, source sourcePath: String, destination destinationPath: String)
+        -> String
+    {
         let directory = (destinationPath as NSString).deletingLastPathComponent
         switch operation {
         case .install(replacing: nil):
             return """
-            if [ -e \(shellQuote(destinationPath)) ] || [ -L \(shellQuote(destinationPath)) ]; then exit 73; fi
-            /bin/mkdir -p \(shellQuote(directory)) && /bin/ln -sh \(shellQuote(sourcePath)) \(shellQuote(destinationPath))
-            """
+                if [ -e \(shellQuote(destinationPath)) ] || [ -L \(shellQuote(destinationPath)) ]; then exit 73; fi
+                /bin/mkdir -p \(shellQuote(directory)) && /bin/ln -sh \(shellQuote(sourcePath)) \(shellQuote(destinationPath))
+                """
         case .install(replacing: let target?):
             return """
-            existing=$(/usr/bin/readlink \(shellQuote(destinationPath))) || exit 73
-            [ "$existing" = \(shellQuote(target)) ] || exit 73
-            /bin/ln -sfh \(shellQuote(sourcePath)) \(shellQuote(destinationPath))
-            """
+                existing=$(/usr/bin/readlink \(shellQuote(destinationPath))) || exit 73
+                [ "$existing" = \(shellQuote(target)) ] || exit 73
+                /bin/ln -sfh \(shellQuote(sourcePath)) \(shellQuote(destinationPath))
+                """
         case .uninstall:
             return """
-            existing=$(/usr/bin/readlink \(shellQuote(destinationPath))) || exit 74
-            [ "$existing" = \(shellQuote(sourcePath)) ] || exit 75
-            /bin/rm \(shellQuote(destinationPath))
-            """
+                existing=$(/usr/bin/readlink \(shellQuote(destinationPath))) || exit 74
+                [ "$existing" = \(shellQuote(sourcePath)) ] || exit 75
+                /bin/rm \(shellQuote(destinationPath))
+                """
         }
     }
 
@@ -167,7 +175,8 @@ final class CommandLineToolInstaller {
     }
 
     private static func appleScriptStringLiteral(_ value: String) -> String {
-        let escaped = value
+        let escaped =
+            value
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
         return "\"\(escaped)\""

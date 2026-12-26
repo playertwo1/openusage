@@ -1,4 +1,5 @@
 import SwiftUI
+
 @testable import OpenUsage
 
 enum MockData {
@@ -22,7 +23,7 @@ enum MockData {
         percent(key: "usage", provider: cursor, title: "Usage", used: 98),
         amount(key: "credits", provider: cursor, title: "Credits", used: 12.48),
         countBounded(key: "requests", provider: cursor, title: "Requests", used: 412, limit: 500),
-        amount(key: "today", provider: cursor, title: "Today", used: 12.48)
+        amount(key: "today", provider: cursor, title: "Today", used: 12.48),
     ]
 
     static func descriptor(_ id: String) -> WidgetDescriptor? { descriptors.first { $0.id == id } }
@@ -40,7 +41,9 @@ enum MockData {
         )
     }
 
-    private static func countBounded(key: String, provider: Provider, title: String, used: Double, limit: Double) -> WidgetDescriptor {
+    private static func countBounded(key: String, provider: Provider, title: String, used: Double, limit: Double)
+        -> WidgetDescriptor
+    {
         descriptor(key, provider, title, WidgetData(title: title, kind: .count, used: used, limit: limit))
     }
 

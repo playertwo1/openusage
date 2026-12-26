@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import OpenUsage
 
 @MainActor
@@ -18,33 +19,45 @@ final class DashboardMenusTests: XCTestCase {
             data.values = [MetricValue(number: 2, kind: .count, label: "available")]
             data.showsResetExpiries = true
             data.expiriesAt = resetExpiries
-            lines = [DashboardLine(descriptor: WidgetDescriptor(provider: Provider(id: "claude", kind: .claude), key: "resets", metricLabel: data.title, sample: data), data: data)]
+            lines = [
+                DashboardLine(
+                    descriptor: WidgetDescriptor(
+                        provider: Provider(id: "claude", kind: .claude), key: "resets", metricLabel: data.title,
+                        sample: data), data: data)
+            ]
         }
         return DashboardAccount(provider: claude, lines: lines)
     }
 
     func testTheProviderMenuRefreshesManagesSharesEveryAccountAndOpensTheLinks() {
         let sole = DashboardMenus.provider(DashboardFamily(id: "claude", provider: claude, accounts: [account()]))
-        XCTAssertEqual(commands(sole), [[.refresh(["claude@1"])], [.manageAccounts], [.shareScreenshot(["claude@1"])], claudeLinks],
-                       "a one-account card's header has the provider's menu too")
+        XCTAssertEqual(
+            commands(sole),
+            [[.refresh(["claude@1"])], [.manageAccounts], [.shareScreenshot(["claude@1"])], claudeLinks],
+            "a one-account card's header has the provider's menu too")
 
         let other = Provider(id: "claude@2", kind: .claude, accountLabel: "AM 1")
-        let family = DashboardFamily(id: "claude", provider: claude, accounts: [account(), DashboardAccount(provider: other, lines: [])])
+        let family = DashboardFamily(
+            id: "claude", provider: claude, accounts: [account(), DashboardAccount(provider: other, lines: [])])
 
-        XCTAssertEqual(commands(DashboardMenus.provider(family)), [
-            [.refresh(["claude@1", "claude@2"])],
-            [.manageAccounts],
-            [.shareScreenshot(["claude@1", "claude@2"])],
-            claudeLinks,
-        ])
+        XCTAssertEqual(
+            commands(DashboardMenus.provider(family)),
+            [
+                [.refresh(["claude@1", "claude@2"])],
+                [.manageAccounts],
+                [.shareScreenshot(["claude@1", "claude@2"])],
+                claudeLinks,
+            ])
     }
 
     func testThePlainAccountMenu() {
         let menu = DashboardMenus.account(account(), status: nil, hasHiddenMetrics: false)
-        XCTAssertEqual(commands(menu), [
-            [.refresh(["claude@1"]), .rename("claude@1"), .editAccount("claude@1")],
-            [.shareScreenshot(["claude@1"])],
-        ])
+        XCTAssertEqual(
+            commands(menu),
+            [
+                [.refresh(["claude@1"]), .rename("claude@1"), .editAccount("claude@1")],
+                [.shareScreenshot(["claude@1"])],
+            ])
     }
 
     func testTheAccountMenuExplainsItsStatusAndShowsHiddenMetrics() {
@@ -54,23 +67,31 @@ final class DashboardMenusTests: XCTestCase {
             hasHiddenMetrics: true
         )
 
-        XCTAssertEqual(menu[0], [DashboardMenuItem(title: "Couldn't refresh. Check your connection.")], "the status is a disabled line")
-        XCTAssertEqual(commands(menu), [
-            [nil],
-            [.refresh(["claude@1"]), .rename("claude@1"), .editAccount("claude@1")],
-            [.shareScreenshot(["claude@1"])],
-            [.showHiddenMetrics("claude@1")],
-        ])
+        XCTAssertEqual(
+            menu[0], [DashboardMenuItem(title: "Couldn't refresh. Check your connection.")],
+            "the status is a disabled line")
+        XCTAssertEqual(
+            commands(menu),
+            [
+                [nil],
+                [.refresh(["claude@1"]), .rename("claude@1"), .editAccount("claude@1")],
+                [.shareScreenshot(["claude@1"])],
+                [.showHiddenMetrics("claude@1")],
+            ])
     }
 
     func testTheMetricMenuStarsAndHides() {
         let data = WidgetData(title: "Weekly", kind: .percent, used: 10, limit: 100)
         let descriptor = WidgetDescriptor(provider: claude, key: "weekly", metricLabel: "Weekly", sample: data)
 
-        XCTAssertEqual(DashboardMenus.metric(descriptor, isStarred: false), [[
-            DashboardMenuItem(title: "Star for Menu Bar", command: .toggleStar("claude@1.weekly")),
-            DashboardMenuItem(title: "Hide", command: .hide("claude@1.weekly")),
-        ]])
+        XCTAssertEqual(
+            DashboardMenus.metric(descriptor, isStarred: false),
+            [
+                [
+                    DashboardMenuItem(title: "Star for Menu Bar", command: .toggleStar("claude@1.weekly")),
+                    DashboardMenuItem(title: "Hide", command: .hide("claude@1.weekly")),
+                ]
+            ])
         XCTAssertEqual(DashboardMenus.metric(descriptor, isStarred: true)[0][0].title, "Unstar")
     }
 }

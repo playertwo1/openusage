@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import OpenUsage
 
 @MainActor
@@ -11,7 +12,8 @@ final class AccountRemovalTests: XCTestCase {
         let account = accounts.add(
             kind: .claude,
             label: "Personal",
-            credential: .oauth(OAuthTokens(accessToken: "old-access", refreshToken: "old-refresh", expiresAt: .distantPast))
+            credential: .oauth(
+                OAuthTokens(accessToken: "old-access", refreshToken: "old-refresh", expiresAt: .distantPast))
         )
         let network = HeldResponse()
         let http = RoutingHTTPClient { _ in

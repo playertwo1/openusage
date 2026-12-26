@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import XCTest
+
 @testable import OpenUsage
 
 @MainActor
@@ -15,9 +16,11 @@ final class InlineRenameFocusTests: QuietWindowTestCase {
     func testDoubleClickingAnAccountNameTakesTheKeyboard() async throws {
         let hosted = try await host()
         try await resignKey(hosted)
-        let caption = PanelMetrics.margin + DashboardGrid.headerHeight + DashboardGrid.headerGap
+        let caption =
+            PanelMetrics.margin + DashboardGrid.headerHeight + DashboardGrid.headerGap
             + DashboardGrid.cardPadding + DashboardGrid.captionHeight / 2
-        try await doubleClick(CGPoint(x: PanelMetrics.margin + DashboardGrid.cardPadding + DashboardGrid.inset + 10, y: caption), hosted)
+        try await doubleClick(
+            CGPoint(x: PanelMetrics.margin + DashboardGrid.cardPadding + DashboardGrid.inset + 10, y: caption), hosted)
         try await assertRenameTakesTyping("Personal", hosted)
     }
 
@@ -44,9 +47,12 @@ final class InlineRenameFocusTests: QuietWindowTestCase {
         let renaming = hosted.container.renaming
         XCTAssertEqual(renaming.edit?.providerID, hosted.accounts[name], "no rename opened", line: line)
         XCTAssertTrue(hosted.panel.isKeyWindow, "the panel isn't key, so keystrokes go elsewhere", line: line)
-        let editor = try XCTUnwrap(hosted.panel.firstResponder as? NSTextView, "the rename field doesn't have focus", line: line)
+        let editor = try XCTUnwrap(
+            hosted.panel.firstResponder as? NSTextView, "the rename field doesn't have focus", line: line)
         XCTAssertEqual(editor.string, name, line: line)
-        XCTAssertEqual(editor.selectedRange(), NSRange(location: 0, length: (name as NSString).length), "the whole name isn't selected", line: line)
+        XCTAssertEqual(
+            editor.selectedRange(), NSRange(location: 0, length: (name as NSString).length),
+            "the whole name isn't selected", line: line)
 
         for character in "Zed" {
             try await press(String(character), hosted)
@@ -68,17 +74,18 @@ final class InlineRenameFocusTests: QuietWindowTestCase {
             try await Task.sleep(for: .milliseconds(5))
         }
 
-        let hosting = NSHostingController(rootView: AnyView(
-            DashboardView()
-                .reduceAnimationsWhenRequested()
-                .environment(container)
-                .environment(container.layout)
-                .environment(container.popover)
-                .environment(container.dataStore)
-                .environment(container.renaming)
-                .environment(UpdaterController())
-                .environment(\.colorScheme, .light)
-        ))
+        let hosting = NSHostingController(
+            rootView: AnyView(
+                DashboardView()
+                    .reduceAnimationsWhenRequested()
+                    .environment(container)
+                    .environment(container.layout)
+                    .environment(container.popover)
+                    .environment(container.dataStore)
+                    .environment(container.renaming)
+                    .environment(UpdaterController())
+                    .environment(\.colorScheme, .light)
+            ))
         let frame = NSRect(x: -20_000, y: -20_000, width: PanelMetrics.width, height: 400)
         let panel = MenuBarPanel(contentRect: frame)
         panel.level = .popUpMenu
@@ -115,18 +122,20 @@ final class InlineRenameFocusTests: QuietWindowTestCase {
         try await send(.leftMouseUp, at: point, hosted, clickCount: 2)
     }
 
-    private func send(_ type: NSEvent.EventType, at point: CGPoint, _ hosted: Hosted, clickCount: Int = 1) async throws {
-        NSApp.sendEvent(NSEvent.mouseEvent(
-            with: type,
-            location: NSPoint(x: point.x, y: hosted.host.bounds.height - point.y),
-            modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: hosted.panel.windowNumber,
-            context: nil,
-            eventNumber: 0,
-            clickCount: clickCount,
-            pressure: type == .leftMouseDown ? 1 : 0
-        )!)
+    private func send(_ type: NSEvent.EventType, at point: CGPoint, _ hosted: Hosted, clickCount: Int = 1) async throws
+    {
+        NSApp.sendEvent(
+            NSEvent.mouseEvent(
+                with: type,
+                location: NSPoint(x: point.x, y: hosted.host.bounds.height - point.y),
+                modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: hosted.panel.windowNumber,
+                context: nil,
+                eventNumber: 0,
+                clickCount: clickCount,
+                pressure: type == .leftMouseDown ? 1 : 0
+            )!)
         try await Task.sleep(for: .milliseconds(40))
     }
 
@@ -134,18 +143,19 @@ final class InlineRenameFocusTests: QuietWindowTestCase {
     /// so it reaches the field only when the panel is key.
     private func press(_ character: String, _ hosted: Hosted) async throws {
         guard let keyWindow = NSApp.keyWindow else { return }
-        NSApp.sendEvent(NSEvent.keyEvent(
-            with: .keyDown,
-            location: .zero,
-            modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: keyWindow.windowNumber,
-            context: nil,
-            characters: character,
-            charactersIgnoringModifiers: character,
-            isARepeat: false,
-            keyCode: 0
-        )!)
+        NSApp.sendEvent(
+            NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: keyWindow.windowNumber,
+                context: nil,
+                characters: character,
+                charactersIgnoringModifiers: character,
+                isARepeat: false,
+                keyCode: 0
+            )!)
         try await Task.sleep(for: .milliseconds(30))
     }
 }

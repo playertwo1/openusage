@@ -1,5 +1,6 @@
-import XCTest
 import SwiftUI
+import XCTest
+
 @testable import OpenUsage
 
 @MainActor
@@ -15,7 +16,8 @@ final class ScreenTransitionTests: XCTestCase {
     }
 
     func testReducedAnimationsNeverMountsScreenTransitionPager() {
-        XCTAssertFalse(DashboardView.screenTransitionIsActive(reduceAnimations: true, screenSlideID: 2, settledSlideID: 1))
+        XCTAssertFalse(
+            DashboardView.screenTransitionIsActive(reduceAnimations: true, screenSlideID: 2, settledSlideID: 1))
     }
 
     func testSettingsOverlayFollowsItsPagerSlotOrParksOffscreen() {
@@ -24,7 +26,7 @@ final class ScreenTransitionTests: XCTestCase {
             ([.dashboard, .settings], -320, 0),
             ([.settings], 0, 0),
             ([.dashboard], 0, 640),
-            ([.dashboard, .accounts], -160, 640)
+            ([.dashboard, .accounts], -160, 640),
         ]
 
         for item in cases {
@@ -45,8 +47,11 @@ final class ScreenTransitionTests: XCTestCase {
     }
 
     func testNormalMotionKeepsScreenTransitionPagerUntilTheSlideSettles() {
-        XCTAssertFalse(DashboardView.screenTransitionIsActive(reduceAnimations: false, screenSlideID: 0, settledSlideID: 0))
-        XCTAssertTrue(DashboardView.screenTransitionIsActive(reduceAnimations: false, screenSlideID: 2, settledSlideID: 1))
-        XCTAssertFalse(DashboardView.screenTransitionIsActive(reduceAnimations: false, screenSlideID: 2, settledSlideID: 2))
+        XCTAssertFalse(
+            DashboardView.screenTransitionIsActive(reduceAnimations: false, screenSlideID: 0, settledSlideID: 0))
+        XCTAssertTrue(
+            DashboardView.screenTransitionIsActive(reduceAnimations: false, screenSlideID: 2, settledSlideID: 1))
+        XCTAssertFalse(
+            DashboardView.screenTransitionIsActive(reduceAnimations: false, screenSlideID: 2, settledSlideID: 2))
     }
 }

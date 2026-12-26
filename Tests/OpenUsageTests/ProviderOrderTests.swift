@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import OpenUsage
 
 @MainActor
@@ -30,11 +31,13 @@ final class ProviderOrderTests: XCTestCase {
             app.accountsScreen,
             [firstClaude.cardID, secondClaude.cardID, grok.cardID, codex.cardID]
         )
-        XCTAssertEqual(app.dashboard, [
-            ["claude": [firstClaude.cardID, secondClaude.cardID]],
-            ["grok": [grok.cardID]],
-            ["codex": [codex.cardID]],
-        ])
+        XCTAssertEqual(
+            app.dashboard,
+            [
+                ["claude": [firstClaude.cardID, secondClaude.cardID]],
+                ["grok": [grok.cardID]],
+                ["codex": [codex.cardID]],
+            ])
     }
 
     func testASecondAccountJoinsItsProviderWithoutADrag() {

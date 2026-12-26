@@ -9,10 +9,11 @@ enum LoginHTTP {
     ) async throws -> HTTPResponse {
         var requestHeaders = [
             "Content-Type": "application/x-www-form-urlencoded",
-            "Accept": "application/json"
+            "Accept": "application/json",
         ]
         requestHeaders.merge(headers) { _, new in new }
-        let body = fields
+        let body =
+            fields
             .map { "\($0.key)=\($0.value.urlFormEncoded)" }
             .sorted()
             .joined(separator: "&")
@@ -72,7 +73,9 @@ struct OAuthTokenResponse: Decodable {
     var expiry: Date? { expiresIn.map { Date().addingTimeInterval($0) } }
 
     func grant(now: Date) -> OAuthGrant {
-        OAuthGrant(accessToken: accessToken, refreshToken: refreshToken, expiresAt: expiresIn.map { now.addingTimeInterval($0) })
+        OAuthGrant(
+            accessToken: accessToken, refreshToken: refreshToken,
+            expiresAt: expiresIn.map { now.addingTimeInterval($0) })
     }
 }
 
@@ -155,15 +158,16 @@ func authorizeInBrowser(
 ) async throws -> String {
     defer { server.cancel() }
     var components = URLComponents(url: authorizeURL, resolvingAgainstBaseURL: false)!
-    components.queryItems = [
-        URLQueryItem(name: "client_id", value: clientID),
-        URLQueryItem(name: "response_type", value: "code"),
-        URLQueryItem(name: "redirect_uri", value: server.redirectURI),
-        URLQueryItem(name: "scope", value: scopes),
-        URLQueryItem(name: "code_challenge", value: pkce.challenge),
-        URLQueryItem(name: "code_challenge_method", value: "S256"),
-        URLQueryItem(name: "state", value: state)
-    ] + extraQuery
+    components.queryItems =
+        [
+            URLQueryItem(name: "client_id", value: clientID),
+            URLQueryItem(name: "response_type", value: "code"),
+            URLQueryItem(name: "redirect_uri", value: server.redirectURI),
+            URLQueryItem(name: "scope", value: scopes),
+            URLQueryItem(name: "code_challenge", value: pkce.challenge),
+            URLQueryItem(name: "code_challenge_method", value: "S256"),
+            URLQueryItem(name: "state", value: state),
+        ] + extraQuery
     guard let url = components.url else { throw LoginError.invalidResponse }
     await prompt(.browser(url, acceptsPastedCode: true))
     let input = try await waitForAuthorizationInput(server: server, pastedCode: pastedCode)
@@ -180,7 +184,8 @@ func authorizationCode(from input: AuthorizationInput, expectedState: String) th
         // Only a whole callback URL is read for its query: `URL(string:)` also accepts a bare code or
         // a `code#state` pair as a relative URL, which has no query at all.
         if let url = URL(string: trimmed), url.scheme != nil, url.host != nil,
-           let components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        {
             parsed = (
                 components.queryItems?.first(where: { $0.name == "code" })?.value,
                 components.queryItems?.first(where: { $0.name == "state" })?.value

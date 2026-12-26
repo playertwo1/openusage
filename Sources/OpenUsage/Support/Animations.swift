@@ -96,10 +96,11 @@ private struct DenyShakeEffect: GeometryEffect {
     }
 
     func effectValue(size: CGSize) -> ProjectionTransform {
-        ProjectionTransform(CGAffineTransform(
-            translationX: travel * sin(phase * .pi * shakes * 2),
-            y: 0
-        ))
+        ProjectionTransform(
+            CGAffineTransform(
+                translationX: travel * sin(phase * .pi * shakes * 2),
+                y: 0
+            ))
     }
 }
 

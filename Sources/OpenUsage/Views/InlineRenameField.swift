@@ -76,8 +76,9 @@ private struct RenameWindowBridge: NSViewRepresentable {
                 let location = event.locationInWindow
                 MainActor.assumeIsolated {
                     guard let self, let window = self.window,
-                          eventWindowID == ObjectIdentifier(window),
-                          !self.bounds.contains(self.convert(location, from: nil)) else { return }
+                        eventWindowID == ObjectIdentifier(window),
+                        !self.bounds.contains(self.convert(location, from: nil))
+                    else { return }
                     self.onClickOutside?()
                 }
                 return event

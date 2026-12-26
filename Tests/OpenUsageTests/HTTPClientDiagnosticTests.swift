@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import OpenUsage
 
 /// The transport's log line is built from the request method, the URL's host and path, the status,

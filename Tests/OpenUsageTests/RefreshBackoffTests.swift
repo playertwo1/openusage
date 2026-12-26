@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import OpenUsage
 
 @MainActor
@@ -36,7 +37,9 @@ final class RefreshBackoffTests: XCTestCase {
 
     func testTheBackoffCarriesTheFailureMessageAndShowsItUnlessTheProviderAsked() async {
         let clock = TestClock(start)
-        let runtime = makeRuntime([rateLimited(retryAfter: 60), .failure(RefreshFailure(message: "Refused", kind: .refused))])
+        let runtime = makeRuntime([
+            rateLimited(retryAfter: 60), .failure(RefreshFailure(message: "Refused", kind: .refused)),
+        ])
         let store = makeStore(runtime, clock: clock)
 
         await store.refreshAll()
@@ -56,7 +59,8 @@ final class RefreshBackoffTests: XCTestCase {
 
         await store.refreshAll()
         for minutes in [5, 10, 20, 40, 60, 60] {
-            await assertNextAttempt(after: TimeInterval(minutes * 60), store: store, runtime: runtime, clock: clock, force: true)
+            await assertNextAttempt(
+                after: TimeInterval(minutes * 60), store: store, runtime: runtime, clock: clock, force: true)
         }
     }
 
@@ -67,7 +71,8 @@ final class RefreshBackoffTests: XCTestCase {
 
         await store.refreshAll()
         for minutes in [5, 10, 20, 40, 60, 60] {
-            await assertNextAttempt(after: TimeInterval(minutes * 60), store: store, runtime: runtime, clock: clock, force: false)
+            await assertNextAttempt(
+                after: TimeInterval(minutes * 60), store: store, runtime: runtime, clock: clock, force: false)
         }
         XCTAssertNotNil(store.errorMessage(for: "test"), "a refused sign-in still raises the warning")
 
@@ -78,7 +83,8 @@ final class RefreshBackoffTests: XCTestCase {
 
     func testSuccessResetsTheBackoff() async {
         let clock = TestClock(start)
-        let failure = Result<ProviderSnapshot, RefreshFailure>.failure(RefreshFailure(error: ProviderError.requestFailed(500)))
+        let failure = Result<ProviderSnapshot, RefreshFailure>.failure(
+            RefreshFailure(error: ProviderError.requestFailed(500)))
         let runtime = makeRuntime([failure, failure, failure, ok(at: start), failure])
         let store = makeStore(runtime, clock: clock)
 
@@ -127,7 +133,8 @@ final class RefreshBackoffTests: XCTestCase {
         XCTAssertThrowsError(try ProviderError.requireSuccess(response, kind: .claude)) { error in
             XCTAssertEqual(error as? ProviderError, .rateLimited(retryAfter: 60))
         }
-        XCTAssertEqual(RefreshFailure(error: ProviderError.rateLimited(retryAfter: 60)).kind, .rateLimited(retryAfter: 60))
+        XCTAssertEqual(
+            RefreshFailure(error: ProviderError.rateLimited(retryAfter: 60)).kind, .rateLimited(retryAfter: 60))
     }
 
     private let provider = Provider(id: "test", kind: .claude)
@@ -155,15 +162,17 @@ final class RefreshBackoffTests: XCTestCase {
         XCTAssertEqual(runtime.refreshCount, count, "asked before the \(Int(wait))s wait ended", file: file, line: line)
         clock.set(from.addingTimeInterval(wait))
         await store.refreshAll()
-        XCTAssertEqual(runtime.refreshCount, count + 1, "not asked once the \(Int(wait))s wait ended", file: file, line: line)
+        XCTAssertEqual(
+            runtime.refreshCount, count + 1, "not asked once the \(Int(wait))s wait ended", file: file, line: line)
     }
 
     private func ok(at date: Date) -> Result<ProviderSnapshot, RefreshFailure> {
-        .success(ProviderSnapshot(
-            providerID: provider.id, displayName: provider.displayName,
-            lines: [.progress(label: "Weekly quota", used: 12, limit: 100, format: .percent)],
-            refreshedAt: date
-        ))
+        .success(
+            ProviderSnapshot(
+                providerID: provider.id, displayName: provider.displayName,
+                lines: [.progress(label: "Weekly quota", used: 12, limit: 100, format: .percent)],
+                refreshedAt: date
+            ))
     }
 
     private func rateLimited(retryAfter: TimeInterval?) -> Result<ProviderSnapshot, RefreshFailure> {

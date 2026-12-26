@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import OpenUsage
 
 final class ProviderSnapshotCacheTests: XCTestCase {
@@ -20,8 +21,10 @@ final class ProviderSnapshotCacheTests: XCTestCase {
         ])
 
         let reloaded = ProviderSnapshotCache(userDefaults: defaults, storageKey: "k").load()
-        XCTAssertEqual(reloaded["alpha"]?.lines.first, .progress(label: "Session", used: 10, limit: 100, format: .percent))
-        XCTAssertEqual(reloaded["beta"]?.lines.first, .progress(label: "Session", used: 20, limit: 100, format: .percent))
+        XCTAssertEqual(
+            reloaded["alpha"]?.lines.first, .progress(label: "Session", used: 10, limit: 100, format: .percent))
+        XCTAssertEqual(
+            reloaded["beta"]?.lines.first, .progress(label: "Session", used: 20, limit: 100, format: .percent))
         XCTAssertEqual(reloaded["alpha"]?.refreshedAt, now)
     }
 

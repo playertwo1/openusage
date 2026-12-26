@@ -1,6 +1,7 @@
 import Observation
-import os
 import XCTest
+import os
+
 @testable import OpenUsage
 
 @MainActor

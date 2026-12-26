@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import OpenUsage
 
 final class PaceTests: XCTestCase {
@@ -16,14 +17,15 @@ final class PaceTests: XCTestCase {
 
     func testEarlyInWindowStillProjectsPace() {
         let reset = resetsAt(elapsed: 0.02, period: week)
-        XCTAssertEqual(Pace.evaluate(used: 5, limit: 100, resetsAt: reset, periodDuration: week, now: now)?.status, .behind)
+        XCTAssertEqual(
+            Pace.evaluate(used: 5, limit: 100, resetsAt: reset, periodDuration: week, now: now)?.status, .behind)
     }
 
     func testAheadOnTrackBehindThresholds() {
         let reset = resetsAt(elapsed: 0.5, period: week)
         let cases: [(used: Double, status: Pace.Status)] = [
             (44, .ahead), (46, .onTrack),
-            (50, .onTrack), (60, .behind), (100, .behind), (130, .behind)
+            (50, .onTrack), (60, .behind), (100, .behind), (130, .behind),
         ]
 
         for testCase in cases {
@@ -55,18 +57,22 @@ final class PaceTests: XCTestCase {
         displayMode: WidgetDisplayMode = .used
     ) -> WidgetData {
         let period = period ?? week
-        var data = WidgetData(title: "Weekly", kind: .percent,
-                              used: used, limit: 100, displayMode: displayMode)
+        var data = WidgetData(
+            title: "Weekly", kind: .percent,
+            used: used, limit: 100, displayMode: displayMode)
         data.resetsAt = resetsAt(elapsed: elapsed, period: period)
         data.periodDurationMs = Int(period * 1000)
         return data
     }
 
     func testNoPaceVerdictWithoutAResetWindow() {
-        var data = WidgetData(title: "Credits", kind: .dollars,
-                              used: 12, limit: 20)
-        XCTAssertEqual(WidgetData(title: "Credits", kind: .dollars, used: 16, limit: 20).meterState(now: now), .level(.warning))
-        XCTAssertEqual(WidgetData(title: "Credits", kind: .dollars, used: 18, limit: 20).meterState(now: now), .level(.critical))
+        var data = WidgetData(
+            title: "Credits", kind: .dollars,
+            used: 12, limit: 20)
+        XCTAssertEqual(
+            WidgetData(title: "Credits", kind: .dollars, used: 16, limit: 20).meterState(now: now), .level(.warning))
+        XCTAssertEqual(
+            WidgetData(title: "Credits", kind: .dollars, used: 18, limit: 20).meterState(now: now), .level(.critical))
         XCTAssertEqual(data.meterState(now: now), .level(.normal))
         data.resetsAt = now.addingTimeInterval(week)
         XCTAssertEqual(data.meterState(now: now), .level(.normal))
@@ -85,15 +91,18 @@ final class PaceTests: XCTestCase {
 
     func testSpentOutranksThePaceVerdict() {
         XCTAssertEqual(pacedData(used: 100).meterState(now: now), .spent)
-        let nearlyEmpty = WidgetData(title: "Credits", kind: .dollars,
-                                     used: 99.999, limit: 100)
+        let nearlyEmpty = WidgetData(
+            title: "Credits", kind: .dollars,
+            used: 99.999, limit: 100)
         XCTAssertEqual(nearlyEmpty.meterState(now: now), .spent)
-        let withHeadroom = WidgetData(title: "Credits", kind: .dollars,
-                                      used: 99.0, limit: 100)
+        let withHeadroom = WidgetData(
+            title: "Credits", kind: .dollars,
+            used: 99.0, limit: 100)
         XCTAssertEqual(withHeadroom.meterState(now: now), .level(.critical))
 
-        var data = WidgetData(title: "Weekly", kind: .percent,
-                              used: 99.6, limit: 100)
+        var data = WidgetData(
+            title: "Weekly", kind: .percent,
+            used: 99.6, limit: 100)
         data.resetsAt = resetsAt(elapsed: 0.997, period: week)
         data.periodDurationMs = Int(week * 1000)
         XCTAssertEqual(data.meterState(now: now), .spent)

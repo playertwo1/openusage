@@ -8,10 +8,12 @@ enum OpenRouterUsageMapper {
     static func creditsLines(from data: [String: Any]) -> [MetricLine] {
         guard let totalUsage = ProviderParse.number(data["total_usage"]) else { return [] }
         let totalCredits = max(0, ProviderParse.number(data["total_credits"]) ?? 0)
-        return [.values(
-            label: "Balance",
-            values: [MetricValue(number: max(0, totalCredits - max(0, totalUsage)), kind: .dollars)]
-        )]
+        return [
+            .values(
+                label: "Balance",
+                values: [MetricValue(number: max(0, totalCredits - max(0, totalUsage)), kind: .dollars)]
+            )
+        ]
     }
 
     static func keyMetrics(from data: [String: Any]) -> ProviderUsage {

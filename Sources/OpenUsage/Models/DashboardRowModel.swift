@@ -35,7 +35,9 @@ extension WidgetData {
     }
 
     func resetTooltip(now: Date = Date()) -> String? {
-        guard hasData, let resetsAt, !isFreshSessionWindow(now: now), resetsAt.timeIntervalSince(now) > 0 else { return nil }
+        guard hasData, let resetsAt, !isFreshSessionWindow(now: now), resetsAt.timeIntervalSince(now) > 0 else {
+            return nil
+        }
         return Self.resetReading(resetsAt, as: resetDisplayMode == .relative ? .absolute : .relative, now: now)
     }
 

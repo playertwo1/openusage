@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import OpenUsage
 
 /// `AppNotifications` wraps `UNUserNotificationCenter`, which can't be instantiated or subclassed in a
@@ -13,7 +14,8 @@ final class AppNotificationsTests: XCTestCase {
     }
 
     func testPostReturnsFalseUnderTests() async {
-        let delivered = await AppNotifications.shared.post(idPrefix: "claude.session.healthyToClose", title: "Cutting It Close", subtitle: "Claude Session", body: "x")
+        let delivered = await AppNotifications.shared.post(
+            idPrefix: "claude.session.healthyToClose", title: "Cutting It Close", subtitle: "Claude Session", body: "x")
         XCTAssertFalse(delivered)
     }
 }

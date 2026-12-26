@@ -20,9 +20,11 @@ extension AccountProviderRuntime {
                     .exportingLimit("sonnet", unit: "percent"),
                 .percent(key: "fable", provider: provider, title: "Fable")
                     .exportingLimit("fable", unit: "percent"),
-                .boundedDollars(key: "extra", provider: provider, title: "Extra Usage", metricLabel: "Extra usage spent", limit: 100)
-                    .exportingLimit("extraUsage", unit: "usd", source: .progressOrValue(kind: .dollars)),
-                rateLimitResets(key: "rateLimitResets", provider: provider)
+                .boundedDollars(
+                    key: "extra", provider: provider, title: "Extra Usage", metricLabel: "Extra usage spent", limit: 100
+                )
+                .exportingLimit("extraUsage", unit: "usd", source: .progressOrValue(kind: .dollars)),
+                rateLimitResets(key: "rateLimitResets", provider: provider),
             ]
         case .codex:
             [
@@ -37,8 +39,9 @@ extension AccountProviderRuntime {
                 .percent(key: "sparkWeekly", provider: provider, title: "Spark Weekly")
                     .exportingLimit("sparkWeekly", unit: "percent"),
                 .values(key: "credits", provider: provider, title: "Extra Usage", metricLabel: "Credits")
-                    .exportingLimit("credits", kind: .balance, unit: "credits", source: .value(kind: .count, label: "credits")),
-                rateLimitResets(key: "rateLimitResets", provider: provider)
+                    .exportingLimit(
+                        "credits", kind: .balance, unit: "credits", source: .value(kind: .count, label: "credits")),
+                rateLimitResets(key: "rateLimitResets", provider: provider),
             ]
         case .cursor:
             [
@@ -50,33 +53,49 @@ extension AccountProviderRuntime {
                 .percent(key: "api", provider: provider, title: "Other Models")
                     .exportingLimit("apiUsage", unit: "percent")
                     .pinnedByDefault(),
-                .boundedDollars(key: "onDemand", provider: provider, title: "Extra Usage", metricLabel: "On-demand",
-                                limit: 100, valueWord: "spent")
-                    .exportingLimit("onDemand", unit: "usd", source: .progressOrValue(kind: .dollars)),
+                .boundedDollars(
+                    key: "onDemand", provider: provider, title: "Extra Usage", metricLabel: "On-demand",
+                    limit: 100, valueWord: "spent"
+                )
+                .exportingLimit("onDemand", unit: "usd", source: .progressOrValue(kind: .dollars)),
                 .percent(key: "grokBot", provider: provider, title: "Grok Bot", metricLabel: "Grok Bot usage")
                     .exportingLimit("grokBot", unit: "percent"),
-                .boundedCount(key: "requests", provider: provider, title: "Requests", limit: 500,
-                              periodDurationMs: CursorUsageMapper.billingPeriodMs)
-                    .exportingLimit("requests", unit: "requests"),
+                .boundedCount(
+                    key: "requests", provider: provider, title: "Requests", limit: 500,
+                    periodDurationMs: CursorUsageMapper.billingPeriodMs
+                )
+                .exportingLimit("requests", unit: "requests"),
                 .dollarBalance(key: "credits", provider: provider, title: "Credits", valueWord: "left")
-                    .exportingLimit("credits", kind: .balance, unit: "usd", source: .value(kind: .dollars))
+                    .exportingLimit("credits", kind: .balance, unit: "usd", source: .value(kind: .dollars)),
             ]
         case .antigravity:
             [
-                .percent(key: "geminiPro", provider: provider, title: "Gemini 5h",
-                         metricLabel: AntigravityMetric.sessionLabel, sessionStartSignal: .zeroUsage)
-                    .exportingLimit("geminiSession", unit: "percent")
-                    .pinnedByDefault(),
-                .percent(key: "geminiWeekly", provider: provider, title: "Gemini", metricLabel: AntigravityMetric.weeklyLabel)
-                    .exportingLimit("geminiWeekly", unit: "percent")
-                    .pinnedByDefault(),
-                .percent(key: "argonWeekly", provider: provider, title: "Argon", metricLabel: AntigravityMetric.argonWeeklyLabel)
-                    .exportingLimit("argonWeekly", unit: "percent"),
-                .percent(key: "claude", provider: provider, title: "Claude 5h",
-                         metricLabel: AntigravityMetric.claudeLabel, sessionStartSignal: .zeroUsage)
-                    .exportingLimit("nonGeminiSession", unit: "percent"),
-                .percent(key: "claudeWeekly", provider: provider, title: "Claude", metricLabel: AntigravityMetric.claudeWeeklyLabel)
-                    .exportingLimit("nonGeminiWeekly", unit: "percent")
+                .percent(
+                    key: "geminiPro", provider: provider, title: "Gemini 5h",
+                    metricLabel: AntigravityMetric.sessionLabel, sessionStartSignal: .zeroUsage
+                )
+                .exportingLimit("geminiSession", unit: "percent")
+                .pinnedByDefault(),
+                .percent(
+                    key: "geminiWeekly", provider: provider, title: "Gemini", metricLabel: AntigravityMetric.weeklyLabel
+                )
+                .exportingLimit("geminiWeekly", unit: "percent")
+                .pinnedByDefault(),
+                .percent(
+                    key: "argonWeekly", provider: provider, title: "Argon",
+                    metricLabel: AntigravityMetric.argonWeeklyLabel
+                )
+                .exportingLimit("argonWeekly", unit: "percent"),
+                .percent(
+                    key: "claude", provider: provider, title: "Claude 5h",
+                    metricLabel: AntigravityMetric.claudeLabel, sessionStartSignal: .zeroUsage
+                )
+                .exportingLimit("nonGeminiSession", unit: "percent"),
+                .percent(
+                    key: "claudeWeekly", provider: provider, title: "Claude",
+                    metricLabel: AntigravityMetric.claudeWeeklyLabel
+                )
+                .exportingLimit("nonGeminiWeekly", unit: "percent"),
             ]
         case .copilot:
             [
@@ -88,14 +107,14 @@ extension AccountProviderRuntime {
                 .boundedCount(key: "chat", provider: provider, title: "Chat", limit: 0)
                     .exportingLimit("chat", unit: "percent"),
                 .boundedCount(key: "completions", provider: provider, title: "Completions", limit: 0)
-                    .exportingLimit("completions", unit: "percent")
+                    .exportingLimit("completions", unit: "percent"),
             ]
         case .grok:
             [
                 .percent(key: "weekly", provider: provider, title: "Weekly", metricLabel: "Weekly limit")
                     .exportingLimit("weekly", unit: "percent")
                     .pinnedByDefault(),
-                .badge(key: "payAsYouGo", provider: provider, title: "Extra Usage", metricLabel: "Pay as you go")
+                .badge(key: "payAsYouGo", provider: provider, title: "Extra Usage", metricLabel: "Pay as you go"),
             ]
         case .ollama:
             [
@@ -106,8 +125,11 @@ extension AccountProviderRuntime {
                 .percent(key: "monthly", provider: provider, title: "Monthly")
                     .exportingLimit("monthly", unit: "percent")
                     .pinnedByDefault(),
-                .dollarBalance(key: "purchasedCredits", provider: provider, title: "Extra Usage", metricLabel: "Purchased Credits", valueWord: "left")
-                    .exportingLimit("purchasedCredits", kind: .balance, unit: "usd", source: .value(kind: .dollars))
+                .dollarBalance(
+                    key: "purchasedCredits", provider: provider, title: "Extra Usage", metricLabel: "Purchased Credits",
+                    valueWord: "left"
+                )
+                .exportingLimit("purchasedCredits", kind: .balance, unit: "usd", source: .value(kind: .dollars)),
             ]
         case .opencodeGo:
             [
@@ -117,7 +139,7 @@ extension AccountProviderRuntime {
                 .percent(key: "weekly", provider: provider, title: "Weekly")
                     .exportingLimit("weekly", unit: "percent"),
                 .percent(key: "monthly", provider: provider, title: "Monthly")
-                    .exportingLimit("monthly", unit: "percent")
+                    .exportingLimit("monthly", unit: "percent"),
             ]
         case .openrouter:
             [
@@ -126,7 +148,7 @@ extension AccountProviderRuntime {
                     .pinnedByDefault(),
                 .values(key: "today", provider: provider, title: "Today"),
                 .values(key: "week", provider: provider, title: "This Week"),
-                .values(key: "month", provider: provider, title: "This Month")
+                .values(key: "month", provider: provider, title: "This Month"),
             ]
         case .zai:
             [
@@ -137,14 +159,17 @@ extension AccountProviderRuntime {
                     .exportingLimit("weekly", unit: "percent")
                     .pinnedByDefault(),
                 .boundedCount(key: "webSearches", provider: provider, title: "Web Searches", limit: 0)
-                    .exportingLimit("webSearches", unit: "searches")
+                    .exportingLimit("webSearches", unit: "searches"),
             ]
         }
     }
 
     private static func rateLimitResets(key: String, provider: Provider) -> WidgetDescriptor {
-        .values(key: key, provider: provider, title: "Limit Resets", metricLabel: "Rate Limit Resets",
-                traySuffix: "resets", showsResetExpiries: true)
-            .exportingLimit("rateLimitResets", kind: .balance, unit: "resets", source: .value(kind: .count, label: "available"))
+        .values(
+            key: key, provider: provider, title: "Limit Resets", metricLabel: "Rate Limit Resets",
+            traySuffix: "resets", showsResetExpiries: true
+        )
+        .exportingLimit(
+            "rateLimitResets", kind: .balance, unit: "resets", source: .value(kind: .count, label: "available"))
     }
 }

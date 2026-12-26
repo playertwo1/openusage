@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import OpenUsage
 
 final class LimitsEnvelopeTests: XCTestCase {
@@ -6,38 +7,38 @@ final class LimitsEnvelopeTests: XCTestCase {
     private let generatedAt = OpenUsageISO8601.date(from: "2026-07-13T01:40:00.000Z")!
 
     private static let documentedExample = """
-    {
-      "schema": "openusage.limits.v1",
-      "generatedAt": "2026-07-13T01:40:00.000Z",
-      "providers": {
-        "codex": {
-          "displayName": "ChatGPT",
-          "plan": "Pro 200",
-          "fetchedAt": "2026-07-13T01:39:30.000Z",
-          "expiresAt": "2026-07-13T01:44:30.000Z",
-          "stale": false,
-          "resources": {
-            "session": {
-              "kind": "consumption",
-              "unit": "percent",
-              "used": 42,
-              "limit": 100,
-              "remaining": 58,
-              "utilization": 0.42,
-              "resetsAt": "2026-07-13T06:00:00.000Z",
-              "windowSeconds": 18000
-            },
-            "credits": {
-              "kind": "balance",
-              "unit": "credits",
-              "available": 821
+        {
+          "schema": "openusage.limits.v1",
+          "generatedAt": "2026-07-13T01:40:00.000Z",
+          "providers": {
+            "codex": {
+              "displayName": "ChatGPT",
+              "plan": "Pro 200",
+              "fetchedAt": "2026-07-13T01:39:30.000Z",
+              "expiresAt": "2026-07-13T01:44:30.000Z",
+              "stale": false,
+              "resources": {
+                "session": {
+                  "kind": "consumption",
+                  "unit": "percent",
+                  "used": 42,
+                  "limit": 100,
+                  "remaining": 58,
+                  "utilization": 0.42,
+                  "resetsAt": "2026-07-13T06:00:00.000Z",
+                  "windowSeconds": 18000
+                },
+                "credits": {
+                  "kind": "balance",
+                  "unit": "credits",
+                  "available": 821
+                }
+              }
             }
-          }
+          },
+          "errors": []
         }
-      },
-      "errors": []
-    }
-    """
+        """
 
     private func json(_ data: Data) throws -> [String: Any] {
         try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -70,18 +71,20 @@ final class LimitsEnvelopeTests: XCTestCase {
             displayName: "ChatGPT",
             plan: "Pro 200",
             lines: [
-                .progress(label: "Session", used: 42, limit: 100, format: .percent,
-                          resetsAt: OpenUsageISO8601.date(from: "2026-07-13T06:00:00.000Z"),
-                          periodDurationMs: 18_000_000),
-                .values(label: "Credits", values: [MetricValue(number: 821, kind: .count, label: "credits")])
+                .progress(
+                    label: "Session", used: 42, limit: 100, format: .percent,
+                    resetsAt: OpenUsageISO8601.date(from: "2026-07-13T06:00:00.000Z"),
+                    periodDurationMs: 18_000_000),
+                .values(label: "Credits", values: [MetricValue(number: 821, kind: .count, label: "credits")]),
             ],
             refreshedAt: fetchedAt
         )
         let descriptors = AccountProviderRuntime.widgetDescriptors(for: account)
         let actual = try json(LimitsEnvelope.encode(input(snapshot: snapshot, descriptors: descriptors)))
-        let expected = try json(Data(
-            Self.documentedExample.replacingOccurrences(of: "\"codex\": {", with: "\"\(account.cardID)\": {").utf8
-        ))
+        let expected = try json(
+            Data(
+                Self.documentedExample.replacingOccurrences(of: "\"codex\": {", with: "\"\(account.cardID)\": {").utf8
+            ))
 
         XCTAssertEqual(actual as NSDictionary, expected as NSDictionary)
     }
@@ -105,7 +108,7 @@ final class LimitsEnvelopeTests: XCTestCase {
                     periodDurationMs: 18_000_000
                 ),
                 .values(label: "Credits", values: CodexUsageMapper.creditValues(remaining: 821.6)),
-                .badge(label: "Pay as you go", text: "2500 cap")
+                .badge(label: "Pay as you go", text: "2500 cap"),
             ],
             refreshedAt: fetchedAt
         )
@@ -155,9 +158,10 @@ final class LimitsEnvelopeTests: XCTestCase {
         let weekly = WidgetDescriptor.percent(key: "weekly", provider: provider, title: "Weekly")
             .exportingLimit("weekly", unit: "percent")
         func snapshot(_ id: String) -> ProviderSnapshot {
-            ProviderSnapshot(providerID: id, displayName: "Z.ai",
-                             lines: [.progress(label: "Weekly", used: 1, limit: 100, format: .percent)],
-                             refreshedAt: fetchedAt)
+            ProviderSnapshot(
+                providerID: id, displayName: "Z.ai",
+                lines: [.progress(label: "Weekly", used: 1, limit: 100, format: .percent)],
+                refreshedAt: fetchedAt)
         }
         let input = LimitsEnvelope.Input(
             providerIDs: ["zai@2", "zai@1"],
@@ -194,7 +198,9 @@ final class LimitsEnvelopeTests: XCTestCase {
     @MainActor
     func testCopilotPremiumCreditsExportsPersonalCountAndPaidPercent() throws {
         let account = Account(kind: .copilot, label: "Copilot")
-        let credits = AccountProviderRuntime.widgetDescriptors(for: account).first { $0.id == "\(account.cardID).premium" }!
+        let credits = AccountProviderRuntime.widgetDescriptors(for: account).first {
+            $0.id == "\(account.cardID).premium"
+        }!
         let personal = ProviderSnapshot(
             providerID: account.cardID,
             displayName: "Copilot",
@@ -248,9 +254,12 @@ final class LimitsEnvelopeTests: XCTestCase {
         let snapshot = ProviderSnapshot(
             providerID: account.cardID,
             displayName: "Claude",
-            lines: [.values(label: "Rate Limit Resets",
-                            values: [MetricValue(number: 2, kind: .count, label: "available")],
-                            expiriesAt: [later, sooner])],
+            lines: [
+                .values(
+                    label: "Rate Limit Resets",
+                    values: [MetricValue(number: 2, kind: .count, label: "available")],
+                    expiriesAt: [later, sooner])
+            ],
             refreshedAt: fetchedAt
         )
         let resource = try limitResource("rateLimitResets", snapshot: snapshot, descriptors: descriptors)
@@ -271,10 +280,12 @@ final class LimitsEnvelopeTests: XCTestCase {
             displayName: "Antigravity",
             plan: "Pro",
             lines: [
-                .progress(label: AntigravityMetric.weeklyLabel, used: 10, limit: 100, format: .percent,
-                          periodDurationMs: MetricPeriod.weekMs),
-                .progress(label: AntigravityMetric.argonWeeklyLabel, used: 75, limit: 100, format: .percent,
-                          resetsAt: reset, periodDurationMs: MetricPeriod.weekMs)
+                .progress(
+                    label: AntigravityMetric.weeklyLabel, used: 10, limit: 100, format: .percent,
+                    periodDurationMs: MetricPeriod.weekMs),
+                .progress(
+                    label: AntigravityMetric.argonWeeklyLabel, used: 75, limit: 100, format: .percent,
+                    resetsAt: reset, periodDurationMs: MetricPeriod.weekMs),
             ],
             refreshedAt: fetchedAt
         )
@@ -296,10 +307,12 @@ final class LimitsEnvelopeTests: XCTestCase {
 
     @MainActor
     func testEveryProviderKindDeclaresTheDocumentedResourceKeys() {
-        let actual = Dictionary(uniqueKeysWithValues: ProviderKind.allCases.map { kind in
-            let descriptors = AccountProviderRuntime.widgetDescriptors(for: Account(kind: kind, label: kind.displayName))
-            return (kind.rawValue, Set(descriptors.flatMap(\.limitResources).map(\.key)))
-        })
+        let actual = Dictionary(
+            uniqueKeysWithValues: ProviderKind.allCases.map { kind in
+                let descriptors = AccountProviderRuntime.widgetDescriptors(
+                    for: Account(kind: kind, label: kind.displayName))
+                return (kind.rawValue, Set(descriptors.flatMap(\.limitResources).map(\.key)))
+            })
         let expected: [String: Set<String>] = [
             "claude": ["session", "weekly", "sonnet", "fable", "extraUsage", "rateLimitResets"],
             "codex": ["session", "weekly", "spark", "sparkWeekly", "credits", "rateLimitResets"],
@@ -310,7 +323,7 @@ final class LimitsEnvelopeTests: XCTestCase {
             "ollama": ["session", "weekly", "monthly", "purchasedCredits"],
             "opencode": ["session", "weekly", "monthly"],
             "openrouter": ["balance"],
-            "zai": ["session", "weekly", "webSearches"]
+            "zai": ["session", "weekly", "webSearches"],
         ]
 
         XCTAssertEqual(actual, expected)

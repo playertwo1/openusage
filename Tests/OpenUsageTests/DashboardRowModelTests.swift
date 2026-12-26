@@ -1,11 +1,14 @@
 import XCTest
+
 @testable import OpenUsage
 
 final class DashboardRowModelTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
     private let week: TimeInterval = 7 * 24 * 3600
 
-    private func paced(used: Double, elapsed: Double = 0.5, period: TimeInterval? = nil, title: String = "Weekly") -> WidgetData {
+    private func paced(used: Double, elapsed: Double = 0.5, period: TimeInterval? = nil, title: String = "Weekly")
+        -> WidgetData
+    {
         let period = period ?? week
         var data = WidgetData(title: title, kind: .percent, used: used, limit: 100)
         data.displayMode = .remaining
@@ -39,7 +42,7 @@ final class DashboardRowModelTests: XCTestCase {
             ([10 * day], .normal),
             ([3 * day, 20 * day], .warning),
             ([20 * day, 1 * day], .critical),
-            ([-1 * day, 20 * day], .critical)
+            ([-1 * day, 20 * day], .critical),
         ]
         for (expiries, severity) in cases {
             resets.expiriesAt = expiries.map { now.addingTimeInterval($0) }
@@ -61,17 +64,37 @@ final class DashboardRowModelTests: XCTestCase {
     }
 
     func testTheColourAndTheFlameFollowOneState() {
-        XCTAssertEqual(paced(used: 60).dashboardRow(now: now).mark, .bar(fill: 0.4, severity: .critical, value: "40%", reset: "3d 12h", flame: true))
-        XCTAssertEqual(paced(used: 93, elapsed: 0.2).dashboardRow(now: now).mark, .bar(fill: 0.07, severity: .critical, value: "7%", reset: "5d 14h", flame: true))
-        XCTAssertEqual(paced(used: 49).dashboardRow(now: now).mark, .bar(fill: 0.51, severity: .warning, value: "51%", reset: "3d 12h", flame: false))
-        XCTAssertEqual(paced(used: 85, elapsed: 0.9).dashboardRow(now: now).mark, .bar(fill: 0.15, severity: .warning, value: "15%", reset: "16h 48m", flame: false))
-        XCTAssertEqual(paced(used: 30).dashboardRow(now: now).mark, .bar(fill: 0.7, severity: .normal, value: "70%", reset: "3d 12h", flame: false))
-        XCTAssertEqual(paced(used: 76, elapsed: 0.9).dashboardRow(now: now).mark, .bar(fill: 0.24, severity: .normal, value: "24%", reset: "16h 48m", flame: false))
-        XCTAssertEqual(paced(used: 100).dashboardRow(now: now).mark, .bar(fill: 0, severity: .critical, value: "0%", reset: "3d 12h", flame: false))
-        for (used, severity) in [(74.0, WidgetData.MeterSeverity.normal), (75, .warning), (89, .warning), (90, .critical)] {
+        XCTAssertEqual(
+            paced(used: 60).dashboardRow(now: now).mark,
+            .bar(fill: 0.4, severity: .critical, value: "40%", reset: "3d 12h", flame: true))
+        XCTAssertEqual(
+            paced(used: 93, elapsed: 0.2).dashboardRow(now: now).mark,
+            .bar(fill: 0.07, severity: .critical, value: "7%", reset: "5d 14h", flame: true))
+        XCTAssertEqual(
+            paced(used: 49).dashboardRow(now: now).mark,
+            .bar(fill: 0.51, severity: .warning, value: "51%", reset: "3d 12h", flame: false))
+        XCTAssertEqual(
+            paced(used: 85, elapsed: 0.9).dashboardRow(now: now).mark,
+            .bar(fill: 0.15, severity: .warning, value: "15%", reset: "16h 48m", flame: false))
+        XCTAssertEqual(
+            paced(used: 30).dashboardRow(now: now).mark,
+            .bar(fill: 0.7, severity: .normal, value: "70%", reset: "3d 12h", flame: false))
+        XCTAssertEqual(
+            paced(used: 76, elapsed: 0.9).dashboardRow(now: now).mark,
+            .bar(fill: 0.24, severity: .normal, value: "24%", reset: "16h 48m", flame: false))
+        XCTAssertEqual(
+            paced(used: 100).dashboardRow(now: now).mark,
+            .bar(fill: 0, severity: .critical, value: "0%", reset: "3d 12h", flame: false))
+        for (used, severity) in [
+            (74.0, WidgetData.MeterSeverity.normal), (75, .warning), (89, .warning), (90, .critical),
+        ] {
             var noWindow = WidgetData(title: "Credits", kind: .dollars, used: used, limit: 100)
             noWindow.displayMode = .remaining
-            XCTAssertEqual(noWindow.dashboardRow(now: now).mark, .bar(fill: (100 - used) / 100, severity: severity, value: "$\(Int(100 - used))", reset: nil, flame: false), "$\(used) of $100")
+            XCTAssertEqual(
+                noWindow.dashboardRow(now: now).mark,
+                .bar(
+                    fill: (100 - used) / 100, severity: severity, value: "$\(Int(100 - used))", reset: nil, flame: false
+                ), "$\(used) of $100")
         }
     }
 
@@ -92,7 +115,8 @@ final class DashboardRowModelTests: XCTestCase {
         XCTAssertEqual(fresh.dashboardRow(now: now).mark, .bar(fill: 1, severity: .normal, value: "100%", reset: nil))
 
         let dollars = WidgetData(title: "On-demand", kind: .dollars, used: 12, limit: 20)
-        XCTAssertEqual(dollars.dashboardRow(now: now).mark, .bar(fill: 0.6, severity: .normal, value: "$12", reset: nil))
+        XCTAssertEqual(
+            dollars.dashboardRow(now: now).mark, .bar(fill: 0.6, severity: .normal, value: "$12", reset: nil))
 
         var badge = WidgetData(title: "Status", kind: .count, used: 0, limit: nil)
         badge.valueTextOverride = "Disabled"
@@ -106,8 +130,12 @@ final class DashboardRowModelTests: XCTestCase {
         XCTAssertEqual(paced(used: 60).paceTooltip(now: now), "~20% over limit at reset")
         XCTAssertEqual(paced(used: 50.2).paceTooltip(now: now), "~1% over limit at reset")
         XCTAssertEqual(paced(used: 100).paceTooltip(now: now), "Limit reached")
-        XCTAssertNil(paced(used: 4, elapsed: 0.02).paceTooltip(now: now), "a 4% reading early in the window is a level band, not a blow-out")
-        XCTAssertNil(WidgetData(title: "Credits", kind: .dollars, used: 80, limit: 100).paceTooltip(now: now), "no window, no projection")
+        XCTAssertNil(
+            paced(used: 4, elapsed: 0.02).paceTooltip(now: now),
+            "a 4% reading early in the window is a level band, not a blow-out")
+        XCTAssertNil(
+            WidgetData(title: "Credits", kind: .dollars, used: 80, limit: 100).paceTooltip(now: now),
+            "no window, no projection")
         var empty = paced(used: 30)
         empty.hasData = false
         XCTAssertNil(empty.paceTooltip(now: now))
@@ -125,7 +153,8 @@ final class DashboardRowModelTests: XCTestCase {
         credits.values = [MetricValue(number: 452, kind: .count, label: "credits")]
         XCTAssertNil(credits.meterStyleTooltip)
 
-        XCTAssertEqual(data.resetTooltip(now: now), Formatters.compactClock(data.resetsAt!, now: now), "the reset reads 3d 12h")
+        XCTAssertEqual(
+            data.resetTooltip(now: now), Formatters.compactClock(data.resetsAt!, now: now), "the reset reads 3d 12h")
         data.resetDisplayMode = .absolute
         XCTAssertEqual(data.resetTooltip(now: now), "3d 12h")
         data.resetsAt = now.addingTimeInterval(-1)
