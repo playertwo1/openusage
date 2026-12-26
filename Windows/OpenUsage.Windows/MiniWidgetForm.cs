@@ -611,7 +611,11 @@ public sealed class MiniWidgetForm : Form
             host.Focus();
             content.FocusFirst();
         }
-        public void ClearKeyboardFocus() => keyboardFocusActive = false;
+        public void ClearKeyboardFocus()
+        {
+            keyboardFocusActive = false;
+            if (Visible && ContainsFocus) Hide();
+        }
         public void HandleDeactivate()
         {
             var wasFocused = HasKeyboardFocus;

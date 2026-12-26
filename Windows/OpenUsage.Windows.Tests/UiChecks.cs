@@ -2508,11 +2508,12 @@ public static class UiChecks
             "Clicking Flyout Retry Button Must Forward To MiniWidgetForm.RefreshAccountsRequested And Hide Flyout");
 
         // Hiding the mini widget must stop hover/leave timers and hide an open flyout.
+        widget.Show();
         widget.ShowFlyout(focus: false);
-        Check(widget.IsFlyoutVisible && widget.IsLeaveTimerEnabled,
+        Check(widget.Visible && widget.IsFlyoutVisible && !widget.IsFlyoutKeyboardFocused && widget.IsLeaveTimerEnabled,
             "Hover Flyout Must Be Visible With Leave Timer Active Before Widget Hide");
         widget.Hide();
-        Check(!widget.IsFlyoutVisible && !widget.IsLeaveTimerEnabled && !widget.IsHoverTimerEnabled,
+        Check(!widget.Visible && !widget.IsFlyoutVisible && !widget.IsLeaveTimerEnabled && !widget.IsHoverTimerEnabled,
             "Hiding MiniWidgetForm Must Hide Flyout And Stop Hover And Leave Timers");
         widget.Show();
 
