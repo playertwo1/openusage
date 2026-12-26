@@ -2696,6 +2696,7 @@ public static class UiChecks
             var deadline = DateTime.UtcNow.AddSeconds(5);
             while (DateTime.UtcNow < deadline)
             {
+                System.Windows.Forms.Application.DoEvents();
                 dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
                 if (condition()) return;
                 Thread.Sleep(10);
@@ -2721,6 +2722,7 @@ public static class UiChecks
             using (var addDialog = new AddAccountForm(checkStore, api))
             {
                 var surface = (FrameworkElement)addDialog.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
+                Render(surface, 430, 540, null);
                 var providerCombo = Descendants(surface).OfType<C.ComboBox>().Single();
                 providerCombo.SelectedIndex = Array.IndexOf(Enum.GetValues<ProviderKind>(), ProviderKind.OpenRouter);
                 Render(surface, 430, 540, null);
@@ -2795,6 +2797,8 @@ public static class UiChecks
                 Check(!revealBox.IsEnabled && !toggleButton.IsEnabled && !passwordBox.IsEnabled,
                     $"ReauthenticateForm ({language}) Must Disable Secret Input And Toggle While In Flight");
                 validateGate.SetResult();
+                WaitUntil(surface.Dispatcher, () => inFlight.IsCompleted,
+                    $"ReauthenticateForm ({language}) Submit Must Complete After Validation Gate Resolves");
                 inFlight.GetAwaiter().GetResult();
                 Check(reauthDialog.Result is { Kind: ProviderKind.OpenRouter, Credential.AccessToken: "sk-or-v1-revealed-submit" },
                     $"ReauthenticateForm ({language}) Must Submit Value Edited While Revealed");
