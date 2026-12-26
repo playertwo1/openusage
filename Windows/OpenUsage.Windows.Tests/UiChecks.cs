@@ -2480,17 +2480,25 @@ public static class UiChecks
         Check(widget.FitCount == fitAfterFirst,
             "Repeated MiniWidgetForm.Render With Unchanged Error Rows Must Skip Fit");
 
-        // Context menu "Show usage details" opens flyout with keyboard focus.
+        // Context menu "Show usage details" opens flyout with keyboard focus and stops the leave timer.
         var showDetailsItem = widgetView.ContextMenu.Items.OfType<C.MenuItem>()
             .Single(item => Equals(item.Header, "Show usage details"));
         showDetailsItem.RaiseEvent(new RoutedEventArgs(C.MenuItem.ClickEvent));
-        Check(widget.IsFlyoutVisible && widget.IsFlyoutKeyboardFocused,
-            "Show Usage Details Menu Item Must Open Flyout With Keyboard Focus");
+        Check(widget.IsFlyoutVisible && widget.IsFlyoutKeyboardFocused && !widget.IsLeaveTimerEnabled,
+            "Show Usage Details Menu Item Must Open Flyout With Keyboard Focus And Stop Leave Timer");
 
-        // Leave timer tick must not hide a keyboard-focused flyout.
+        // Leave timer tick must not hide a keyboard-focused flyout and must keep the leave timer stopped.
         widget.SimulateLeaveTick();
-        Check(widget.IsFlyoutVisible,
-            "Leave Timer Must Not Close Flyout While It Holds Keyboard Focus");
+        Check(widget.IsFlyoutVisible && !widget.IsLeaveTimerEnabled,
+            "Leave Timer Must Not Close Flyout And Must Stay Stopped While Flyout Holds Keyboard Focus");
+
+        // Opening flyout on hover starts the leave timer; upgrading an already-visible hover flyout to keyboard focus stops it.
+        widget.ShowFlyout(focus: false);
+        Check(widget.IsFlyoutVisible && !widget.IsFlyoutKeyboardFocused && widget.IsLeaveTimerEnabled,
+            "Hover ShowFlyout Must Start Leave Timer");
+        widget.ShowFlyout(focus: true);
+        Check(widget.IsFlyoutVisible && widget.IsFlyoutKeyboardFocused && !widget.IsLeaveTimerEnabled,
+            "ShowFlyout With Focus While Hover Flyout Is Already Visible Must Stop Leave Timer");
 
         // Forward Retry clicks from FlyoutForm to MiniWidgetForm (hiding flyout).
         var formRetryBtn = Descendants(widget.FlyoutView).OfType<C.Button>()
@@ -2498,6 +2506,15 @@ public static class UiChecks
         Click(formRetryBtn);
         Check(widgetRetryIds is not null && widgetRetryIds.SetEquals([errorAcc.Id]) && !widget.IsFlyoutVisible,
             "Clicking Flyout Retry Button Must Forward To MiniWidgetForm.RefreshAccountsRequested And Hide Flyout");
+
+        // Hiding the mini widget must stop hover/leave timers and hide an open flyout.
+        widget.ShowFlyout(focus: false);
+        Check(widget.IsFlyoutVisible && widget.IsLeaveTimerEnabled,
+            "Hover Flyout Must Be Visible With Leave Timer Active Before Widget Hide");
+        widget.Hide();
+        Check(!widget.IsFlyoutVisible && !widget.IsLeaveTimerEnabled && !widget.IsHoverTimerEnabled,
+            "Hiding MiniWidgetForm Must Hide Flyout And Stop Hover And Leave Timers");
+        widget.Show();
 
         // Re-open flyout to verify Escape closes it.
         widget.ShowFlyout(focus: true);
