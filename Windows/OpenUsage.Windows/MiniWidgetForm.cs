@@ -614,7 +614,10 @@ public sealed class MiniWidgetForm : Form
         public void ClearKeyboardFocus()
         {
             keyboardFocusActive = false;
+            ActiveControl = null;
+            System.Windows.Input.Keyboard.ClearFocus();
             if (Visible && ContainsFocus) Hide();
+            if (ContainsFocus) _ = WindowsIntegration.SetFocus(IntPtr.Zero);
         }
         public void HandleDeactivate()
         {

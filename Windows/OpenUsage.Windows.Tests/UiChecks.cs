@@ -2495,7 +2495,7 @@ public static class UiChecks
         // Opening flyout on hover starts the leave timer; upgrading an already-visible hover flyout to keyboard focus stops it.
         widget.ShowFlyout(focus: false);
         Check(widget.IsFlyoutVisible && !widget.IsFlyoutKeyboardFocused && widget.IsLeaveTimerEnabled,
-            "Hover ShowFlyout Must Start Leave Timer");
+            $"Hover ShowFlyout Must Start Leave Timer (visible={widget.IsFlyoutVisible}, focused={widget.IsFlyoutKeyboardFocused}, leave={widget.IsLeaveTimerEnabled})");
         widget.ShowFlyout(focus: true);
         Check(widget.IsFlyoutVisible && widget.IsFlyoutKeyboardFocused && !widget.IsLeaveTimerEnabled,
             "ShowFlyout With Focus While Hover Flyout Is Already Visible Must Stop Leave Timer");
@@ -2511,7 +2511,7 @@ public static class UiChecks
         widget.Show();
         widget.ShowFlyout(focus: false);
         Check(widget.Visible && widget.IsFlyoutVisible && !widget.IsFlyoutKeyboardFocused && widget.IsLeaveTimerEnabled,
-            "Hover Flyout Must Be Visible With Leave Timer Active Before Widget Hide");
+            $"Hover Flyout Must Be Visible With Leave Timer Active Before Widget Hide (widgetVisible={widget.Visible}, flyoutVisible={widget.IsFlyoutVisible}, focused={widget.IsFlyoutKeyboardFocused}, leave={widget.IsLeaveTimerEnabled})");
         widget.Hide();
         Check(!widget.Visible && !widget.IsFlyoutVisible && !widget.IsLeaveTimerEnabled && !widget.IsHoverTimerEnabled,
             "Hiding MiniWidgetForm Must Hide Flyout And Stop Hover And Leave Timers");

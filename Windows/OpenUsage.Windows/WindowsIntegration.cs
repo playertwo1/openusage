@@ -127,4 +127,6 @@ internal static partial class WindowsIntegration
     [LibraryImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool DestroyIcon(IntPtr handle);
+    [LibraryImport("user32.dll", SetLastError = true)]
+    internal static partial IntPtr SetFocus(IntPtr window);
 }
