@@ -71,6 +71,7 @@ two defaults with the owner before choosing — never pick silently:
 ### macOS
 
 ```sh
+swift format --in-place --recursive Sources Tests
 swift format lint --strict --recursive Sources Tests
 swift build
 script/test_quiet.sh [--filter <Suite>]
