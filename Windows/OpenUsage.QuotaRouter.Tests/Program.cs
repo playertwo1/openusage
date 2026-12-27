@@ -428,6 +428,15 @@ await Test("Contrato real: pareamento dedicado → snapshot → recomendação �
         var lanRec = Recommender.Suggest(new SuggestRequest("claude", "claude-opus-5-5", "short", Catalog: fullCatalog), cfg, lanSnap, DateTimeOffset.UtcNow);
         Check(lanRec.Recommendation?.ProviderInstanceId == "claudeAgent_x2", $"fallback LAN falhou: {lanRec.Reason}");
 
+        // Multiple SuggestService calls using BridgeSnapshotFetcher against closed HTTP port + active LAN server
+        var fetcher = new BridgeSnapshotFetcher(cfg, client);
+        var lanService = new SuggestService(cfg, async ct => Snapshot.Parse(await fetcher.FetchAsync(token, ct)), () => DateTimeOffset.UtcNow, "bridge");
+        for (var i = 0; i < 5; i++)
+        {
+            var res = await lanService.SuggestAsync(new SuggestRequest("claude", "claude-opus-5-5", "short", Catalog: fullCatalog), CancellationToken.None);
+            Check(res["recommendation"]?["providerInstanceId"]?.GetValue<string>() == "claudeAgent_x2", $"chamada LAN {i + 1} falhou: {res.ToJsonString()}");
+        }
+
         // Revocation returns bridge_unauthorized on LAN too (while another paired device keeps LAN active)
         store.Edit(s => s.Companion.PairedDevices.RemoveAll(d => d.Id == deviceId));
         try { await BridgeClient.FetchSnapshotWithFallbackAsync(cfg, token); throw new Exception("token revogado ainda lê via LAN"); }
@@ -718,6 +727,137 @@ await Test("Recarga de isEnabled preserva último estado conhecido em IOExceptio
     // Step 5: reloaded as true → resumes recommending.
     var r5 = await server.HandleAsync(callJson, CancellationToken.None);
     Check(r5!["result"]!["structuredContent"]!["recommendation"]?["providerInstanceId"]?.GetValue<string>() == "claudeAgent_x2", $"passo 5: {r5.ToJsonString()}");
+});
+
+await Test("BridgeSnapshotFetcher: fixa transporte LAN após fallback e evita sondar HTTP nas chamadas seguintes", async () =>
+{
+    var cfg = new RouterConfig { BridgeUrl = "http://127.0.0.1:18736", HostId = "host-1", LanPort = 18737, LanFallback = true };
+    var httpCalls = 0;
+    var lanCalls = 0;
+    var fetcher = new BridgeSnapshotFetcher(
+        cfg,
+        (_, _) => { httpCalls++; throw new RouterException("bridge_unavailable", "HTTP fechado"); },
+        (_, _) => { lanCalls++; return Task.FromResult(fixtureSnapshot); });
+
+    for (var i = 0; i < 5; i++)
+    {
+        var snap = await fetcher.FetchAsync("token", CancellationToken.None);
+        Check(snap == fixtureSnapshot, $"chamada {i + 1} retornou snapshot inesperado");
+    }
+
+    Check(httpCalls == 1, $"esperado 1 tentativa HTTP (cold start), ocorreram {httpCalls}");
+    Check(lanCalls == 5, $"esperadas 5 chamadas LAN, ocorreram {lanCalls}");
+});
+
+await Test("BridgeSnapshotFetcher: failover bidirecional volta para HTTP quando LAN falha e pula LAN na chamada seguinte", async () =>
+{
+    var cfg = new RouterConfig { BridgeUrl = "http://127.0.0.1:18736", HostId = "host-1", LanPort = 18737, LanFallback = true };
+    var httpAvailable = false;
+    var lanAvailable = true;
+    var httpCalls = 0;
+    var lanCalls = 0;
+    var fetcher = new BridgeSnapshotFetcher(
+        cfg,
+        (_, _) =>
+        {
+            httpCalls++;
+            if (!httpAvailable) throw new RouterException("bridge_unavailable", "HTTP fechado");
+            return Task.FromResult("{\"transport\":\"http\"}");
+        },
+        (_, _) =>
+        {
+            lanCalls++;
+            if (!lanAvailable) throw new RouterException("bridge_unavailable", "LAN fechada");
+            return Task.FromResult("{\"transport\":\"lan\"}");
+        });
+
+    // Call 1: HTTP fails -> falls back to LAN and pins preferLan = true.
+    Check(await fetcher.FetchAsync("token") == "{\"transport\":\"lan\"}", "chamada 1 deveria usar LAN");
+    Check(httpCalls == 1 && lanCalls == 1, $"chamada 1: http={httpCalls}, lan={lanCalls}");
+
+    // Call 2: pinned to LAN -> skips HTTP.
+    Check(await fetcher.FetchAsync("token") == "{\"transport\":\"lan\"}", "chamada 2 deveria usar LAN");
+    Check(httpCalls == 1 && lanCalls == 2, $"chamada 2: http={httpCalls}, lan={lanCalls}");
+
+    // Runtime toggle: LAN goes down, HTTP comes up -> falls back to HTTP and resets preferLan = false.
+    lanAvailable = false;
+    httpAvailable = true;
+    Check(await fetcher.FetchAsync("token") == "{\"transport\":\"http\"}", "chamada 3 deveria voltar para HTTP");
+    Check(httpCalls == 2 && lanCalls == 3, $"chamada 3: http={httpCalls}, lan={lanCalls}");
+
+    // Call 4: pinned back to HTTP -> skips LAN.
+    Check(await fetcher.FetchAsync("token") == "{\"transport\":\"http\"}", "chamada 4 deveria usar HTTP direto");
+    Check(httpCalls == 3 && lanCalls == 3, $"chamada 4: http={httpCalls}, lan={lanCalls}");
+});
+
+await Test("BridgeSnapshotFetcher: bridge_unauthorized e bridge_initializing propagam sem fallback em ambos os transportes", async () =>
+{
+    foreach (var errorCode in new[] { "bridge_unauthorized", "bridge_initializing" })
+    {
+        var cfg = new RouterConfig { BridgeUrl = "http://127.0.0.1:18736", HostId = "host-1", LanPort = 18737, LanFallback = true };
+
+        // Non-fallback error from HTTP must propagate immediately without calling LAN.
+        var httpCalls = 0;
+        var lanCalls = 0;
+        var httpErrFetcher = new BridgeSnapshotFetcher(
+            cfg,
+            (_, _) => { httpCalls++; throw new RouterException(errorCode, "erro HTTP"); },
+            (_, _) => { lanCalls++; return Task.FromResult(fixtureSnapshot); });
+
+        string? actual = null;
+        try { await httpErrFetcher.FetchAsync("token"); }
+        catch (RouterException ex) { actual = ex.Code; }
+        Check(actual == errorCode, $"HTTP deveria propagar {errorCode}, veio {actual ?? "sem erro"}");
+        Check(httpCalls == 1 && lanCalls == 0, $"HTTP {errorCode} não deveria acionar LAN (http={httpCalls}, lan={lanCalls})");
+
+        // Pin to LAN first, then verify non-fallback error from LAN propagates without calling HTTP or resetting preferLan.
+        httpCalls = 0;
+        lanCalls = 0;
+        var lanShouldError = false;
+        var lanErrFetcher = new BridgeSnapshotFetcher(
+            cfg,
+            (_, _) => { httpCalls++; throw new RouterException("bridge_disabled", "HTTP desligado"); },
+            (_, _) =>
+            {
+                lanCalls++;
+                if (lanShouldError) throw new RouterException(errorCode, "erro LAN");
+                return Task.FromResult(fixtureSnapshot);
+            });
+
+        Check(await lanErrFetcher.FetchAsync("token") == fixtureSnapshot, "primeira chamada deveria fixar LAN");
+        Check(httpCalls == 1 && lanCalls == 1, $"setup LAN: http={httpCalls}, lan={lanCalls}");
+
+        lanShouldError = true;
+        actual = null;
+        try { await lanErrFetcher.FetchAsync("token"); }
+        catch (RouterException ex) { actual = ex.Code; }
+        Check(actual == errorCode, $"LAN deveria propagar {errorCode}, veio {actual ?? "sem erro"}");
+        Check(httpCalls == 1 && lanCalls == 2, $"LAN {errorCode} não deveria acionar HTTP (http={httpCalls}, lan={lanCalls})");
+
+        // Next healthy call must still stay on LAN (preferLan unchanged).
+        lanShouldError = false;
+        Check(await lanErrFetcher.FetchAsync("token") == fixtureSnapshot, "chamada seguinte deveria continuar na LAN");
+        Check(httpCalls == 1 && lanCalls == 3, $"preferLan não deveria ter sido limpo (http={httpCalls}, lan={lanCalls})");
+    }
+
+    // Ineligible LAN config never calls LAN even on bridge_unavailable.
+    foreach (var badCfg in new[]
+    {
+        new RouterConfig { BridgeUrl = "http://127.0.0.1:18736", HostId = "host-1", LanPort = 18737, LanFallback = false },
+        new RouterConfig { BridgeUrl = "http://127.0.0.1:18736", HostId = "", LanPort = 18737, LanFallback = true },
+        new RouterConfig { BridgeUrl = "http://127.0.0.1:18736", HostId = "host-1", LanPort = 80, LanFallback = true },
+    })
+    {
+        var lanCalls = 0;
+        var f = new BridgeSnapshotFetcher(
+            badCfg,
+            (_, _) => throw new RouterException("bridge_unavailable", "HTTP fechado"),
+            (_, _) => { lanCalls++; return Task.FromResult(fixtureSnapshot); });
+        string? code = null;
+        try { await f.FetchAsync("token"); }
+        catch (RouterException ex) { code = ex.Code; }
+        Check(code == "bridge_unavailable" && lanCalls == 0, $"LAN inelegível não deveria ser chamada (code={code}, lanCalls={lanCalls})");
+    }
 });
 
 await Test("BridgeClient.GetSnapshotWithFallbackAsync: reutiliza uma instância entre HTTP, concorrência e fallback LAN", async () =>

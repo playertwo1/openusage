@@ -240,9 +240,9 @@ public sealed class LimitsCacheWriter
         },
         ProviderKind.Capy => metric.Label switch
         {
-            "Credits" => ("credits", ConsumptionOrBounded(metric, "usd")),
-            "Reviews" => ("reviews", ConsumptionOrBounded(metric, "credits")),
-            "Minutes" => ("minutes", ConsumptionOrBounded(metric, "minutes")),
+            "Credits" => MapCapyResource("credits", metric, "usd"),
+            "Reviews" => MapCapyResource("reviews", metric, "credits"),
+            "Minutes" => MapCapyResource("minutes", metric, "minutes"),
             _ => null
         },
         ProviderKind.Antigravity => metric.Label switch
@@ -311,6 +311,16 @@ public sealed class LimitsCacheWriter
         return metric.Limit is > 0
             ? BoundedConsumption(metric, unit, metric.Limit.Value)
             : UnboundedConsumption(metric, unit);
+    }
+
+    private static (string Key, WireResource Resource)? MapCapyResource(string key, Metric metric, string defaultUnit)
+    {
+        var unit = ResolveUnit(metric, defaultUnit);
+        if (metric.Limit is > 0)
+            return (key, BoundedConsumption(metric, unit, metric.Limit.Value));
+        if (string.Equals(metric.Text?.Trim(), "Unlimited", StringComparison.OrdinalIgnoreCase))
+            return null;
+        return (key, Balance(metric, unit));
     }
 
     private static WireResource BoundedConsumption(Metric metric, string unit, double rawLimit, double? windowSeconds = null)
