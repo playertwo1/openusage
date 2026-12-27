@@ -64,10 +64,11 @@ public sealed class MiniWidgetForm : Form
         alert.Clicked += () => { ClearAlertQueue(); alert.Hide(); OpenRequested?.Invoke(); };
         alert.Expired += OnAlertExpired;
         flyout.OpenRequested += () => { flyout.Hide(); OpenRequested?.Invoke(); };
+        flyout.SignInAgainRequested += account => { flyout.Hide(); if (SignInAgainRequested is not null) SignInAgainRequested.Invoke(account); else OpenRequested?.Invoke(); };
+        flyout.RefreshAccountsRequested += ids => { flyout.Hide(); if (RefreshAccountsRequested is not null) RefreshAccountsRequested.Invoke(ids); else RefreshRequested?.Invoke(); };
+        flyout.ManageRequested += () => { flyout.Hide(); if (ManageRequested is not null) ManageRequested.Invoke(); else OpenRequested?.Invoke(); };
+        flyout.RefreshRequested += () => RefreshRequested?.Invoke();
         flyout.CloseRequested += CloseFlyoutFromKeyboard;
-        flyout.SignInAgainRequested += account => { flyout.Hide(); SignInAgainRequested?.Invoke(account); };
-        flyout.RefreshAccountsRequested += ids => { flyout.Hide(); RefreshAccountsRequested?.Invoke(ids); };
-        flyout.ManageRequested += () => { flyout.Hide(); ManageRequested?.Invoke(); };
         flyout.ContentChanged += () => { if (flyout.Visible) PositionFlyout(); };
         flyout.VisibleChanged += (_, _) => { if (flyout.Visible && !flyout.HasKeyboardFocus) leave.Start(); else leave.Stop(); };
         view.PressStarted += BeginDrag;
@@ -572,11 +573,12 @@ public sealed class MiniWidgetForm : Form
         public bool HasKeyboardFocus => ContainsFocus || keyboardFocusActive;
         public int CreateParamsExStyle => CreateParams.ExStyle;
         public event Action? OpenRequested;
+        public event Action? RefreshRequested;
         public event Action? ContentChanged;
-        public event Action? CloseRequested;
         public event Action<Account>? SignInAgainRequested;
         public event Action<IReadOnlySet<Guid>>? RefreshAccountsRequested;
         public event Action? ManageRequested;
+        public event Action? CloseRequested;
         public FlyoutForm(AccountStore store, Func<Rectangle> workingAreaProvider)
         {
             this.store = store;
@@ -586,10 +588,11 @@ public sealed class MiniWidgetForm : Form
             host = new ElementHost { Dock = DockStyle.Fill, Child = content, BackColor = BackColor };
             Controls.Add(host);
             content.OpenRequested += () => OpenRequested?.Invoke();
-            content.CloseRequested += () => CloseRequested?.Invoke();
             content.SignInAgainRequested += account => SignInAgainRequested?.Invoke(account);
             content.RefreshAccountsRequested += ids => RefreshAccountsRequested?.Invoke(ids);
             content.ManageRequested += () => ManageRequested?.Invoke();
+            content.RefreshRequested += () => RefreshRequested?.Invoke();
+            content.CloseRequested += () => CloseRequested?.Invoke();
             content.ContentChanged += () => { FitContent(workingAreaProvider()); ContentChanged?.Invoke(); };
             Deactivate += (_, _) => HandleDeactivate();
             VisibleChanged += (_, _) => { if (!Visible) keyboardFocusActive = false; };
