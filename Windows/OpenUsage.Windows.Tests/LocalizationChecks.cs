@@ -134,6 +134,12 @@ public static class LocalizationChecks
         // 5d. Mini Widget hints and Companion accessibility strings in English and Brazilian Portuguese.
         foreach (var key in new[]
         {
+            "Settings.Group.WorkSchedule",
+            "Settings.WorkSchedule",
+            "Settings.WorkSchedule.Hint",
+            "Settings.ExcludeWeekends",
+            "Settings.WorkStartHour",
+            "Settings.WorkEndHour",
             "Settings.Group.MiniWidget",
             "Settings.Orientation.Hint",
             "Settings.AlwaysOnTop.Hint",
