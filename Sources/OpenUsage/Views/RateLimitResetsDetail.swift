@@ -194,6 +194,7 @@ struct RateLimitResetsDetail: View {
     private let nodeHeight: CGFloat = 30
     private let confirmCardPadding: CGFloat = 10
 
+    @ViewBuilder
     private func row(_ entry: Entry) -> some View {
         let canClaim = claim != nil && !claimInProgress
         HStack(spacing: 8) {

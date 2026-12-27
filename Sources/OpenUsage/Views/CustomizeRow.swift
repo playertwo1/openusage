@@ -69,12 +69,12 @@ struct ReorderGrip: View {
                 .contentShape(Rectangle())
                 .focusable(hasKeyboardReorder)
                 .focused($focused, equals: .grip)
-                .onKeyPress(.upArrow, phases: .down) {
+                .onKeyPress(.upArrow, phases: .down) { _ in
                     guard canMoveUp, let onMoveUp else { return .ignored }
                     onMoveUp()
                     return .handled
                 }
-                .onKeyPress(.downArrow, phases: .down) {
+                .onKeyPress(.downArrow, phases: .down) { _ in
                     guard canMoveDown, let onMoveDown else { return .ignored }
                     onMoveDown()
                     return .handled
