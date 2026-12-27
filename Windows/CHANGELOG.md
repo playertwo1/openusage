@@ -1,5 +1,12 @@
 # OpenUsage for Windows
 
+## 0.2.15
+
+- **Instalador:** fecha também a cópia portátil (`OpenUsage-windows-*.exe`) antes de instalar e avisa se o OpenUsage continuar aberto.
+- **Ícone da bandeja:** medidor de cota com duas barras ao vivo no ícone do sistema.
+- **Mini Widget:** navegação por teclado, estados de erro e dimensionamento por monitor.
+- **Atualizações e QuotaRouter:** suporte a instaladores versionados e não versionados no `WindowsUpdateService` e reutilização do `BridgeClient` no servidor MCP.
+
 ## 0.2.14
 
 - **Contas pausadas:** experiência corrigida no painel, nos anéis e no Mini Widget.
