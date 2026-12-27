@@ -16,13 +16,14 @@ concurrency:
 jobs:
   paths:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       companion: ${{ steps.plan.outputs.companion }}
       mobile: ${{ steps.plan.outputs.mobile }}
       windows: ${{ steps.plan.outputs.windows }}
       swift: ${{ steps.plan.outputs.swift }}
     steps:
-      - uses: actions/github-script@v7
+      - uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7.1.0
         id: plan
         with:
           script: |
@@ -71,6 +72,7 @@ jobs:
     needs: [paths, hygiene, companion, mobile, windows, swift]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - env:
           RESULTS: ${{ toJSON(needs) }}
