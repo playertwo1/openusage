@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics;
 using System.Globalization;
 using System.Net;
@@ -34,7 +35,8 @@ public sealed record UpdateRelease(
     string ReleaseNotes,
     string? InstallerDownloadUrl,
     string? ChecksumsDownloadUrl,
-    DateTimeOffset? PublishedAt = null);
+    DateTimeOffset? PublishedAt = null,
+    string? InstallerAssetName = null);
 
 public enum UpdateCheckKind
 {
@@ -219,6 +221,24 @@ public sealed class WindowsUpdateService : IDisposable
         return uri;
     }
 
+    public static string VersionedInstallerAssetName(SemVer version) => $"OpenUsage-Setup-x64-v{version}.exe";
+
+    internal static string ResolveInstallerAssetName(UpdateRelease release)
+    {
+        if (!string.IsNullOrWhiteSpace(release.InstallerAssetName))
+            return release.InstallerAssetName.Trim();
+
+        if (!string.IsNullOrWhiteSpace(release.InstallerDownloadUrl)
+            && Uri.TryCreate(release.InstallerDownloadUrl, UriKind.Absolute, out var uri))
+        {
+            var fileName = Path.GetFileName(Uri.UnescapeDataString(uri.AbsolutePath));
+            if (!string.IsNullOrWhiteSpace(fileName))
+                return fileName;
+        }
+
+        return InstallerAssetName;
+    }
+
     public static bool TryParseSha256Sums(string? content, string fileName, out byte[] expectedHash)
     {
         expectedHash = [];
@@ -347,7 +367,11 @@ public sealed class WindowsUpdateService : IDisposable
             var notes = (obj["body"].Text() ?? string.Empty).Trim();
             var publishedAt = obj["published_at"].Date();
 
-            string? installerUrl = null;
+            var versionedInstallerAssetName = VersionedInstallerAssetName(version);
+            string? versionedInstallerUrl = null;
+            string? versionedInstallerName = null;
+            string? fallbackInstallerUrl = null;
+            string? fallbackInstallerName = null;
             string? checksumsUrl = null;
             if (obj["assets"] is JsonArray assets)
             {
@@ -357,14 +381,35 @@ public sealed class WindowsUpdateService : IDisposable
                     var name = asset["name"].Text();
                     var downloadUrl = asset["browser_download_url"].Text();
                     if (string.IsNullOrWhiteSpace(name) || !IsTrustedUpdateUrl(downloadUrl)) continue;
-                    if (string.Equals(name, InstallerAssetName, StringComparison.OrdinalIgnoreCase))
-                        installerUrl = downloadUrl;
+                    if (string.Equals(name, versionedInstallerAssetName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        versionedInstallerUrl = downloadUrl;
+                        versionedInstallerName = name;
+                    }
+                    else if (string.Equals(name, InstallerAssetName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        fallbackInstallerUrl = downloadUrl;
+                        fallbackInstallerName = name;
+                    }
                     else if (string.Equals(name, ChecksumsAssetName, StringComparison.OrdinalIgnoreCase))
                         checksumsUrl = downloadUrl;
                 }
             }
 
-            var candidate = new UpdateRelease(tag!, version, releaseUrl, notes, installerUrl, checksumsUrl, publishedAt);
+            var installerUrl = versionedInstallerUrl ?? fallbackInstallerUrl;
+            var matchedInstallerAssetName = versionedInstallerUrl is not null
+                ? versionedInstallerName
+                : fallbackInstallerName;
+
+            var candidate = new UpdateRelease(
+                tag!,
+                version,
+                releaseUrl,
+                notes,
+                installerUrl,
+                checksumsUrl,
+                publishedAt,
+                matchedInstallerAssetName);
             if (best is null || candidate.Version > best.Version)
                 best = candidate;
         }
@@ -396,8 +441,9 @@ public sealed class WindowsUpdateService : IDisposable
             if (!sumResponse.IsSuccessStatusCode)
                 return new UpdateInstallResult(UpdateInstallKind.MissingChecksum, ErrorMessage: $"HTTP {(int)sumResponse.StatusCode}");
 
+            var expectedAssetName = ResolveInstallerAssetName(release);
             var sumContent = await sumResponse.Content.ReadAsStringAsync(ct);
-            if (!TryParseSha256Sums(sumContent, InstallerAssetName, out expectedHash))
+            if (!TryParseSha256Sums(sumContent, expectedAssetName, out expectedHash))
                 return new UpdateInstallResult(UpdateInstallKind.MissingChecksum);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -418,6 +464,7 @@ public sealed class WindowsUpdateService : IDisposable
         try
         {
             onStageChanged?.Invoke(UpdateInstallStage.DownloadingInstaller);
+            byte[] actualHash;
             using (var installerResponse = await SendTrustedGetAsync(
                 release.InstallerDownloadUrl,
                 accept: "application/octet-stream",
@@ -430,16 +477,26 @@ public sealed class WindowsUpdateService : IDisposable
 
                 await using var networkStream = await installerResponse.Content.ReadAsStreamAsync(ct);
                 await using var fileStream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true);
-                await networkStream.CopyToAsync(fileStream, ct);
+                using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                var buffer = ArrayPool<byte>.Shared.Rent(81920);
+                try
+                {
+                    int bytesRead;
+                    while ((bytesRead = await networkStream.ReadAsync(buffer.AsMemory(0, 81920), ct)) > 0)
+                    {
+                        hasher.AppendData(buffer, 0, bytesRead);
+                        await fileStream.WriteAsync(buffer.AsMemory(0, bytesRead), ct);
+                    }
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(buffer);
+                }
                 await fileStream.FlushAsync(ct);
+                actualHash = hasher.GetHashAndReset();
             }
 
             onStageChanged?.Invoke(UpdateInstallStage.VerifyingChecksum);
-            byte[] actualHash;
-            await using (var verifyStream = new FileStream(tempPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true))
-            {
-                actualHash = await SHA256.HashDataAsync(verifyStream, ct);
-            }
 
             if (!CryptographicOperations.FixedTimeEquals(actualHash, expectedHash))
             {
@@ -549,7 +606,7 @@ public sealed class WindowsUpdateService : IDisposable
         return null;
     }
 
-    private void CleanupOldFiles()
+    public void CleanupOldFiles()
     {
         if (!Directory.Exists(updatesDirectory)) return;
         try
