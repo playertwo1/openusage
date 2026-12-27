@@ -329,7 +329,7 @@ class AccountRepository(
         ) : Outcome
     }
 
-    private fun read(account: Account): Outcome {
+    private suspend fun read(account: Account): Outcome {
         var credential = account.credential
         var refreshed = false
         return try {
@@ -348,6 +348,8 @@ class AccountRepository(
                     usage.fetch(account.provider, credential, account.id)
                 }
             Outcome.Success(credential, snapshot)
+        } catch (error: CancellationException) {
+            throw error
         } catch (error: ProviderException) {
             log("${account.provider.displayName} refresh failed (HTTP ${error.statusCode ?: "-"})", null)
             // Claude limits its usage endpoint hard; the desktop app also waits an hour after a 429.

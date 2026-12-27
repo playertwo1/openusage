@@ -1,10 +1,12 @@
 package com.openusage.mobile.core
 
+import java.util.concurrent.CopyOnWriteArrayList
+
 /** Answers requests by URL prefix and records what was sent. */
 class FakeHttp(
     private val routes: MutableList<Pair<String, (HttpRequest) -> HttpResponse>> = mutableListOf(),
 ) : HttpClient {
-    val sent = mutableListOf<HttpRequest>()
+    val sent: MutableList<HttpRequest> = CopyOnWriteArrayList()
 
     fun on(
         prefix: String,
