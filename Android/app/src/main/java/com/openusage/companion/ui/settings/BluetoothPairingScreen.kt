@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -34,6 +36,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.openusage.companion.data.CompanionUiState
 import com.openusage.companion.ui.CompanionEvent
@@ -60,6 +66,19 @@ fun BluetoothPairingScreen(
     var selectedName by rememberSaveable { mutableStateOf(uiState.bluetoothHostLabel) }
     var codeInput by rememberSaveable { mutableStateOf("") }
     var permissionMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    val canSubmit = !uiState.isPairing && selectedAddress.isNotBlank() && codeInput.isNotBlank()
+    val submitBluetoothPairing = {
+        if (canSubmit) {
+            onEvent(
+                CompanionEvent.SubmitBluetoothPairing(
+                    deviceAddress = selectedAddress,
+                    hostLabel = selectedName,
+                    code = codeInput,
+                    onSuccess = onPairedSuccess,
+                ),
+            )
+        }
+    }
 
     val requiredPermissions =
         remember {
@@ -129,7 +148,7 @@ fun BluetoothPairingScreen(
                 ) {
                     OutlinedButton(
                         onClick = { bluetoothPermissions.request() },
-                        enabled = !uiState.isScanningBluetooth,
+                        enabled = !uiState.isScanningBluetooth && !uiState.isPairing,
                         border = BorderStroke(1.dp, CompanionTokens.ActionAccent),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = CompanionTokens.ActionAccent),
                         modifier =
@@ -138,10 +157,30 @@ fun BluetoothPairingScreen(
                                 .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
                                 .testTag("btn-scan-bluetooth"),
                     ) {
-                        Text(
-                            text = if (uiState.isScanningBluetooth) "Buscando notebooks…" else "Buscar notebooks próximos",
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
+                        if (uiState.isScanningBluetooth) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier =
+                                        Modifier
+                                            .size(16.dp)
+                                            .testTag("spinner-scan-bluetooth"),
+                                    strokeWidth = 2.dp,
+                                    color = LocalContentColor.current,
+                                )
+                                Text(
+                                    text = "Buscando notebooks…",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = "Buscar notebooks próximos",
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                        }
                     }
 
                     if (permissionMessage != null) {
@@ -149,6 +188,7 @@ fun BluetoothPairingScreen(
                             text = permissionMessage!!,
                             style = MaterialTheme.typography.bodySmall,
                             color = CompanionTokens.WarningAccent,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         )
                     }
 
@@ -195,6 +235,16 @@ fun BluetoothPairingScreen(
                         label = { Text("Código Bluetooth do Windows") },
                         placeholder = { Text("Digite o código de 6 dígitos") },
                         singleLine = true,
+                        enabled = !uiState.isPairing,
+                        isError = uiState.bluetoothError != null,
+                        keyboardOptions =
+                            KeyboardOptions(
+                                imeAction = ImeAction.Done,
+                            ),
+                        keyboardActions =
+                            KeyboardActions(
+                                onDone = { submitBluetoothPairing() },
+                            ),
                         modifier =
                             Modifier
                                 .fillMaxWidth()
@@ -206,6 +256,7 @@ fun BluetoothPairingScreen(
                             text = uiState.bluetoothError,
                             style = MaterialTheme.typography.bodySmall,
                             color = CompanionTokens.WarningAccent,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         )
                     }
 
@@ -231,17 +282,8 @@ fun BluetoothPairingScreen(
                     }
 
                     Button(
-                        onClick = {
-                            onEvent(
-                                CompanionEvent.SubmitBluetoothPairing(
-                                    deviceAddress = selectedAddress,
-                                    hostLabel = selectedName,
-                                    code = codeInput,
-                                    onSuccess = onPairedSuccess,
-                                ),
-                            )
-                        },
-                        enabled = !uiState.isPairing && selectedAddress.isNotBlank() && codeInput.isNotBlank(),
+                        onClick = submitBluetoothPairing,
+                        enabled = canSubmit,
                         colors =
                             ButtonDefaults.buttonColors(
                                 containerColor = CompanionTokens.ActionAccent,

@@ -311,7 +311,10 @@ public static class UpdateChecks
 
     private static void CheckSha256VerificationAndSilentInstall(string directory)
     {
-        var payload = Encoding.UTF8.GetBytes("fake-inno-setup-installer-binary-payload-v0.2.14");
+        // Multi-chunk payload (> 81920 bytes) to exercise streaming single-pass SHA-256 across multiple read buffers.
+        var payload = new byte[200_000];
+        for (var i = 0; i < payload.Length; i++)
+            payload[i] = (byte)((i * 31 + 17) & 0xFF);
         var expectedHex = Convert.ToHexString(SHA256.HashData(payload)).ToLowerInvariant();
         var wrongHex = new string('a', 64);
 
@@ -327,8 +330,17 @@ public static class UpdateChecks
             "Must return false when target file is missing from SHA256SUMS.txt");
 
         var updatesDir = Path.Combine(directory, "updates-valid");
+        Directory.CreateDirectory(updatesDir);
+        var staleExePath = Path.Combine(updatesDir, "OpenUsage-Setup-x64-0.2.12.exe");
+        var staleTmpPath = Path.Combine(updatesDir, "OpenUsage-Setup-x64-0.2.12.deadbeef.tmp");
+        var unrelatedPath = Path.Combine(updatesDir, "keep.txt");
+        File.WriteAllText(staleExePath, "stale installer");
+        File.WriteAllText(staleTmpPath, "stale temp");
+        File.WriteAllText(unrelatedPath, "keep");
+
         string? launchedPath = null;
         string? launchedArgs = null;
+        var stages = new List<UpdateInstallStage>();
         var release = new UpdateRelease(
             "windows-v0.2.14",
             new SemVer(0, 2, 14),
@@ -337,7 +349,7 @@ public static class UpdateChecks
             "https://github.com/playertwo1/openusage/releases/download/windows-v0.2.14/OpenUsage-Setup-x64.exe",
             "https://github.com/playertwo1/openusage/releases/download/windows-v0.2.14/SHA256SUMS.txt");
 
-        // 1. Valid match (with redirect to objects.githubusercontent.com)
+        // 1. Valid match (with redirect to objects.githubusercontent.com), stale cleanup, stage order, and byte-exact payload
         using (var validService = new WindowsUpdateService(
             new UpdateTestHandler(req =>
             {
@@ -355,16 +367,44 @@ public static class UpdateChecks
             updatesDirectory: updatesDir,
             launchInstaller: (path, args) => { launchedPath = path; launchedArgs = args; }))
         {
-            var install = validService.DownloadAndInstallAsync(release).GetAwaiter().GetResult();
+            var install = validService.DownloadAndInstallAsync(release, stages.Add).GetAwaiter().GetResult();
             Check(install.Kind == UpdateInstallKind.Launched, $"Valid checksum must launch installer, got {install.Kind}");
             Check(launchedPath is not null && File.Exists(launchedPath), "Verified installer file must exist when launched");
+            Check(File.ReadAllBytes(launchedPath!).SequenceEqual(payload), "Downloaded installer bytes must match streamed payload");
             Check(launchedArgs == WindowsUpdateService.SilentInstallerArguments, $"Unexpected silent args: {launchedArgs}");
+            Check(!File.Exists(staleExePath), "Stale OpenUsage-Setup-x64-*.exe installer must be pruned before download");
+            Check(!File.Exists(staleTmpPath), "Stale .tmp file must be pruned before download");
+            Check(File.Exists(unrelatedPath), "Unrelated files in updates directory must not be deleted");
             Check(Directory.GetFiles(updatesDir, "*.tmp").Length == 0, "No .tmp files should remain after verified move");
+            Check(stages.SequenceEqual([
+                UpdateInstallStage.DownloadingChecksums,
+                UpdateInstallStage.DownloadingInstaller,
+                UpdateInstallStage.VerifyingChecksum,
+                UpdateInstallStage.LaunchingInstaller
+            ]), $"Unexpected install stage order: {string.Join(", ", stages)}");
+
+            // Direct startup cleanup must prune verified installer and any leftover .tmp while keeping unrelated files.
+            var leftoverTmpPath = Path.Combine(updatesDir, "leftover.tmp");
+            File.WriteAllText(leftoverTmpPath, "leftover");
+            validService.CleanupOldFiles();
+            Check(!File.Exists(launchedPath!), "CleanupOldFiles must prune old OpenUsage-Setup-x64-*.exe installers");
+            Check(!File.Exists(leftoverTmpPath), "CleanupOldFiles must prune leftover .tmp files");
+            Check(File.Exists(unrelatedPath), "CleanupOldFiles must preserve unrelated files");
+        }
+
+        // CleanupOldFiles on a non-existent directory must be a safe no-op.
+        using (var missingDirService = new WindowsUpdateService(
+            new UpdateTestHandler(_ => throw new Exception("Should not issue HTTP request during cleanup")),
+            currentVersion: "0.2.13",
+            updatesDirectory: Path.Combine(directory, "updates-nonexistent")))
+        {
+            missingDirService.CleanupOldFiles();
         }
 
         // 2. Checksum mismatch must delete temp file and refuse launch
         var mismatchDir = Path.Combine(directory, "updates-mismatch");
         var mismatchLaunched = false;
+        var mismatchStages = new List<UpdateInstallStage>();
         using (var mismatchService = new WindowsUpdateService(
             new UpdateTestHandler(req =>
             {
@@ -376,10 +416,15 @@ public static class UpdateChecks
             updatesDirectory: mismatchDir,
             launchInstaller: (_, _) => mismatchLaunched = true))
         {
-            var install = mismatchService.DownloadAndInstallAsync(release).GetAwaiter().GetResult();
+            var install = mismatchService.DownloadAndInstallAsync(release, mismatchStages.Add).GetAwaiter().GetResult();
             Check(install.Kind == UpdateInstallKind.ChecksumMismatch, $"Expected ChecksumMismatch, got {install.Kind}");
             Check(!mismatchLaunched, "Installer must never launch on checksum mismatch");
             Check(Directory.GetFiles(mismatchDir).Length == 0, "Temporary installer file must be deleted on checksum mismatch");
+            Check(mismatchStages.SequenceEqual([
+                UpdateInstallStage.DownloadingChecksums,
+                UpdateInstallStage.DownloadingInstaller,
+                UpdateInstallStage.VerifyingChecksum
+            ]), $"Unexpected mismatch stage order: {string.Join(", ", mismatchStages)}");
         }
 
         // 3. Missing entry in SHA256SUMS.txt must refuse download/launch
