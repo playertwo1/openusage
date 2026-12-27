@@ -352,6 +352,28 @@ public static class UiChecks
         store.Edit(s => { s.Display.SetWarningLeft(DisplayPreferences.DefaultWarningLeft); s.Display.SetCriticalLeft(DisplayPreferences.DefaultCriticalLeft); });
         shell.RefreshPreferences();
         Render(shell, 440, 700, null);
+        var workScheduleToggle = Descendants(shell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Use Work Schedule");
+        var excludeWeekendsToggle = Descendants(shell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Exclude Weekends");
+        var workStartChoice = Descendants(shell).OfType<C.ComboBox>().Single(c => AutomationProperties.GetName(c) == "Workday Starts");
+        var workEndChoice = Descendants(shell).OfType<C.ComboBox>().Single(c => AutomationProperties.GetName(c) == "Workday Ends");
+        FrameworkElement[] workScheduleDependents = [excludeWeekendsToggle, workStartChoice, workEndChoice];
+        Check(workScheduleToggle.IsEnabled && workScheduleToggle.IsChecked == false, "Work Schedule Toggle Must Start Enabled And Off");
+        Check(workScheduleDependents.All(c => !c.IsEnabled) && workScheduleDependents.All(c => c.Parent is C.Grid row && !row.IsEnabled && row.Children[0].Opacity < 1.0),
+            "Dependent Work Schedule Controls Must Render Disabled And Muted When Off");
+        workScheduleToggle.IsChecked = true;
+        Check(store.State.Display.WorkScheduleEnabled, "Enabling Work Schedule Must Persist");
+        Check(workScheduleDependents.All(c => c.IsEnabled) && workScheduleDependents.All(c => c.Parent is C.Grid row && row.IsEnabled && row.Children[0].Opacity == 1.0),
+            "Enabling Work Schedule Must Immediately Enable And Unmute Dependent Controls");
+        workStartChoice.SelectedIndex = 17; // 17:00 -> pushes WorkEndHour to 18:00
+        Check(store.State.Display.WorkStartHour == 17 && store.State.Display.WorkEndHour == 18, "Setting Workday Starts At Workday Ends Must Push Workday Ends Up");
+        workEndChoice.SelectedIndex = 8; // 09:00 -> pushes WorkStartHour to 08:00
+        Check(store.State.Display.WorkStartHour == 8 && store.State.Display.WorkEndHour == 9, "Setting Workday Ends Below Workday Starts Must Push Workday Starts Down");
+        workScheduleToggle.IsChecked = false;
+        Check(!store.State.Display.WorkScheduleEnabled && workScheduleDependents.All(c => !c.IsEnabled),
+            "Disabling Work Schedule Must Persist And Disable Dependent Controls");
+        store.Edit(s => { s.Display.ExcludeWeekends = true; s.Display.SetWorkStartHour(DisplayPreferences.DefaultWorkStartHour); s.Display.SetWorkEndHour(DisplayPreferences.DefaultWorkEndHour); });
+        shell.RefreshPreferences();
+        Render(shell, 440, 700, null);
         var privacy = Descendants(shell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Hide Account Names");
         privacy.IsChecked = true;
         Check(store.State.Display.HideAccountNames, "Privacy Toggle Must Persist");
