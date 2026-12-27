@@ -85,6 +85,7 @@ public static partial class AppStrings
         "Gemini" => Get("Alert.Window.GeminiWeekly", display),
         "Claude 5h" => Get("Alert.Window.Claude5h", display),
         "Claude Weekly" => Get("Alert.Window.ClaudeWeekly", display),
+        "Monthly" => Get("Alert.Window.Monthly", display),
         _ => label
     };
 

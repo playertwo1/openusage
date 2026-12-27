@@ -153,6 +153,11 @@ public sealed partial class ShellView
             try { store.Edit(state => state.ResetNotifications = value); }
             catch (Exception error) { HandleSettingsError("ResetNotifications", error, "Settings"); }
         }));
+        Row(general, S("Settings.UnusedQuotaAlerts"), S("Settings.UnusedQuotaAlerts.Hint"), Toggle(S("Settings.UnusedQuotaAlerts"), store.State.UnusedQuotaAlerts, value =>
+        {
+            try { store.Edit(state => state.UnusedQuotaAlerts = value); }
+            catch (Exception error) { HandleSettingsError("UnusedQuotaAlerts", error, "Settings"); }
+        }));
         var shortcut = new StackPanel { Orientation = WpfOrientation.Horizontal };
         foreach (var key in new[] { "Ctrl", "Alt", "U" })
         {

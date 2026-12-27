@@ -95,6 +95,8 @@ public static partial class AppStrings
         ["Settings.LowUsageAlerts.Hint"] = "Notify at 50%, 40%, 30%, 20% and 10% left in the 5h and weekly windows",
         ["Settings.ResetNotifications"] = "Quota Reset Alerts",
         ["Settings.ResetNotifications.Hint"] = "Notify when a used or exhausted 5h or weekly window resets",
+        ["Settings.UnusedQuotaAlerts"] = "Unused Quota Alerts",
+        ["Settings.UnusedQuotaAlerts.Hint"] = "Notify 24h and 1h before a multi-day quota resets with more than 50% left",
         ["Settings.GlobalShortcut"] = "Global Shortcut",
         ["Settings.GlobalShortcut.Hint"] = "Open or hide the panel from anywhere",
         ["Settings.GlobalShortcut.A11y"] = "Global Shortcut Ctrl Alt U",
@@ -289,6 +291,7 @@ public static partial class AppStrings
 
         ["Alert.BodyBase"] = "{0}: {1}% left",
         ["Alert.ResetBody"] = "{0} reset · {1}% left",
+        ["Alert.UnusedQuotaBody"] = "{0} resets in {1} · {2}% left",
         ["Alert.RunsOutSuffix"] = " · At this pace it runs out {0}, before the week ends",
         ["Alert.OnPaceSuffix"] = " · On pace to last the week",
         ["Alert.Window.Session"] = "Session",
@@ -297,6 +300,7 @@ public static partial class AppStrings
         ["Alert.Window.GeminiWeekly"] = "Gemini",
         ["Alert.Window.Claude5h"] = "Claude 5h",
         ["Alert.Window.ClaudeWeekly"] = "Claude Weekly",
+        ["Alert.Window.Monthly"] = "Monthly",
 
         ["Mini.ExpandA11y"] = "Expand Mini Widget",
         ["Mini.ExpandWithProvidersA11y"] = "Expand Mini Widget. Providers: {0}",

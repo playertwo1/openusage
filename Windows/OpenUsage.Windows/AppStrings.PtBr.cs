@@ -95,6 +95,8 @@ public static partial class AppStrings
         ["Settings.LowUsageAlerts.Hint"] = "Notificar com 50%, 40%, 30%, 20% e 10% restantes nas janelas de 5 horas e semanal",
         ["Settings.ResetNotifications"] = "Alertas de reinício de cota",
         ["Settings.ResetNotifications.Hint"] = "Notificar quando uma janela de 5 horas ou semanal usada ou esgotada reiniciar",
+        ["Settings.UnusedQuotaAlerts"] = "Alertas de cota não utilizada",
+        ["Settings.UnusedQuotaAlerts.Hint"] = "Notificar 24h e 1h antes de uma cota de vários dias reiniciar com mais de 50% restante",
         ["Settings.GlobalShortcut"] = "Atalho global",
         ["Settings.GlobalShortcut.Hint"] = "Abrir ou ocultar o painel de qualquer lugar",
         ["Settings.GlobalShortcut.A11y"] = "Atalho global Ctrl Alt U",
@@ -289,6 +291,7 @@ public static partial class AppStrings
 
         ["Alert.BodyBase"] = "{0}: restam {1}%",
         ["Alert.ResetBody"] = "{0} reiniciou · restam {1}%",
+        ["Alert.UnusedQuotaBody"] = "{0} reinicia em {1} · restam {2}%",
         ["Alert.RunsOutSuffix"] = " · Nesse ritmo acaba {0}, antes do fim da semana",
         ["Alert.OnPaceSuffix"] = " · No ritmo para durar a semana",
         ["Alert.Window.Session"] = "5 horas",
@@ -297,6 +300,7 @@ public static partial class AppStrings
         ["Alert.Window.GeminiWeekly"] = "Gemini Semanal",
         ["Alert.Window.Claude5h"] = "Claude 5 horas",
         ["Alert.Window.ClaudeWeekly"] = "Claude Semanal",
+        ["Alert.Window.Monthly"] = "Mensal",
 
         ["Mini.ExpandA11y"] = "Expandir mini widget",
         ["Mini.ExpandWithProvidersA11y"] = "Expandir mini widget. Provedores: {0}",

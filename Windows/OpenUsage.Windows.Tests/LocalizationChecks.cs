@@ -88,6 +88,19 @@ public static class LocalizationChecks
         Check(ptResetAlerts.Count == 2 && ptResetAlerts.All(a => !a.Critical && a.Severity == UsageAlertSeverity.Success), "pt-BR reset alerts must emit Success severity for both 5h and weekly windows");
         Check(ptResetAlerts[0].Body == "5 horas reiniciou · restam 100%", $"pt-BR 5h reset body mismatch: {ptResetAlerts[0].Body}");
         Check(ptResetAlerts[1].Body == "Semanal reiniciou · restam 100%", $"pt-BR weekly reset body mismatch: {ptResetAlerts[1].Body}");
+        alertStore.Edit(s => { s.Notifications = false; s.ResetNotifications = false; s.UnusedQuotaAlerts = true; });
+        var ptUnusedTracker = new UsageAlertTracker();
+        var ptUnusedBase = DateTimeOffset.Parse("2026-04-01T12:00:00Z");
+        var ptUnusedReset = ptUnusedBase.AddDays(3);
+        Check(ptUnusedTracker.Evaluate(alertStore, acc, new UsageSnapshot("Max", [new("Weekly", 25, ResetsAt: ptUnusedReset), new("Monthly", 20, ResetsAt: ptUnusedReset)]), ptUnusedBase).Count == 0,
+            "pt-BR unused-quota alerts must prime silently");
+        var ptUnusedAlerts = ptUnusedTracker.Evaluate(alertStore, acc, new UsageSnapshot("Max", [new("Weekly", 25, ResetsAt: ptUnusedReset), new("Monthly", 20, ResetsAt: ptUnusedReset)]), ptUnusedReset.AddHours(-12));
+        Check(ptUnusedAlerts.Count == 2 && ptUnusedAlerts.All(a => a.Severity == UsageAlertSeverity.Warning),
+            "pt-BR unused-quota alerts must emit Warning severity for eligible multi-day windows");
+        Check(ptUnusedAlerts[0].Body == "Semanal reinicia em 12h · restam 75%", $"pt-BR weekly unused-quota body mismatch: {ptUnusedAlerts[0].Body}");
+        Check(ptUnusedAlerts[1].Body == "Mensal reinicia em 12h · restam 80%", $"pt-BR monthly unused-quota body mismatch: {ptUnusedAlerts[1].Body}");
+        Check(AppStrings.MetricWindowLabel("Monthly", new DisplayPreferences { Language = AppLanguage.En }) == "Monthly", "English Monthly window label mismatch");
+        Check(AppStrings.MetricWindowLabel("Monthly", ptDisplay) == "Mensal", "Portuguese Monthly window label mismatch");
 
         // 5a. Paused-account empty state, badge, and inline Resume strings in EN and pt-BR.
         var enPausedDisplay = new DisplayPreferences { Language = AppLanguage.En };
