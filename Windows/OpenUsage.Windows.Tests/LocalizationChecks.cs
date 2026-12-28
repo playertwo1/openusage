@@ -118,22 +118,32 @@ public static class LocalizationChecks
             "Clipboard error message must be localized in both en and pt-BR");
 
         // 5c. Refresh interval status strings and option labels in English and Brazilian Portuguese.
+        Check(AppStrings.RefreshStatusText(new DisplayPreferences { Language = AppLanguage.En, RefreshInterval = RefreshInterval.Adaptive }, TimeSpan.FromMinutes(2)) == "Adaptive · every 2 min", "English adaptive 2m refresh status mismatch");
+        Check(AppStrings.RefreshStatusText(new DisplayPreferences { Language = AppLanguage.En, RefreshInterval = RefreshInterval.Adaptive }, TimeSpan.FromMinutes(30)) == "Adaptive · every 30 min", "English adaptive 30m refresh status mismatch");
         Check(AppStrings.RefreshStatusText(new DisplayPreferences { Language = AppLanguage.En, RefreshInterval = RefreshInterval.Manual }) == "Manual refresh", "English manual refresh status mismatch");
         Check(AppStrings.RefreshStatusText(new DisplayPreferences { Language = AppLanguage.En, RefreshInterval = RefreshInterval.OneMinute }) == "Refreshes every minute", "English 1m refresh status mismatch");
         Check(AppStrings.RefreshStatusText(new DisplayPreferences { Language = AppLanguage.En, RefreshInterval = RefreshInterval.FiveMinutes }) == "Refreshes every 5 minutes", "English 5m refresh status mismatch");
         Check(AppStrings.RefreshStatusText(new DisplayPreferences { Language = AppLanguage.En, RefreshInterval = RefreshInterval.ThirtyMinutes }) == "Refreshes every 30 minutes", "English 30m refresh status mismatch");
+        Check(AppStrings.RefreshStatusText(new DisplayPreferences { Language = AppLanguage.PtBr, RefreshInterval = RefreshInterval.Adaptive }, TimeSpan.FromMinutes(2)) == "Adaptativo · a cada 2 min", "Portuguese adaptive 2m refresh status mismatch");
+        Check(AppStrings.RefreshStatusText(new DisplayPreferences { Language = AppLanguage.PtBr, RefreshInterval = RefreshInterval.Adaptive }, TimeSpan.FromMinutes(15)) == "Adaptativo · a cada 15 min", "Portuguese adaptive 15m refresh status mismatch");
         Check(AppStrings.RefreshStatusText(new DisplayPreferences { Language = AppLanguage.PtBr, RefreshInterval = RefreshInterval.Manual }) == "Atualização manual", "Portuguese manual refresh status mismatch");
         Check(AppStrings.RefreshStatusText(new DisplayPreferences { Language = AppLanguage.PtBr, RefreshInterval = RefreshInterval.OneMinute }) == "Atualiza a cada minuto", "Portuguese 1m refresh status mismatch");
         Check(AppStrings.RefreshStatusText(new DisplayPreferences { Language = AppLanguage.PtBr, RefreshInterval = RefreshInterval.FiveMinutes }) == "Atualiza a cada 5 minutos", "Portuguese 5m refresh status mismatch");
         Check(AppStrings.RefreshStatusText(new DisplayPreferences { Language = AppLanguage.PtBr, RefreshInterval = RefreshInterval.FifteenMinutes }) == "Atualiza a cada 15 minutos", "Portuguese 15m refresh status mismatch");
-        Check(Enum.GetValues<RefreshInterval>().Select(v => AppStrings.RefreshIntervalOptionLabel(v, enDisplay)).SequenceEqual(["Manual", "1 min", "2 min", "5 min", "15 min", "30 min"]),
+        Check(DisplayPreferences.RefreshIntervalOptions.Select(v => AppStrings.RefreshIntervalOptionLabel(v, enDisplay)).SequenceEqual(["Adaptive", "Manual", "1 min", "2 min", "5 min", "15 min", "30 min"]),
             "English refresh interval option labels must match spec");
-        Check(Enum.GetValues<RefreshInterval>().Select(v => AppStrings.RefreshIntervalOptionLabel(v, ptDisplay)).SequenceEqual(["Manual", "1 min", "2 min", "5 min", "15 min", "30 min"]),
+        Check(DisplayPreferences.RefreshIntervalOptions.Select(v => AppStrings.RefreshIntervalOptionLabel(v, ptDisplay)).SequenceEqual(["Adaptativo", "Manual", "1 min", "2 min", "5 min", "15 min", "30 min"]),
             "Portuguese refresh interval option labels must match spec");
 
         // 5d. Mini Widget hints and Companion accessibility strings in English and Brazilian Portuguese.
         foreach (var key in new[]
         {
+            "Settings.Group.WorkSchedule",
+            "Settings.WorkSchedule",
+            "Settings.WorkSchedule.Hint",
+            "Settings.ExcludeWeekends",
+            "Settings.WorkStartHour",
+            "Settings.WorkEndHour",
             "Settings.Group.MiniWidget",
             "Settings.Orientation.Hint",
             "Settings.AlwaysOnTop.Hint",
@@ -198,8 +208,8 @@ public static class LocalizationChecks
 
         var refreshBox = Descendants(shell).OfType<C.ComboBox>().Single(c => AutomationProperties.GetName(c) == "Intervalo de atualização");
         var refreshOptions = refreshBox.Items.OfType<C.ComboBoxItem>().Select(i => i.Content?.ToString()).ToArray();
-        Check(refreshOptions.SequenceEqual(["Manual", "1 min", "2 min", "5 min", "15 min", "30 min"]), "Refresh interval options must match spec");
-        refreshBox.SelectedIndex = 4; // 15 min
+        Check(refreshOptions.SequenceEqual(["Adaptativo", "Manual", "1 min", "2 min", "5 min", "15 min", "30 min"]), "Refresh interval options must match spec");
+        refreshBox.SelectedIndex = 5; // 15 min
         Check(store.State.Display.RefreshInterval == RefreshInterval.FifteenMinutes, "Selecting 15 min must persist RefreshInterval.FifteenMinutes");
 
         // Switch to English via UI ComboBox and verify LaunchAtLoginChanged is never fired.

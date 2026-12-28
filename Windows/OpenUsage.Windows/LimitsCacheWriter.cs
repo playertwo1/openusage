@@ -21,6 +21,7 @@ public sealed class LimitsCacheWriter
     private bool workerRunning;
     private Task activeBackgroundTask = Task.CompletedTask;
     private Func<(IReadOnlyList<Account> Accounts, IReadOnlyDictionary<Guid, AccountStatus> Statuses, DisplayPreferences Display, IReadOnlySet<Guid>? Disabled)>? pendingSnapshotProvider;
+    private Func<TimeSpan?>? pendingEffectiveRefreshIntervalProvider;
     private CancellationToken pendingCancellationToken;
     private Action<Exception>? pendingErrorHandler;
 
@@ -44,9 +45,10 @@ public sealed class LimitsCacheWriter
         IReadOnlyDictionary<Guid, AccountStatus> statuses,
         DisplayPreferences display,
         DateTimeOffset generatedAt,
-        IReadOnlySet<Guid>? disabled = null)
+        IReadOnlySet<Guid>? disabled = null,
+        TimeSpan? effectiveRefreshInterval = null)
     {
-        var ttl = display.PrimaryRefreshInterval() ?? DefaultRefreshInterval;
+        var ttl = effectiveRefreshInterval ?? display.PrimaryRefreshInterval() ?? DefaultRefreshInterval;
         var providers = new Dictionary<string, WireProvider>(StringComparer.Ordinal);
 
         foreach (var account in accounts)
@@ -84,9 +86,10 @@ public sealed class LimitsCacheWriter
         IReadOnlyDictionary<Guid, AccountStatus> statuses,
         DisplayPreferences display,
         DateTimeOffset? now = null,
-        IReadOnlySet<Guid>? disabled = null)
+        IReadOnlySet<Guid>? disabled = null,
+        TimeSpan? effectiveRefreshInterval = null)
     {
-        var payload = Serialize(accounts, statuses, display, now ?? DateTimeOffset.UtcNow, disabled);
+        var payload = Serialize(accounts, statuses, display, now ?? DateTimeOffset.UtcNow, disabled, effectiveRefreshInterval);
         lock (gate)
         {
             var directory = Path.GetDirectoryName(path)!;
@@ -113,12 +116,14 @@ public sealed class LimitsCacheWriter
     public void ScheduleWrite(
         Func<(IReadOnlyList<Account> Accounts, IReadOnlyDictionary<Guid, AccountStatus> Statuses, DisplayPreferences Display, IReadOnlySet<Guid>? Disabled)> snapshotProvider,
         CancellationToken cancellationToken = default,
-        Action<Exception>? onError = null)
+        Action<Exception>? onError = null,
+        Func<TimeSpan?>? effectiveRefreshIntervalProvider = null)
     {
         if (cancellationToken.IsCancellationRequested) return;
         lock (scheduleGate)
         {
             pendingSnapshotProvider = snapshotProvider;
+            pendingEffectiveRefreshIntervalProvider = effectiveRefreshIntervalProvider;
             pendingCancellationToken = cancellationToken;
             pendingErrorHandler = onError;
             writePending = true;
@@ -139,6 +144,7 @@ public sealed class LimitsCacheWriter
         while (true)
         {
             Func<(IReadOnlyList<Account> Accounts, IReadOnlyDictionary<Guid, AccountStatus> Statuses, DisplayPreferences Display, IReadOnlySet<Guid>? Disabled)>? provider;
+            Func<TimeSpan?>? effectiveIntervalProvider;
             CancellationToken ct;
             Action<Exception>? onError;
             lock (scheduleGate)
@@ -150,6 +156,7 @@ public sealed class LimitsCacheWriter
                 }
                 writePending = false;
                 provider = pendingSnapshotProvider;
+                effectiveIntervalProvider = pendingEffectiveRefreshIntervalProvider;
                 ct = pendingCancellationToken;
                 onError = pendingErrorHandler;
             }
@@ -171,7 +178,7 @@ public sealed class LimitsCacheWriter
             {
                 var (accounts, statuses, display, disabled) = provider();
                 if (!ct.IsCancellationRequested)
-                    Write(accounts, statuses, display, disabled: disabled);
+                    Write(accounts, statuses, display, disabled: disabled, effectiveRefreshInterval: effectiveIntervalProvider?.Invoke());
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
             catch (ObjectDisposedException) when (ct.IsCancellationRequested) { }
@@ -240,9 +247,9 @@ public sealed class LimitsCacheWriter
         },
         ProviderKind.Capy => metric.Label switch
         {
-            "Credits" => ("credits", ConsumptionOrBounded(metric, "usd")),
-            "Reviews" => ("reviews", ConsumptionOrBounded(metric, "credits")),
-            "Minutes" => ("minutes", ConsumptionOrBounded(metric, "minutes")),
+            "Credits" => MapCapyResource("credits", metric, "usd"),
+            "Reviews" => MapCapyResource("reviews", metric, "credits"),
+            "Minutes" => MapCapyResource("minutes", metric, "minutes"),
             _ => null
         },
         ProviderKind.Antigravity => metric.Label switch
@@ -311,6 +318,16 @@ public sealed class LimitsCacheWriter
         return metric.Limit is > 0
             ? BoundedConsumption(metric, unit, metric.Limit.Value)
             : UnboundedConsumption(metric, unit);
+    }
+
+    private static (string Key, WireResource Resource)? MapCapyResource(string key, Metric metric, string defaultUnit)
+    {
+        var unit = ResolveUnit(metric, defaultUnit);
+        if (metric.Limit is > 0)
+            return (key, BoundedConsumption(metric, unit, metric.Limit.Value));
+        if (string.Equals(metric.Text?.Trim(), "Unlimited", StringComparison.OrdinalIgnoreCase))
+            return null;
+        return (key, Balance(metric, unit));
     }
 
     private static WireResource BoundedConsumption(Metric metric, string unit, double rawLimit, double? windowSeconds = null)

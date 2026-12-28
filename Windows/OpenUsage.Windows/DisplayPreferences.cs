@@ -15,7 +15,8 @@ public enum RefreshInterval
     TwoMinutes = 2,
     FiveMinutes = 5,
     FifteenMinutes = 15,
-    ThirtyMinutes = 30
+    ThirtyMinutes = 30,
+    Adaptive = 100
 }
 [Flags]
 public enum MiniDockEdges { None = 0, Left = 1, Top = 2, Right = 4, Bottom = 8 }
@@ -29,17 +30,35 @@ public sealed class DisplayPreferences
     public UsageDisplay Usage { get; set; } = UsageDisplay.Remaining;
     public ResetDisplay Reset { get; set; } = ResetDisplay.Countdown;
     public AppLanguage Language { get; set; } = AppLanguage.Auto;
-    public RefreshInterval RefreshInterval { get; set; } = RefreshInterval.FiveMinutes;
+    public RefreshInterval RefreshInterval { get; set; } = RefreshInterval.Adaptive;
+    public static readonly RefreshInterval[] RefreshIntervalOptions =
+    [
+        RefreshInterval.Adaptive,
+        RefreshInterval.Manual,
+        RefreshInterval.OneMinute,
+        RefreshInterval.TwoMinutes,
+        RefreshInterval.FiveMinutes,
+        RefreshInterval.FifteenMinutes,
+        RefreshInterval.ThirtyMinutes
+    ];
     public bool FavoritesOnly { get; set; }
     public bool HideAccountNames { get; set; }
     public bool UnifyAccounts { get; set; }
     public int TextSize { get; set; } = 100;
     public const int DefaultWarningLeft = 30;
     public const int DefaultCriticalLeft = 15;
+    public const int DefaultWorkStartHour = 9;
+    public const int DefaultWorkEndHour = 17;
     public static readonly int[] WarningOptions = [20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70];
     public static readonly int[] CriticalOptions = [5, 10, 15, 20, 25];
+    public static readonly int[] WorkStartHourOptions = [.. Enumerable.Range(0, 24)];
+    public static readonly int[] WorkEndHourOptions = [.. Enumerable.Range(1, 24)];
     public int WarningLeft { get; set; } = DefaultWarningLeft;
     public int CriticalLeft { get; set; } = DefaultCriticalLeft;
+    public bool WorkScheduleEnabled { get; set; }
+    public bool ExcludeWeekends { get; set; } = true;
+    public int WorkStartHour { get; set; } = DefaultWorkStartHour;
+    public int WorkEndHour { get; set; } = DefaultWorkEndHour;
     public bool MiniWidget { get; set; }
     public bool MiniCollapsed { get; set; }
     public bool MiniVertical { get; set; }
@@ -55,18 +74,22 @@ public sealed class DisplayPreferences
         && Enum.IsDefined(RefreshInterval) && TextSize is 100 or 110 or 125
         && WarningLeft is >= 20 and <= 70 && WarningLeft % 5 == 0
         && CriticalLeft is >= 5 and <= 25 && CriticalLeft % 5 == 0
-        && CriticalLeft < WarningLeft;
+        && CriticalLeft < WarningLeft
+        && WorkStartHour is >= 0 and <= 23
+        && WorkEndHour is >= 1 and <= 24
+        && WorkStartHour < WorkEndHour;
 
-    public TimeSpan? PrimaryRefreshInterval() => PrimaryRefreshInterval(RefreshInterval);
+    public TimeSpan? PrimaryRefreshInterval(TimeSpan? adaptiveInterval = null) => PrimaryRefreshInterval(RefreshInterval, adaptiveInterval);
 
-    public TimeSpan? SecondaryRefreshInterval() => SecondaryRefreshInterval(RefreshInterval);
+    public TimeSpan? SecondaryRefreshInterval(TimeSpan? adaptiveInterval = null) => SecondaryRefreshInterval(RefreshInterval, adaptiveInterval);
 
-    public bool IsStale(DateTimeOffset fetchedAt, DateTimeOffset now)
-        => PrimaryRefreshInterval() is { } interval && fetchedAt < now - interval;
+    public bool IsStale(DateTimeOffset fetchedAt, DateTimeOffset now, TimeSpan? effectiveInterval = null)
+        => (effectiveInterval ?? PrimaryRefreshInterval()) is { } interval && fetchedAt < now - interval;
 
-    public static TimeSpan? PrimaryRefreshInterval(RefreshInterval interval) => interval switch
+    public static TimeSpan? PrimaryRefreshInterval(RefreshInterval interval, TimeSpan? adaptiveInterval = null) => interval switch
     {
         RefreshInterval.Manual => null,
+        RefreshInterval.Adaptive => adaptiveInterval ?? AdaptiveRefreshPolicy.MaxInterval,
         RefreshInterval.OneMinute => TimeSpan.FromMinutes(1),
         RefreshInterval.TwoMinutes => TimeSpan.FromMinutes(2),
         RefreshInterval.FiveMinutes => TimeSpan.FromMinutes(5),
@@ -75,8 +98,8 @@ public sealed class DisplayPreferences
         _ => null
     };
 
-    public static TimeSpan? SecondaryRefreshInterval(RefreshInterval interval)
-        => PrimaryRefreshInterval(interval) is { } primary ? TimeSpan.FromTicks(primary.Ticks / 2) : null;
+    public static TimeSpan? SecondaryRefreshInterval(RefreshInterval interval, TimeSpan? adaptiveInterval = null)
+        => PrimaryRefreshInterval(interval, adaptiveInterval) is { } primary ? TimeSpan.FromTicks(primary.Ticks / 2) : null;
 
     public void SetWarningLeft(int value)
     {
@@ -88,6 +111,18 @@ public sealed class DisplayPreferences
     {
         CriticalLeft = SnapStep(value, 5, 25);
         if (WarningLeft <= CriticalLeft) WarningLeft = Math.Min(70, CriticalLeft + 5);
+    }
+
+    public void SetWorkStartHour(int value)
+    {
+        WorkStartHour = Math.Clamp(value, 0, 23);
+        if (WorkEndHour <= WorkStartHour) WorkEndHour = Math.Min(24, WorkStartHour + 1);
+    }
+
+    public void SetWorkEndHour(int value)
+    {
+        WorkEndHour = Math.Clamp(value, 1, 24);
+        if (WorkStartHour >= WorkEndHour) WorkStartHour = Math.Max(0, WorkEndHour - 1);
     }
 
     private static int SnapStep(int value, int min, int max)
