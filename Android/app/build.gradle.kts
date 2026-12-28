@@ -31,8 +31,8 @@ android {
         applicationId = "com.openusage.companion"
         minSdk = 29
         targetSdk = 36
-        versionCode = 11
-        versionName = "0.2.13"
+        versionCode = 12
+        versionName = "0.2.14"
     }
 
     val releaseStoreFile = signingProp("storeFile", "OPENUSAGE_ANDROID_STORE_FILE")?.let { rootProject.file(it) }
