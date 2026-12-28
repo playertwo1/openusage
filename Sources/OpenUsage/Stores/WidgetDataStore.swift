@@ -9,6 +9,7 @@ final class WidgetDataStore {
     private let cache: ProviderSnapshotCache
     private let defaults: UserDefaults
     private let now: () -> Date
+    private let powerStateProvider: () -> AdaptiveRefreshPolicy.PowerState
     private let providerRefreshTimeout: TimeInterval
 
     private static let meterStyleKey = "meterStyle"
@@ -20,14 +21,27 @@ final class WidgetDataStore {
     private var inFlight: [String: Task<Result<ProviderSnapshot, RefreshFailure>, Never>] = [:]
     var refreshingProviderIDs: Set<String> { Set(inFlight.keys) }
     var lastRefreshAt: Date?
+    var nextRefreshAt: Date?
+    private(set) var lastInteractionAt: Date?
+    private(set) var powerState: AdaptiveRefreshPolicy.PowerState
 
     private(set) var backoffs: [String: RefreshBackoff] = [:]
+
+    var refreshMode: RefreshMode {
+        didSet {
+            defaults.set(refreshMode.rawValue, forKey: RefreshSetting.modeKey)
+            if refreshMode != oldValue {
+                onRefreshScheduleChange?()
+            }
+        }
+    }
 
     var meterStyle: WidgetDisplayMode {
         didSet { defaults.set(meterStyle.rawValue, forKey: Self.meterStyleKey) }
     }
 
     @ObservationIgnored var onRefreshOutcome: (@MainActor (ProviderKind, RefreshOutcome, Bool) -> Void)?
+    @ObservationIgnored var onRefreshScheduleChange: (@MainActor () -> Void)?
 
     var resetDisplayMode: ResetDisplayMode {
         didSet { defaults.set(resetDisplayMode.rawValue, forKey: Self.resetDisplayModeKey) }
@@ -39,7 +53,8 @@ final class WidgetDataStore {
         cache: ProviderSnapshotCache = ProviderSnapshotCache(),
         defaults: UserDefaults = .standard,
         now: @escaping () -> Date = Date.init,
-        providerRefreshTimeout: TimeInterval = WidgetDataStore.defaultProviderRefreshTimeout,
+        powerStateProvider: @escaping () -> AdaptiveRefreshPolicy.PowerState = { .current },
+        providerRefreshTimeout: TimeInterval = WidgetDataStore.defaultProviderRefreshTimeout
     ) {
         precondition(providerRefreshTimeout > 0)
         self.registry = registry
@@ -47,12 +62,61 @@ final class WidgetDataStore {
         self.cache = cache
         self.defaults = defaults
         self.now = now
+        self.powerStateProvider = powerStateProvider
         self.providerRefreshTimeout = providerRefreshTimeout
+        self.refreshMode = RefreshSetting.loadMode(from: defaults)
+        self.lastInteractionAt = RefreshSetting.loadLastInteractionAt(from: defaults)
+        self.powerState = powerStateProvider()
         self.meterStyle = defaults.enumValue(forKey: Self.meterStyleKey, default: .remaining)
         self.resetDisplayMode = defaults.enumValue(forKey: Self.resetDisplayModeKey, default: .relative)
         let ids = Set(registry.providers.map(\.id))
         self.snapshots = cache.load().filter { ids.contains($0.key) }
         for (id, snapshot) in snapshots { providersByID[id]?.restore(snapshot) }
+    }
+
+    var effectiveRefreshInterval: TimeInterval? {
+        RefreshSetting.effectiveInterval(
+            mode: refreshMode,
+            lastInteractionAt: lastInteractionAt,
+            now: now(),
+            powerState: powerState
+        )
+    }
+
+    var activeStalenessThreshold: TimeInterval? {
+        effectiveRefreshInterval.map { $0 * 2 }
+    }
+
+    func recordUserInteraction() {
+        let timestamp = now()
+        lastInteractionAt = timestamp
+        RefreshSetting.saveLastInteractionAt(timestamp, to: defaults)
+        onRefreshScheduleChange?()
+    }
+
+    func refreshPowerState() {
+        let updated = powerStateProvider()
+        guard updated != powerState else { return }
+        powerState = updated
+        onRefreshScheduleChange?()
+    }
+
+    func hasStaleProviderForActiveOpen() -> Bool {
+        guard let interval = effectiveRefreshInterval else { return false }
+        let current = now()
+        for provider in registry.providers {
+            if let backoff = backoffs[provider.id], backoff.holds(at: current, forced: false) {
+                continue
+            }
+            guard let snapshot = snapshots[provider.id] else {
+                return true
+            }
+            let age = current.timeIntervalSince(snapshot.refreshedAt)
+            if age < 0 || age >= interval {
+                return true
+            }
+        }
+        return false
     }
 
     func apply(providers: [ProviderRuntime], registry: WidgetRegistry) {
@@ -82,7 +146,10 @@ final class WidgetDataStore {
         let failed = outcomes.count { $0 == .failed }
         let cached = outcomes.count { $0 == .cacheHit }
         let backedOff = outcomes.count { $0 == .backedOff }
-        AppLog.notice(.refresh, "batch end (\(durationMs)ms, \(refreshed) ok / \(failed) failed / \(cached) cached / \(backedOff) backed off)")
+        AppLog.notice(
+            .refresh,
+            "batch end (\(durationMs)ms, \(refreshed) ok / \(failed) failed / \(cached) cached / \(backedOff) backed off)"
+        )
     }
 
     @discardableResult
@@ -98,20 +165,25 @@ final class WidgetDataStore {
         return outcomes
     }
 
-
     enum RefreshOutcome: Sendable { case refreshed, failed, cacheHit, skipped, backedOff }
 
     @discardableResult
     func refresh(providerID: String, force: Bool = false, rereadHourly: Bool = false) async -> RefreshOutcome {
-        if !force, let shown = snapshots[providerID],
-           (0..<RefreshSetting.interval).contains(now().timeIntervalSince(shown.refreshedAt)) {
-            AppLog.debug(.refresh, "cache hit \(providerID)")
-            return .cacheHit
+        if !force, let shown = snapshots[providerID] {
+            guard let interval = effectiveRefreshInterval else {
+                AppLog.debug(.refresh, "cache hit \(providerID) (manual)")
+                return .cacheHit
+            }
+            if (0..<interval).contains(now().timeIntervalSince(shown.refreshedAt)) {
+                AppLog.debug(.refresh, "cache hit \(providerID)")
+                return .cacheHit
+            }
         }
         if !force { AppLog.debug(.refresh, "cache miss \(providerID)") }
 
         if let backoff = backoffs[providerID], backoff.holds(at: now(), forced: force) {
-            AppLog.debug(.refresh, "backoff skip \(providerID) (\(Int(backoff.retryAt.timeIntervalSince(now())))s left)")
+            AppLog.debug(
+                .refresh, "backoff skip \(providerID) (\(Int(backoff.retryAt.timeIntervalSince(now())))s left)")
             return .backedOff
         }
 
@@ -145,7 +217,8 @@ final class WidgetDataStore {
         }
         let snapshot: ProviderSnapshot
         switch result {
-        case .failure(let failure): return recordFailure(failure, providerID: providerID, kind: provider.provider.kind, force: force)
+        case .failure(let failure):
+            return recordFailure(failure, providerID: providerID, kind: provider.provider.kind, force: force)
         case .success(let refreshed): snapshot = refreshed
         }
         if backoffs[providerID] != nil { backoffs[providerID] = nil }
@@ -157,13 +230,14 @@ final class WidgetDataStore {
     }
 
     func refreshHourlyReads() async {
-        let eligible: [(id: String, provider: ProviderRuntime, snapshot: ProviderSnapshot)] = registry.providers.compactMap { entry in
-            let id = entry.id
-            guard let provider = providersByID[id], inFlight[id] == nil, let snapshot = snapshots[id],
-                  backoffs[id]?.holds(at: now(), forced: false) != true
-            else { return nil }
-            return (id, provider, snapshot)
-        }
+        let eligible: [(id: String, provider: ProviderRuntime, snapshot: ProviderSnapshot)] = registry.providers
+            .compactMap { entry in
+                let id = entry.id
+                guard let provider = providersByID[id], inFlight[id] == nil, let snapshot = snapshots[id],
+                    backoffs[id]?.holds(at: now(), forced: false) != true
+                else { return nil }
+                return (id, provider, snapshot)
+            }
         guard !eligible.isEmpty else { return }
 
         var didChange = false
@@ -180,7 +254,7 @@ final class WidgetDataStore {
                 guard let (index, updated) = result else { continue }
                 let entry = eligible[index]
                 guard providersByID[entry.id] === entry.provider,
-                      snapshots[entry.id] == entry.snapshot
+                    snapshots[entry.id] == entry.snapshot
                 else { continue }
                 snapshots[entry.id] = updated
                 didChange = true
@@ -191,7 +265,9 @@ final class WidgetDataStore {
         }
     }
 
-    private func recordFailure(_ failure: RefreshFailure, providerID: String, kind: ProviderKind, force: Bool) -> RefreshOutcome {
+    private func recordFailure(_ failure: RefreshFailure, providerID: String, kind: ProviderKind, force: Bool)
+        -> RefreshOutcome
+    {
         let backoff = RefreshBackoff.after(failure, previous: backoffs[providerID], now: now())
         backoffs[providerID] = backoff
         let wait = Int(backoff.retryAt.timeIntervalSince(now()))
@@ -211,8 +287,9 @@ final class WidgetDataStore {
     func data(for descriptor: WidgetDescriptor) -> WidgetData {
         var result: WidgetData
         if let snapshot = snapshots[descriptor.providerID],
-           let line = snapshot.line(label: descriptor.metricLabel),
-           let data = resolve(line, descriptor: descriptor) {
+            let line = snapshot.line(label: descriptor.metricLabel),
+            let data = resolve(line, descriptor: descriptor)
+        {
             result = data
         } else {
             result = descriptor.sample
@@ -228,25 +305,28 @@ final class WidgetDataStore {
         snapshots[providerID]?.plan
     }
 
-    static let stalenessThreshold = RefreshSetting.interval * 2
+    static let stalenessThreshold = RefreshSetting.defaultInterval * 2
 
     func stalenessHint(for providerID: String) -> String? {
         if let backoff = backoffs[providerID], backoff.providerAsked, now() < backoff.retryAt {
             let name = providersByID[providerID]?.provider.displayName ?? "The provider"
-            return "\(name) asked OpenUsage to wait. Retrying at \(Formatters.compactClock(backoff.retryAt, now: now()))."
+            return
+                "\(name) asked OpenUsage to wait. Retrying at \(Formatters.compactClock(backoff.retryAt, now: now()))."
         }
-        guard let refreshedAt = snapshots[providerID]?.refreshedAt else { return nil }
+        guard let threshold = activeStalenessThreshold,
+            let refreshedAt = snapshots[providerID]?.refreshedAt
+        else { return nil }
         let age = now().timeIntervalSince(refreshedAt)
-        guard age >= Self.stalenessThreshold, let duration = Formatters.compactDuration(age) else {
+        guard age >= threshold, let duration = Formatters.compactDuration(age) else {
             return nil
         }
         return "Last updated \(duration) ago"
     }
 
     var hasStaleAccount: Bool {
-        guard let lastRefreshAt else { return false }
+        guard let lastRefreshAt, let interval = effectiveRefreshInterval else { return false }
         return snapshots.contains { id, snapshot in
-            backoffs[id] != nil && lastRefreshAt.timeIntervalSince(snapshot.refreshedAt) >= RefreshSetting.interval
+            backoffs[id] != nil && lastRefreshAt.timeIntervalSince(snapshot.refreshedAt) >= interval
         }
     }
 

@@ -280,7 +280,8 @@ public sealed class BluetoothCompanionServer : IDisposable
         AccountStore store,
         Func<IReadOnlyDictionary<Guid, AccountStatus>> statusProvider,
         IBluetoothPeripheralHost? host = null,
-        Func<DateTimeOffset>? clock = null)
+        Func<DateTimeOffset>? clock = null,
+        Func<TimeSpan?>? effectiveRefreshInterval = null)
     {
         this.store = store;
         this.host = host ?? new WinRtBluetoothPeripheralHost();
@@ -291,7 +292,7 @@ public sealed class BluetoothCompanionServer : IDisposable
             "bluetooth",
             c => c.BluetoothEnabled,
             "Bluetooth Sharing Disabled.");
-        snapshotGate = new CompanionSnapshotGate(this.store, statusProvider, resolvedClock);
+        snapshotGate = new CompanionSnapshotGate(this.store, statusProvider, resolvedClock, effectiveRefreshInterval);
     }
 
     public bool IsAdvertising => host.IsAdvertising;

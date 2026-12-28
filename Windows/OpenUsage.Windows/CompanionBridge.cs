@@ -59,18 +59,21 @@ public static partial class CompanionSnapshotProjector
     /// <see cref="DefaultStaleAge"/> and the refresh interval plus a 5-minute grace buffer
     /// for timed intervals.
     /// </summary>
-    public static TimeSpan? CompanionStaleAge(RefreshInterval interval)
+    public static TimeSpan? CompanionStaleAge(RefreshInterval interval, TimeSpan? effectiveInterval = null)
     {
         if (interval == RefreshInterval.Manual) return null;
-        if (DisplayPreferences.PrimaryRefreshInterval(interval) is not { } primary) return DefaultStaleAge;
-        var withBuffer = primary + TimedStaleGraceBuffer;
+        var primary = interval == RefreshInterval.Adaptive
+            ? (effectiveInterval ?? AdaptiveRefreshPolicy.MaxInterval)
+            : DisplayPreferences.PrimaryRefreshInterval(interval);
+        if (primary is not { } resolved) return DefaultStaleAge;
+        var withBuffer = resolved + TimedStaleGraceBuffer;
         return withBuffer > DefaultStaleAge ? withBuffer : DefaultStaleAge;
     }
 
-    public static string BuildJson(AppState state, IReadOnlyDictionary<Guid, AccountStatus> statuses, DateTimeOffset now)
+    public static string BuildJson(AppState state, IReadOnlyDictionary<Guid, AccountStatus> statuses, DateTimeOffset now, TimeSpan? effectiveRefreshInterval = null)
     {
         var refreshInterval = state.Display.RefreshInterval;
-        var staleAge = CompanionStaleAge(refreshInterval);
+        var staleAge = CompanionStaleAge(refreshInterval, effectiveRefreshInterval);
         var accounts = new JsonArray();
         var providerCounts = new Dictionary<ProviderKind, int>();
 
@@ -221,7 +224,8 @@ public sealed class CompanionBridgeServer : IDisposable
     public CompanionBridgeServer(
         AccountStore store,
         Func<IReadOnlyDictionary<Guid, AccountStatus>> statusProvider,
-        Func<DateTimeOffset>? clock = null)
+        Func<DateTimeOffset>? clock = null,
+        Func<TimeSpan?>? effectiveRefreshInterval = null)
     {
         this.store = store;
         var resolvedClock = clock ?? (() => DateTimeOffset.UtcNow);
@@ -231,7 +235,7 @@ public sealed class CompanionBridgeServer : IDisposable
             "https",
             c => c.Enabled,
             "Companion Disabled.");
-        snapshotGate = new CompanionSnapshotGate(this.store, statusProvider, resolvedClock);
+        snapshotGate = new CompanionSnapshotGate(this.store, statusProvider, resolvedClock, effectiveRefreshInterval);
     }
 
     public int ListeningPort { get { lock (gate) return boundPort; } }

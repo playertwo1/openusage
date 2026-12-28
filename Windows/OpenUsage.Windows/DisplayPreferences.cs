@@ -15,7 +15,8 @@ public enum RefreshInterval
     TwoMinutes = 2,
     FiveMinutes = 5,
     FifteenMinutes = 15,
-    ThirtyMinutes = 30
+    ThirtyMinutes = 30,
+    Adaptive = 100
 }
 [Flags]
 public enum MiniDockEdges { None = 0, Left = 1, Top = 2, Right = 4, Bottom = 8 }
@@ -29,7 +30,17 @@ public sealed class DisplayPreferences
     public UsageDisplay Usage { get; set; } = UsageDisplay.Remaining;
     public ResetDisplay Reset { get; set; } = ResetDisplay.Countdown;
     public AppLanguage Language { get; set; } = AppLanguage.Auto;
-    public RefreshInterval RefreshInterval { get; set; } = RefreshInterval.FiveMinutes;
+    public RefreshInterval RefreshInterval { get; set; } = RefreshInterval.Adaptive;
+    public static readonly RefreshInterval[] RefreshIntervalOptions =
+    [
+        RefreshInterval.Adaptive,
+        RefreshInterval.Manual,
+        RefreshInterval.OneMinute,
+        RefreshInterval.TwoMinutes,
+        RefreshInterval.FiveMinutes,
+        RefreshInterval.FifteenMinutes,
+        RefreshInterval.ThirtyMinutes
+    ];
     public bool FavoritesOnly { get; set; }
     public bool HideAccountNames { get; set; }
     public bool UnifyAccounts { get; set; }
@@ -68,16 +79,17 @@ public sealed class DisplayPreferences
         && WorkEndHour is >= 1 and <= 24
         && WorkStartHour < WorkEndHour;
 
-    public TimeSpan? PrimaryRefreshInterval() => PrimaryRefreshInterval(RefreshInterval);
+    public TimeSpan? PrimaryRefreshInterval(TimeSpan? adaptiveInterval = null) => PrimaryRefreshInterval(RefreshInterval, adaptiveInterval);
 
-    public TimeSpan? SecondaryRefreshInterval() => SecondaryRefreshInterval(RefreshInterval);
+    public TimeSpan? SecondaryRefreshInterval(TimeSpan? adaptiveInterval = null) => SecondaryRefreshInterval(RefreshInterval, adaptiveInterval);
 
-    public bool IsStale(DateTimeOffset fetchedAt, DateTimeOffset now)
-        => PrimaryRefreshInterval() is { } interval && fetchedAt < now - interval;
+    public bool IsStale(DateTimeOffset fetchedAt, DateTimeOffset now, TimeSpan? effectiveInterval = null)
+        => (effectiveInterval ?? PrimaryRefreshInterval()) is { } interval && fetchedAt < now - interval;
 
-    public static TimeSpan? PrimaryRefreshInterval(RefreshInterval interval) => interval switch
+    public static TimeSpan? PrimaryRefreshInterval(RefreshInterval interval, TimeSpan? adaptiveInterval = null) => interval switch
     {
         RefreshInterval.Manual => null,
+        RefreshInterval.Adaptive => adaptiveInterval ?? AdaptiveRefreshPolicy.MaxInterval,
         RefreshInterval.OneMinute => TimeSpan.FromMinutes(1),
         RefreshInterval.TwoMinutes => TimeSpan.FromMinutes(2),
         RefreshInterval.FiveMinutes => TimeSpan.FromMinutes(5),
@@ -86,8 +98,8 @@ public sealed class DisplayPreferences
         _ => null
     };
 
-    public static TimeSpan? SecondaryRefreshInterval(RefreshInterval interval)
-        => PrimaryRefreshInterval(interval) is { } primary ? TimeSpan.FromTicks(primary.Ticks / 2) : null;
+    public static TimeSpan? SecondaryRefreshInterval(RefreshInterval interval, TimeSpan? adaptiveInterval = null)
+        => PrimaryRefreshInterval(interval, adaptiveInterval) is { } primary ? TimeSpan.FromTicks(primary.Ticks / 2) : null;
 
     public void SetWarningLeft(int value)
     {
