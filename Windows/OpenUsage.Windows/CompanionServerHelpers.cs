@@ -30,6 +30,7 @@ internal sealed class CompanionSnapshotGate
     private readonly AccountStore store;
     private readonly Func<IReadOnlyDictionary<Guid, AccountStatus>> statusProvider;
     private readonly Func<DateTimeOffset> clock;
+    private readonly Func<TimeSpan?>? effectiveRefreshInterval;
     private readonly object gate = new();
 
     private bool initialPassReady;
@@ -37,11 +38,13 @@ internal sealed class CompanionSnapshotGate
     public CompanionSnapshotGate(
         AccountStore store,
         Func<IReadOnlyDictionary<Guid, AccountStatus>> statusProvider,
-        Func<DateTimeOffset> clock)
+        Func<DateTimeOffset> clock,
+        Func<TimeSpan?>? effectiveRefreshInterval = null)
     {
         this.store = store;
         this.statusProvider = statusProvider;
         this.clock = clock;
+        this.effectiveRefreshInterval = effectiveRefreshInterval;
     }
 
     public void MarkInitialPassDone()
@@ -60,7 +63,7 @@ internal sealed class CompanionSnapshotGate
             return false;
         }
 
-        json = CompanionSnapshotProjector.BuildJson(store.State, statuses, now ?? clock());
+        json = CompanionSnapshotProjector.BuildJson(store.State, statuses, now ?? clock(), effectiveRefreshInterval?.Invoke());
         return true;
     }
 }

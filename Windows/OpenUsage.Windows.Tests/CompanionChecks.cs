@@ -138,7 +138,7 @@ public static class CompanionChecks
         Check(accountsArr[4]!["limits"]!.AsArray().All(l => l!["kind"]!.GetValue<string>() == "group") && accountsArr[4]!["limits"]!.AsArray().Any(l => l!["metricId"]!.GetValue<string>() == "argon"), "Antigravity uses group kind and includes Argon");
         var anti3Lim = accountsArr[5]!["limits"]!.AsArray()[0]!;
         Check(anti3Lim["status"]!.GetValue<string>() == "unavailable" && anti3Lim["usedPercent"] is null && anti3Lim["observedAt"] is null, "Null FetchedAt exports as unavailable");
-        Check(!snapJson.AsObject().ContainsKey("staleTtlSeconds"), "Default FiveMinutes interval omits staleTtlSeconds for backward compatibility");
+        Check(snapJson["staleTtlSeconds"]?.GetValue<int>() == 2100, "Default Adaptive interval emits 35m (2100s) staleTtlSeconds");
 
         RunFreshnessTtlProjectionChecks(now);
 

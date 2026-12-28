@@ -152,7 +152,7 @@ public sealed partial class ShellView
                 EditDisplay(d => d.Language = value);
                 Navigate("Settings");
             }, AppStrings.LanguageOptionLabel));
-        Row(general, S("Settings.RefreshInterval"), S("Settings.RefreshInterval.Hint"), Choice(S("Settings.RefreshInterval"), Enum.GetValues<RefreshInterval>(), display.RefreshInterval,
+        Row(general, S("Settings.RefreshInterval"), S("Settings.RefreshInterval.Hint"), Choice(S("Settings.RefreshInterval"), DisplayPreferences.RefreshIntervalOptions, display.RefreshInterval,
             value => EditDisplay(d => d.RefreshInterval = value),
             value => AppStrings.RefreshIntervalOptionLabel(value, display)));
         Row(general, S("Settings.LowUsageAlerts"), S("Settings.LowUsageAlerts.Hint"), Toggle(S("Settings.LowUsageAlerts"), store.State.Notifications, value =>
