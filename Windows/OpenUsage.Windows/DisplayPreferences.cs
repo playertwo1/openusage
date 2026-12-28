@@ -36,10 +36,18 @@ public sealed class DisplayPreferences
     public int TextSize { get; set; } = 100;
     public const int DefaultWarningLeft = 30;
     public const int DefaultCriticalLeft = 15;
+    public const int DefaultWorkStartHour = 9;
+    public const int DefaultWorkEndHour = 17;
     public static readonly int[] WarningOptions = [20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70];
     public static readonly int[] CriticalOptions = [5, 10, 15, 20, 25];
+    public static readonly int[] WorkStartHourOptions = [.. Enumerable.Range(0, 24)];
+    public static readonly int[] WorkEndHourOptions = [.. Enumerable.Range(1, 24)];
     public int WarningLeft { get; set; } = DefaultWarningLeft;
     public int CriticalLeft { get; set; } = DefaultCriticalLeft;
+    public bool WorkScheduleEnabled { get; set; }
+    public bool ExcludeWeekends { get; set; } = true;
+    public int WorkStartHour { get; set; } = DefaultWorkStartHour;
+    public int WorkEndHour { get; set; } = DefaultWorkEndHour;
     public bool MiniWidget { get; set; }
     public bool MiniCollapsed { get; set; }
     public bool MiniVertical { get; set; }
@@ -55,7 +63,10 @@ public sealed class DisplayPreferences
         && Enum.IsDefined(RefreshInterval) && TextSize is 100 or 110 or 125
         && WarningLeft is >= 20 and <= 70 && WarningLeft % 5 == 0
         && CriticalLeft is >= 5 and <= 25 && CriticalLeft % 5 == 0
-        && CriticalLeft < WarningLeft;
+        && CriticalLeft < WarningLeft
+        && WorkStartHour is >= 0 and <= 23
+        && WorkEndHour is >= 1 and <= 24
+        && WorkStartHour < WorkEndHour;
 
     public TimeSpan? PrimaryRefreshInterval() => PrimaryRefreshInterval(RefreshInterval);
 
@@ -88,6 +99,18 @@ public sealed class DisplayPreferences
     {
         CriticalLeft = SnapStep(value, 5, 25);
         if (WarningLeft <= CriticalLeft) WarningLeft = Math.Min(70, CriticalLeft + 5);
+    }
+
+    public void SetWorkStartHour(int value)
+    {
+        WorkStartHour = Math.Clamp(value, 0, 23);
+        if (WorkEndHour <= WorkStartHour) WorkEndHour = Math.Min(24, WorkStartHour + 1);
+    }
+
+    public void SetWorkEndHour(int value)
+    {
+        WorkEndHour = Math.Clamp(value, 1, 24);
+        if (WorkStartHour >= WorkEndHour) WorkStartHour = Math.Max(0, WorkEndHour - 1);
     }
 
     private static int SnapStep(int value, int min, int max)

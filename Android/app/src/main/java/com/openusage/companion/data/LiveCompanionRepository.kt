@@ -66,6 +66,7 @@ class LiveCompanionRepository(
         lanClient = lanClient,
         bluetoothClient = bluetoothClient,
         isWifiConnected = isWifiConnected,
+        ioDispatcher = ioDispatcher,
     )
     private val _state: MutableStateFlow<CompanionUiState>
     override val state: StateFlow<CompanionUiState>
@@ -573,6 +574,11 @@ class LiveCompanionRepository(
                     }
 
                     is SnapshotFetchOutcome.Failure -> {
+                        sqliteStore.saveSyncHealth(
+                            online = false,
+                            syncedAt = now,
+                            issue = outcome.issue,
+                        )
                         _state.update {
                             it.copy(
                                 now = now,

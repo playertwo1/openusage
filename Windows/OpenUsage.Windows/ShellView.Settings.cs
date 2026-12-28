@@ -89,6 +89,56 @@ public sealed partial class ShellView
         Row(limits, S("Settings.Warning"), S("Settings.Warning.Hint"), warningChoice);
         Row(limits, S("Settings.Critical"), S("Settings.Critical.Hint"), criticalChoice);
 
+        var workSchedule = Group(page, S("Settings.Group.WorkSchedule"));
+        WpfComboBox? workStartChoice = null, workEndChoice = null;
+        var syncingWorkHours = false;
+        var excludeWeekendsToggle = Toggle(S("Settings.ExcludeWeekends"), display.ExcludeWeekends,
+            value => EditDisplay(d => d.ExcludeWeekends = value));
+        workStartChoice = (WpfComboBox)Choice(S("Settings.WorkStartHour"), DisplayPreferences.WorkStartHourOptions, display.WorkStartHour, value =>
+        {
+            if (syncingWorkHours) return;
+            EditDisplay(d => d.SetWorkStartHour(value));
+            if (workEndChoice is not null)
+            {
+                syncingWorkHours = true;
+                SelectChoice(workEndChoice, store.State.Display.WorkEndHour);
+                syncingWorkHours = false;
+            }
+        }, value => $"{value.ToString("00", culture)}:00");
+        workEndChoice = (WpfComboBox)Choice(S("Settings.WorkEndHour"), DisplayPreferences.WorkEndHourOptions, display.WorkEndHour, value =>
+        {
+            if (syncingWorkHours) return;
+            EditDisplay(d => d.SetWorkEndHour(value));
+            if (workStartChoice is not null)
+            {
+                syncingWorkHours = true;
+                SelectChoice(workStartChoice, store.State.Display.WorkStartHour);
+                syncingWorkHours = false;
+            }
+        }, value => $"{value.ToString("00", culture)}:00");
+        Row(workSchedule, S("Settings.WorkSchedule"), S("Settings.WorkSchedule.Hint"), Toggle(S("Settings.WorkSchedule"), display.WorkScheduleEnabled,
+            value => EditDisplay(d => d.WorkScheduleEnabled = value)));
+        Grid[] workScheduleDependentRows =
+        [
+            Row(workSchedule, S("Settings.ExcludeWeekends"), S("Settings.ExcludeWeekends.Hint"), excludeWeekendsToggle),
+            Row(workSchedule, S("Settings.WorkStartHour"), S("Settings.WorkStartHour.Hint"), workStartChoice),
+            Row(workSchedule, S("Settings.WorkEndHour"), S("Settings.WorkEndHour.Hint"), workEndChoice),
+        ];
+        FrameworkElement[] workScheduleDependentControls = [excludeWeekendsToggle, workStartChoice, workEndChoice];
+
+        void SyncWorkScheduleControls(bool enabled)
+        {
+            foreach (var row in workScheduleDependentRows)
+            {
+                row.IsEnabled = enabled;
+                if (row.Children.Count > 0 && row.Children[0] is UIElement labels)
+                    labels.Opacity = enabled ? 1.0 : 0.55;
+            }
+            foreach (var control in workScheduleDependentControls)
+                control.IsEnabled = enabled;
+        }
+        SyncWorkScheduleControls(display.WorkScheduleEnabled);
+
         var general = Group(page, S("Settings.Group.General"));
         Row(general, S("Settings.LaunchAtSignIn"), S("Settings.LaunchAtSignIn.Hint"), Toggle(S("Settings.LaunchAtSignIn"), launchAtLogin, value =>
         {
@@ -165,7 +215,11 @@ public sealed partial class ShellView
                 control.IsEnabled = enabled;
         }
         SyncMiniWidgetControls(display.MiniWidget);
-        pageSyncDisplayState = () => SyncMiniWidgetControls(store.State.Display.MiniWidget);
+        pageSyncDisplayState = () =>
+        {
+            SyncWorkScheduleControls(store.State.Display.WorkScheduleEnabled);
+            SyncMiniWidgetControls(store.State.Display.MiniWidget);
+        };
         syncSettingsDisplayState = pageSyncDisplayState;
 
         var companionGroup = Group(page, S("Settings.Group.AndroidCompanion"));

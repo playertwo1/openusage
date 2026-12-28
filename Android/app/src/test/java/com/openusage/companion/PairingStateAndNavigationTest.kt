@@ -2,9 +2,13 @@ package com.openusage.companion
 
 import android.content.Context
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
@@ -12,7 +16,9 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import com.openusage.companion.data.CompanionSqliteStore
 import com.openusage.companion.data.CompanionUiState
@@ -317,6 +323,10 @@ class PairingStateAndNavigationTest {
             }
         }
 
+        composeRule.onNodeWithTag("btn-scan-qr").assertIsDisplayed().assertIsNotEnabled()
+        composeRule.onNodeWithTag("input-host-url").assertIsDisplayed().assertIsNotEnabled()
+        composeRule.onNodeWithTag("input-pair-code").assertIsDisplayed().assertIsNotEnabled()
+        composeRule.onNodeWithTag("text-pair-prereq").assertDoesNotExist()
         composeRule.onNodeWithTag("btn-submit-pair").assertIsDisplayed().assertIsNotEnabled()
         composeRule.onNodeWithTag("spinner-submit-pair").assertIsDisplayed()
         composeRule.onNodeWithText("Conectando…").assertIsDisplayed()
@@ -324,6 +334,67 @@ class PairingStateAndNavigationTest {
 
         composeRule.onNodeWithTag("btn-submit-pair").performClick()
         assertTrue("Disabled pairing button must ignore extra taps", events.isEmpty())
+    }
+
+    @Test
+    fun pairingScreenGatesSubmitOnBlankInputsAndSupportsImeNextAndDone() {
+        val events = mutableListOf<CompanionEvent>()
+        var isPairing by mutableStateOf(false)
+
+        composeRule.setContent {
+            CompanionTheme {
+                PairingScreen(
+                    uiState = CompanionUiState(
+                        isPaired = false,
+                        demoMode = false,
+                        isPairing = isPairing,
+                        hostUrl = "",
+                    ),
+                    onBackToSettings = {},
+                    onPairedSuccess = {},
+                    onEvent = { events += it },
+                )
+            }
+        }
+
+        // Blank inputs: submit disabled and prerequisite hint visible.
+        composeRule.onNodeWithTag("btn-submit-pair").assertIsDisplayed().assertIsNotEnabled()
+        composeRule.onNodeWithTag("text-pair-prereq").assertIsDisplayed()
+
+        // Whitespace-only inputs must keep submit disabled and ignore IME Done.
+        composeRule.onNodeWithTag("input-host-url").performTextInput("   ")
+        composeRule.onNodeWithTag("input-pair-code").performTextInput("   ")
+        composeRule.onNodeWithTag("btn-submit-pair").assertIsNotEnabled()
+        composeRule.onNodeWithTag("input-pair-code").performImeAction()
+        assertTrue("Whitespace-only IME Done must not dispatch SubmitPairing", events.isEmpty())
+
+        // Enter valid host and press IME Next -> moves focus to code input.
+        composeRule.onNodeWithTag("input-host-url").performTextClearance()
+        composeRule.onNodeWithTag("input-host-url").performTextInput("https://pc.tailnet.ts.net")
+        composeRule.onNodeWithTag("input-host-url").performImeAction()
+        composeRule.onNodeWithTag("input-pair-code").assertIsFocused()
+        composeRule.onNodeWithTag("btn-submit-pair").assertIsNotEnabled()
+        composeRule.onNodeWithTag("text-pair-prereq").assertIsDisplayed()
+
+        // Enter valid code -> prerequisite hint hides, submit enables, IME Done dispatches SubmitPairing.
+        composeRule.onNodeWithTag("input-pair-code").performTextClearance()
+        composeRule.onNodeWithTag("input-pair-code").performTextInput("ABCD-1234")
+        composeRule.onNodeWithTag("text-pair-prereq").assertDoesNotExist()
+        composeRule.onNodeWithTag("btn-submit-pair").assertIsEnabled()
+        composeRule.onNodeWithTag("input-pair-code").performImeAction()
+
+        assertEquals(1, events.size)
+        val submitEvent = events.single() as CompanionEvent.SubmitPairing
+        assertEquals("https://pc.tailnet.ts.net", submitEvent.hostUrl)
+        assertEquals("ABCD-1234", submitEvent.code)
+
+        // When pairing becomes busy, inputs and QR scan button lock.
+        isPairing = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("btn-scan-qr").assertIsNotEnabled()
+        composeRule.onNodeWithTag("input-host-url").assertIsNotEnabled()
+        composeRule.onNodeWithTag("input-pair-code").assertIsNotEnabled()
+        composeRule.onNodeWithTag("btn-submit-pair").assertIsNotEnabled()
     }
 
     @Test
@@ -376,7 +447,8 @@ class PairingStateAndNavigationTest {
             }
         }
 
-        composeRule.onNodeWithTag("input-ble-pair-code").performTextInput("123456")
+        composeRule.onNodeWithTag("btn-scan-bluetooth").assertIsDisplayed().assertIsNotEnabled()
+        composeRule.onNodeWithTag("input-ble-pair-code").assertIsDisplayed().assertIsNotEnabled()
         composeRule.onNodeWithTag("btn-submit-ble-pair").assertIsDisplayed().assertIsNotEnabled()
         composeRule.onNodeWithTag("spinner-submit-ble-pair").assertIsDisplayed()
         composeRule.onNodeWithText("Pareando…").assertIsDisplayed()
@@ -384,6 +456,70 @@ class PairingStateAndNavigationTest {
 
         composeRule.onNodeWithTag("btn-submit-ble-pair").performClick()
         assertTrue("Disabled Bluetooth pairing button must ignore extra taps", events.isEmpty())
+    }
+
+    @Test
+    fun bluetoothPairingScreenShowsScanSpinnerAndSupportsImeDoneGating() {
+        val events = mutableListOf<CompanionEvent>()
+        val host = DiscoveredBluetoothHost(address = "AA:BB:CC:DD:EE:FF", displayName = "Notebook")
+        var uiState by mutableStateOf(
+            CompanionUiState(
+                isPaired = false,
+                demoMode = false,
+                isScanningBluetooth = true,
+                isPairing = false,
+                bluetoothDeviceAddress = "",
+                bluetoothHostLabel = "",
+                discoveredBluetoothHosts = listOf(host),
+            ),
+        )
+
+        composeRule.setContent {
+            CompanionTheme {
+                BluetoothPairingScreen(
+                    uiState = uiState,
+                    onBackToSettings = {},
+                    onPairedSuccess = {},
+                    onEvent = { events += it },
+                )
+            }
+        }
+
+        // Scanning state disables scan button and shows spinner alongside scanning label.
+        composeRule.onNodeWithTag("btn-scan-bluetooth").assertIsDisplayed().assertIsNotEnabled()
+        composeRule.onNodeWithTag("spinner-scan-bluetooth").assertIsDisplayed()
+        composeRule.onNodeWithText("Buscando notebooks…").assertIsDisplayed()
+
+        // Scan completes without a host selected: IME Done with code must not dispatch.
+        uiState = uiState.copy(isScanningBluetooth = false)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("btn-scan-bluetooth").assertIsEnabled()
+        composeRule.onNodeWithTag("spinner-scan-bluetooth").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("input-ble-pair-code").performTextInput("123456")
+        composeRule.onNodeWithTag("btn-submit-ble-pair").assertIsNotEnabled()
+        composeRule.onNodeWithTag("input-ble-pair-code").performImeAction()
+        assertTrue("IME Done without selected host must not dispatch SubmitBluetoothPairing", events.isEmpty())
+
+        // Select host, then test whitespace-only code -> IME Done must not dispatch.
+        composeRule.onNodeWithText("Notebook").performClick()
+        composeRule.onNodeWithTag("input-ble-pair-code").performTextClearance()
+        composeRule.onNodeWithTag("input-ble-pair-code").performTextInput("   ")
+        composeRule.onNodeWithTag("btn-submit-ble-pair").assertIsNotEnabled()
+        composeRule.onNodeWithTag("input-ble-pair-code").performImeAction()
+        assertTrue("IME Done with whitespace-only code must not dispatch SubmitBluetoothPairing", events.isEmpty())
+
+        // Enter valid code -> IME Done dispatches SubmitBluetoothPairing.
+        composeRule.onNodeWithTag("input-ble-pair-code").performTextClearance()
+        composeRule.onNodeWithTag("input-ble-pair-code").performTextInput("654321")
+        composeRule.onNodeWithTag("btn-submit-ble-pair").assertIsEnabled()
+        composeRule.onNodeWithTag("input-ble-pair-code").performImeAction()
+
+        assertEquals(1, events.size)
+        val submitEvent = events.single() as CompanionEvent.SubmitBluetoothPairing
+        assertEquals(host.address, submitEvent.deviceAddress)
+        assertEquals(host.displayName, submitEvent.hostLabel)
+        assertEquals("654321", submitEvent.code)
     }
 
     @Test

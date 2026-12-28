@@ -192,8 +192,19 @@ public static class UsageChecks
         Check(copilotAuth == "token test-token", "Copilot token scheme");
         Check(claudeAgent == "claude-cli/2.1.294 (external, cli)", "Claude exact user-agent");
         Check(codexAccount == "test-account", "Codex account identity header");
-        var sessionToken = "x." + Convert.ToBase64String(Encoding.UTF8.GetBytes("{\"sub\":\"auth0|user-id\"}")).TrimEnd('=').Replace('+', '-').Replace('/', '_') + ".x";
-        Check(UsageService.CursorSession(sessionToken)?.User == "user-id" && UsageService.CursorSession("invalid") is null, "Cursor session belongs only to this account token");
+        static string CursorJwt(string payload) => "x." + ProviderLogin.Base64Url(Encoding.UTF8.GetBytes(payload)) + ".x";
+        var sessionToken = CursorJwt("""{"sub":"auth0|user-id"}""");
+        var plainSubjectToken = CursorJwt("""{"sub":"plain-user"}""");
+        Check(UsageService.CursorSession(sessionToken) == ("user-id", "user-id%3A%3A" + sessionToken), "Cursor session belongs only to this account token");
+        Check(UsageService.CursorSession(plainSubjectToken) == ("plain-user", "plain-user%3A%3A" + plainSubjectToken), "Cursor session accepts plain subject without pipe");
+        Check(UsageService.CursorSession(CursorJwt("""{"sub":""}""")) is null
+            && UsageService.CursorSession(CursorJwt("""{"sub":"   "}""")) is null
+            && UsageService.CursorSession(CursorJwt("""{"sub":"auth0|"}""")) is null
+            && UsageService.CursorSession(CursorJwt("{}")) is null, "Cursor session rejects empty and missing subjects");
+        Check(UsageService.CursorSession("invalid") is null
+            && UsageService.CursorSession("x." + ProviderLogin.Base64Url(Encoding.UTF8.GetBytes("""{"sub":"auth0|user-id"}"""))) is null
+            && UsageService.CursorSession("x.@@@@.x") is null
+            && UsageService.CursorSession(CursorJwt("[]")) is null, "Cursor session rejects malformed tokens");
         using var gated = new Api(new Handler(request => request.RequestUri!.AbsolutePath.EndsWith("/credits")
             ? new(HttpStatusCode.Forbidden) : new(HttpStatusCode.OK) { Content = new StringContent("""{"data":{"usage_daily":12}}""") }));
         var partial = await new UsageService(gated).FetchAsync(ProviderKind.OpenRouter, new Credential("test-key"));
