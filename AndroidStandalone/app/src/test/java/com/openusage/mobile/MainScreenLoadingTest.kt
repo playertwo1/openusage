@@ -2,12 +2,17 @@ package com.openusage.mobile
 
 import android.os.Looper
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import com.openusage.mobile.core.AccountRepository
 import com.openusage.mobile.core.HttpResponse
 import com.openusage.mobile.core.MemorySecretStore
@@ -19,6 +24,7 @@ import com.openusage.mobile.ui.MainScreen
 import com.openusage.mobile.ui.MainViewModel
 import com.openusage.mobile.ui.MobileTheme
 import kotlinx.coroutines.asCoroutineDispatcher
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -29,6 +35,7 @@ import org.robolectric.annotation.Config
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w412dp-h915dp-xxhdpi", application = android.app.Application::class)
@@ -37,18 +44,28 @@ class MainScreenLoadingTest {
     val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun mainScreenWaitsForInitialLoadAndDisplaysReactiveLoadError() {
+    fun mainScreenWaitsForInitialLoadDisplaysLoadErrorStateAndRecoversOnRetry() {
         val readStarted = CountDownLatch(1)
         val releaseRead = CountDownLatch(1)
+        val reads = AtomicInteger(0)
+        val writes = AtomicInteger(0)
+        val storedJson =
+            """{"version":1,"accounts":[{"id":"a1","provider":"CODEX","label":"recovered@exemplo.com","credential":{"accessToken":"tok"}}]}"""
         val store =
             object : SecretStore {
-                override fun read(): String? {
-                    readStarted.countDown()
-                    assertTrue(releaseRead.await(5, TimeUnit.SECONDS))
-                    error("Keystore decryption failed")
+                override fun read(): String {
+                    val attempt = reads.incrementAndGet()
+                    if (attempt == 1) {
+                        readStarted.countDown()
+                        assertTrue(releaseRead.await(5, TimeUnit.SECONDS))
+                        error("Keystore decryption failed")
+                    }
+                    return storedJson
                 }
 
-                override fun write(text: String) = Unit
+                override fun write(text: String) {
+                    writes.incrementAndGet()
+                }
             }
         val executor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "test-screen-load") }
         try {
@@ -78,12 +95,32 @@ class MainScreenLoadingTest {
             }
             compose.waitForIdle()
 
-            // After loading fails, MainScreen displays EmptyState and reactive loadError.
-            compose.onNodeWithText("Nenhuma conta ainda").assertIsDisplayed()
+            // After loading fails, MainScreen displays LoadErrorState (not EmptyState) with LiveRegionMode.Polite.
+            compose.onAllNodesWithText("Nenhuma conta ainda").assertCountEquals(0)
+            compose.onNodeWithText("Não foi possível carregar suas contas").assertIsDisplayed()
             compose
                 .onNodeWithText(
                     "Não foi possível ler as contas salvas neste aparelho. Adicione as contas de novo.",
                 ).assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+            // Tapping "Adicionar conta" while in load-error state requires overwrite confirmation.
+            compose.onNodeWithText("Adicionar conta").assertIsDisplayed().performClick()
+            compose.waitForIdle()
+            compose.onNodeWithText("Substituir contas salvas?").assertIsDisplayed()
+            compose.onNodeWithText("Cancelar").performClick()
+            compose.waitForIdle()
+            assertEquals("Dismissing overwrite dialog must not write to store", 0, writes.get())
+
+            // Tapping "Tentar novamente" reloads accounts safely without overwriting.
+            compose.onNodeWithText("Tentar novamente").assertIsDisplayed().performClick()
+            compose.waitUntil(timeoutMillis = 5_000L) {
+                shadowOf(Looper.getMainLooper()).idle()
+                viewModel.accounts.value.isNotEmpty()
+            }
+            compose.waitForIdle()
+            compose.onNodeWithText("recovered@exemplo.com").assertIsDisplayed()
+            assertEquals("Retry reload must not write to store", 0, writes.get())
         } finally {
             releaseRead.countDown()
             executor.shutdownNow()

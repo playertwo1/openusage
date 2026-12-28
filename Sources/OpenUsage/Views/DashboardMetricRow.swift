@@ -19,7 +19,7 @@ struct DashboardMetricRow: View {
                 .frame(width: DashboardGrid.labelWidth, alignment: .leading)
             switch model.mark {
             case .bar(let fill, let severity, let value, let reset, let flame):
-                UsageMeterBar(fill: fill, severity: severity)
+                UsageMeterBar(fill: fill, severity: severity, paceMarker: model.paceMarker)
                     .hoverTooltip(paceTooltip, accessibilityHint: false)
                 HStack(spacing: Theme.Spacing.xxs) {
                     if flame {

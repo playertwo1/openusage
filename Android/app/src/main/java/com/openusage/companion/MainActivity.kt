@@ -45,6 +45,13 @@ class MainActivity : ComponentActivity() {
                 requestedAccountId = null
                 externalNavigationToken += 1L
             }
+            destination == ExternalDestination.COTAS ||
+                rawUri.equals("openusage://widget/home", ignoreCase = true) -> {
+                requestedDestination = ExternalDestination.COTAS
+                requestedPairing = null
+                requestedAccountId = null
+                externalNavigationToken += 1L
+            }
             destination == ExternalDestination.PAIRING -> {
                 requestedDestination = ExternalDestination.PAIRING
                 requestedPairing = null
@@ -111,6 +118,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_DESTINATION = "com.openusage.companion.EXTRA_DESTINATION"
+        const val DESTINATION_COTAS = "cotas"
         const val DESTINATION_PAIRING = "pairing"
         const val DESTINATION_FAVORITES = "favorites"
         const val DESTINATION_ACCOUNT_DETAIL = "account_detail"

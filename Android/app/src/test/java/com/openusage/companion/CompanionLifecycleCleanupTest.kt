@@ -561,4 +561,202 @@ class CompanionLifecycleCleanupTest {
                 repo.close()
             }
         }
+
+    @Test
+    fun sqliteStorePostCloseCallsAreSafeNoOpsAndDoNotReopenDatabase() {
+        val sqliteStore = newCleanStore("companion_post_close_guard.db")
+        val openDb = sqliteStore.writableDatabase
+        assertTrue(openDb.isOpen)
+
+        sqliteStore.saveLastLanHostAddress("host-1", "192.168.1.50")
+        assertEquals("192.168.1.50", sqliteStore.loadLastLanHostAddress("host-1"))
+
+        sqliteStore.close()
+        assertFalse(openDb.isOpen)
+
+        // Post-close calls must not throw or reopen SQLite.
+        sqliteStore.saveLastLanHostAddress("host-1", "192.168.1.99")
+        assertNull(sqliteStore.loadLastLanHostAddress("host-1"))
+        sqliteStore.saveSyncHealth(online = false, syncedAt = Instant.parse("2026-12-01T12:00:00Z"))
+        assertFalse(sqliteStore.load().isPaired)
+        assertFalse(openDb.isOpen)
+    }
+
+    @Test
+    fun strictHttpsTransportReusesKeepAliveAndAbortsImmediatelyOnCancellation() {
+        val acceptedConnections = AtomicInteger(0)
+        val stallEntered = CountDownLatch(1)
+        val releaseServer = CountDownLatch(1)
+        val server = java.net.ServerSocket(0, 5, java.net.InetAddress.getByName("127.0.0.1"))
+        val serverThread =
+            Thread {
+                try {
+                    val socket = server.accept()
+                    acceptedConnections.incrementAndGet()
+                    socket.use { s ->
+                        val reader = s.getInputStream().bufferedReader(Charsets.UTF_8)
+                        val out = s.getOutputStream()
+                        // Handle 2 keep-alive requests on the same TCP connection.
+                        repeat(2) {
+                            while (true) {
+                                val line = reader.readLine() ?: return@use
+                                if (line.isEmpty()) break
+                            }
+                            val body = """{"ok":true}"""
+                            val response =
+                                "HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\nConnection: keep-alive\r\n\r\n$body"
+                            out.write(response.toByteArray(Charsets.UTF_8))
+                            out.flush()
+                        }
+                        // 3rd request stalls until test completes.
+                        while (true) {
+                            val line = reader.readLine() ?: return@use
+                            if (line.isEmpty()) break
+                        }
+                        stallEntered.countDown()
+                        releaseServer.await(10, TimeUnit.SECONDS)
+                    }
+                } catch (_: Exception) {
+                    // Expected when test closes server.
+                }
+            }.apply { start() }
+
+        try {
+            val transport =
+                com.openusage.companion.network.StrictHttpsTransport(
+                    connectTimeoutMs = 5_000,
+                    readTimeoutMs = 5_000,
+                    allowLoopbackHttpForTests = true,
+                )
+            val url = "http://127.0.0.1:${server.localPort}/companion/v1/snapshot"
+
+            val r1 = transport.execute("GET", url)
+            val r2 = transport.execute("GET", url)
+            assertEquals(200, r1.statusCode)
+            assertEquals(200, r2.statusCode)
+            assertEquals(1, acceptedConnections.get())
+
+            // 3rd request stalls; cancel it immediately via CompanionCallCancellation.
+            val cancellation =
+                com.openusage.companion.network
+                    .CompanionCallCancellation()
+            val canceller =
+                Thread {
+                    if (stallEntered.await(3, TimeUnit.SECONDS)) {
+                        cancellation.cancel()
+                    }
+                }.apply { start() }
+
+            val startNs = System.nanoTime()
+            var cancelled = false
+            try {
+                transport.execute("GET", url, cancellation = cancellation)
+            } catch (_: CancellationException) {
+                cancelled = true
+            }
+            val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs)
+            canceller.join(2_000)
+
+            assertTrue("Expected CancellationException on aborted HTTPS request", cancelled)
+            assertTrue("Expected fast cancel (< 2000ms), took ${elapsedMs}ms", elapsedMs < 2_000L)
+        } finally {
+            releaseServer.countDown()
+            runCatching { server.close() }
+            serverThread.join(2_000)
+        }
+    }
+
+    @Test
+    fun hedgedFetchCancelsAndJoinsLosingLanProbeBeforeReturning() =
+        runBlocking {
+            val lanProbeEntered = CountDownLatch(1)
+            val lanProbeCancelled = AtomicBoolean(false)
+            val lanProbeExited = AtomicBoolean(false)
+            val saveAfterReturn = AtomicInteger(0)
+            val fetchReturned = AtomicBoolean(false)
+
+            val lanTransport =
+                object : com.openusage.companion.network.LanTransport {
+                    override fun discover(
+                        hostId: String,
+                        timeoutMs: Int,
+                    ): String? = null
+
+                    override fun discover(
+                        hostId: String,
+                        timeoutMs: Int,
+                        cancellation: com.openusage.companion.network.CompanionCallCancellation?,
+                    ): String? {
+                        lanProbeEntered.countDown()
+                        val gate = CountDownLatch(1)
+                        val unregister =
+                            cancellation?.onCancel {
+                                lanProbeCancelled.set(true)
+                                gate.countDown()
+                            }
+                        try {
+                            gate.await(5, TimeUnit.SECONDS)
+                            cancellation?.throwIfCancelled()
+                            return null
+                        } finally {
+                            unregister?.invoke()
+                            lanProbeExited.set(true)
+                        }
+                    }
+
+                    override fun exchange(
+                        address: String,
+                        request: ByteArray,
+                        timeoutMs: Int,
+                    ): ByteArray = ByteArray(0)
+                }
+
+            val lanClient =
+                com.openusage.companion.network.LanCompanionClient(
+                    transport = lanTransport,
+                    saveCachedAddress = { _, _ ->
+                        if (fetchReturned.get()) saveAfterReturn.incrementAndGet()
+                    },
+                )
+            val api =
+                CompanionApiClient(
+                    object : CompanionTransport {
+                        override fun execute(
+                            method: String,
+                            url: String,
+                            bearerToken: String?,
+                            jsonBody: String?,
+                        ): HttpResponseData = HttpResponseData(200, validLowRemainingSnapshotJson())
+                    },
+                )
+            val fetcher =
+                com.openusage.companion.data.CompanionSnapshotFetcher(
+                    vault = InMemoryVault(initialToken = "tailscale-token-1234567890"),
+                    api = api,
+                    lanClient = lanClient,
+                    isWifiConnected = { true },
+                    hedgeDelayMs = 20L,
+                )
+
+            try {
+                val outcome =
+                    fetcher.fetch(
+                        com.openusage.companion.data.SnapshotFetchRequest(
+                            hostUrl = "https://pc.tailnet.ts.net",
+                            hostId = "host-1",
+                            bluetoothDeviceAddress = "",
+                            transportMode = TransportMode.AUTO,
+                            allowBluetooth = false,
+                        ),
+                    )
+                fetchReturned.set(true)
+
+                assertTrue(outcome is com.openusage.companion.data.SnapshotFetchOutcome.Success)
+                assertTrue("LAN probe should have been cancelled", lanProbeCancelled.get())
+                assertTrue("LAN probe must exit before fetch returns", lanProbeExited.get())
+                assertEquals(0, saveAfterReturn.get())
+            } finally {
+                fetcher.close()
+            }
+        }
 }

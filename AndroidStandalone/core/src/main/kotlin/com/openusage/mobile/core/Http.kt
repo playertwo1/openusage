@@ -2,9 +2,11 @@ package com.openusage.mobile.core
 
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URLEncoder
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class HttpRequest(
     val method: String,
@@ -18,10 +20,58 @@ data class HttpResponse(
     val body: String,
 )
 
+/** Thread-safe cancellation handle that triggers registered disconnect callbacks immediately on cancel. */
+class HttpCancellation {
+    private val cancelled = AtomicBoolean(false)
+    private val lock = Any()
+    private val callbacks = mutableListOf<() -> Unit>()
+
+    val isCancelled: Boolean
+        get() = cancelled.get()
+
+    fun cancel() {
+        if (!cancelled.compareAndSet(false, true)) return
+        val snapshot =
+            synchronized(lock) {
+                val copy = callbacks.toList()
+                callbacks.clear()
+                copy
+            }
+        snapshot.forEach { callback -> runCatching { callback() } }
+    }
+
+    fun onCancel(callback: () -> Unit): () -> Unit {
+        val invokeNow =
+            synchronized(lock) {
+                if (cancelled.get()) {
+                    true
+                } else {
+                    callbacks.add(callback)
+                    false
+                }
+            }
+        if (invokeNow) {
+            runCatching { callback() }
+            return {}
+        }
+        return {
+            synchronized(lock) {
+                callbacks.remove(callback)
+            }
+        }
+    }
+}
+
 /** Blocking HTTP; callers run it off the main thread. */
 fun interface HttpClient {
     @Throws(IOException::class)
     fun send(request: HttpRequest): HttpResponse
+
+    @Throws(IOException::class)
+    fun send(
+        request: HttpRequest,
+        cancellation: HttpCancellation?,
+    ): HttpResponse = send(request)
 }
 
 /** HTTPS only, no redirects, 30 s timeouts, 1 MiB response cap. */
@@ -30,12 +80,26 @@ class JdkHttpClient internal constructor(
 ) : HttpClient {
     constructor() : this({ it.toURL().openConnection() as HttpURLConnection })
 
-    override fun send(request: HttpRequest): HttpResponse {
+    override fun send(request: HttpRequest): HttpResponse = send(request, null)
+
+    override fun send(
+        request: HttpRequest,
+        cancellation: HttpCancellation?,
+    ): HttpResponse {
         val url = URI(request.url)
         require(url.scheme == "https") { "Somente HTTPS é permitido." }
+        if (cancellation?.isCancelled == true) throw InterruptedIOException("Requisição cancelada.")
         val connection = openConnection(url)
+        val disconnected = AtomicBoolean(false)
+        val disconnectOnce = {
+            if (disconnected.compareAndSet(false, true)) {
+                connection.disconnect()
+            }
+        }
+        val unregister = cancellation?.onCancel { disconnectOnce() }
         var keepAlive = false
         try {
+            if (cancellation?.isCancelled == true) throw InterruptedIOException("Requisição cancelada.")
             connection.instanceFollowRedirects = false
             connection.connectTimeout = 30_000
             connection.readTimeout = 30_000
@@ -54,6 +118,7 @@ class JdkHttpClient internal constructor(
                     val out = ByteArrayOutputStream()
                     val buffer = ByteArray(8192)
                     while (true) {
+                        if (cancellation?.isCancelled == true) throw InterruptedIOException("Requisição cancelada.")
                         val read = input.read(buffer)
                         if (read < 0) break
                         out.write(buffer, 0, read)
@@ -61,10 +126,12 @@ class JdkHttpClient internal constructor(
                     }
                     out.toString(Charsets.UTF_8.name())
                 } ?: ""
+            if (cancellation?.isCancelled == true) throw InterruptedIOException("Requisição cancelada.")
             keepAlive = true
             return HttpResponse(status, body)
         } finally {
-            if (!keepAlive) connection.disconnect()
+            unregister?.invoke()
+            if (!keepAlive || cancellation?.isCancelled == true) disconnectOnce()
         }
     }
 

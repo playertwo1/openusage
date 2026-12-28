@@ -193,6 +193,16 @@ extension WidgetData {
         }
     }
 
+    func paceMarkerFraction(now: Date = Date()) -> Double? {
+        guard !isFreshSessionWindow(now: now), let ctx = paceContext else { return nil }
+        let remaining = ctx.resetsAt.timeIntervalSince(now)
+        let elapsed = ctx.period - remaining
+        guard elapsed > 0, elapsed < ctx.period else { return nil }
+        let expectedUsed = elapsed / ctx.period
+        guard expectedUsed > 0, expectedUsed < 1 else { return nil }
+        return displayMode == .remaining ? 1 - expectedUsed : expectedUsed
+    }
+
     private func pace(now: Date) -> (status: Pace.Status, projectedFraction: Double)? {
         guard !isFreshSessionWindow(now: now), let ctx = paceContext,
             let result = Pace.evaluate(

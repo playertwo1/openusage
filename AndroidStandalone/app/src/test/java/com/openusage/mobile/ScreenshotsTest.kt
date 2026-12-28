@@ -293,11 +293,11 @@ class ScreenshotsTest {
         // Expand Codex card to inspect MetricDetail and WeeklyUsageChart.
         compose.onNodeWithText("codex@exemplo.com").performClick()
 
-        // 2 percent metrics on collapsed Codex + 2 percent metrics on collapsed Claude = 4 total QuotaDotsIndicator nodes.
+        // Expanded Codex hides its collapsed QuotaLine rows; only the collapsed Claude card renders 2 QuotaDotsIndicator nodes.
         // Expanded MetricDetail must NOT add extra QuotaDotsIndicator nodes.
         compose
             .onAllNodes(SemanticsMatcher.keyIsDefined(QuotaFilledDotsFractionKey), useUnmergedTree = true)
-            .assertCountEquals(4)
+            .assertCountEquals(2)
 
         // Expanded Codex card renders 2 LinearProgressIndicators (Session + Weekly) + 1 inline spinner on Claude card = 3 progress bars.
         compose

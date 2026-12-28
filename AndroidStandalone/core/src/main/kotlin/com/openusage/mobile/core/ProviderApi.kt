@@ -12,7 +12,8 @@ class ProviderApi(
         url: String,
         token: String? = null,
         headers: Map<String, String> = emptyMap(),
-    ): JsonElement = send("GET", url, token, headers)
+        cancellation: HttpCancellation? = null,
+    ): JsonElement = send("GET", url, token, headers, cancellation = cancellation)
 
     fun postJson(
         url: String,
@@ -20,13 +21,24 @@ class ProviderApi(
         token: String? = null,
         headers: Map<String, String> = emptyMap(),
         allowOAuthError: Boolean = false,
-    ): JsonElement = send("POST", url, token, headers + ("Content-Type" to "application/json"), body.toString(), allowOAuthError)
+        cancellation: HttpCancellation? = null,
+    ): JsonElement =
+        send(
+            "POST",
+            url,
+            token,
+            headers + ("Content-Type" to "application/json"),
+            body.toString(),
+            allowOAuthError,
+            cancellation,
+        )
 
     fun postForm(
         url: String,
         fields: Map<String, String>,
         headers: Map<String, String> = emptyMap(),
         allowOAuthError: Boolean = false,
+        cancellation: HttpCancellation? = null,
     ): JsonElement =
         send(
             "POST",
@@ -35,6 +47,7 @@ class ProviderApi(
             headers + ("Content-Type" to "application/x-www-form-urlencoded"),
             formBody(fields),
             allowOAuthError,
+            cancellation,
         )
 
     private fun send(
@@ -44,6 +57,7 @@ class ProviderApi(
         headers: Map<String, String>,
         body: String? = null,
         allowOAuthError: Boolean = false,
+        cancellation: HttpCancellation? = null,
     ): JsonElement {
         val all =
             buildMap {
@@ -52,7 +66,7 @@ class ProviderApi(
             }
         val response =
             try {
-                http.send(HttpRequest(method, url, all, body))
+                http.send(HttpRequest(method, url, all, body), cancellation)
             } catch (error: IOException) {
                 // Only fixed labels are displayed. Exception messages can contain sensitive URLs.
                 val step =

@@ -23,6 +23,7 @@ import com.openusage.companion.ui.settings.SettingsScreen
 enum class ExternalDestination(
     val wireValue: String,
 ) {
+    COTAS("cotas"),
     PAIRING("pairing"),
     FAVORITES("favorites"),
     ACCOUNT_DETAIL("account_detail"),
@@ -159,6 +160,11 @@ fun CompanionApp(
                 backStack.add(CompanionRoute.Cotas)
                 backStack.add(CompanionRoute.Settings)
                 backStack.add(CompanionRoute.Pairing)
+            }
+            externalDestination == ExternalDestination.COTAS -> {
+                backStack.clear()
+                backStack.add(CompanionRoute.Cotas)
+                onExternalNavigationHandled()
             }
             externalDestination == ExternalDestination.PAIRING -> {
                 backStack.clear()

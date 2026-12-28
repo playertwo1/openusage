@@ -164,4 +164,23 @@ final class DashboardRowModelTests: XCTestCase {
         XCTAssertNil(fresh.resetTooltip(now: now))
         XCTAssertNil(credits.resetTooltip(now: now))
     }
+
+    func testPaceMarkerFollowsDisplayModeAndSuppressesUnpacedOrFreshWindows() {
+        var data = paced(used: 30, elapsed: 0.25)
+        XCTAssertEqual(data.dashboardRow(now: now).paceMarker ?? -1, 0.75, accuracy: 0.001)
+
+        data.displayMode = .used
+        XCTAssertEqual(data.dashboardRow(now: now).paceMarker ?? -1, 0.25, accuracy: 0.001)
+
+        var fresh = paced(used: 0, elapsed: 0.1, period: 5 * 3600, title: "Session")
+        fresh.sessionStartSignal = .zeroUsage
+        XCTAssertNil(fresh.dashboardRow(now: now).paceMarker)
+
+        var overdue = paced(used: 30, elapsed: 0.5)
+        overdue.resetsAt = now.addingTimeInterval(-60)
+        XCTAssertNil(overdue.dashboardRow(now: now).paceMarker)
+
+        let unwindowed = WidgetData(title: "Credits", kind: .dollars, used: 20, limit: 100)
+        XCTAssertNil(unwindowed.dashboardRow(now: now).paceMarker)
+    }
 }

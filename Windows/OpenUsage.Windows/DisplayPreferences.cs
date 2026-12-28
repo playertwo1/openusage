@@ -165,6 +165,13 @@ public static class MetricPresentation
     public static double? Fill(Metric metric, DisplayPreferences display) => metric.Percent is double used
         ? display.Usage == UsageDisplay.Remaining ? 100 - used : used : null;
 
+    public static double? PaceMarkerPosition(WeeklyPace? pace, DisplayPreferences display)
+    {
+        if (pace is null || !double.IsFinite(pace.Expected) || pace.Expected <= 0 || pace.Expected >= 100)
+            return null;
+        return display.Usage == UsageDisplay.Remaining ? 100 - pace.Expected : pace.Expected;
+    }
+
     public static string Value(Metric metric, DisplayPreferences display)
     {
         if (metric.Text is not null) return metric.Text;

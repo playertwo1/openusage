@@ -2,11 +2,34 @@ package com.openusage.mobile.ui
 
 import com.openusage.mobile.core.Metric
 import com.openusage.mobile.core.Provider
+import com.openusage.mobile.core.WeeklyRenewals
 import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.roundToInt
 
 private val ptBr: Locale = Locale.forLanguageTag("pt-BR")
+private const val FIVE_HOURS_MILLIS = 5L * 60 * 60 * 1000
+private const val SEVEN_DAYS_MILLIS = 7L * 24 * 60 * 60 * 1000
+
+fun formatPercent(value: Double): String = "${value.roundToInt()}%"
+
+/** Expected utilization percentage elapsed in a known quota window, or null when unpaced/out of range. */
+fun expectedPacePercent(
+    metric: Metric,
+    now: Long,
+): Double? {
+    val resetsAt = metric.resetsAtMillis ?: return null
+    val windowMillis =
+        when {
+            WeeklyRenewals.isWeekly(metric.label) -> SEVEN_DAYS_MILLIS
+            metric.label == "Session" || metric.label == "Spark" || metric.label.endsWith("5h") -> FIVE_HOURS_MILLIS
+            else -> return null
+        }
+    val remaining = resetsAt - now
+    val elapsed = windowMillis - remaining
+    if (elapsed <= 0L || elapsed >= windowMillis) return null
+    return (elapsed.toDouble() / windowMillis.toDouble()) * 100.0
+}
 
 /** Provider metric names in Portuguese; unknown names pass through unchanged. */
 fun metricLabel(label: String): String =

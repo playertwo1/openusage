@@ -55,6 +55,16 @@ class CompanionSqliteStore(
         null,
         DB_VERSION,
     ) {
+    @Volatile
+    private var closed = false
+
+    @Synchronized
+    override fun close() {
+        if (closed) return
+        closed = true
+        super.close()
+    }
+
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """
@@ -226,6 +236,7 @@ class CompanionSqliteStore(
         includeWindowStates: Boolean = true,
         includeAlertHistory: Boolean = true,
     ): PersistedCompanionState {
+        if (closed) return PersistedCompanionState()
         val db = readableDatabase
         val kv = loadKvMap(db)
         val windowStates =
@@ -291,6 +302,7 @@ class CompanionSqliteStore(
         bluetoothHostLabel: String = "",
         transportMode: TransportMode = TransportMode.AUTO,
     ) {
+        if (closed) return
         val db = writableDatabase
         db.transaction {
             putKv(db, K_PAIRED, if (isPaired) "1" else "0")
@@ -325,6 +337,13 @@ class CompanionSqliteStore(
         notificationsPermissionGranted: Boolean,
         includeAlertHistory: Boolean = true,
     ): AtomicSnapshotCommitResult {
+        if (closed) {
+            return AtomicSnapshotCommitResult(
+                mergedSnapshot = incomingSnapshot,
+                newAlerts = emptyList(),
+                alertHistory = emptyList(),
+            )
+        }
         val db = writableDatabase
         return db.transaction {
             val kv = loadKvMap(db)
@@ -426,6 +445,7 @@ class CompanionSqliteStore(
         syncedAt: Instant,
         issue: ConnectionIssue? = null,
     ) {
+        if (closed) return
         val db = writableDatabase
         db.transaction {
             putKv(db, K_LAST_SYNC_ONLINE, if (online) "1" else "0")
@@ -440,6 +460,7 @@ class CompanionSqliteStore(
 
     @Synchronized
     fun loadLastReachableChannel(): ActiveChannel? {
+        if (closed) return null
         val db = readableDatabase
         db
             .rawQuery(
@@ -453,6 +474,7 @@ class CompanionSqliteStore(
 
     @Synchronized
     fun saveLastReachableChannel(channel: ActiveChannel?) {
+        if (closed) return
         val db = writableDatabase
         db.transaction {
             if (channel == null || channel == ActiveChannel.LAST_READING) {
@@ -465,7 +487,7 @@ class CompanionSqliteStore(
 
     @Synchronized
     fun loadLastLanHostAddress(hostId: String): String? {
-        if (hostId.isBlank()) return null
+        if (closed || hostId.isBlank()) return null
         val db = readableDatabase
         db
             .rawQuery(
@@ -482,7 +504,7 @@ class CompanionSqliteStore(
         hostId: String,
         address: String?,
     ) {
-        if (hostId.isBlank()) return
+        if (closed || hostId.isBlank()) return
         val db = writableDatabase
         db.transaction {
             val trimmed = address?.trim().orEmpty()
@@ -496,6 +518,7 @@ class CompanionSqliteStore(
 
     @Synchronized
     fun clearWindowStatesForHost(host: String) {
+        if (closed) return
         val db = writableDatabase
         db.transaction {
             db.delete("alert_window_state", "host = ?", arrayOf(host))
@@ -504,6 +527,7 @@ class CompanionSqliteStore(
 
     @Synchronized
     fun wipeAll() {
+        if (closed) return
         val db = writableDatabase
         db.transaction {
             db.delete("kv_state", null, null)

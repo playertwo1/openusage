@@ -31,7 +31,7 @@ public static partial class PresentationTheme
         ("Foreground", "#F4F4F6"), ("Muted", "#A9ABB5"), ("Border", "#242424"),
         ("Accent", "#9A78FF"), ("OnAccent", "#1B0A26"), ("AccentSoft", "#2A1E3B"), ("Warning", "#FF985A"),
         ("Danger", "#FF453A"), ("Success", "#30D158"), ("Track", "#242424"),
-        ("S5h", "#9A78FF"), ("Swk", "#36D98B")
+        ("S5h", "#9A78FF"), ("Swk", "#36D98B"), ("PaceTick", "#F4F4F6")
     ];
     private static readonly (string Key, string Hex)[] LightColors =
     [
@@ -39,7 +39,7 @@ public static partial class PresentationTheme
         ("Foreground", "#202127"), ("Muted", "#64656D"), ("Border", "#E0E1E6"),
         ("Accent", "#9B30D0"), ("OnAccent", "#FFFFFF"), ("AccentSoft", "#F3E8FB"), ("Warning", "#945700"),
         ("Danger", "#C73A33"), ("Success", "#1C7842"), ("Track", "#DDE0E5"),
-        ("S5h", "#9B30D0"), ("Swk", "#087F48")
+        ("S5h", "#9B30D0"), ("Swk", "#087F48"), ("PaceTick", "#202127")
     ];
     private static bool? cachedSystemDark;
 
@@ -48,13 +48,28 @@ public static partial class PresentationTheme
     internal static int XamlParseCount { get; private set; }
     internal static int SystemThemeVersion { get; private set; }
 
+    internal static event Action? SystemThemeChanged;
+
     static PresentationTheme()
     {
         SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
     }
 
+    internal static bool IsThemePreferenceCategory(UserPreferenceCategory category)
+        => category is UserPreferenceCategory.General
+            or UserPreferenceCategory.Color
+            or UserPreferenceCategory.Accessibility
+            or UserPreferenceCategory.VisualStyle;
+
+    internal static void HandleUserPreferenceChanged(UserPreferenceCategory category)
+    {
+        if (!IsThemePreferenceCategory(category)) return;
+        InvalidateSystemThemeCache();
+        SystemThemeChanged?.Invoke();
+    }
+
     private static void OnUserPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e)
-        => InvalidateSystemThemeCache();
+        => HandleUserPreferenceChanged(e.Category);
 
     internal static void InvalidateSystemThemeCache()
     {
@@ -115,7 +130,7 @@ public static partial class PresentationTheme
         if (mode == ThemeMode.HighContrast)
         {
             foreach (var key in new[] { "Background", "Surface", "Raised", "AccentSoft" }) resources[key] = SystemColors.WindowBrush;
-            foreach (var key in new[] { "Foreground", "Muted", "Border", "Track" }) resources[key] = SystemColors.WindowTextBrush;
+            foreach (var key in new[] { "Foreground", "Muted", "Border", "Track", "PaceTick" }) resources[key] = SystemColors.WindowTextBrush;
             foreach (var key in new[] { "Accent", "Success", "Warning", "Danger", "S5h", "Swk" }) resources[key] = SystemColors.HighlightBrush;
             resources["OnAccent"] = SystemColors.HighlightTextBrush;
         }

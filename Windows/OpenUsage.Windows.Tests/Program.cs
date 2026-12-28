@@ -166,8 +166,37 @@ try
         "Including Weekends Must Count All Seven Days Of Active Hours");
     var monBeforeWork = LocalTime(2026, 1, 5, 8); // Before Monday 09:00 -> 0 active hours elapsed
     var offHoursPace = WeeklyPace.From(new Metric("Weekly", 12, ResetsAt: monReset), [], monBeforeWork, weekdayDisplay)!;
-    Check(Math.Abs(offHoursPace.Projection - 12) < 0.01 && offHoursPace.RunOutHours is null,
-        "Sub-Hour Active Elapsed Time Must Return Projection Equal To Used And Null RunOutHours");
+    Check(Math.Abs(offHoursPace.Projection - 12) < 0.01 && offHoursPace.RunOutHours is null && offHoursPace.IsPendingWorkdayRate,
+        "Sub-Hour Active Elapsed Time Must Return Projection Equal To Used, Null RunOutHours, And IsPendingWorkdayRate");
+    Check(offHoursPace.FormatVerdict(weekdayDisplay) == "Rate starts at 09:00",
+        $"Pending Workday Rate Verdict Mismatch: {offHoursPace.FormatVerdict(weekdayDisplay)}");
+    Check(tueWork.IsWorkScheduleActive && !tueCalendar.IsWorkScheduleActive, "IsWorkScheduleActive Must Reflect Active Work Schedule");
+    Check(tueWork.ExpectedCurve.Count > 2 && tueWork.InactiveBands.Count > 0 && tueCalendar.InactiveBands.Count == 0,
+        "Work Schedule Pace Must Generate Stepped ExpectedCurve And InactiveBands");
+    Check(tueWork.ExpectedCurve[0].Day == 0 && Math.Abs(tueWork.ExpectedCurve[0].Percent) < 0.01
+        && Math.Abs(tueWork.ExpectedCurve[^1].Day - 7) < 0.01 && Math.Abs(tueWork.ExpectedCurve[^1].Percent - 100) < 0.01,
+        "Stepped ExpectedCurve Must Span 0..7 Days And 0..100%");
+    Check(tueWork.ProjectionCurve.Count >= 2 && Math.Abs(tueWork.ProjectionCurve[0].Day - (tueWork.ElapsedHours / 24d)) < 0.01,
+        "Work Schedule ProjectionCurve Must Start At Current Elapsed Day");
+    Check(WeeklyPace.FormatWorkScheduleBadge(weekdayDisplay) == "Mon–Fri · 09:00–17:00",
+        $"Weekday Badge Mismatch: {WeeklyPace.FormatWorkScheduleBadge(weekdayDisplay)}");
+    Check(WeeklyPace.FormatWorkScheduleBadge(allDaysDisplay) == "Daily · 09:00–17:00",
+        $"All-Days Badge Mismatch: {WeeklyPace.FormatWorkScheduleBadge(allDaysDisplay)}");
+    var ptWeekdayDisplay = new DisplayPreferences { Language = AppLanguage.PtBr, WorkScheduleEnabled = true, ExcludeWeekends = true, WorkStartHour = 9, WorkEndHour = 17 };
+    Check(WeeklyPace.FormatWorkScheduleBadge(ptWeekdayDisplay) == "Seg–Sex · 09:00–17:00",
+        $"pt-BR Weekday Badge Mismatch: {WeeklyPace.FormatWorkScheduleBadge(ptWeekdayDisplay)}");
+    Check(offHoursPace.FormatVerdict(ptWeekdayDisplay) == "Ritmo começa às 09:00",
+        $"pt-BR Pending Workday Rate Verdict Mismatch: {offHoursPace.FormatVerdict(ptWeekdayDisplay)}");
+
+    // Inline expected-pace tick position in Used vs Remaining modes, and suppression when Expected is out of bounds.
+    var usedPrefs = new DisplayPreferences { Usage = UsageDisplay.Used };
+    var remPrefs = new DisplayPreferences { Usage = UsageDisplay.Remaining };
+    Check(Math.Abs(MetricPresentation.PaceMarkerPosition(tueWork, usedPrefs)!.Value - 40) < 0.01,
+        "Used Mode Pace Marker Must Sit At Expected Percent");
+    Check(Math.Abs(MetricPresentation.PaceMarkerPosition(tueWork, remPrefs)!.Value - 60) < 0.01,
+        "Remaining Mode Pace Marker Must Sit At 100 - Expected Percent");
+    Check(MetricPresentation.PaceMarkerPosition(null, usedPrefs) is null, "Null Pace Must Not Produce A Pace Marker");
+    Check(MetricPresentation.PaceMarkerPosition(offHoursPace, usedPrefs) is null, "Zero Expected Pace Must Not Produce A Pace Marker");
     var satNoon = LocalTime(2026, 1, 10, 12); // After Friday 17:00 before Monday reset -> 0 active hours remaining
     var postWorkPace = WeeklyPace.From(new Metric("Weekly", 50, ResetsAt: monReset), [], satNoon, weekdayDisplay)!;
     Check(double.IsFinite(postWorkPace.PerDayLeft) && postWorkPace.PerDayLeft > 0,

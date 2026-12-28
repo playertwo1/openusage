@@ -420,4 +420,63 @@ class UsageTest {
             assertEquals(30.0, byLabel.getValue("Claude 5h").value, 1e-9)
             assertEquals(40.0, byLabel.getValue("Claude Weekly").value, 1e-9)
         }
+
+    @Test
+    fun antigravityHedgedWinnerCancelsUninterruptibleLosingHttpCall() =
+        runBlocking {
+            val cancelTriggered = CountDownLatch(1)
+            val fullSummary =
+                """{"response":{"groups":[
+                {"displayName":"Gemini","buckets":[
+                    {"bucketId":"gemini-5h","remainingFraction":0.8},
+                    {"bucketId":"gemini-weekly","remainingFraction":0.7}
+                ]},
+                {"displayName":"Claude","buckets":[
+                    {"bucketId":"3p-5h","remainingFraction":0.9},
+                    {"bucketId":"3p-weekly","remainingFraction":0.6}
+                ]}
+            ]}}"""
+            val http =
+                object : HttpClient {
+                    override fun send(request: HttpRequest): HttpResponse = send(request, null)
+
+                    override fun send(
+                        request: HttpRequest,
+                        cancellation: HttpCancellation?,
+                    ): HttpResponse =
+                        when (request.url) {
+                            "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist" -> {
+                                // Simulate an uninterruptible socket read that ONLY unblocks on HttpCancellation.
+                                val unblock = CountDownLatch(1)
+                                cancellation?.onCancel {
+                                    cancelTriggered.countDown()
+                                    unblock.countDown()
+                                }
+                                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+                                while (unblock.count > 0 && System.nanoTime() < deadline) {
+                                    try {
+                                        unblock.await(100, TimeUnit.MILLISECONDS)
+                                    } catch (_: InterruptedException) {
+                                        // Intentionally ignore thread interrupt to verify HttpCancellation unblocks it.
+                                    }
+                                }
+                                throw java.io.InterruptedIOException("cancelled")
+                            }
+                            "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist" ->
+                                HttpResponse(200, """{"paidTier":{"id":"g1-pro-tier"}}""")
+                            "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary" ->
+                                HttpResponse(200, fullSummary)
+                            else -> error("Unexpected URL: ${request.url}")
+                        }
+                }
+
+            val service = UsageService(ProviderApi(http), hedgeDelayMillis = 30L)
+            val start = System.currentTimeMillis()
+            val snapshot = service.fetch(Provider.ANTIGRAVITY, Credential("tok"), accountId = "ag-cancel")
+            val elapsed = System.currentTimeMillis() - start
+
+            assertEquals("Google AI Pro", snapshot.plan)
+            assertTrue("Losing hedged request must receive HttpCancellation", cancelTriggered.await(1, TimeUnit.SECONDS))
+            assertTrue("Expected hedged failover to finish promptly (< 2000ms), took ${elapsed}ms", elapsed < 2_000L)
+        }
 }

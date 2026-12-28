@@ -1,5 +1,6 @@
 package com.openusage.companion.network
 
+import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -61,19 +62,39 @@ interface LanTransport {
         timeoutMs: Int,
     ): String?
 
+    fun discover(
+        hostId: String,
+        timeoutMs: Int,
+        cancellation: CompanionCallCancellation?,
+    ): String? = discover(hostId, timeoutMs)
+
     /** Sends one length-prefixed JSON request and returns the reply body. */
     fun exchange(
         address: String,
         request: ByteArray,
         timeoutMs: Int,
     ): ByteArray
+
+    fun exchange(
+        address: String,
+        request: ByteArray,
+        timeoutMs: Int,
+        cancellation: CompanionCallCancellation?,
+    ): ByteArray = exchange(address, request, timeoutMs)
 }
 
 class SocketLanTransport : LanTransport {
     override fun discover(
         hostId: String,
         timeoutMs: Int,
+    ): String? = discover(hostId, timeoutMs, cancellation = null)
+
+    override fun discover(
+        hostId: String,
+        timeoutMs: Int,
+        cancellation: CompanionCallCancellation?,
     ): String? {
+        cancellation?.throwIfCancelled()
         val probe =
             JSONObject()
                 .put("op", "discover")
@@ -82,40 +103,54 @@ class SocketLanTransport : LanTransport {
                 .toString()
                 .toByteArray(Charsets.UTF_8)
         DatagramSocket().use { socket ->
-            socket.broadcast = true
-            socket.soTimeout = timeoutMs
-            val targets =
-                buildSet {
-                    add(InetAddress.getByName("255.255.255.255"))
-                    runCatching {
-                        val interfaces = NetworkInterface.getNetworkInterfaces()
-                        while (interfaces.hasMoreElements()) {
-                            val iface = interfaces.nextElement()
-                            if (!iface.isUp || iface.isLoopback) continue
-                            iface.interfaceAddresses.forEach { addr ->
-                                addr.broadcast?.let { add(it) }
+            val unregister = cancellation?.onCancel { runCatching { socket.close() } }
+            try {
+                cancellation?.throwIfCancelled()
+                socket.broadcast = true
+                socket.soTimeout = timeoutMs
+                val targets =
+                    buildSet {
+                        add(InetAddress.getByName("255.255.255.255"))
+                        runCatching {
+                            val interfaces = NetworkInterface.getNetworkInterfaces()
+                            while (interfaces.hasMoreElements()) {
+                                val iface = interfaces.nextElement()
+                                if (!iface.isUp || iface.isLoopback) continue
+                                iface.interfaceAddresses.forEach { addr ->
+                                    addr.broadcast?.let { add(it) }
+                                }
                             }
                         }
                     }
+                targets.forEach { target ->
+                    cancellation?.throwIfCancelled()
+                    runCatching {
+                        socket.send(DatagramPacket(probe, probe.size, target, LanCompanionProtocol.PORT))
+                    }
                 }
-            targets.forEach { target ->
-                runCatching {
-                    socket.send(DatagramPacket(probe, probe.size, target, LanCompanionProtocol.PORT))
+                val buffer = ByteArray(512)
+                val deadline = System.currentTimeMillis() + timeoutMs
+                while (System.currentTimeMillis() < deadline) {
+                    cancellation?.throwIfCancelled()
+                    val packet = DatagramPacket(buffer, buffer.size)
+                    try {
+                        socket.receive(packet)
+                    } catch (_: java.net.SocketTimeoutException) {
+                        cancellation?.throwIfCancelled()
+                        return null
+                    } catch (e: Exception) {
+                        if (cancellation?.isCancelled == true) {
+                            throw CancellationException("LAN discovery cancelled", e)
+                        }
+                        throw e
+                    }
+                    val reply = runCatching { JSONObject(String(packet.data, 0, packet.length, Charsets.UTF_8)) }.getOrNull() ?: continue
+                    if (reply.optString("op") == "here" && reply.optString("hostId") == hostId) {
+                        return packet.address.hostAddress
+                    }
                 }
-            }
-            val buffer = ByteArray(512)
-            val deadline = System.currentTimeMillis() + timeoutMs
-            while (System.currentTimeMillis() < deadline) {
-                val packet = DatagramPacket(buffer, buffer.size)
-                try {
-                    socket.receive(packet)
-                } catch (_: java.net.SocketTimeoutException) {
-                    return null
-                }
-                val reply = runCatching { JSONObject(String(packet.data, 0, packet.length, Charsets.UTF_8)) }.getOrNull() ?: continue
-                if (reply.optString("op") == "here" && reply.optString("hostId") == hostId) {
-                    return packet.address.hostAddress
-                }
+            } finally {
+                unregister?.invoke()
             }
         }
         return null
@@ -125,18 +160,39 @@ class SocketLanTransport : LanTransport {
         address: String,
         request: ByteArray,
         timeoutMs: Int,
+    ): ByteArray = exchange(address, request, timeoutMs, cancellation = null)
+
+    override fun exchange(
+        address: String,
+        request: ByteArray,
+        timeoutMs: Int,
+        cancellation: CompanionCallCancellation?,
     ): ByteArray {
+        cancellation?.throwIfCancelled()
         Socket().use { socket ->
-            socket.connect(InetSocketAddress(address, LanCompanionProtocol.PORT), timeoutMs)
-            socket.soTimeout = timeoutMs
-            val out = DataOutputStream(socket.getOutputStream())
-            out.writeInt(request.size)
-            out.write(request)
-            out.flush()
-            val input = DataInputStream(socket.getInputStream())
-            val length = input.readInt()
-            require(length in 1..LanCompanionProtocol.MAX_RESPONSE_BYTES) { "Resposta Wi-Fi inválida." }
-            return ByteArray(length).also { input.readFully(it) }
+            val unregister = cancellation?.onCancel { runCatching { socket.close() } }
+            try {
+                cancellation?.throwIfCancelled()
+                socket.connect(InetSocketAddress(address, LanCompanionProtocol.PORT), timeoutMs)
+                socket.soTimeout = timeoutMs
+                val out = DataOutputStream(socket.getOutputStream())
+                out.writeInt(request.size)
+                out.write(request)
+                out.flush()
+                val input = DataInputStream(socket.getInputStream())
+                val length = input.readInt()
+                require(length in 1..LanCompanionProtocol.MAX_RESPONSE_BYTES) { "Resposta Wi-Fi inválida." }
+                return ByteArray(length).also { input.readFully(it) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (cancellation?.isCancelled == true) {
+                    throw CancellationException("LAN exchange cancelled", e)
+                }
+                throw e
+            } finally {
+                unregister?.invoke()
+            }
         }
     }
 }
@@ -186,7 +242,9 @@ class LanCompanionClient(
     fun fetchSnapshot(
         hostId: String,
         tokens: List<String>,
+        cancellation: CompanionCallCancellation? = null,
     ): LanSnapshotResult {
+        cancellation?.throwIfCancelled()
         if (hostId.isBlank() || tokens.isEmpty()) return LanSnapshotResult.NotFound
         val inMemory = cachedHost?.takeIf { it.hostId == hostId }
         val cachedAddress =
@@ -195,23 +253,44 @@ class LanCompanionClient(
                 ?.trim()
                 ?.takeIf { it.isNotEmpty() }
         if (cachedAddress != null) {
-            val attempt = runCatching { fetchFrom(cachedAddress, hostId, tokens, persistOnSuccess = false) }.getOrNull()
+            cancellation?.throwIfCancelled()
+            val attempt =
+                try {
+                    fetchFrom(cachedAddress, hostId, tokens, persistOnSuccess = false, cancellation = cancellation)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
             if (attempt is FetchAttempt.Resolved) return attempt.result
+            cancellation?.throwIfCancelled()
             if (cachedHost?.hostId == hostId && cachedHost?.address == cachedAddress) {
                 cachedHost = null
             }
-            runCatching { saveCachedAddress(hostId, null) }
+            if (cancellation?.isCancelled != true) {
+                runCatching { saveCachedAddress(hostId, null) }
+            }
         }
-        val found = runCatching { transport.discover(hostId, timeoutMs) }.getOrNull() ?: return LanSnapshotResult.NotFound
-        return runCatching { fetchFrom(found, hostId, tokens, persistOnSuccess = true) }.fold(
-            onSuccess = { attempt ->
-                when (attempt) {
-                    is FetchAttempt.Resolved -> attempt.result
-                    FetchAttempt.HostMismatch -> LanSnapshotResult.Error("PC recusou a leitura pelo Wi-Fi.")
-                }
-            },
-            onFailure = { LanSnapshotResult.Error("PC encontrado no Wi-Fi, mas não respondeu.") },
-        )
+        cancellation?.throwIfCancelled()
+        val found =
+            try {
+                transport.discover(hostId, timeoutMs, cancellation)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            } ?: return LanSnapshotResult.NotFound
+        cancellation?.throwIfCancelled()
+        return try {
+            when (val attempt = fetchFrom(found, hostId, tokens, persistOnSuccess = true, cancellation = cancellation)) {
+                is FetchAttempt.Resolved -> attempt.result
+                FetchAttempt.HostMismatch -> LanSnapshotResult.Error("PC recusou a leitura pelo Wi-Fi.")
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            LanSnapshotResult.Error("PC encontrado no Wi-Fi, mas não respondeu.")
+        }
     }
 
     private fun fetchFrom(
@@ -219,9 +298,11 @@ class LanCompanionClient(
         hostId: String,
         tokens: List<String>,
         persistOnSuccess: Boolean,
+        cancellation: CompanionCallCancellation?,
     ): FetchAttempt {
         var last: LanSnapshotResult = LanSnapshotResult.Unauthorized
         for (token in tokens.distinct()) {
+            cancellation?.throwIfCancelled()
             val key = LanCompanionProtocol.key(token)
             val nonce = Base64.getEncoder().encodeToString(ByteArray(16).also(random::nextBytes))
             val ts = clock().epochSecond
@@ -235,12 +316,13 @@ class LanCompanionClient(
                     .put("mac", LanCompanionProtocol.mac(key, hostId, ts, nonce))
                     .toString()
                     .toByteArray(Charsets.UTF_8)
-            val reply = JSONObject(String(transport.exchange(address, request, timeoutMs), Charsets.UTF_8))
+            val reply = JSONObject(String(transport.exchange(address, request, timeoutMs, cancellation), Charsets.UTF_8))
             if (reply.optBoolean("ok")) {
                 // A forged reply cannot pass GCM authentication without K.
                 val json = LanCompanionProtocol.open(key, nonce, reply.getString("iv"), reply.getString("data"))
+                cancellation?.throwIfCancelled()
                 cachedHost = CachedHostAddress(hostId, address)
-                if (persistOnSuccess) {
+                if (persistOnSuccess && cancellation?.isCancelled != true) {
                     runCatching { saveCachedAddress(hostId, address) }
                 }
                 return FetchAttempt.Resolved(LanSnapshotResult.Success(json, address))

@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -106,6 +108,12 @@ fun AccountCard(
                         )
                     }
                 }
+                Icon(
+                    imageVector = if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = CompanionTokens.TextSecondary,
+                    modifier = Modifier.size(20.dp),
+                )
                 if (isRefreshing) {
                     Box(
                         modifier = Modifier.size(CompanionTokens.MinTouchTarget),
@@ -130,27 +138,16 @@ fun AccountCard(
                 }
             }
             if (hasCollapsedError) {
-                account.lastError?.let { error ->
-                    Text(
-                        text = error,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = errorColor,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth().padding(end = 12.dp),
-                    )
-                }
-                if (account.needsReauth) {
-                    ReauthButton(
-                        onClick = onReauthenticate,
-                        modifier = Modifier.fillMaxWidth().padding(end = 12.dp, top = 4.dp),
-                    )
-                } else if (!isRefreshing) {
-                    RetryButton(
-                        onClick = onRefresh,
-                        modifier = Modifier.fillMaxWidth().padding(end = 12.dp, top = 4.dp),
-                    )
-                }
+                ErrorActionBlock(
+                    lastError = account.lastError,
+                    needsReauth = account.needsReauth,
+                    isRefreshing = isRefreshing,
+                    errorColor = errorColor,
+                    onRefresh = onRefresh,
+                    onReauthenticate = onReauthenticate,
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth().padding(end = 12.dp),
+                )
                 if (hasQuotaLines) {
                     HorizontalDivider(
                         modifier = Modifier.fillMaxWidth().padding(end = 12.dp, top = 4.dp, bottom = 2.dp),
@@ -159,9 +156,9 @@ fun AccountCard(
                     )
                 }
             }
-            sessionMetric?.let { QuotaLine("5h", it, providerVisual.accentColor) }
-            weeklyMetric?.let { QuotaLine("Semanal", it, providerVisual.accentColor) }
             if (!expanded) {
+                sessionMetric?.let { QuotaLine("5h", it, now, providerVisual.accentColor) }
+                weeklyMetric?.let { QuotaLine("Semanal", it, now, providerVisual.accentColor) }
                 Text(
                     text = updatedText(account.lastUpdatedMillis, now),
                     style = MaterialTheme.typography.labelSmall,
@@ -195,14 +192,16 @@ fun AccountCard(
                         WeeklyUsageChart(account, it, now, providerVisual.accentColor)
                     }
                 }
-                account.lastError?.let {
+                if (account.lastError != null || account.needsReauth) {
                     Spacer(Modifier.height(10.dp))
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = errorColor)
-                }
-                if (account.needsReauth) {
-                    Spacer(Modifier.height(10.dp))
-                    ReauthButton(
-                        onClick = onReauthenticate,
+                    ErrorActionBlock(
+                        lastError = account.lastError,
+                        needsReauth = account.needsReauth,
+                        isRefreshing = isRefreshing,
+                        errorColor = errorColor,
+                        onRefresh = onRefresh,
+                        onReauthenticate = onReauthenticate,
+                        maxLines = Int.MAX_VALUE,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -213,6 +212,42 @@ fun AccountCard(
                     color = CompanionTokens.TextSecondary,
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun ErrorActionBlock(
+    lastError: String?,
+    needsReauth: Boolean,
+    isRefreshing: Boolean,
+    errorColor: androidx.compose.ui.graphics.Color,
+    onRefresh: () -> Unit,
+    onReauthenticate: () -> Unit,
+    maxLines: Int,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        lastError?.let { error ->
+            Text(
+                text = error,
+                style = MaterialTheme.typography.bodySmall,
+                color = errorColor,
+                maxLines = maxLines,
+                overflow = if (maxLines < Int.MAX_VALUE) TextOverflow.Ellipsis else TextOverflow.Clip,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (needsReauth) {
+            ReauthButton(
+                onClick = onReauthenticate,
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            )
+        } else if (!isRefreshing) {
+            RetryButton(
+                onClick = onRefresh,
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            )
         }
     }
 }
@@ -268,10 +303,17 @@ private fun isWeeklyMetric(metric: Metric): Boolean = metric.percent != null && 
 private fun QuotaLine(
     label: String,
     metric: Metric,
+    now: Long,
     accentColor: androidx.compose.ui.graphics.Color,
 ) {
     val used = metric.percent ?: return
-    val warning = used >= 80
+    val expected = expectedPacePercent(metric, now)
+    val valueColor =
+        when {
+            used >= 90 -> MaterialTheme.colorScheme.error
+            used >= 80 -> CompanionTokens.WarningAccent
+            else -> CompanionTokens.TextPrimary
+        }
     val fontScale = LocalDensity.current.fontScale
     BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(end = 12.dp)) {
         val useStackedLayout = maxWidth < 340.dp || fontScale >= 1.3f
@@ -293,9 +335,9 @@ private fun QuotaLine(
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            formatPercentExact(used),
+                            formatPercent(used),
                             style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
-                            color = if (warning) CompanionTokens.WarningAccent else CompanionTokens.TextPrimary,
+                            color = valueColor,
                         )
                         Text(
                             " usado",
@@ -304,7 +346,7 @@ private fun QuotaLine(
                         )
                     }
                 }
-                QuotaDotsIndicator(used, false, accentColor)
+                QuotaDotsIndicator(used, false, accentColor, expectedPercent = expected)
             }
         } else {
             Row(
@@ -317,12 +359,12 @@ private fun QuotaLine(
                     color = CompanionTokens.TextSecondary,
                     modifier = Modifier.width(64.dp),
                 )
-                QuotaDotsIndicator(used, false, accentColor)
+                QuotaDotsIndicator(used, false, accentColor, expectedPercent = expected)
                 Spacer(Modifier.weight(1f))
                 Text(
-                    formatPercentExact(used),
+                    formatPercent(used),
                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
-                    color = if (warning) CompanionTokens.WarningAccent else CompanionTokens.TextPrimary,
+                    color = valueColor,
                 )
                 Text(
                     " usado",
@@ -393,7 +435,7 @@ private fun MetricDetail(
                 color =
                     when {
                         it >= 90 -> MaterialTheme.colorScheme.error
-                        it >= 70 -> CompanionTokens.WarningAccent
+                        it >= 80 -> CompanionTokens.WarningAccent
                         else -> accentColor
                     },
                 drawStopIndicator = {},
@@ -406,8 +448,6 @@ private fun MetricDetail(
         )
     }
 }
-
-private fun formatPercentExact(value: Double): String = "${java.text.NumberFormat.getNumberInstance(java.util.Locale.forLanguageTag("pt-BR")).format(value)}%"
 
 @Composable
 fun RemoveDialog(

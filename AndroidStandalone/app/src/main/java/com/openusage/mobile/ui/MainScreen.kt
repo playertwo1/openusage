@@ -25,15 +25,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -48,9 +51,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -81,12 +86,21 @@ fun MainScreen(
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
     val isLoaded by viewModel.isLoaded.collectAsStateWithLifecycle()
     val loadError by viewModel.loadError.collectAsStateWithLifecycle()
+    val retryingLoad by viewModel.retryingLoad.collectAsStateWithLifecycle()
     val refreshing by viewModel.refreshing.collectAsStateWithLifecycle()
     val refreshingAccountIds by viewModel.refreshingAccountIds.collectAsStateWithLifecycle()
     val signIn by viewModel.signIn.collectAsStateWithLifecycle()
     var choosingProvider by remember { mutableStateOf(false) }
+    var confirmOverwriteOnAdd by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<Account?>(null) }
     var showingSettings by rememberSaveable { mutableStateOf(false) }
+    val requestAddAccount = {
+        if (loadError != null && accounts.isEmpty()) {
+            confirmOverwriteOnAdd = true
+        } else {
+            choosingProvider = true
+        }
+    }
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(viewModel) {
         viewModel.userMessages.collect { message ->
@@ -132,7 +146,7 @@ fun MainScreen(
                         refreshing = refreshing,
                         hasAccounts = accounts.isNotEmpty(),
                         onRefreshAll = viewModel::refreshAll,
-                        onAddAccount = { choosingProvider = true },
+                        onAddAccount = requestAddAccount,
                         onOpenSettings = { showingSettings = true },
                     )
                 }
@@ -154,11 +168,20 @@ fun MainScreen(
                             )
                         }
                     }
+                } else if (accounts.isEmpty() && loadError != null) {
+                    item(key = "load-error") {
+                        LoadErrorState(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                            loadError = loadError!!,
+                            retrying = retryingLoad,
+                            onRetry = viewModel::retryLoad,
+                            onAddNewAccount = { confirmOverwriteOnAdd = true },
+                        )
+                    }
                 } else if (accounts.isEmpty()) {
                     item(key = "empty") {
-                        EmptyState(Modifier.fillMaxWidth().padding(vertical = 32.dp), loadError) {
-                            choosingProvider =
-                                true
+                        EmptyState(Modifier.fillMaxWidth().padding(vertical = 32.dp)) {
+                            choosingProvider = true
                         }
                     }
                 }
@@ -225,6 +248,33 @@ fun MainScreen(
         }
     }
 
+    if (confirmOverwriteOnAdd) {
+        AlertDialog(
+            onDismissRequest = { confirmOverwriteOnAdd = false },
+            title = { Text("Substituir contas salvas?") },
+            text = {
+                Text(
+                    "Adicionar uma nova conta agora vai substituir os dados salvos que não puderam ser lidos. " +
+                        "Se quiser tentar recuperar suas contas antes, use Tentar novamente.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmOverwriteOnAdd = false
+                        choosingProvider = true
+                    },
+                ) {
+                    Text("Continuar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmOverwriteOnAdd = false }) {
+                    Text("Cancelar")
+                }
+            },
+        )
+    }
     if (choosingProvider) {
         ProviderPicker(
             onPick = {
@@ -373,22 +423,57 @@ private fun HeaderAction(
 }
 
 @Composable
+private fun LoadErrorState(
+    modifier: Modifier,
+    loadError: String,
+    retrying: Boolean,
+    onRetry: () -> Unit,
+    onAddNewAccount: () -> Unit,
+) {
+    Box(modifier.padding(16.dp), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                "Não foi possível carregar suas contas",
+                style = MaterialTheme.typography.titleLarge,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                loadError,
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = TextAlign.Center,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+            )
+            Spacer(Modifier.height(24.dp))
+            Button(
+                onClick = onRetry,
+                enabled = !retrying,
+                modifier = Modifier.defaultMinSize(minHeight = CompanionTokens.MinTouchTarget),
+            ) {
+                Text(if (retrying) "Tentando novamente…" else "Tentar novamente")
+            }
+            Spacer(Modifier.height(12.dp))
+            OutlinedButton(
+                onClick = onAddNewAccount,
+                modifier = Modifier.defaultMinSize(minHeight = CompanionTokens.MinTouchTarget),
+            ) {
+                Text("Adicionar conta")
+            }
+        }
+    }
+}
+
+@Composable
 private fun EmptyState(
     modifier: Modifier,
-    loadError: String?,
     onAdd: () -> Unit,
 ) {
     Box(modifier.padding(16.dp), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            loadError?.let {
-                Text(
-                    it,
-                    color = MaterialTheme.colorScheme.error,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(16.dp))
-            }
             Text("Nenhuma conta ainda", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(8.dp))
             Text(

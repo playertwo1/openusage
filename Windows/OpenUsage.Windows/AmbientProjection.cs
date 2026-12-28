@@ -65,21 +65,24 @@ public static class AmbientProjection
         return new AmbientSnapshot(rows, trayItems, tooltip, oldest, newest, staleRows);
     }
 
-    public static List<MiniRow> BuildRows(
+    internal readonly record struct AccountDisplayEntry(Account? Single, UnifiedAccountGroup? Unified);
+
+    internal static List<AccountDisplayEntry> EnumerateAccountEntries(
         AccountStore store,
         IReadOnlyDictionary<Guid, AccountStatus> statuses,
-        DateTimeOffset now)
+        DisplayPreferences display,
+        Func<Account, Metric, bool> isVisibleMetric,
+        DateTimeOffset now,
+        out int enabledCount)
     {
-        var display = store.State.Display;
-        var rows = new List<MiniRow>();
+        var entries = new List<AccountDisplayEntry>();
         var unified = new HashSet<ProviderKind>();
-
-        bool IsVisibleMetric(Account account, Metric metric)
-            => !store.IsHidden(account, metric) && (!display.FavoritesOnly || store.IsPinned(account, metric));
+        enabledCount = 0;
 
         foreach (var account in store.State.Accounts)
         {
             if (!store.IsEnabled(account.Id)) continue;
+            enabledCount++;
 
             if (display.UnifyAccounts)
             {
@@ -93,32 +96,57 @@ public static class AmbientProjection
                         siblings,
                         a => statuses.GetValueOrDefault(a.Id),
                         display,
-                        IsVisibleMetric,
+                        isVisibleMetric,
                         now);
-                    if (group is null) continue;
-
-                    var groupSession = MetricPresentation.Window(group.Metrics, false);
-                    var groupWeekly = MetricPresentation.Window(group.Metrics, true);
-                    var groupHasError = group.ErrorCount > 0 || group.NeedsReauthCount > 0;
-                    if (!groupHasError && groupSession is null && groupWeekly is null) continue;
-
-                    var errorSummary = BuildUnifiedErrorSummary(group, display);
-                    rows.Add(new MiniRow(
-                        group.Accounts[0],
-                        MiniRow.ProviderShortCode(group.Kind),
-                        groupSession,
-                        groupWeekly,
-                        null,
-                        display,
-                        Error: errorSummary,
-                        NeedsReauth: group.NeedsReauthCount > 0,
-                        FetchedAt: group.OldestFetchedAt,
-                        IsStale: group.StaleCount > 0,
-                        Unified: group));
+                    if (group is not null)
+                        entries.Add(new AccountDisplayEntry(null, group));
                     continue;
                 }
             }
 
+            entries.Add(new AccountDisplayEntry(account, null));
+        }
+
+        return entries;
+    }
+
+    public static List<MiniRow> BuildRows(
+        AccountStore store,
+        IReadOnlyDictionary<Guid, AccountStatus> statuses,
+        DateTimeOffset now)
+    {
+        var display = store.State.Display;
+        var rows = new List<MiniRow>();
+
+        bool IsVisibleMetric(Account account, Metric metric)
+            => !store.IsHidden(account, metric) && (!display.FavoritesOnly || store.IsPinned(account, metric));
+
+        foreach (var entry in EnumerateAccountEntries(store, statuses, display, IsVisibleMetric, now, out _))
+        {
+            if (entry.Unified is UnifiedAccountGroup group)
+            {
+                var groupSession = MetricPresentation.Window(group.Metrics, false);
+                var groupWeekly = MetricPresentation.Window(group.Metrics, true);
+                var groupHasError = group.ErrorCount > 0 || group.NeedsReauthCount > 0;
+                if (!groupHasError && groupSession is null && groupWeekly is null) continue;
+
+                var errorSummary = BuildUnifiedErrorSummary(group, display);
+                rows.Add(new MiniRow(
+                    group.Accounts[0],
+                    MiniRow.ProviderShortCode(group.Kind),
+                    groupSession,
+                    groupWeekly,
+                    null,
+                    display,
+                    Error: errorSummary,
+                    NeedsReauth: group.NeedsReauthCount > 0,
+                    FetchedAt: group.OldestFetchedAt,
+                    IsStale: group.StaleCount > 0,
+                    Unified: group));
+                continue;
+            }
+
+            var account = entry.Single!;
             var status = statuses.GetValueOrDefault(account.Id);
             var snapshot = status?.Snapshot;
             var hasError = !string.IsNullOrWhiteSpace(status?.Error) || status?.NeedsReauth == true;
@@ -171,33 +199,22 @@ public static class AmbientProjection
         var display = store.State.Display;
         var culture = AppStrings.CultureFor(display);
         var items = new List<AmbientTrayItem>();
-        var unified = new HashSet<ProviderKind>();
 
-        foreach (var account in store.State.Accounts)
+        foreach (var entry in EnumerateAccountEntries(
+            store,
+            statuses,
+            display,
+            (acc, m) => !store.IsHidden(acc, m) && store.IsPinned(acc, m),
+            now,
+            out _))
         {
-            if (!store.IsEnabled(account.Id)) continue;
-
-            if (display.UnifyAccounts)
+            if (entry.Unified is UnifiedAccountGroup group)
             {
-                var siblings = store.State.Accounts
-                    .Where(a => a.Kind == account.Kind && store.IsEnabled(a.Id))
-                    .ToList();
-                if (UnifiedAccounts.ShouldUnify(display, siblings.Count))
-                {
-                    if (!unified.Add(account.Kind)) continue;
-                    var group = UnifiedAccounts.Build(
-                        siblings,
-                        a => statuses.GetValueOrDefault(a.Id),
-                        display,
-                        (acc, m) => !store.IsHidden(acc, m) && store.IsPinned(acc, m),
-                        now);
-                    if (group is null) continue;
-
-                    AddUnifiedTrayItems(items, group, display, culture);
-                    continue;
-                }
+                AddUnifiedTrayItems(items, group, display, culture);
+                continue;
             }
 
+            var account = entry.Single!;
             AddSingleTrayItems(items, store, account, statuses.GetValueOrDefault(account.Id), display, culture, now);
         }
 
@@ -245,6 +262,9 @@ public static class AmbientProjection
         return string.Join(" · ", notes);
     }
 
+    private static string TrayReauthLabel(Account account, DisplayPreferences display)
+        => AppStrings.Get(account.Kind.UsesApiKey(account.Credential) ? "Tray.Status.UpdateApiKey" : "Tray.Status.SignInAgain", display);
+
     private static void AddSingleTrayItems(
         List<AmbientTrayItem> items,
         AccountStore store,
@@ -261,23 +281,10 @@ public static class AmbientProjection
         var isStale = status?.FetchedAt is DateTimeOffset fetched && display.IsStale(fetched, now);
 
         var errorLabel = needsReauth
-            ? AppStrings.Get(account.Kind.UsesApiKey(account.Credential) ? "Tray.Status.UpdateApiKey" : "Tray.Status.SignInAgain", display)
+            ? TrayReauthLabel(account, display)
             : hasError
                 ? AppStrings.Get("Tray.Status.Error", display)
                 : null;
-        var staleLabel = isStale
-            ? AppStrings.Format("Tray.Status.StaleAt", display, status!.FetchedAt!.Value.ToLocalTime().ToString("HH:mm", culture))
-            : null;
-        var statusSuffix = JoinNonEmpty(errorLabel, staleLabel);
-
-        var severity = needsReauth
-            ? AmbientHealthSeverity.NeedsReauth
-            : hasError
-                ? AmbientHealthSeverity.Error
-                : isStale
-                    ? AmbientHealthSeverity.Stale
-                    : AmbientHealthSeverity.None;
-
         var recoveryKind = needsReauth
             ? AmbientRecoveryKind.SignInAgain
             : hasError
@@ -286,33 +293,24 @@ public static class AmbientProjection
         var targetAccount = needsReauth ? account : null;
         var targetIds = !needsReauth && hasError ? new HashSet<Guid> { account.Id } : null;
 
-        var pinned = status?.Snapshot is UsageSnapshot snapshot
+        IReadOnlyList<Metric> pinned = status?.Snapshot is UsageSnapshot snapshot
             ? store.Ordered(account, snapshot).Where(m => store.IsPinned(account, m)).ToList()
             : [];
 
-        if (pinned.Count > 0)
-        {
-            foreach (var metric in pinned)
-            {
-                var baseText = $"{providerName} · {accountName} · {metric.Label}: {MetricPresentation.Value(metric, display)}";
-                var menuText = statusSuffix is null ? baseText : $"{baseText} · {statusSuffix}";
-                var tooltipSegment = severity switch
-                {
-                    AmbientHealthSeverity.NeedsReauth or AmbientHealthSeverity.Error => $"{providerName}: {errorLabel}",
-                    AmbientHealthSeverity.Stale => $"{providerName} {metric.Label}: {MetricPresentation.Value(metric, display)} ({AppStrings.Get("Dashboard.StaleBadge", display)})",
-                    _ => baseText
-                };
-                items.Add(new AmbientTrayItem(menuText, tooltipSegment, severity, recoveryKind, targetAccount, targetIds));
-            }
-            return;
-        }
-
-        if (hasError)
-        {
-            var menuText = $"{providerName} · {accountName} · {statusSuffix}";
-            var tooltipSegment = $"{providerName}: {errorLabel}";
-            items.Add(new AmbientTrayItem(menuText, tooltipSegment, severity, recoveryKind, targetAccount, targetIds));
-        }
+        AppendTrayItems(
+            items,
+            providerName,
+            accountName,
+            pinned,
+            needsReauth,
+            hasError,
+            errorLabel,
+            isStale ? status!.FetchedAt : null,
+            recoveryKind,
+            targetAccount,
+            targetIds,
+            display,
+            culture);
     }
 
     private static void AddUnifiedTrayItems(
@@ -329,13 +327,54 @@ public static class AmbientProjection
 
         var errorLabel = needsReauth
             ? (group.NeedsReauthCount == 1
-                ? AppStrings.Get(group.NeedsReauthAccounts[0].Kind.UsesApiKey(group.NeedsReauthAccounts[0].Credential) ? "Tray.Status.UpdateApiKey" : "Tray.Status.SignInAgain", display)
+                ? TrayReauthLabel(group.NeedsReauthAccounts[0], display)
                 : AppStrings.Format("Dashboard.UnifiedErrors", display, Math.Max(group.ErrorCount, group.NeedsReauthCount)))
             : hasError
                 ? AppStrings.Format("Dashboard.UnifiedErrors", display, group.ErrorCount)
                 : null;
-        var staleLabel = isStale
-            ? AppStrings.Format("Tray.Status.StaleAt", display, group.OldestFetchedAt!.Value.ToLocalTime().ToString("HH:mm", culture))
+
+        var (recoveryKind, targetAccount, targetIds) = group.NeedsReauthCount switch
+        {
+            1 => (AmbientRecoveryKind.SignInAgain, (Account?)group.NeedsReauthAccounts[0], (IReadOnlySet<Guid>?)null),
+            > 1 => (AmbientRecoveryKind.OpenAccounts, (Account?)null, (IReadOnlySet<Guid>?)null),
+            _ when hasError => (AmbientRecoveryKind.RetryAccounts, (Account?)null, (IReadOnlySet<Guid>?)group.ErroredAccounts.Select(a => a.Id).ToHashSet()),
+            _ => (AmbientRecoveryKind.OpenPanel, (Account?)null, (IReadOnlySet<Guid>?)null)
+        };
+
+        AppendTrayItems(
+            items,
+            providerName,
+            groupLabel,
+            group.Metrics,
+            needsReauth,
+            hasError,
+            errorLabel,
+            isStale ? group.OldestFetchedAt : null,
+            recoveryKind,
+            targetAccount,
+            targetIds,
+            display,
+            culture);
+    }
+
+    private static void AppendTrayItems(
+        List<AmbientTrayItem> items,
+        string providerName,
+        string subjectLabel,
+        IReadOnlyList<Metric> metrics,
+        bool needsReauth,
+        bool hasError,
+        string? errorLabel,
+        DateTimeOffset? staleFetchedAt,
+        AmbientRecoveryKind recoveryKind,
+        Account? targetAccount,
+        IReadOnlySet<Guid>? targetIds,
+        DisplayPreferences display,
+        System.Globalization.CultureInfo culture)
+    {
+        var isStale = staleFetchedAt is not null;
+        var staleLabel = staleFetchedAt is DateTimeOffset at
+            ? AppStrings.Format("Tray.Status.StaleAt", display, at.ToLocalTime().ToString("HH:mm", culture))
             : null;
         var statusSuffix = JoinNonEmpty(errorLabel, staleLabel);
 
@@ -347,19 +386,11 @@ public static class AmbientProjection
                     ? AmbientHealthSeverity.Stale
                     : AmbientHealthSeverity.None;
 
-        var (recoveryKind, targetAccount, targetIds) = group.NeedsReauthCount switch
+        if (metrics.Count > 0)
         {
-            1 => (AmbientRecoveryKind.SignInAgain, (Account?)group.NeedsReauthAccounts[0], (IReadOnlySet<Guid>?)null),
-            > 1 => (AmbientRecoveryKind.OpenAccounts, (Account?)null, (IReadOnlySet<Guid>?)null),
-            _ when hasError => (AmbientRecoveryKind.RetryAccounts, (Account?)null, (IReadOnlySet<Guid>?)group.ErroredAccounts.Select(a => a.Id).ToHashSet()),
-            _ => (AmbientRecoveryKind.OpenPanel, (Account?)null, (IReadOnlySet<Guid>?)null)
-        };
-
-        if (group.Metrics.Count > 0)
-        {
-            foreach (var metric in group.Metrics)
+            foreach (var metric in metrics)
             {
-                var baseText = $"{providerName} · {groupLabel} · {metric.Label}: {MetricPresentation.Value(metric, display)}";
+                var baseText = $"{providerName} · {subjectLabel} · {metric.Label}: {MetricPresentation.Value(metric, display)}";
                 var menuText = statusSuffix is null ? baseText : $"{baseText} · {statusSuffix}";
                 var tooltipSegment = severity switch
                 {
@@ -374,7 +405,7 @@ public static class AmbientProjection
 
         if (hasError)
         {
-            var menuText = $"{providerName} · {groupLabel} · {statusSuffix}";
+            var menuText = $"{providerName} · {subjectLabel} · {statusSuffix}";
             var tooltipSegment = $"{providerName}: {errorLabel}";
             items.Add(new AmbientTrayItem(menuText, tooltipSegment, severity, recoveryKind, targetAccount, targetIds));
         }

@@ -8,6 +8,7 @@ struct DashboardRowModel: Equatable {
 
     let label: String
     let mark: Mark
+    var paceMarker: Double? = nil
 }
 
 extension WidgetData {
@@ -24,7 +25,8 @@ extension WidgetData {
                 value: valueText,
                 reset: compactResetText(now: now),
                 flame: state == .runningOut
-            )
+            ),
+            paceMarker: paceMarkerFraction(now: now)
         )
     }
 

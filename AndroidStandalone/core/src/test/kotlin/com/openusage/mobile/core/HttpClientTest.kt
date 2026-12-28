@@ -221,4 +221,39 @@ class HttpClientTest {
             server.close()
         }
     }
+
+    @Test
+    fun cancelDisconnectsInFlightLoopbackSocketPromptly() {
+        val requestReceived = java.util.concurrent.CountDownLatch(1)
+        val releaseServer = java.util.concurrent.CountDownLatch(1)
+        val (server, _) =
+            startLoopbackServer { _, reader, _ ->
+                if (readRequestHeaders(reader)) {
+                    requestReceived.countDown()
+                    releaseServer.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                }
+            }
+        val disconnects = AtomicInteger(0)
+        val cancellation = HttpCancellation()
+        try {
+            val client = loopbackClient(disconnects)
+            val canceller =
+                thread(isDaemon = true) {
+                    if (requestReceived.await(5, java.util.concurrent.TimeUnit.SECONDS)) {
+                        cancellation.cancel()
+                    }
+                }
+            val start = System.currentTimeMillis()
+            assertThrows(IOException::class.java) {
+                client.send(HttpRequest("GET", "https://127.0.0.1:${server.localPort}/hung"), cancellation)
+            }
+            val elapsed = System.currentTimeMillis() - start
+            canceller.join(2_000)
+            assertTrue("Expected cancellation to unblock promptly (< 2000ms), took ${elapsed}ms", elapsed < 2_000L)
+            assertEquals("connection.disconnect() must be called once on cancel", 1, disconnects.get())
+        } finally {
+            releaseServer.countDown()
+            server.close()
+        }
+    }
 }

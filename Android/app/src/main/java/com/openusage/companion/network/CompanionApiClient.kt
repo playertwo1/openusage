@@ -1,5 +1,6 @@
 package com.openusage.companion.network
 
+import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -22,6 +23,14 @@ interface CompanionTransport {
         bearerToken: String? = null,
         jsonBody: String? = null,
     ): HttpResponseData
+
+    fun execute(
+        method: String,
+        url: String,
+        bearerToken: String? = null,
+        jsonBody: String? = null,
+        cancellation: CompanionCallCancellation?,
+    ): HttpResponseData = execute(method, url, bearerToken, jsonBody)
 }
 
 /**
@@ -38,7 +47,16 @@ class StrictHttpsTransport(
         url: String,
         bearerToken: String?,
         jsonBody: String?,
+    ): HttpResponseData = execute(method, url, bearerToken, jsonBody, cancellation = null)
+
+    override fun execute(
+        method: String,
+        url: String,
+        bearerToken: String?,
+        jsonBody: String?,
+        cancellation: CompanionCallCancellation?,
     ): HttpResponseData {
+        cancellation?.throwIfCancelled()
         val parsed = URI(url)
         val isHttps = parsed.scheme.equals("https", ignoreCase = true)
         val isTestLoopback =
@@ -68,7 +86,10 @@ class StrictHttpsTransport(
                 }
             }
 
+        val unregister = cancellation?.onCancel { runCatching { conn.disconnect() } }
+        var keepAlive = false
         try {
+            cancellation?.throwIfCancelled()
             if (jsonBody != null) {
                 conn.outputStream.use { out ->
                     out.write(jsonBody.toByteArray(Charsets.UTF_8))
@@ -80,9 +101,21 @@ class StrictHttpsTransport(
             }
             val stream: InputStream? = if (code in 200..299) conn.inputStream else conn.errorStream
             val body = stream?.use { readCappedUtf8(it) }.orEmpty()
+            cancellation?.throwIfCancelled()
+            keepAlive = true
             return HttpResponseData(code, body, redirected = false)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (cancellation?.isCancelled == true) {
+                throw CancellationException("HTTPS request cancelled", e)
+            }
+            throw e
         } finally {
-            conn.disconnect()
+            unregister?.invoke()
+            if (!keepAlive) {
+                runCatching { conn.disconnect() }
+            }
         }
     }
 
@@ -245,10 +278,13 @@ class CompanionApiClient(
     fun fetchSnapshot(
         hostUrl: String,
         token: String,
+        cancellation: CompanionCallCancellation? = null,
     ): RemoteSnapshotResult {
         val response =
             try {
-                transport.execute("GET", "$hostUrl/companion/v1/snapshot", bearerToken = token)
+                transport.execute("GET", "$hostUrl/companion/v1/snapshot", bearerToken = token, cancellation = cancellation)
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: StrictHttpsTransport.PayloadTooLargeException) {
                 return RemoteSnapshotResult.Error("Resposta acima de 256 KiB.")
             } catch (_: Exception) {

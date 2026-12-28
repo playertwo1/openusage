@@ -121,10 +121,7 @@ public sealed partial class DashboardView
         var label = Text(metric.Label, 12, store.IsHidden(account, metric) ? "Muted" : "Foreground"); label.Margin = new W.Thickness(8, 0, 8, 0); Put(row, label, 1);
         if (metric.Text is null && metric.Unit == "percent" && MetricPresentation.Fill(metric, display) is double fill)
         {
-            var bar = new C.Grid { Height = 3, Margin = new W.Thickness(0, 0, 8, 0) };
-            var track = new C.Border { CornerRadius = new W.CornerRadius(2) }; track.SetResourceReference(C.Border.BackgroundProperty, "Track"); bar.Children.Add(track);
-            var inner = new C.Border { CornerRadius = new W.CornerRadius(2), HorizontalAlignment = W.HorizontalAlignment.Left }; inner.SetResourceReference(C.Border.BackgroundProperty, MetricPresentation.BaseTone(metric.Label)); bar.Children.Add(inner);
-            bar.SizeChanged += (_, e) => inner.Width = e.NewSize.Width * Math.Clamp(fill, 0, 100) / 100;
+            var bar = BuildProgressBar(fill, MetricPresentation.BaseTone(metric.Label), 3, pace, display, new W.Thickness(0, 0, 8, 0));
             A.AutomationProperties.SetName(bar, $"{metric.Label}: {MetricPresentation.Value(metric, display)}"); Put(row, bar, 2);
             var alert = MetricPresentation.Severity(metric.Percent, display, pace);
             var value = Text($"{fill:0}%", 12, alert, true); value.HorizontalAlignment = W.HorizontalAlignment.Right; Put(row, value, 3);

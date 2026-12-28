@@ -22,8 +22,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -42,11 +40,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -465,230 +460,121 @@ fun PairingScreen(
         return
     }
 
-    LazyColumn(
-        modifier =
-            modifier
-                .fillMaxSize()
-                .background(CompanionTokens.Background)
-                .testTag("screen-pairing"),
-        contentPadding =
-            PaddingValues(
-                start = CompanionTokens.ScreenHorizontalPadding,
-                end = CompanionTokens.ScreenHorizontalPadding,
-                top = safePadding.calculateTopPadding() + 4.dp,
-                bottom = safePadding.calculateBottomPadding() + 28.dp,
+    PairingScreenScaffold(
+        screenTestTag = "screen-pairing",
+        parentLabel = parentLabel,
+        onBack = onBackToSettings,
+        title = "Conectar ao PC",
+        subtitle = "Escaneie o QR Code no OpenUsage Windows ou informe seu MagicDNS.",
+        formItemKey = "form",
+        steps =
+            listOf(
+                "1. Abra OpenUsage no Windows e ative o Android Companion.",
+                "2. Clique em Gerar código para exibir o código e o QR.",
+                "3. Com o Tailscale ativo neste celular, toque em Escanear QR Code.",
             ),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        footerNote = "Nenhuma senha do Codex, Claude ou Google é enviada para o celular.",
+        modifier = modifier,
     ) {
-        item(key = "header") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TopBackAction(parentLabel = parentLabel, onBack = onBackToSettings)
-                Text(
-                    text = "Conectar ao PC",
-                    style = MaterialTheme.typography.displaySmall,
-                    color = CompanionTokens.TextPrimary,
-                )
-                Text(
-                    text = "Escaneie o QR Code no OpenUsage Windows ou informe seu MagicDNS.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = CompanionTokens.TextSecondary,
-                )
-            }
+        OutlinedButton(
+            onClick = { cameraPermission.request() },
+            enabled = !uiState.isPairing,
+            border = BorderStroke(1.dp, CompanionTokens.ActionAccent),
+            colors =
+                ButtonDefaults.outlinedButtonColors(
+                    contentColor = CompanionTokens.ActionAccent,
+                ),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                    .testTag("btn-scan-qr"),
+        ) {
+            Text(
+                text = "Escanear QR Code",
+                style = MaterialTheme.typography.bodyLarge,
+            )
         }
-
-        item(key = "form") {
-            GroupedCard {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    OutlinedButton(
-                        onClick = { cameraPermission.request() },
-                        enabled = !uiState.isPairing,
-                        border = BorderStroke(1.dp, CompanionTokens.ActionAccent),
-                        colors =
-                            ButtonDefaults.outlinedButtonColors(
-                                contentColor = CompanionTokens.ActionAccent,
-                            ),
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
-                                .testTag("btn-scan-qr"),
-                    ) {
-                        Text(
-                            text = "Escanear QR Code",
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
-                    }
-                    if (scannerError != null) {
-                        Text(
-                            text = scannerError!!,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = CompanionTokens.WarningAccent,
-                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                        )
-                    }
-                    if (cameraPermission.isPermanentlyDenied) {
-                        OutlinedButton(
-                            onClick = { cameraPermission.openAppSettings() },
-                            border = BorderStroke(1.dp, CompanionTokens.WarningAccent),
-                            colors =
-                                ButtonDefaults.outlinedButtonColors(
-                                    contentColor = CompanionTokens.WarningAccent,
-                                ),
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
-                                    .testTag("btn-camera-open-settings"),
-                        ) {
-                            Text(
-                                text = "Abrir ajustes",
-                                style = MaterialTheme.typography.bodyLarge,
-                            )
-                        }
-                    }
-                    OutlinedTextField(
-                        value = hostInput,
-                        onValueChange = { hostInput = it },
-                        label = { Text("Endereço Tailscale do PC") },
-                        placeholder = { Text("seu-pc.sua-rede.ts.net:8444") },
-                        singleLine = true,
-                        enabled = !uiState.isPairing,
-                        isError = uiState.pairingError != null,
-                        keyboardOptions =
-                            KeyboardOptions(
-                                keyboardType = KeyboardType.Uri,
-                                imeAction = ImeAction.Next,
-                            ),
-                        keyboardActions =
-                            KeyboardActions(
-                                onNext = { codeFocusRequester.requestFocus() },
-                            ),
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .testTag("input-host-url"),
-                    )
-                    OutlinedTextField(
-                        value = codeInput,
-                        onValueChange = { codeInput = it },
-                        label = { Text("Código de pareamento") },
-                        placeholder = { Text("Digite o código mostrado no PC") },
-                        singleLine = true,
-                        enabled = !uiState.isPairing,
-                        isError = uiState.pairingError != null,
-                        keyboardOptions =
-                            KeyboardOptions(
-                                imeAction = ImeAction.Done,
-                            ),
-                        keyboardActions =
-                            KeyboardActions(
-                                onDone = { submitPairing() },
-                            ),
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .focusRequester(codeFocusRequester)
-                                .testTag("input-pair-code"),
-                    )
-                    if (uiState.pairingError != null) {
-                        Text(
-                            text = uiState.pairingError,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = CompanionTokens.WarningAccent,
-                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                        )
-                    }
-                    if (!uiState.isPairing && (hostInput.isBlank() || codeInput.isBlank())) {
-                        val prereqHint =
-                            when {
-                                hostInput.isBlank() && codeInput.isBlank() ->
-                                    "Informe o endereço Tailscale do PC e o código de pareamento para conectar."
-                                hostInput.isBlank() ->
-                                    "Informe o endereço Tailscale do PC para conectar."
-                                else ->
-                                    "Digite o código de pareamento exibido no Windows para conectar."
-                            }
-                        Text(
-                            text = prereqHint,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = CompanionTokens.TextSecondary,
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .testTag("text-pair-prereq"),
-                        )
-                    }
-                    Button(
-                        onClick = submitPairing,
-                        enabled = canSubmit,
-                        colors =
-                            ButtonDefaults.buttonColors(
-                                containerColor = CompanionTokens.ActionAccent,
-                                contentColor = CompanionTokens.Background,
-                            ),
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
-                                .testTag("btn-submit-pair"),
-                    ) {
-                        if (uiState.isPairing) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                CircularProgressIndicator(
-                                    modifier =
-                                        Modifier
-                                            .size(16.dp)
-                                            .testTag("spinner-submit-pair"),
-                                    strokeWidth = 2.dp,
-                                    color = LocalContentColor.current,
-                                )
-                                Text(
-                                    text = "Conectando…",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                )
-                            }
-                        } else {
-                            Text(
-                                text = "Conectar",
-                                style = MaterialTheme.typography.bodyLarge,
-                            )
-                        }
-                    }
+        if (scannerError != null) {
+            PairingLiveWarningText(text = scannerError!!)
+        }
+        if (cameraPermission.isPermanentlyDenied) {
+            PairingOpenSettingsButton(
+                onClick = { cameraPermission.openAppSettings() },
+                testTag = "btn-camera-open-settings",
+            )
+        }
+        OutlinedTextField(
+            value = hostInput,
+            onValueChange = { hostInput = it },
+            label = { Text("Endereço Tailscale do PC") },
+            placeholder = { Text("seu-pc.sua-rede.ts.net:8444") },
+            singleLine = true,
+            enabled = !uiState.isPairing,
+            isError = uiState.pairingError != null,
+            keyboardOptions =
+                KeyboardOptions(
+                    keyboardType = KeyboardType.Uri,
+                    imeAction = ImeAction.Next,
+                ),
+            keyboardActions =
+                KeyboardActions(
+                    onNext = { codeFocusRequester.requestFocus() },
+                ),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .testTag("input-host-url"),
+        )
+        OutlinedTextField(
+            value = codeInput,
+            onValueChange = { codeInput = it },
+            label = { Text("Código de pareamento") },
+            placeholder = { Text("Digite o código mostrado no PC") },
+            singleLine = true,
+            enabled = !uiState.isPairing,
+            isError = uiState.pairingError != null,
+            keyboardOptions =
+                KeyboardOptions(
+                    imeAction = ImeAction.Done,
+                ),
+            keyboardActions =
+                KeyboardActions(
+                    onDone = { submitPairing() },
+                ),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .focusRequester(codeFocusRequester)
+                    .testTag("input-pair-code"),
+        )
+        if (uiState.pairingError != null) {
+            PairingLiveWarningText(text = uiState.pairingError)
+        }
+        if (!uiState.isPairing && (hostInput.isBlank() || codeInput.isBlank())) {
+            val prereqHint =
+                when {
+                    hostInput.isBlank() && codeInput.isBlank() ->
+                        "Informe o endereço Tailscale do PC e o código de pareamento para conectar."
+                    hostInput.isBlank() ->
+                        "Informe o endereço Tailscale do PC para conectar."
+                    else ->
+                        "Digite o código de pareamento exibido no Windows para conectar."
                 }
-            }
+            PairingPrerequisiteHint(
+                text = prereqHint,
+                testTag = "text-pair-prereq",
+            )
         }
-
-        item(key = "steps") {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "1. Abra OpenUsage no Windows e ative o Android Companion.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = CompanionTokens.TextSecondary,
-                )
-                Text(
-                    text = "2. Clique em Gerar código para exibir o código e o QR.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = CompanionTokens.TextSecondary,
-                )
-                Text(
-                    text = "3. Com o Tailscale ativo neste celular, toque em Escanear QR Code.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = CompanionTokens.TextSecondary,
-                )
-                Text(
-                    text = "Nenhuma senha do Codex, Claude ou Google é enviada para o celular.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = CompanionTokens.TextSecondary,
-                    modifier = Modifier.padding(top = 6.dp),
-                )
-            }
-        }
+        PairingSubmitButton(
+            onClick = submitPairing,
+            enabled = canSubmit,
+            isBusy = uiState.isPairing,
+            busyLabel = "Conectando…",
+            idleLabel = "Conectar",
+            buttonTestTag = "btn-submit-pair",
+            spinnerTestTag = "spinner-submit-pair",
+        )
     }
 }
 

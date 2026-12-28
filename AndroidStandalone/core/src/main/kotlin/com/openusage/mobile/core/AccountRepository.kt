@@ -99,6 +99,14 @@ class AccountRepository(
         mutex.withLock { ensureLoadedLocked() }
     }
 
+    /** Retries reading persisted accounts after a load error without overwriting the backing store. */
+    suspend fun retryLoad() {
+        mutex.withLock {
+            loadedState.value = false
+            ensureLoadedLocked()
+        }
+    }
+
     private suspend fun ensureLoadedLocked() {
         if (loadedState.value) return
         val (loadedAccounts, error) =

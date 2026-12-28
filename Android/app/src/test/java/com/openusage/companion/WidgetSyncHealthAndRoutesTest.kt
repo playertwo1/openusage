@@ -634,4 +634,158 @@ class WidgetSyncHealthAndRoutesTest {
             composeRule.onNodeWithTag("screen-settings").assertIsDisplayed()
         }
     }
+
+    @Test
+    fun mainActivityRoutesWarmHomeIntentAndRawWidgetHomeUriToCotas() {
+        seedDemoSnapshot()
+        val warmHomeIntent = CompanionWidgetIntents.homeIntent(appContext)
+        val favoritesIntent = CompanionWidgetIntents.favoritesIntent(appContext)
+        ActivityScenario.launch<MainActivity>(warmHomeIntent).use { scenario ->
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("screen-cotas").assertIsDisplayed()
+
+            // Navigate to Favorites, then verify warm onNewIntent for widget home resets back stack to Cotas.
+            scenario.onActivity { activity ->
+                val onNewIntent = MainActivity::class.java.getDeclaredMethod("onNewIntent", Intent::class.java)
+                onNewIntent.isAccessible = true
+                onNewIntent.invoke(activity, favoritesIntent)
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("screen-favorites").assertIsDisplayed()
+
+            scenario.onActivity { activity ->
+                val onNewIntent = MainActivity::class.java.getDeclaredMethod("onNewIntent", Intent::class.java)
+                onNewIntent.isAccessible = true
+                onNewIntent.invoke(activity, warmHomeIntent)
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("screen-cotas").assertIsDisplayed()
+
+            // Navigate to Favorites again, then send raw openusage://widget/home without extra.
+            scenario.onActivity { activity ->
+                val onNewIntent = MainActivity::class.java.getDeclaredMethod("onNewIntent", Intent::class.java)
+                onNewIntent.isAccessible = true
+                onNewIntent.invoke(activity, favoritesIntent)
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("screen-favorites").assertIsDisplayed()
+
+            val rawHomeIntent =
+                Intent(appContext, MainActivity::class.java).apply {
+                    data = android.net.Uri.parse("openusage://widget/home")
+                }
+            scenario.onActivity { activity ->
+                val onNewIntent = MainActivity::class.java.getDeclaredMethod("onNewIntent", Intent::class.java)
+                onNewIntent.isAccessible = true
+                onNewIntent.invoke(activity, rawHomeIntent)
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("screen-cotas").assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun widgetMapperPreservesRemovedMetricLabelAndExpandsTalkBackDescriptions() {
+        val validJson = readAsset("fixtures/snapshot-valid.json")
+        val snap = (SnapshotParser.parse(validJson) as SnapshotParseResult.Success).snapshot
+        val entries =
+            CompanionWidgetStateMapper.buildEntries(
+                snapshot = snap,
+                favorites =
+                    listOf(
+                        FavoriteMetricRef("test-anti-2", "claude"),
+                        FavoriteMetricRef("removed-acc", "weekly"),
+                    ),
+                now = Instant.parse("2026-12-01T12:41:00Z"),
+                connectionOnline = false,
+            )
+
+        assertEquals("Conta removida · weekly", CompanionWidgetStateMapper.formatRowTitle(entries[1]))
+        val removedDesc = CompanionWidgetStateMapper.describeEntry(entries[1])
+        assertTrue(removedDesc.contains("Conta removida"))
+        assertTrue(removedDesc.contains("weekly"))
+        assertTrue(removedDesc.contains("indisponível"))
+
+        val staleDesc = CompanionWidgetStateMapper.describeEntry(entries[0])
+        assertTrue(staleDesc.contains("desatualizado"))
+        assertFalse(staleDesc.contains("Indisp."))
+    }
+
+    @Test
+    fun refreshWorkerRecordsOfflineHealthAndUpdatesWidgetsOnParseErrors() =
+        runBlocking {
+            val store = CompanionSqliteStore(appContext).apply { wipeAll() }
+            val validJson = readAsset("fixtures/snapshot-valid.json")
+            val validSnap = (SnapshotParser.parse(validJson) as SnapshotParseResult.Success).snapshot
+            store.saveConfig(
+                isPaired = true,
+                demoMode = false,
+                hostUrl = "https://pc.tailnet.ts.net",
+                hostId = "host-parse-err",
+                transportMode = TransportMode.TAILSCALE,
+                favorites = listOf(FavoriteMetricRef("test-co-1", "5h")),
+            )
+            store.evaluateAndCommitSnapshot(
+                host = "host-parse-err",
+                incomingSnapshot = validSnap,
+                now = Instant.parse("2026-12-01T12:41:00Z"),
+                connectionOnline = true,
+                notificationsPermissionGranted = false,
+            )
+
+            val vault = InMemoryVault(tailscaleToken = "valid-token-1234567890")
+            var payloadToReturn = "not-valid-json"
+            var widgetUpdates = 0
+            var clearRefreshingCalls = 0
+            var postedAlertCount = 0
+
+            val api =
+                CompanionApiClient(
+                    object : CompanionTransport {
+                        override fun execute(
+                            method: String,
+                            url: String,
+                            bearerToken: String?,
+                            jsonBody: String?,
+                        ): HttpResponseData = HttpResponseData(200, payloadToReturn)
+                    },
+                )
+
+            CompanionRefreshWorker.dependencyProvider = { ctx ->
+                CompanionRefreshWorker.Dependencies(
+                    store = CompanionSqliteStore(ctx),
+                    fetcher = CompanionSnapshotFetcher(vault = vault, api = api),
+                    clock = { Instant.parse("2026-12-01T13:50:00Z") },
+                    hasNotificationPermission = { true },
+                    postAlerts = { alerts, _ -> postedAlertCount += alerts.size },
+                    updateWidgets = { widgetUpdates++ },
+                    clearWidgetRefreshing = { clearRefreshingCalls++ },
+                )
+            }
+
+            // Invalid JSON
+            val invalidWorker = TestListenableWorkerBuilder<CompanionRefreshWorker>(appContext).build()
+            assertEquals(ListenableWorker.Result.success(), invalidWorker.doWork())
+            assertEquals(1, widgetUpdates)
+            assertEquals(1, clearRefreshingCalls)
+            assertEquals(0, postedAlertCount)
+            val afterInvalid = store.load(includeWindowStates = false, includeAlertHistory = false)
+            assertFalse(afterInvalid.lastSyncOnline)
+            assertTrue(afterInvalid.lastConnectionIssue is ConnectionIssue.TransportError)
+            assertTrue(afterInvalid.lastSnapshotJson != null)
+
+            // Unsupported major version
+            payloadToReturn = """{"schemaVersion":99,"generatedAt":"2026-12-01T13:50:00Z","accounts":[]}"""
+            val unsupportedWorker = TestListenableWorkerBuilder<CompanionRefreshWorker>(appContext).build()
+            assertEquals(ListenableWorker.Result.success(), unsupportedWorker.doWork())
+            assertEquals(2, widgetUpdates)
+            assertEquals(2, clearRefreshingCalls)
+            assertEquals(0, postedAlertCount)
+            val afterUnsupported = store.load(includeWindowStates = false, includeAlertHistory = false)
+            assertFalse(afterUnsupported.lastSyncOnline)
+            val issue = afterUnsupported.lastConnectionIssue as ConnectionIssue.TransportError
+            assertTrue(issue.message.contains("v99"))
+            assertTrue(afterUnsupported.lastSnapshotJson != null)
+            store.close()
+        }
 }

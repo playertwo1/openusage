@@ -357,7 +357,7 @@ public sealed class MiniWidgetView : C.UserControl
         {
             var dimmed = row.IsStale || row.HasError;
             stack.Children.Add(Window(row.Session, display, AppStrings.Get("Metric.Window.5hShort", display), "S5h", MetricPresentation.Severity(row.Session?.Percent, display), dimmed));
-            stack.Children.Add(Window(row.Weekly, display, AppStrings.Get("Metric.Window.WeekShort", display), "Swk", MetricPresentation.Severity(row.Weekly?.Percent, display, row.Pace), dimmed));
+            stack.Children.Add(Window(row.Weekly, display, AppStrings.Get("Metric.Window.WeekShort", display), "Swk", MetricPresentation.Severity(row.Weekly?.Percent, display, row.Pace), dimmed, row.Pace));
             var metricsPart = string.Join(", ", new[] { row.Session, row.Weekly }.OfType<Metric>().Select(m => $"{m.Label} {MetricPresentation.Value(m, display)}"));
             cellName = string.IsNullOrEmpty(metricsPart)
                 ? titleText
@@ -372,7 +372,7 @@ public sealed class MiniWidgetView : C.UserControl
         return cell;
     }
 
-    private static W.UIElement Window(Metric? metric, DisplayPreferences display, string caption, string tone, string severity, bool dimmed = false)
+    private static W.UIElement Window(Metric? metric, DisplayPreferences display, string caption, string tone, string severity, bool dimmed = false, WeeklyPace? pace = null)
     {
         var row = new C.Grid { Margin = new W.Thickness(0, 3, 0, 0), Opacity = dimmed ? 0.58 : 1 };
         row.ColumnDefinitions.Add(new() { Width = new W.GridLength(37) });
@@ -380,23 +380,14 @@ public sealed class MiniWidgetView : C.UserControl
         row.ColumnDefinitions.Add(new() { Width = new W.GridLength(34) });
         var fill = metric is null ? null : MetricPresentation.Fill(metric, display);
         row.Children.Add(MiniParts.Text(caption, 9, "Muted"));
-        var bar = Bar(fill, tone); C.Grid.SetColumn(bar, 1); row.Children.Add(bar);
+        var bar = Bar(fill, tone, pace, display); C.Grid.SetColumn(bar, 1); row.Children.Add(bar);
         var alerted = fill is not null && severity is "Danger" or "Warning";
         var value = MiniParts.Text(fill is double percent ? $"{percent:0.#}%" : "—", 10, alerted ? severity : "Foreground", alerted);
         value.HorizontalAlignment = W.HorizontalAlignment.Right; C.Grid.SetColumn(value, 2); row.Children.Add(value); return row;
     }
 
-    private static W.UIElement Bar(double? fill, string tone)
-    {
-        var bar = new C.Grid { Height = 4, Margin = new W.Thickness(0, 3, 0, 0) };
-        var track = new C.Border { CornerRadius = new W.CornerRadius(2), Opacity = fill is null ? .65 : 1 }; track.SetResourceReference(C.Border.BackgroundProperty, "Track"); bar.Children.Add(track);
-        if (fill is double percent)
-        {
-            var inner = new C.Border { CornerRadius = new W.CornerRadius(2), HorizontalAlignment = W.HorizontalAlignment.Left }; inner.SetResourceReference(C.Border.BackgroundProperty, tone); bar.Children.Add(inner);
-            bar.SizeChanged += (_, e) => inner.Width = e.NewSize.Width * Math.Clamp(percent, 0, 100) / 100;
-        }
-        return bar;
-    }
+    private static W.UIElement Bar(double? fill, string tone, WeeklyPace? pace, DisplayPreferences display)
+        => DashboardView.BuildProgressBar(fill, tone, 4, pace, display, new W.Thickness(0, 3, 0, 0));
 }
 
 // Hover flyout: one row per account with both windows, reset times, per-row freshness, inline recovery, and the pace verdict.
@@ -608,11 +599,18 @@ public sealed class MiniFlyoutView : C.UserControl
         if (!row.IsUnified && expanded == row.Account.Id)
         {
             var details = new C.StackPanel { Margin = new W.Thickness(18, 8, 18, 12) };
-            details.Children.Add(MiniParts.Text(AppStrings.Get("Dashboard.WeeklyPace", display), 12, "Foreground", true));
+            var header = new C.StackPanel { Orientation = C.Orientation.Horizontal };
+            header.Children.Add(MiniParts.Text(AppStrings.Get("Dashboard.WeeklyPace", display), 12, "Foreground", true));
+            if (row.Pace is WeeklyPace activePace && DashboardView.WorkScheduleBadge(activePace, display) is C.Border scheduleBadge)
+                header.Children.Add(scheduleBadge);
+            details.Children.Add(header);
             if (row.Pace is WeeklyPace pace)
             {
                 details.Children.Add(new C.Viewbox { Child = DashboardView.Chart(pace, display), Margin = new W.Thickness(0, 10, 0, 8) });
-                details.Children.Add(MiniParts.Text(AppStrings.Format("Mini.Flyout.Projected", display, $"{pace.Used:0}", $"{pace.Projection:0}"), 11, "Muted"));
+                var caption = pace.IsPendingWorkdayRate
+                    ? AppStrings.Format("Dashboard.WeeklyPacePending", display, $"{pace.Used:0}")
+                    : AppStrings.Format("Mini.Flyout.Projected", display, $"{pace.Used:0}", $"{pace.Projection:0}");
+                details.Children.Add(MiniParts.Text(caption, 11, "Muted"));
             }
             else details.Children.Add(MiniParts.Text(AppStrings.Get("Mini.Flyout.NoWeeklyReset", display), 11, "Muted"));
             host.Children.Add(details);

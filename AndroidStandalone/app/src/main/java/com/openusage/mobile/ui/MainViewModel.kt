@@ -80,8 +80,23 @@ class MainViewModel(
     val isLoaded: StateFlow<Boolean> = repository.isLoaded
     val loadError: StateFlow<String?> = repository.loadError
 
+    private val retryingLoadState = MutableStateFlow(false)
+    val retryingLoad: StateFlow<Boolean> = retryingLoadState.asStateFlow()
+
     private val refreshingState = MutableStateFlow(false)
     val refreshing: StateFlow<Boolean> = refreshingState.asStateFlow()
+
+    fun retryLoad() {
+        if (retryingLoadState.value) return
+        viewModelScope.launch {
+            retryingLoadState.value = true
+            try {
+                repository.retryLoad()
+            } finally {
+                retryingLoadState.value = false
+            }
+        }
+    }
 
     private val refreshingAccountIdsState = MutableStateFlow<Set<String>>(emptySet())
     val refreshingAccountIds: StateFlow<Set<String>> = refreshingAccountIdsState.asStateFlow()

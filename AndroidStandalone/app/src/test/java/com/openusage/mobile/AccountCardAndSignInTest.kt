@@ -431,4 +431,56 @@ class AccountCardAndSignInTest {
         compose.waitForIdle()
         compose.onAllNodesWithText("Tentar novamente").assertCountEquals(0)
     }
+
+    @Test
+    fun expandedAccountCardAvoidsDuplicateQuotaLinesAndShowsRetryButton() {
+        val now = 1_765_550_000_000L
+        var retryClicks = 0
+        val account =
+            Account(
+                id = "claude-expand",
+                provider = Provider.CLAUDE,
+                label = "expand@claude.ai",
+                credential = Credential("demo"),
+                lastSnapshot =
+                    UsageSnapshot(
+                        plan = "Max",
+                        metrics =
+                            listOf(
+                                Metric("Session", 42.4, resetsAtMillis = now + 2 * 3_600_000L),
+                                Metric("Weekly", 55.0, resetsAtMillis = now + 3 * 24 * 3_600_000L),
+                            ),
+                    ),
+                lastUpdatedMillis = now - 60_000L,
+                lastError = "Tempo limite esgotado.",
+                needsReauth = false,
+            )
+
+        compose.setContent {
+            MobileTheme {
+                GroupedCard(modifier = Modifier.fillMaxWidth()) {
+                    AccountCard(
+                        account = account,
+                        now = now,
+                        onRefresh = { retryClicks++ },
+                        onRemove = {},
+                    )
+                }
+            }
+        }
+
+        // Collapsed state shows compact 5h / Semanal lines and rounded percentage.
+        compose.onNodeWithText("5h").assertIsDisplayed()
+        compose.onNodeWithText("42%").assertIsDisplayed()
+
+        // Tap card header to expand: compact 5h line disappears (no duplication) and expanded RetryButton works.
+        compose.onNodeWithText("expand@claude.ai", useUnmergedTree = true).performClick()
+        compose.waitForIdle()
+
+        compose.onAllNodesWithText("5h").assertCountEquals(0)
+        compose.onNodeWithText("Sessão (5h)").assertIsDisplayed()
+        compose.onNodeWithText("42% usado").assertIsDisplayed()
+        compose.onNodeWithText("Tentar novamente").assertIsDisplayed().performClick()
+        assertEquals(1, retryClicks)
+    }
 }

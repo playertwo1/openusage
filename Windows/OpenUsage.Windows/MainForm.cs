@@ -185,7 +185,7 @@ public sealed class MainForm : Form
             if (!exiting && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); }
             else { AppLog.Event($"Exit reason={e.CloseReason} requested={exiting}"); lifetime.Cancel(); }
         };
-        Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+        PresentationTheme.SystemThemeChanged += OnSystemThemeChanged;
         Render();
     }
 
@@ -629,29 +629,39 @@ public sealed class MainForm : Form
         trayIconSignature = null;
         mini?.InvalidateSignatures();
     }
-    private void OnUserPreferenceChanged(object? sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
+    private int pendingThemeRefresh;
+
+    private void OnSystemThemeChanged()
     {
-        PresentationTheme.InvalidateSystemThemeCache();
-        TrayIconRenderer.InvalidateThemeCache();
         if (IsDisposed) return;
-        InvalidateSignatures();
-        if (!IsHandleCreated) { pendingRender = true; return; }
-        BeginInvoke(() =>
+        if (!IsHandleCreated)
         {
-            if (IsDisposed) return;
-            InvalidateSignatures();
-            if (Visible)
-            {
-                shell.Render(statuses, refreshing, statusText);
-                ApplyAppearance();
-            }
-            else
-            {
-                pendingRender = true;
-            }
-            SyncMini();
-            UpdateTrayIcon();
-        });
+            Volatile.Write(ref pendingThemeRefresh, 1);
+            return;
+        }
+        try
+        {
+            BeginInvoke(ApplySystemThemeRefresh);
+        }
+        catch (ObjectDisposedException) { }
+        catch (InvalidOperationException) { }
+    }
+
+    private void ApplySystemThemeRefresh()
+    {
+        if (IsDisposed) return;
+        Volatile.Write(ref pendingThemeRefresh, 0);
+        if (Visible)
+        {
+            shell.Render(statuses, refreshing, statusText);
+            ApplyAppearance();
+        }
+        else
+        {
+            pendingRender = true;
+        }
+        SyncMini();
+        UpdateTrayIcon();
     }
     protected override void OnDpiChanged(DpiChangedEventArgs e)
     {
@@ -677,6 +687,8 @@ public sealed class MainForm : Form
         hotkeyRegistered = WindowsIntegration.RegisterHotKey(Handle, 1, 0x4003, (uint)Keys.U);
         statusText = IdleStatusText();
         WindowsIntegration.RoundWindow(Handle);
+        if (Interlocked.Exchange(ref pendingThemeRefresh, 0) != 0)
+            ApplySystemThemeRefresh();
     }
     protected override void WndProc(ref Message m)
     {
@@ -1046,7 +1058,7 @@ public sealed class MainForm : Form
     {
         if (disposing)
         {
-            Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
+            PresentationTheme.SystemThemeChanged -= OnSystemThemeChanged;
             renderScheduler.Dispose();
             companionBridge.Dispose();
             bluetoothCompanion.Dispose();

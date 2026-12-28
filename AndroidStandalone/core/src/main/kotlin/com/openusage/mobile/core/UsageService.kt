@@ -1,11 +1,15 @@
 package com.openusage.mobile.core
 
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.supervisorScope
@@ -42,8 +46,8 @@ class UsageService(
                         credential = credential,
                         hourlyName = "profile",
                         accountId = accountId,
-                        primary = { api.get("https://api.anthropic.com/api/oauth/usage", token, ProviderLogin.CLAUDE_HEADERS) },
-                        secondary = { api.get(ProviderLogin.CLAUDE_PROFILE, token, ProviderLogin.CLAUDE_HEADERS) },
+                        primary = { api.get("https://api.anthropic.com/api/oauth/usage", token, ProviderLogin.CLAUDE_HEADERS, it) },
+                        secondary = { api.get(ProviderLogin.CLAUDE_PROFILE, token, ProviderLogin.CLAUDE_HEADERS, it) },
                     )
                 UsageMappers.claude(usage, profile)
             }
@@ -52,7 +56,7 @@ class UsageService(
                     credential.extras[Credential.CHATGPT_ACCOUNT_ID]
                         ?.takeIf { it.isNotEmpty() }
                         ?.let { mapOf("ChatGPT-Account-Id" to it) } ?: emptyMap()
-                val body = runIo { api.get("https://chatgpt.com/backend-api/wham/usage", token, headers) }
+                val body = runIo { api.get("https://chatgpt.com/backend-api/wham/usage", token, headers, it) }
                 UsageMappers.codex(body, clock())
             }
             Provider.GROK -> {
@@ -63,8 +67,8 @@ class UsageService(
                         credential = credential,
                         hourlyName = "plan",
                         accountId = accountId,
-                        primary = { api.get("https://cli-chat-proxy.grok.com/v1/billing?format=credits", token, headers) },
-                        secondary = { api.get("https://cli-chat-proxy.grok.com/v1/settings", token, headers) },
+                        primary = { api.get("https://cli-chat-proxy.grok.com/v1/billing?format=credits", token, headers, it) },
+                        secondary = { api.get("https://cli-chat-proxy.grok.com/v1/settings", token, headers, it) },
                     )
                 UsageMappers.grok(usage, settings)
             }
@@ -89,8 +93,8 @@ class UsageService(
         credential: Credential,
         hourlyName: String,
         accountId: String?,
-        primary: () -> JsonElement,
-        secondary: () -> JsonElement,
+        primary: (HttpCancellation) -> JsonElement,
+        secondary: (HttpCancellation) -> JsonElement,
     ): Pair<JsonElement, JsonElement?> {
         val key = cacheKey(provider, credential, hourlyName, accountId)
         val cached = hourly[key]
@@ -148,7 +152,7 @@ class UsageService(
             val primary =
                 async(ioDispatcher) {
                     runCatchingProvider {
-                        runIo { api.postJson("$CLOUD_CODE/v1internal:loadCodeAssist", payload, token, headers) }
+                        runIo { api.postJson("$CLOUD_CODE/v1internal:loadCodeAssist", payload, token, headers, cancellation = it) }
                     }
                 }
             val first = withTimeoutOrNull(hedgeDelayMillis) { primary.await() }
@@ -158,7 +162,7 @@ class UsageService(
                     is ProbeResult.Failure -> {
                         if (first.error.isAuthOrForbidden()) throw first.error
                         return@supervisorScope runIo {
-                            api.postJson("$DAILY_CLOUD_CODE/v1internal:loadCodeAssist", payload, token, headers)
+                            api.postJson("$DAILY_CLOUD_CODE/v1internal:loadCodeAssist", payload, token, headers, cancellation = it)
                         }
                     }
                 }
@@ -166,7 +170,7 @@ class UsageService(
             val secondary =
                 async(ioDispatcher) {
                     runCatchingProvider {
-                        runIo { api.postJson("$DAILY_CLOUD_CODE/v1internal:loadCodeAssist", payload, token, headers) }
+                        runIo { api.postJson("$DAILY_CLOUD_CODE/v1internal:loadCodeAssist", payload, token, headers, cancellation = it) }
                     }
                 }
             val (firstDone, other) =
@@ -202,7 +206,7 @@ class UsageService(
             val daily =
                 async(ioDispatcher) {
                     runCatchingProvider {
-                        runIo { api.postJson("$DAILY_CLOUD_CODE/v1internal:retrieveUserQuotaSummary", body, token, headers) }
+                        runIo { api.postJson("$DAILY_CLOUD_CODE/v1internal:retrieveUserQuotaSummary", body, token, headers, cancellation = it) }
                     }
                 }
             val first = withTimeoutOrNull(hedgeDelayMillis) { daily.await() }
@@ -212,14 +216,14 @@ class UsageService(
                 }
                 val cloudResult =
                     runCatchingProvider {
-                        runIo { api.postJson("$CLOUD_CODE/v1internal:retrieveUserQuotaSummary", body, token, headers) }
+                        runIo { api.postJson("$CLOUD_CODE/v1internal:retrieveUserQuotaSummary", body, token, headers, cancellation = it) }
                     }
                 return@supervisorScope combineQuotaSummaries(first, cloudResult)
             }
             val cloud =
                 async(ioDispatcher) {
                     runCatchingProvider {
-                        runIo { api.postJson("$CLOUD_CODE/v1internal:retrieveUserQuotaSummary", body, token, headers) }
+                        runIo { api.postJson("$CLOUD_CODE/v1internal:retrieveUserQuotaSummary", body, token, headers, cancellation = it) }
                     }
                 }
             val dailyWon =
@@ -278,7 +282,26 @@ class UsageService(
             ProbeResult.Failure(error)
         }
 
-    private suspend fun <T> runIo(block: () -> T): T = runInterruptible(ioDispatcher) { block() }
+    private suspend fun <T> runIo(block: (HttpCancellation) -> T): T {
+        val cancellation = HttpCancellation()
+        return coroutineScope {
+            var finished = false
+            val watcher =
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        if (!finished) cancellation.cancel()
+                    }
+                }
+            try {
+                runInterruptible(ioDispatcher) { block(cancellation) }
+            } finally {
+                finished = true
+                watcher.cancel()
+            }
+        }
+    }
 
     private fun ProviderException.isAuthOrForbidden(): Boolean = statusCode == 401 || statusCode == 403
 

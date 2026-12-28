@@ -231,27 +231,57 @@ public sealed partial class ShellView
         var workSchedule = Group(page, S("Settings.Group.WorkSchedule"));
         WpfComboBox? workStartChoice = null, workEndChoice = null;
         var syncingWorkHours = false;
+        var workScheduleNotice = Text("", 11);
+        workScheduleNotice.TextWrapping = TextWrapping.Wrap;
+        workScheduleNotice.SetResourceReference(TextBlock.ForegroundProperty, "Warning");
+        workScheduleNotice.Margin = new Thickness(14, 0, 14, 10);
+        workScheduleNotice.Visibility = Visibility.Collapsed;
+        AutomationProperties.SetLiveSetting(workScheduleNotice, AutomationLiveSetting.Polite);
         var excludeWeekendsToggle = Toggle(S("Settings.ExcludeWeekends"), display.ExcludeWeekends,
             value => EditDisplay(d => d.ExcludeWeekends = value));
         workStartChoice = (WpfComboBox)Choice(S("Settings.WorkStartHour"), DisplayPreferences.WorkStartHourOptions, display.WorkStartHour, value =>
         {
             if (syncingWorkHours) return;
+            var previousEnd = store.State.Display.WorkEndHour;
             EditDisplay(d => d.SetWorkStartHour(value));
+            var updatedEnd = store.State.Display.WorkEndHour;
+            if (updatedEnd != previousEnd)
+            {
+                workScheduleNotice.Text = F("Settings.WorkSchedule.AdjustedEnd", $"{updatedEnd.ToString("00", culture)}:00");
+                workScheduleNotice.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                workScheduleNotice.Text = "";
+                workScheduleNotice.Visibility = Visibility.Collapsed;
+            }
             if (workEndChoice is not null)
             {
                 syncingWorkHours = true;
-                SelectChoice(workEndChoice, store.State.Display.WorkEndHour);
+                SelectChoice(workEndChoice, updatedEnd);
                 syncingWorkHours = false;
             }
         }, value => $"{value.ToString("00", culture)}:00");
         workEndChoice = (WpfComboBox)Choice(S("Settings.WorkEndHour"), DisplayPreferences.WorkEndHourOptions, display.WorkEndHour, value =>
         {
             if (syncingWorkHours) return;
+            var previousStart = store.State.Display.WorkStartHour;
             EditDisplay(d => d.SetWorkEndHour(value));
+            var updatedStart = store.State.Display.WorkStartHour;
+            if (updatedStart != previousStart)
+            {
+                workScheduleNotice.Text = F("Settings.WorkSchedule.AdjustedStart", $"{updatedStart.ToString("00", culture)}:00");
+                workScheduleNotice.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                workScheduleNotice.Text = "";
+                workScheduleNotice.Visibility = Visibility.Collapsed;
+            }
             if (workStartChoice is not null)
             {
                 syncingWorkHours = true;
-                SelectChoice(workStartChoice, store.State.Display.WorkStartHour);
+                SelectChoice(workStartChoice, updatedStart);
                 syncingWorkHours = false;
             }
         }, value => $"{value.ToString("00", culture)}:00");
@@ -263,6 +293,7 @@ public sealed partial class ShellView
             Row(workSchedule, S("Settings.WorkStartHour"), S("Settings.WorkStartHour.Hint"), workStartChoice),
             Row(workSchedule, S("Settings.WorkEndHour"), S("Settings.WorkEndHour.Hint"), workEndChoice),
         ];
+        workSchedule.Children.Add(workScheduleNotice);
         FrameworkElement[] workScheduleDependentControls = [excludeWeekendsToggle, workStartChoice, workEndChoice];
 
         void SyncWorkScheduleControls(bool enabled)

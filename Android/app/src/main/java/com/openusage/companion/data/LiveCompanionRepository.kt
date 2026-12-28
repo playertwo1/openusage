@@ -813,10 +813,13 @@ class LiveCompanionRepository(
             pairingInFlight.set(false)
             jobsToCancel = activeSessionJobs.toList()
             activeSessionJobs.clear()
-            sqliteStore.close()
         }
+        runCatching { snapshotFetcher.close() }
         jobsToCancel.forEach { it.cancel() }
         scope.cancel()
+        synchronized(sessionLock) {
+            sqliteStore.close()
+        }
     }
 
     private fun persistConfig() {

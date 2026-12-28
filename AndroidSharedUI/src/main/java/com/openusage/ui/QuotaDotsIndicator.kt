@@ -4,7 +4,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.semantics.SemanticsPropertyKey
@@ -15,6 +17,9 @@ import androidx.compose.ui.unit.dp
 
 val QuotaFilledDotsFractionKey = SemanticsPropertyKey<Float>("QuotaFilledDotsFraction")
 var SemanticsPropertyReceiver.quotaFilledDotsFraction by QuotaFilledDotsFractionKey
+
+val QuotaExpectedPacePercentKey = SemanticsPropertyKey<Float>("QuotaExpectedPacePercent")
+var SemanticsPropertyReceiver.quotaExpectedPacePercent by QuotaExpectedPacePercentKey
 
 /**
  * Ten-dot indicator where each circle represents 10 percentage points and the boundary dot
@@ -28,6 +33,7 @@ fun QuotaDotsIndicator(
     modifier: Modifier = Modifier,
     dotDiameter: Dp = 6.dp,
     dotSpacing: Dp = 6.dp,
+    expectedPercent: Double? = null,
 ) {
     val totalDots = 10
     val clampedPercent =
@@ -35,6 +41,12 @@ fun QuotaDotsIndicator(
             null
         } else {
             usedPercent.coerceIn(0.0, 100.0)
+        }
+    val validExpected =
+        if (isUnavailable || expectedPercent == null || !expectedPercent.isFinite() || expectedPercent <= 0.0 || expectedPercent >= 100.0) {
+            null
+        } else {
+            expectedPercent
         }
     val filledDotsEquivalent = clampedPercent?.let { (it / 10.0).toFloat() } ?: 0f
     val totalWidth = (dotDiameter * totalDots) + (dotSpacing * (totalDots - 1))
@@ -45,6 +57,9 @@ fun QuotaDotsIndicator(
                 .size(width = totalWidth, height = dotDiameter)
                 .semantics {
                     quotaFilledDotsFraction = filledDotsEquivalent
+                    if (validExpected != null) {
+                        quotaExpectedPacePercent = validExpected.toFloat()
+                    }
                 },
     ) {
         val radius = dotDiameter.toPx() / 2f
@@ -78,6 +93,27 @@ fun QuotaDotsIndicator(
                     }
                 }
             }
+        }
+
+        if (validExpected != null) {
+            val tickWidth = 2.dp.toPx()
+            val haloWidth = 3.5.dp.toPx()
+            val overhang = 2.dp.toPx()
+            val rawX = ((validExpected / 100.0) * size.width).toFloat()
+            val centerX = rawX.coerceIn(haloWidth / 2f, (size.width - haloWidth / 2f).coerceAtLeast(haloWidth / 2f))
+            val tickHeight = size.height + overhang * 2f
+            drawRoundRect(
+                color = CompanionTokens.SurfaceGrouped,
+                topLeft = Offset(centerX - haloWidth / 2f, -overhang - 0.5.dp.toPx()),
+                size = Size(haloWidth, tickHeight + 1.dp.toPx()),
+                cornerRadius = CornerRadius(haloWidth / 2f, haloWidth / 2f),
+            )
+            drawRoundRect(
+                color = CompanionTokens.TextPrimary,
+                topLeft = Offset(centerX - tickWidth / 2f, -overhang),
+                size = Size(tickWidth, tickHeight),
+                cornerRadius = CornerRadius(tickWidth / 2f, tickWidth / 2f),
+            )
         }
     }
 }

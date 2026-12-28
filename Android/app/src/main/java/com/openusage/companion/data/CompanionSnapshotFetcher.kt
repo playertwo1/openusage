@@ -6,6 +6,7 @@ import android.net.NetworkCapabilities
 import com.openusage.companion.network.BluetoothCompanionClient
 import com.openusage.companion.network.BluetoothSnapshotResult
 import com.openusage.companion.network.CompanionApiClient
+import com.openusage.companion.network.CompanionCallCancellation
 import com.openusage.companion.network.LanCompanionClient
 import com.openusage.companion.network.LanSnapshotResult
 import com.openusage.companion.network.RemoteSnapshotResult
@@ -13,18 +14,20 @@ import com.openusage.companion.security.SecretVault
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
-import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
+import java.io.Closeable
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 
 data class SnapshotFetchRequest(
     val hostUrl: String,
@@ -81,8 +84,19 @@ class CompanionSnapshotFetcher(
     private val isWifiConnected: () -> Boolean = { true },
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val hedgeDelayMs: Long = DEFAULT_HEDGE_DELAY_MS,
-) {
-    private val blockingProbeScope = CoroutineScope(SupervisorJob() + ioDispatcher)
+) : Closeable {
+    @Volatile
+    private var closed = false
+    private val activeCancellations = Collections.newSetFromMap(ConcurrentHashMap<CompanionCallCancellation, Boolean>())
+
+    override fun close() {
+        closed = true
+        val toCancel = activeCancellations.toList()
+        activeCancellations.clear()
+        for (cancellation in toCancel) {
+            cancellation.cancel()
+        }
+    }
 
     private sealed interface ChannelProbeResult {
         data class Success(
@@ -184,7 +198,7 @@ class CompanionSnapshotFetcher(
                         lanTokens = lanTokens,
                         bluetoothToken = bluetoothToken,
                         tailscaleToken = tailscaleToken,
-                        cancellableBlockingIo = false,
+                        interruptOnCancel = false,
                     )
             ) {
                 is ChannelProbeResult.Success ->
@@ -224,11 +238,14 @@ class CompanionSnapshotFetcher(
             val results = Channel<Pair<ActiveChannel, ChannelProbeResult>>(capacity = channels.size)
             val primaryDeferred = CompletableDeferred<ChannelProbeResult>()
             val activeJobs = mutableListOf<Job>()
+            val activeProbeCancellations = mutableListOf<CompanionCallCancellation>()
 
             fun launchProbe(
                 channel: ActiveChannel,
                 isPrimary: Boolean,
             ) {
+                val probeCancellation = CompanionCallCancellation()
+                activeProbeCancellations += probeCancellation
                 val job =
                     launch(ioDispatcher) {
                         val probeResult =
@@ -238,7 +255,8 @@ class CompanionSnapshotFetcher(
                                 lanTokens = lanTokens,
                                 bluetoothToken = bluetoothToken,
                                 tailscaleToken = tailscaleToken,
-                                cancellableBlockingIo = true,
+                                interruptOnCancel = true,
+                                externalCancellation = probeCancellation,
                             )
                         if (isPrimary) {
                             primaryDeferred.complete(probeResult)
@@ -295,8 +313,16 @@ class CompanionSnapshotFetcher(
 
                 aggregateFailures(channels, failuresByChannel, credentials)
             } finally {
-                for (job in activeJobs) {
-                    job.cancel()
+                withContext(NonCancellable) {
+                    for (c in activeProbeCancellations) {
+                        c.cancel()
+                    }
+                    for (job in activeJobs) {
+                        job.cancel()
+                    }
+                    for (job in activeJobs) {
+                        job.join()
+                    }
                 }
                 results.close()
             }
@@ -308,16 +334,15 @@ class CompanionSnapshotFetcher(
         lanTokens: List<String>,
         bluetoothToken: String?,
         tailscaleToken: String?,
-        cancellableBlockingIo: Boolean,
+        interruptOnCancel: Boolean,
+        externalCancellation: CompanionCallCancellation? = null,
     ): ChannelProbeResult =
         when (channel) {
             ActiveChannel.WIFI -> {
                 // LAN errors are unauthenticated, so they never mark the phone as revoked.
                 val lanRes =
-                    if (cancellableBlockingIo) {
-                        runCancellableBlockingIo { lanClient!!.fetchSnapshot(request.hostId, lanTokens) }
-                    } else {
-                        lanClient!!.fetchSnapshot(request.hostId, lanTokens)
+                    runCancellableIo(interruptOnCancel, externalCancellation) { cancellation ->
+                        lanClient!!.fetchSnapshot(request.hostId, lanTokens, cancellation)
                     }
                 when (lanRes) {
                     is LanSnapshotResult.Success ->
@@ -392,10 +417,8 @@ class CompanionSnapshotFetcher(
 
             ActiveChannel.TAILSCALE -> {
                 val remote =
-                    if (cancellableBlockingIo) {
-                        runCancellableBlockingIo { api.fetchSnapshot(request.hostUrl, tailscaleToken!!) }
-                    } else {
-                        api.fetchSnapshot(request.hostUrl, tailscaleToken!!)
+                    runCancellableIo(interruptOnCancel, externalCancellation) { cancellation ->
+                        api.fetchSnapshot(request.hostUrl, tailscaleToken!!, cancellation)
                     }
                 when (remote) {
                     is RemoteSnapshotResult.Success ->
@@ -421,27 +444,38 @@ class CompanionSnapshotFetcher(
             ActiveChannel.LAST_READING -> ChannelProbeResult.Failure()
         }
 
-    private suspend fun <T> runCancellableBlockingIo(block: () -> T): T =
-        suspendCancellableCoroutine { cont ->
-            val task =
-                blockingProbeScope.launch(ioDispatcher) {
-                    try {
-                        val result = runInterruptible { block() }
-                        if (cont.isActive) {
-                            cont.resume(result)
-                        }
-                    } catch (_: CancellationException) {
-                        // Cancelled by caller; continuation is already cancelled.
-                    } catch (t: Throwable) {
-                        if (cont.isActive) {
-                            cont.resumeWithException(t)
-                        }
-                    }
-                }
-            cont.invokeOnCancellation {
-                task.cancel()
-            }
+    private suspend fun <T> runCancellableIo(
+        interruptOnCancel: Boolean,
+        externalCancellation: CompanionCallCancellation? = null,
+        block: (CompanionCallCancellation) -> T,
+    ): T {
+        if (closed) throw CancellationException("CompanionSnapshotFetcher is closed")
+        val cancellation = externalCancellation ?: CompanionCallCancellation()
+        activeCancellations.add(cancellation)
+        if (closed) {
+            activeCancellations.remove(cancellation)
+            cancellation.cancel()
+            throw CancellationException("CompanionSnapshotFetcher is closed")
         }
+        val handle =
+            currentCoroutineContext().job.invokeOnCompletion { cause ->
+                if (cause != null) {
+                    cancellation.cancel()
+                }
+            }
+        return try {
+            withContext(ioDispatcher) {
+                if (interruptOnCancel) {
+                    runInterruptible { block(cancellation) }
+                } else {
+                    block(cancellation)
+                }
+            }
+        } finally {
+            handle.dispose()
+            activeCancellations.remove(cancellation)
+        }
+    }
 
     private fun aggregateFailures(
         channels: List<ActiveChannel>,
