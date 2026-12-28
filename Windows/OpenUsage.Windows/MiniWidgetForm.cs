@@ -30,12 +30,26 @@ public sealed class MiniWidgetForm : Form
     internal System.Windows.Controls.UserControl? AlertView => alert.CurrentView;
     internal int QueuedAlertCount => alertQueue.Count;
     internal bool IsAlertVisible => alert.Visible;
+    internal bool IsFlyoutVisible => flyout.Visible;
+    internal bool IsFlyoutKeyboardFocused => flyout.HasKeyboardFocus;
+    internal Rectangle FlyoutBounds => flyout.Bounds;
+    internal MiniFlyoutView FlyoutView => flyout.View;
+    internal int WidgetCreateParamsExStyle => CreateParams.ExStyle;
+    internal int FlyoutCreateParamsExStyle => flyout.CreateParamsExStyle;
+    internal int AlertCreateParamsExStyle => alert.CreateParamsExStyle;
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal Func<Rectangle>? WorkingAreaOverride { get; set; }
     internal DateTimeOffset? LastUpdated => updated;
     internal void SimulateAlertTimeout() => alert.TriggerTimeout();
+    internal void SimulateLeaveTick() => OnLeaveTick();
+    internal void SimulateFlyoutDeactivate() => flyout.HandleDeactivate();
     public event Action? OpenRequested;
     public event Action? RefreshRequested;
     public event Action? HideRequested;
     public event Action<Action<DisplayPreferences>>? PreferenceChanged;
+    public event Action<Account>? SignInAgainRequested;
+    public event Action<IReadOnlySet<Guid>>? RefreshAccountsRequested;
+    public event Action? ManageRequested;
 
     public MiniWidgetForm(AccountStore store)
     {
@@ -44,32 +58,54 @@ public sealed class MiniWidgetForm : Form
         FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; AutoScaleMode = AutoScaleMode.Dpi;
         BackColor = Color.FromArgb(0, 0, 0);
         Controls.Add(new ElementHost { Dock = DockStyle.Fill, Child = view, BackColor = BackColor });
-        flyout = new FlyoutForm(store);
+        flyout = new FlyoutForm(store, WidgetWorkingArea);
         alert.Clicked += () => { ClearAlertQueue(); alert.Hide(); OpenRequested?.Invoke(); };
         alert.Expired += OnAlertExpired;
         flyout.OpenRequested += () => { flyout.Hide(); OpenRequested?.Invoke(); };
+        flyout.SignInAgainRequested += account => { flyout.Hide(); if (SignInAgainRequested is not null) SignInAgainRequested.Invoke(account); else OpenRequested?.Invoke(); };
+        flyout.RefreshAccountsRequested += ids => { flyout.Hide(); if (RefreshAccountsRequested is not null) RefreshAccountsRequested.Invoke(ids); else RefreshRequested?.Invoke(); };
+        flyout.ManageRequested += () => { flyout.Hide(); if (ManageRequested is not null) ManageRequested.Invoke(); else OpenRequested?.Invoke(); };
+        flyout.RefreshRequested += () => RefreshRequested?.Invoke();
+        flyout.CloseRequested += CloseFlyoutFromKeyboard;
         flyout.ContentChanged += () => { if (flyout.Visible) PositionFlyout(); };
         flyout.VisibleChanged += (_, _) => { if (flyout.Visible) leave.Start(); else leave.Stop(); };
         view.PressStarted += BeginDrag;
         view.CollapseRequested += ToggleCollapsed;
+        view.FlyoutRequested += () => ShowFlyout(focus: true);
+        view.FlyoutCloseRequested += () =>
+        {
+            if (!flyout.Visible) return false;
+            flyout.Hide();
+            return true;
+        };
         view.HoverStarted += () => { if (!flyout.Visible && DateTime.UtcNow >= suppressHoverUntil) { hover.Stop(); hover.Start(); } };
         hover.Tick += (_, _) => { hover.Stop(); if (Bounds.Contains(Cursor.Position)) ShowFlyout(); };
-        leave.Tick += (_, _) =>
-        {
-            if (!flyout.Visible) { leave.Stop(); return; }
-            if (!Bounds.Contains(Cursor.Position) && !flyout.Bounds.Contains(Cursor.Position))
-            {
-                flyout.Hide();
-                leave.Stop();
-            }
-        };
+        leave.Tick += (_, _) => OnLeaveTick();
         menuSignature = MenuSignature(store.State.Display);
         view.ContextMenu = BuildMenu();
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaysChanged;
     }
 
     protected override bool ShowWithoutActivation => true;
-    protected override CreateParams CreateParams { get { var p = base.CreateParams; p.ExStyle |= 0x08000000 | 0x00000080; return p; } }
+    protected override CreateParams CreateParams { get { var p = base.CreateParams; p.ExStyle |= 0x00000080; return p; } }
+
+    private void OnLeaveTick()
+    {
+        if (!flyout.Visible) { leave.Stop(); return; }
+        if (flyout.HasKeyboardFocus) return;
+        if (!Bounds.Contains(Cursor.Position) && !flyout.Bounds.Contains(Cursor.Position))
+        {
+            flyout.Hide();
+            leave.Stop();
+        }
+    }
+
+    private void CloseFlyoutFromKeyboard()
+    {
+        var wasFocused = flyout.HasKeyboardFocus;
+        flyout.Hide();
+        if (wasFocused && Visible && !IsDisposed) Activate();
+    }
 
     internal void InvalidateSignatures()
     {
@@ -86,14 +122,16 @@ public sealed class MiniWidgetForm : Form
     }
 
     public void Render(IReadOnlyDictionary<Guid, AccountStatus> statuses, string statusText)
+        => Render(statuses, statusText, DateTimeOffset.UtcNow);
+
+    internal void Render(IReadOnlyDictionary<Guid, AccountStatus> statuses, string statusText, DateTimeOffset now)
     {
         var display = store.State.Display;
         var opacity = display.SoftTransparency && !System.Windows.SystemParameters.HighContrast ? .90 : 1;
         if (Opacity != opacity) Opacity = opacity;
-        rows = MiniRow.Build(store, statuses);
-        updated = store.State.Accounts
-            .Where(a => store.IsEnabled(a.Id))
-            .Select(a => statuses.GetValueOrDefault(a.Id)?.FetchedAt)
+        rows = AmbientProjection.BuildRows(store, statuses, now);
+        updated = rows
+            .Select(r => r.FetchedAt)
             .Where(t => t.HasValue)
             .DefaultIfEmpty(null)
             .Max();
@@ -123,7 +161,12 @@ public sealed class MiniWidgetForm : Form
             placementSignature = nextPlacementSignature;
             Place(Visible || display.MiniWidget);
         }
-        if (flyout.Visible) flyout.Render(rows, updated, status);
+        if (flyout.Visible)
+        {
+            var area = WidgetWorkingArea();
+            flyout.Render(rows, updated, status, area);
+            PositionFlyout(area);
+        }
     }
 
     // Sizes the window to its content and puts it back inside the work area.
@@ -165,18 +208,27 @@ public sealed class MiniWidgetForm : Form
         DisplayPreferences display, Screen? screen, int dpi) =>
         (display.MiniMonitor, display.MiniX, display.MiniY, display.MiniCollapsed, display.MiniWidget, dpi, screen?.DeviceName, screen?.WorkingArea ?? Rectangle.Empty);
 
-    private static string BuildContentSignature(IReadOnlyList<MiniRow> rows, DisplayPreferences display, MiniDockEdges dockedEdges, int dpi)
+    internal static string BuildContentSignature(IReadOnlyList<MiniRow> rows, DisplayPreferences display, MiniDockEdges dockedEdges, int dpi)
     {
         const char field = '\u001f';
         const char record = '\u001e';
+        var culture = AppStrings.CultureFor(display);
         var sb = new StringBuilder(256);
         sb.Append(AppStrings.ResolveLanguage(display.Language)).Append(field)
           .Append((int)display.Usage).Append(field)
           .Append(display.TextSize).Append(field)
           .Append(display.MiniCollapsed ? '1' : '0').Append(field)
           .Append(display.MiniVertical ? '1' : '0').Append(field)
+          .Append(display.FavoritesOnly ? '1' : '0').Append(field)
+          .Append(display.UnifyAccounts ? '1' : '0').Append(field)
+          .Append(display.HideAccountNames ? '1' : '0').Append(field)
+          .Append((int)display.RefreshInterval).Append(field)
           .Append(display.WarningLeft).Append(field)
           .Append(display.CriticalLeft).Append(field)
+          .Append(display.WorkScheduleEnabled ? '1' : '0').Append(field)
+          .Append(display.ExcludeWeekends ? '1' : '0').Append(field)
+          .Append(display.WorkStartHour).Append(field)
+          .Append(display.WorkEndHour).Append(field)
           .Append((int)dockedEdges).Append(field)
           .Append(System.Windows.SystemParameters.HighContrast ? '1' : '0').Append(field)
           .Append(PresentationTheme.SystemThemeVersion).Append(field)
@@ -202,7 +254,15 @@ public sealed class MiniWidgetForm : Form
               .Append((int)row.Account.Kind).Append(field)
               .Append(row.Short).Append(field)
               .Append(row.Alert).Append(field)
-              .Append(row.Pace?.RunsOut == true ? '1' : '0').Append(field);
+              .Append(row.Pace?.RunsOut == true ? '1' : '0').Append(field)
+              .Append(row.Error ?? "").Append(field)
+              .Append(row.NeedsReauth ? '1' : '0').Append(field)
+              .Append(row.IsStale ? '1' : '0').Append(field)
+              .Append(row.FetchedAt is DateTimeOffset fetched ? fetched.ToLocalTime().ToString("HH:mm", culture) : "").Append(field)
+              .Append(row.Unified?.Count ?? 0).Append(field)
+              .Append(row.ErrorCount).Append(field)
+              .Append(row.NeedsReauthCount).Append(field)
+              .Append(row.StaleCount).Append(field);
             AppendMetric(sb, row.Session, display);
             sb.Append(field);
             AppendMetric(sb, row.Weekly, display);
@@ -358,13 +418,29 @@ public sealed class MiniWidgetForm : Form
     }
 
     // Opens beside the widget on whichever side has room, always inside the work area.
-    public void ShowFlyout()
+    public void ShowFlyout(bool focus = false)
     {
         ClearAlertQueue();
         alert.Hide();
-        flyout.Render(rows, updated, status);
-        PositionFlyout();
-        flyout.Show();
+        var now = DateTimeOffset.UtcNow;
+        var display = store.State.Display;
+        var currentRows = rows.Select(r =>
+            r.FetchedAt is DateTimeOffset fetched
+                ? r with { IsStale = r.IsStale || display.IsStale(fetched, now) }
+                : r).ToList();
+        var area = WidgetWorkingArea();
+        flyout.Render(currentRows, updated, status, area);
+        PositionFlyout(area);
+        if (focus)
+        {
+            flyout.Show();
+            flyout.FocusContent();
+        }
+        else
+        {
+            flyout.ClearKeyboardFocus();
+            flyout.Show();
+        }
         leave.Start();
     }
 
@@ -417,11 +493,13 @@ public sealed class MiniWidgetForm : Form
         }
     }
 
-    private void PositionFlyout() => PositionBeside(flyout);
+    private Rectangle WidgetWorkingArea() => WorkingAreaOverride?.Invoke() ?? Screen.FromRectangle(Bounds).WorkingArea;
 
-    private void PositionBeside(Form popup)
+    private void PositionFlyout(Rectangle? workingArea = null) => PositionBeside(flyout, workingArea);
+
+    private void PositionBeside(Form popup, Rectangle? workingArea = null)
     {
-        var area = Screen.FromRectangle(Bounds).WorkingArea; var size = popup.Size;
+        var area = workingArea ?? WidgetWorkingArea(); var size = popup.Size;
         var display = store.State.Display;
         var edges = display.MiniCollapsed ? SavedDockEdges(display, area, Size, DeviceDpi / 96d) : MiniDockEdges.None;
         var vertical = MiniWidgetView.VerticalFor(display, edges);
@@ -454,6 +532,7 @@ public sealed class MiniWidgetForm : Form
         menu.Items.Add(Item(AppStrings.Get("Mini.Menu.LockPosition", display), () => PreferenceChanged?.Invoke(d => d.MiniLocked = !d.MiniLocked), display.MiniLocked));
         menu.Items.Add(Item(AppStrings.Get("Mini.Menu.VerticalLayout", display), () => PreferenceChanged?.Invoke(d => d.MiniVertical = !d.MiniVertical), display.MiniVertical));
         menu.Items.Add(new System.Windows.Controls.Separator());
+        menu.Items.Add(Item(AppStrings.Get("Mini.Menu.ShowFlyout", display), () => ShowFlyout(focus: true)));
         menu.Items.Add(Item(AppStrings.Get("Mini.Menu.OpenApp", display), () => OpenRequested?.Invoke()));
         menu.Items.Add(Item(AppStrings.Get("Mini.Menu.RefreshNow", display), () => RefreshRequested?.Invoke()));
         menu.Items.Add(new System.Windows.Controls.Separator());
@@ -470,41 +549,85 @@ public sealed class MiniWidgetForm : Form
 
     private sealed record PendingAlert(ProviderKind Kind, string Title, string Text, UsageAlertSeverity Severity);
 
-    // The hover flyout is its own non-activating window so it never takes focus from what the user is doing.
+    // The flyout shows without stealing focus on hover, and accepts keyboard focus when explicitly activated.
     private sealed class FlyoutForm : Form
     {
         private readonly AccountStore store;
+        private readonly Func<Rectangle> workingAreaProvider;
         private readonly MiniFlyoutView content = new();
+        private readonly ElementHost host;
+        private bool keyboardFocusActive;
+        public MiniFlyoutView View => content;
+        public bool HasKeyboardFocus => ContainsFocus || keyboardFocusActive;
+        public int CreateParamsExStyle => CreateParams.ExStyle;
         public event Action? OpenRequested;
+        public event Action? RefreshRequested;
         public event Action? ContentChanged;
-        public FlyoutForm(AccountStore store)
+        public event Action<Account>? SignInAgainRequested;
+        public event Action<IReadOnlySet<Guid>>? RefreshAccountsRequested;
+        public event Action? ManageRequested;
+        public event Action? CloseRequested;
+        public FlyoutForm(AccountStore store, Func<Rectangle> workingAreaProvider)
         {
             this.store = store;
+            this.workingAreaProvider = workingAreaProvider;
             FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; AutoScaleMode = AutoScaleMode.Dpi;
             BackColor = Color.FromArgb(0x20, 0x20, 0x20);
-            Controls.Add(new ElementHost { Dock = DockStyle.Fill, Child = content, BackColor = BackColor });
+            host = new ElementHost { Dock = DockStyle.Fill, Child = content, BackColor = BackColor };
+            Controls.Add(host);
             content.OpenRequested += () => OpenRequested?.Invoke();
-            content.ContentChanged += () => { FitContent(); ContentChanged?.Invoke(); };
+            content.SignInAgainRequested += account => SignInAgainRequested?.Invoke(account);
+            content.RefreshAccountsRequested += ids => RefreshAccountsRequested?.Invoke(ids);
+            content.ManageRequested += () => ManageRequested?.Invoke();
+            content.RefreshRequested += () => RefreshRequested?.Invoke();
+            content.CloseRequested += () => CloseRequested?.Invoke();
+            content.ContentChanged += () => { FitContent(workingAreaProvider()); ContentChanged?.Invoke(); };
+            Deactivate += (_, _) => HandleDeactivate();
+            VisibleChanged += (_, _) => { if (!Visible) keyboardFocusActive = false; };
         }
         protected override bool ShowWithoutActivation => true;
-        protected override CreateParams CreateParams { get { var p = base.CreateParams; p.ExStyle |= 0x08000000 | 0x00000080; return p; } }
-        public void Render(IReadOnlyList<MiniRow> rows, DateTimeOffset? updated, string status)
+        protected override CreateParams CreateParams { get { var p = base.CreateParams; p.ExStyle |= 0x00000080; return p; } }
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == Keys.Escape)
+            {
+                CloseRequested?.Invoke();
+                return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+        public void FocusContent()
+        {
+            keyboardFocusActive = true;
+            Activate();
+            host.Focus();
+            content.FocusFirst();
+        }
+        public void ClearKeyboardFocus() => keyboardFocusActive = false;
+        public void HandleDeactivate()
+        {
+            var wasFocused = HasKeyboardFocus;
+            keyboardFocusActive = false;
+            if (Visible && wasFocused) Hide();
+        }
+        public void Render(IReadOnlyList<MiniRow> rows, DateTimeOffset? updated, string status, Rectangle? workingArea = null)
         {
             content.Render(store, rows, updated, status);
-            FitContent();
+            FitContent(workingArea ?? workingAreaProvider());
         }
-        private void FitContent()
+        private void FitContent(Rectangle workingArea)
         {
             var dpiScale = DeviceDpi / 96d;
             var textScale = store.State.Display.TextSize / 100d;
-            var workingArea = Screen.FromPoint(Cursor.Position).WorkingArea;
-            content.MaxHeight = Math.Max(1, (workingArea.Height - 16) / (dpiScale * textScale));
-            content.MaxWidth = Math.Max(1, (workingArea.Width - 16) / (dpiScale * textScale));
+            var maxPixelWidth = Math.Max(1, workingArea.Width - 16);
+            var maxPixelHeight = Math.Max(1, workingArea.Height - 16);
+            content.MaxHeight = Math.Max(1, maxPixelHeight / (dpiScale * textScale));
+            content.MaxWidth = Math.Max(1, maxPixelWidth / (dpiScale * textScale));
             content.UpdateLayout();
             content.InvalidateMeasure();
             content.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
-            var width = Math.Min(workingArea.Width - 16, (int)Math.Ceiling(content.DesiredSize.Width * dpiScale));
-            var height = Math.Min(workingArea.Height - 16, (int)Math.Ceiling(content.DesiredSize.Height * dpiScale));
+            var width = Math.Min(maxPixelWidth, (int)Math.Ceiling(content.DesiredSize.Width * dpiScale));
+            var height = Math.Min(maxPixelHeight, (int)Math.Ceiling(content.DesiredSize.Height * dpiScale));
             ClientSize = new Size(Math.Max(1, width), Math.Max(1, height));
             using var path = RoundedPath(new Rectangle(0, 0, Width, Height), (int)Math.Round(8 * dpiScale * textScale)); ReplaceRegion(this, path);
         }
@@ -532,6 +655,7 @@ public sealed class MiniWidgetForm : Form
             Expired?.Invoke();
         }
         public System.Windows.Controls.UserControl? CurrentView { get; private set; }
+        public int CreateParamsExStyle => CreateParams.ExStyle;
         protected override bool ShowWithoutActivation => true;
         protected override CreateParams CreateParams { get { var p = base.CreateParams; p.ExStyle |= 0x08000000 | 0x00000080; return p; } }
         public void Present(ProviderKind kind, string title, string text, UsageAlertSeverity severity, DisplayPreferences display)

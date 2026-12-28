@@ -209,4 +209,126 @@ class CompanionScreenshotsTest {
         composeRule.onRoot().captureRoboImage(pairingBusyTarget)
         assertTrue(pairingBusyTarget.exists() && pairingBusyTarget.length() > 0)
     }
+
+    @Test
+    fun capturePairingFormStatesScreenshots() {
+        val discoveredHost = com.openusage.companion.network.DiscoveredBluetoothHost(
+            address = "AA:BB:CC:DD:EE:01",
+            displayName = "Notebook Windows",
+        )
+        data class PairingScreenshotSpec(
+            val fileName: String,
+            val route: CompanionRoute,
+            val uiState: com.openusage.companion.data.CompanionUiState,
+            val width: Dp = 412.dp,
+            val height: Dp = 915.dp,
+            val fontScale: Float = 1.0f,
+        )
+
+        val baseUnpaired = com.openusage.companion.data.CompanionUiState(
+            isPaired = false,
+            demoMode = false,
+            hostUrl = "",
+            hostId = "",
+            bluetoothDeviceAddress = "",
+            bluetoothHostLabel = "",
+            connectionOnline = false,
+            snapshot = null,
+        )
+
+        val specs = listOf(
+            PairingScreenshotSpec(
+                fileName = "11-pairing-blank-prerequisite.png",
+                route = CompanionRoute.Pairing,
+                uiState = baseUnpaired,
+            ),
+            PairingScreenshotSpec(
+                fileName = "12-pairing-error.png",
+                route = CompanionRoute.Pairing,
+                uiState = baseUnpaired.copy(
+                    hostUrl = "https://seu-pc.sua-rede.ts.net",
+                    pairingError = "Informe o código exibido no OpenUsage do Windows.",
+                ),
+            ),
+            PairingScreenshotSpec(
+                fileName = "13-pairing-320dp-font2x.png",
+                route = CompanionRoute.Pairing,
+                uiState = baseUnpaired,
+                width = 320.dp,
+                height = 740.dp,
+                fontScale = 2.0f,
+            ),
+            PairingScreenshotSpec(
+                fileName = "14-ble-pairing-scanning.png",
+                route = CompanionRoute.BluetoothPairing,
+                uiState = baseUnpaired.copy(
+                    isScanningBluetooth = true,
+                ),
+            ),
+            PairingScreenshotSpec(
+                fileName = "15-ble-pairing-error.png",
+                route = CompanionRoute.BluetoothPairing,
+                uiState = baseUnpaired.copy(
+                    bluetoothDeviceAddress = discoveredHost.address,
+                    bluetoothHostLabel = discoveredHost.displayName,
+                    discoveredBluetoothHosts = listOf(discoveredHost),
+                    bluetoothError = "Código Bluetooth expirado ou inválido.",
+                ),
+            ),
+            PairingScreenshotSpec(
+                fileName = "16-ble-pairing-busy.png",
+                route = CompanionRoute.BluetoothPairing,
+                uiState = baseUnpaired.copy(
+                    isPairing = true,
+                    bluetoothDeviceAddress = discoveredHost.address,
+                    bluetoothHostLabel = discoveredHost.displayName,
+                    discoveredBluetoothHosts = listOf(discoveredHost),
+                ),
+            ),
+            PairingScreenshotSpec(
+                fileName = "17-ble-pairing-320dp-font2x.png",
+                route = CompanionRoute.BluetoothPairing,
+                uiState = baseUnpaired.copy(
+                    isScanningBluetooth = true,
+                ),
+                width = 320.dp,
+                height = 740.dp,
+                fontScale = 2.0f,
+            ),
+        )
+
+        var activeSpec by mutableStateOf(specs.first())
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(
+                    density = baseDensity.density,
+                    fontScale = activeSpec.fontScale,
+                ),
+            ) {
+                CompanionTheme {
+                    key(activeSpec.fileName) {
+                        Box(modifier = Modifier.size(activeSpec.width, activeSpec.height)) {
+                            CompanionApp(
+                                uiState = activeSpec.uiState,
+                                onEvent = {},
+                                initialRoute = activeSpec.route,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        for (spec in specs) {
+            composeRule.runOnUiThread {
+                activeSpec = spec
+            }
+            composeRule.waitForIdle()
+            val target = outputFile(spec.fileName)
+            composeRule.onRoot().captureRoboImage(target)
+            assertTrue("Expected non-empty screenshot ${spec.fileName}", target.exists() && target.length() > 0)
+        }
+    }
 }

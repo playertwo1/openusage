@@ -1,9 +1,14 @@
 package com.openusage.mobile.core
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class UsageTest {
     private fun json(text: String) = parseJson(text)
@@ -93,7 +98,7 @@ class UsageTest {
     }
 
     @Test
-    fun serviceSendsProviderHeaders() {
+    fun serviceSendsProviderHeaders() = runBlocking {
         val http = FakeHttp()
             .on("https://chatgpt.com/backend-api/wham/usage", body = """{"rate_limit":{"primary_window":{"used_percent":1,"limit_window_seconds":18000}}}""")
             .on("https://cli-chat-proxy.grok.com/v1/billing", body = """{"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":1,"end":2}}}""")
@@ -109,22 +114,26 @@ class UsageTest {
 
     @Test
     fun httpErrorsBecomeFriendlyMessages() {
-        val http = FakeHttp().on("https://api.anthropic.com/api/oauth/usage", status = 401, body = """{"error":"secret details"}""")
-        val error = assertThrows(ProviderException::class.java) { UsageService(ProviderApi(http)).fetch(Provider.CLAUDE, Credential("t")) }
+        val http = FakeHttp()
+            .on("https://api.anthropic.com/api/oauth/usage", status = 401, body = """{"error":"secret details"}""")
+            .on(ProviderLogin.CLAUDE_PROFILE, status = 200, body = """{"organization":{"organization_type":"claude_max"}}""")
+        val error = assertThrows(ProviderException::class.java) {
+            runBlocking { UsageService(ProviderApi(http)).fetch(Provider.CLAUDE, Credential("t")) }
+        }
         assertEquals(401, error.statusCode)
         assertEquals("Sessão expirada. Entre de novo para atualizar esta conta.", error.message)
     }
 
     @Test
-    fun hourlyCacheReusesAccountIdKeyAcrossTokenRotationsAndFallsBackToIdentity() {
+    fun hourlyCacheReusesAccountIdKeyAcrossTokenRotationsAndFallsBackToIdentity() = runBlocking {
         var now = 1_000_000L
-        var profileCalls = 0
+        val profileCalls = AtomicInteger(0)
         val claudeUsage = """{"five_hour":{"utilization":12}}"""
         val claudeProfile = """{"organization":{"organization_type":"claude_max","rate_limit_tier":"default_claude_max_5x"}}"""
         val http = FakeHttp()
             .on("https://api.anthropic.com/api/oauth/usage", body = claudeUsage)
             .on(ProviderLogin.CLAUDE_PROFILE) {
-                profileCalls++
+                profileCalls.incrementAndGet()
                 HttpResponse(200, claudeProfile)
             }
         val service = UsageService(ProviderApi(http)) { now }
@@ -133,19 +142,19 @@ class UsageTest {
         val second = service.fetch(Provider.CLAUDE, Credential("tok-2"), accountId = "acct-1")
         assertEquals("Max 5x", first.plan)
         assertEquals("Max 5x", second.plan)
-        assertEquals(1, profileCalls)
+        assertEquals(1, profileCalls.get())
         assertEquals(1, service.hourlyCacheSize)
 
         // Fallback to Credential.IDENTITY when accountId is omitted.
         val identity = mapOf(Credential.IDENTITY to "user@example.com")
         service.fetch(Provider.CLAUDE, Credential("tok-a", extras = identity))
         service.fetch(Provider.CLAUDE, Credential("tok-b", extras = identity))
-        assertEquals(2, profileCalls)
+        assertEquals(2, profileCalls.get())
         assertEquals(2, service.hourlyCacheSize)
     }
 
     @Test
-    fun hourlyCachePrunesExpiredEntriesOnUpdate() {
+    fun hourlyCachePrunesExpiredEntriesOnUpdate() = runBlocking {
         var now = 1_000_000L
         val claudeUsage = """{"five_hour":{"utilization":12}}"""
         val claudeProfile = """{"organization":{"organization_type":"claude_max","rate_limit_tier":"default_claude_max_5x"}}"""
@@ -164,18 +173,18 @@ class UsageTest {
     }
 
     @Test
-    fun forgetAccountRemovesOnlyThatAccountsCachedEntries() {
-        var claudeProfileCalls = 0
-        var grokPlanCalls = 0
+    fun forgetAccountRemovesOnlyThatAccountsCachedEntries() = runBlocking {
+        val claudeProfileCalls = AtomicInteger(0)
+        val grokPlanCalls = AtomicInteger(0)
         val http = FakeHttp()
             .on("https://api.anthropic.com/api/oauth/usage", body = """{"five_hour":{"utilization":12}}""")
             .on(ProviderLogin.CLAUDE_PROFILE) {
-                claudeProfileCalls++
+                claudeProfileCalls.incrementAndGet()
                 HttpResponse(200, """{"organization":{"organization_type":"claude_max","rate_limit_tier":"default_claude_max_5x"}}""")
             }
             .on("https://cli-chat-proxy.grok.com/v1/billing", body = """{"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":1,"end":2}}}""")
             .on("https://cli-chat-proxy.grok.com/v1/settings") {
-                grokPlanCalls++
+                grokPlanCalls.incrementAndGet()
                 HttpResponse(200, """{"subscription_tier_display":"SuperGrok"}""")
             }
         val service = UsageService(ProviderApi(http)) { 1_000_000L }
@@ -190,10 +199,186 @@ class UsageTest {
 
         // acct-2 stays cached; acct-1 re-queries both endpoints.
         service.fetch(Provider.CLAUDE, Credential("tok-2"), accountId = "acct-2")
-        assertEquals(2, claudeProfileCalls)
+        assertEquals(2, claudeProfileCalls.get())
         service.fetch(Provider.CLAUDE, Credential("tok-1"), accountId = "acct-1")
         service.fetch(Provider.GROK, Credential("tok-1"), accountId = "acct-1")
-        assertEquals(3, claudeProfileCalls)
-        assertEquals(2, grokPlanCalls)
+        assertEquals(3, claudeProfileCalls.get())
+        assertEquals(2, grokPlanCalls.get())
+    }
+
+    @Test
+    fun claudeFetchesUsageAndProfileConcurrentlyOnCacheMiss() = runBlocking {
+        val bothRunning = CountDownLatch(2)
+        val http = FakeHttp()
+            .on("https://api.anthropic.com/api/oauth/usage") {
+                bothRunning.countDown()
+                assertTrue("Usage and profile must overlap concurrently", bothRunning.await(2, TimeUnit.SECONDS))
+                HttpResponse(200, """{"five_hour":{"utilization":25}}""")
+            }
+            .on(ProviderLogin.CLAUDE_PROFILE) {
+                bothRunning.countDown()
+                assertTrue("Profile and usage must overlap concurrently", bothRunning.await(2, TimeUnit.SECONDS))
+                HttpResponse(200, """{"organization":{"organization_type":"claude_max","rate_limit_tier":"default_claude_max_5x"}}""")
+            }
+        val service = UsageService(ProviderApi(http))
+        val snapshot = service.fetch(Provider.CLAUDE, Credential("tok"), accountId = "acct-concurrent")
+        assertEquals("Max 5x", snapshot.plan)
+        assertEquals(25.0, snapshot.metrics.first().value, 0.0)
+    }
+
+    @Test
+    fun grokFetchesBillingAndSettingsConcurrentlyOnCacheMiss() = runBlocking {
+        val bothRunning = CountDownLatch(2)
+        val http = FakeHttp()
+            .on("https://cli-chat-proxy.grok.com/v1/billing") {
+                bothRunning.countDown()
+                assertTrue("Billing and settings must overlap concurrently", bothRunning.await(2, TimeUnit.SECONDS))
+                HttpResponse(200, """{"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":1,"end":2},"creditUsagePercent":40}}""")
+            }
+            .on("https://cli-chat-proxy.grok.com/v1/settings") {
+                bothRunning.countDown()
+                assertTrue("Settings and billing must overlap concurrently", bothRunning.await(2, TimeUnit.SECONDS))
+                HttpResponse(200, """{"subscription_tier_display":"SuperGrok"}""")
+            }
+        val service = UsageService(ProviderApi(http))
+        val snapshot = service.fetch(Provider.GROK, Credential("tok"), accountId = "grok-concurrent")
+        assertEquals("SuperGrok", snapshot.plan)
+        assertEquals(40.0, snapshot.metrics.first().value, 0.0)
+    }
+
+    @Test
+    fun claudeAndGrokPreserveErrorPrecedence() = runBlocking {
+        // Primary failure propagates even if secondary returns 401.
+        val primaryFails = FakeHttp()
+            .on("https://api.anthropic.com/api/oauth/usage", status = 503, body = "")
+            .on(ProviderLogin.CLAUDE_PROFILE, status = 401, body = "")
+        val primaryErr = assertThrows(ProviderException::class.java) {
+            runBlocking { UsageService(ProviderApi(primaryFails)).fetch(Provider.CLAUDE, Credential("tok"), accountId = "c-err") }
+        }
+        assertEquals(503, primaryErr.statusCode)
+
+        // Secondary 401 rethrows 401 when primary succeeds (Claude).
+        val claudeSecondary401 = FakeHttp()
+            .on("https://api.anthropic.com/api/oauth/usage", status = 200, body = """{"five_hour":{"utilization":10}}""")
+            .on(ProviderLogin.CLAUDE_PROFILE, status = 401, body = "")
+        val secondary401Err = assertThrows(ProviderException::class.java) {
+            runBlocking { UsageService(ProviderApi(claudeSecondary401)).fetch(Provider.CLAUDE, Credential("tok"), accountId = "c-401") }
+        }
+        assertEquals(401, secondary401Err.statusCode)
+
+        // Secondary 401 rethrows 401 when primary succeeds (Grok).
+        val grokSecondary401 = FakeHttp()
+            .on("https://cli-chat-proxy.grok.com/v1/billing", status = 200, body = """{"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":1,"end":2}}}""")
+            .on("https://cli-chat-proxy.grok.com/v1/settings", status = 401, body = "")
+        val grok401Err = assertThrows(ProviderException::class.java) {
+            runBlocking { UsageService(ProviderApi(grokSecondary401)).fetch(Provider.GROK, Credential("tok"), accountId = "g-401") }
+        }
+        assertEquals(401, grok401Err.statusCode)
+
+        // Secondary 500 keeps previous cached plan on cache expiry (or null when uncached).
+        var now = 1_000_000L
+        var failSettings = false
+        val grokCachedHttp = FakeHttp()
+            .on("https://cli-chat-proxy.grok.com/v1/billing", body = """{"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":1,"end":2}}}""")
+            .on("https://cli-chat-proxy.grok.com/v1/settings") {
+                if (failSettings) HttpResponse(500, "") else HttpResponse(200, """{"subscription_tier_display":"SuperGrok"}""")
+            }
+        val service = UsageService(ProviderApi(grokCachedHttp)) { now }
+        assertEquals("SuperGrok", service.fetch(Provider.GROK, Credential("tok"), accountId = "g-cache").plan)
+        now += 3_600_000L
+        failSettings = true
+        assertEquals("SuperGrok", service.fetch(Provider.GROK, Credential("tok"), accountId = "g-cache").plan)
+    }
+
+    @Test
+    fun antigravityHedgesLoadCodeAssistWhenPrimaryStalls() = runBlocking {
+        val completeSummary = """{"response":{"groups":[
+            {"displayName":"Gemini","buckets":[
+                {"bucketId":"gemini-5h","remainingFraction":0.75},
+                {"bucketId":"gemini-weekly","remainingFraction":0.5}
+            ]},
+            {"displayName":"Claude","buckets":[
+                {"bucketId":"3p-5h","remainingFraction":0.8},
+                {"bucketId":"3p-weekly","remainingFraction":0.9}
+            ]}
+        ]}}"""
+        val http = FakeHttp()
+            .on("https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist") {
+                Thread.sleep(5_000)
+                HttpResponse(503, "")
+            }
+            .on("https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist") {
+                HttpResponse(200, """{"cloudaicompanionProject":"proj-1","paidTier":{"id":"g1-pro-tier"}}""")
+            }
+            .on("https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary", body = completeSummary)
+
+        val service = UsageService(ProviderApi(http), hedgeDelayMillis = 50L)
+        val start = System.currentTimeMillis()
+        val snapshot = service.fetch(Provider.ANTIGRAVITY, Credential("tok"), accountId = "ag-hedge")
+        val elapsed = System.currentTimeMillis() - start
+
+        assertEquals("Google AI Pro", snapshot.plan)
+        assertTrue("Expected hedged failover well below 5000ms stall, got ${elapsed}ms", elapsed < 2_000L)
+        // Complete daily summary must return without calling CLOUD_CODE for retrieveUserQuotaSummary.
+        assertEquals(0, http.sent.count { it.url == "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary" })
+    }
+
+    @Test
+    fun antigravityPropagatesAuthFailureOnLoadCodeAssistImmediately() {
+        val http = FakeHttp()
+            .on("https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist", status = 401, body = "")
+            .on("https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist", status = 200, body = """{"paidTier":{"id":"g1-pro-tier"}}""")
+        val service = UsageService(ProviderApi(http), hedgeDelayMillis = 50L)
+        val error = assertThrows(ProviderException::class.java) {
+            runBlocking { service.fetch(Provider.ANTIGRAVITY, Credential("tok"), accountId = "ag-401") }
+        }
+        assertEquals(401, error.statusCode)
+        assertEquals(0, http.sent.count { it.url.startsWith("https://daily-cloudcode-pa.googleapis.com") })
+    }
+
+    @Test
+    fun antigravityMergesQuotaSummariesInDeterministicDailyThenCloudOrder() = runBlocking {
+        // DAILY_CLOUD_CODE is slower than hedgeDelayMillis + CLOUD_CODE, and both return partial summaries
+        // with overlapping gemini-5h values. DAILY_CLOUD_CODE's gemini-5h (remaining=0.2 -> 80% used) MUST win
+        // over CLOUD_CODE's gemini-5h (remaining=0.9 -> 10% used).
+        val dailyPartial = """{"response":{"groups":[
+            {"displayName":"Gemini","buckets":[
+                {"bucketId":"gemini-5h","remainingFraction":0.2},
+                {"bucketId":"gemini-weekly","remainingFraction":0.4}
+            ]},
+            {"displayName":"Gemini 4 Argon","buckets":[{"bucketId":"argon-weekly","window":"weekly","remainingFraction":0.3}]}
+        ]}}"""
+        val cloudPartial = """{"response":{"groups":[
+            {"displayName":"Gemini","buckets":[
+                {"bucketId":"gemini-5h","remainingFraction":0.9}
+            ]},
+            {"displayName":"Gemini 4 Argon","buckets":[{"bucketId":"argon-weekly","window":"weekly","remainingFraction":0.8}]},
+            {"displayName":"Claude","buckets":[
+                {"bucketId":"3p-5h","remainingFraction":0.7},
+                {"bucketId":"3p-weekly","remainingFraction":0.6}
+            ]}
+        ]}}"""
+        val cloudFinished = CountDownLatch(1)
+        val http = FakeHttp()
+            .on("https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist", body = """{"paidTier":{"id":"g1-ultra-tier"}}""")
+            .on("https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary") {
+                // Wait until CLOUD_CODE has definitely responded first.
+                assertTrue("CLOUD_CODE should have been hedged and responded first", cloudFinished.await(2, TimeUnit.SECONDS))
+                HttpResponse(200, dailyPartial)
+            }
+            .on("https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary") {
+                cloudFinished.countDown()
+                HttpResponse(200, cloudPartial)
+            }
+
+        val service = UsageService(ProviderApi(http), hedgeDelayMillis = 30L)
+        val snapshot = service.fetch(Provider.ANTIGRAVITY, Credential("tok"), accountId = "ag-order")
+
+        val byLabel = snapshot.metrics.associateBy { it.label }
+        assertEquals(80.0, byLabel.getValue("Gemini 5h").value, 1e-9)
+        assertEquals(60.0, byLabel.getValue("Gemini").value, 1e-9)
+        assertEquals(70.0, byLabel.getValue("Argon").value, 1e-9)
+        assertEquals(30.0, byLabel.getValue("Claude 5h").value, 1e-9)
+        assertEquals(40.0, byLabel.getValue("Claude Weekly").value, 1e-9)
     }
 }

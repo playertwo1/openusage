@@ -5,7 +5,9 @@ import androidx.annotation.VisibleForTesting
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -63,7 +65,14 @@ class CompanionRefreshWorker(
                     preferredChannel = persisted.lastReachableChannel,
                 ),
             )
+            val now = deps.clock()
             if (outcome !is SnapshotFetchOutcome.Success) {
+                val failure = outcome as? SnapshotFetchOutcome.Failure
+                deps.store.saveSyncHealth(
+                    online = false,
+                    syncedAt = now,
+                    issue = failure?.issue,
+                )
                 deps.updateWidgets()
                 return Result.success()
             }
@@ -74,7 +83,6 @@ class CompanionRefreshWorker(
                 return Result.success()
             }
 
-            val now = deps.clock()
             val commit = deps.store.evaluateAndCommitSnapshot(
                 host = persisted.hostId.ifBlank { persisted.hostUrl },
                 incomingSnapshot = parsed.snapshot,
@@ -95,6 +103,7 @@ class CompanionRefreshWorker(
 
     companion object {
         private const val WORK_NAME = "openusage_companion_periodic_refresh"
+        internal const val IMMEDIATE_WORK_NAME = "openusage_companion_immediate_refresh"
 
         @VisibleForTesting
         internal var dependencyProvider: (Context) -> Dependencies = ::defaultDependencies
@@ -139,8 +148,18 @@ class CompanionRefreshWorker(
             )
         }
 
+        fun enqueueImmediate(context: Context) {
+            val request = OneTimeWorkRequestBuilder<CompanionRefreshWorker>().build()
+            WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+                IMMEDIATE_WORK_NAME,
+                ExistingWorkPolicy.KEEP,
+                request,
+            )
+        }
+
         fun cancel(context: Context) {
             WorkManager.getInstance(context.applicationContext).cancelUniqueWork(WORK_NAME)
+            WorkManager.getInstance(context.applicationContext).cancelUniqueWork(IMMEDIATE_WORK_NAME)
         }
     }
 }
