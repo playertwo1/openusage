@@ -73,7 +73,7 @@ public sealed class UsageAlertTracker
 
             if (!store.State.Notifications || level >= previous) continue;
             var text = AppStrings.Format("Alert.BodyBase", display, windowLabel, $"{remaining:0}");
-            if (weekly && WeeklyPace.From(metric, store.State.History.GetValueOrDefault(account.Id) ?? [], now) is { } pace)
+            if (weekly && WeeklyPace.From(metric, store.State.History.GetValueOrDefault(account.Id) ?? [], now, display) is { } pace)
                 text += pace.RunsOut
                     ? AppStrings.Format("Alert.RunsOutSuffix", display, pace.RunOutDay(display))
                     : AppStrings.Get("Alert.OnPaceSuffix", display);

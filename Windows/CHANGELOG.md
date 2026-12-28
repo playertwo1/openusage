@@ -1,5 +1,21 @@
 # OpenUsage for Windows
 
+## 0.2.16
+
+- **Ritmo semanal:** horário de trabalho opcional, com ou sem fins de semana, para calcular o uso esperado e o dia em que a cota acaba (#122).
+- **Mini Widget, painel flutuante e bandeja:** contas com erro ou que precisam de novo login continuam visíveis, com aviso de dados antigos e botões de recuperação (#132).
+- **Atualizações:** instaladores antigos são apagados e o SHA-256 é calculado durante o download (#119).
+- **Capy:** saldo sem limite aparece como disponível, não mais como gasto, no CLI `openusage` (#131).
+- **QuotaRouter:** lembra a última conexão que funcionou e troca sozinho se ela cair (#128).
+- **Cursor:** login e leitura de uso validam o token da mesma forma (#130).
+
+## 0.2.15
+
+- **Instalador:** fecha também a cópia portátil (`OpenUsage-windows-*.exe`) antes de instalar e avisa se o OpenUsage continuar aberto.
+- **Ícone da bandeja:** medidor de cota com duas barras ao vivo no ícone do sistema.
+- **Mini Widget:** navegação por teclado, estados de erro e dimensionamento por monitor.
+- **Atualizações e QuotaRouter:** suporte a instaladores versionados e não versionados no `WindowsUpdateService` e reutilização do `BridgeClient` no servidor MCP.
+
 ## 0.2.14
 
 - **Contas pausadas:** experiência corrigida no painel, nos anéis e no Mini Widget.

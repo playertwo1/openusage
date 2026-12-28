@@ -48,6 +48,8 @@ public sealed class MainForm : Form
     private bool pendingRender;
     private bool needsFit = true;
     private string? trayMenuSignature;
+    private Icon? dynamicTrayIcon;
+    private string? trayIconSignature;
     internal bool HasPendingRender => pendingRender;
     internal bool PrimaryTimerEnabled => timer.Enabled;
     internal bool SecondaryTimerEnabled => secondaryTimer.Enabled;
@@ -56,7 +58,10 @@ public sealed class MainForm : Form
     internal bool PendingTimerRestart => pendingTimerRestart;
     internal bool IsReauthenticating => reauthenticating;
     internal ContextMenuStrip TrayMenu => trayMenu;
+    internal string TrayTooltipText => tray.Text;
     internal int TrayMenuRebuildCount { get; private set; }
+    internal int TrayIconUpdateCount { get; private set; }
+    internal Icon? CurrentTrayIcon => tray.Icon;
     internal MiniWidgetForm? MiniWidget => mini;
     internal ConcurrentDictionary<Guid, AccountStatus> Statuses => statuses;
 
@@ -442,7 +447,9 @@ public sealed class MainForm : Form
         }
     }
     internal static int AlertLevel(double remaining) => UsageAlertTracker.AlertLevel(remaining);
-    internal void Render()
+    internal void Render() => Render(DateTimeOffset.UtcNow);
+
+    internal void Render(DateTimeOffset now)
     {
         if (IsDisposed) return;
         renderScheduler.CancelPending();
@@ -455,17 +462,10 @@ public sealed class MainForm : Form
         {
             pendingRender = true;
         }
-        SyncMini();
+        SyncMini(now);
         var display = store.State.Display;
-        var favorites = new List<string>();
-        foreach (var account in store.State.Accounts.Where(a => store.IsEnabled(a.Id)))
-            if (statuses.GetValueOrDefault(account.Id)?.Snapshot is UsageSnapshot snapshot)
-                foreach (var metric in store.Ordered(account, snapshot).Where(m => store.IsPinned(account, m)))
-                {
-                    var text = $"{account.Kind.Name()} · {MetricPresentation.AccountName(account, store.State.Accounts, display.HideAccountNames, display)} · {metric.Label}: {MetricPresentation.Value(metric, display)}";
-                    favorites.Add(text);
-                }
-        var traySignature = BuildTraySignature(display, favorites);
+        var trayItems = AmbientProjection.BuildTrayItems(store, statuses, now);
+        var traySignature = BuildTraySignature(display, trayItems);
         if (traySignature != trayMenuSignature)
         {
             trayMenuSignature = traySignature;
@@ -482,26 +482,89 @@ public sealed class MainForm : Form
             });
             trayMenu.Items.Add(AppStrings.Get(display.MiniWidget ? "Main.Tray.HideMini" : "Main.Tray.ShowMini", display), null, (_, _) => ToggleMini());
             trayMenu.Items.Add(new ToolStripSeparator());
-            foreach (var text in favorites)
-                trayMenu.Items.Add(text, null, (_, _) => ShowPanel());
-            if (favorites.Count != 0) trayMenu.Items.Add(new ToolStripSeparator());
+            foreach (var item in trayItems)
+                trayMenu.Items.Add(item.Text, null, (_, _) => InvokeTrayItem(item));
+            if (trayItems.Count != 0) trayMenu.Items.Add(new ToolStripSeparator());
             trayMenu.Items.Add(AppStrings.Get("Main.Tray.Exit", display), null, (_, _) => { exiting = true; Close(); });
         }
-        var summary = favorites.Count == 0 ? "OpenUsage" : string.Join(" | ", favorites);
-        var trayText = summary.Length > 63 ? summary[..60] + "…" : summary;
+        var trayText = AmbientProjection.FormatTrayTooltip(trayItems);
         if (tray.Text != trayText) tray.Text = trayText;
+        UpdateTrayIcon();
     }
 
-    private static string BuildTraySignature(DisplayPreferences display, IReadOnlyList<string> favorites)
+    private void UpdateTrayIcon()
+    {
+        if (IsDisposed) return;
+        var iconSize = SystemInformation.SmallIconSize;
+        var lightTaskbar = TrayIconRenderer.IsLightTaskbar();
+        var highContrast = TrayIconRenderer.IsHighContrast();
+        var model = TrayIconRenderer.BuildModel(store, statuses, iconSize);
+        var signature = TrayIconRenderer.BuildSignature(model, store.State.Display.Usage, iconSize, lightTaskbar, highContrast);
+        if (signature == trayIconSignature) return;
+
+        var previous = dynamicTrayIcon;
+        if (model is null)
+        {
+            dynamicTrayIcon = null;
+            if (!ReferenceEquals(tray.Icon, Icon)) tray.Icon = Icon;
+            previous?.Dispose();
+            trayIconSignature = signature;
+            TrayIconUpdateCount++;
+            return;
+        }
+
+        var next = TrayIconRenderer.RenderIcon(model.Value, iconSize, lightTaskbar, highContrast);
+        dynamicTrayIcon = next;
+        tray.Icon = next;
+        previous?.Dispose();
+        trayIconSignature = signature;
+        TrayIconUpdateCount++;
+    }
+
+    private void InvokeTrayItem(AmbientTrayItem item)
+    {
+        switch (item.RecoveryKind)
+        {
+            case AmbientRecoveryKind.SignInAgain when item.TargetAccount is { } account:
+                SignInAgain(account);
+                break;
+            case AmbientRecoveryKind.RetryAccounts when item.TargetAccountIds is { Count: > 0 } ids:
+                _ = RefreshAsync(force: true, onlyAccountIds: ids);
+                break;
+            case AmbientRecoveryKind.OpenAccounts:
+                ShowPanel();
+                shell.Navigate("Accounts");
+                break;
+            default:
+                ShowPanel();
+                break;
+        }
+    }
+
+    internal static string BuildTraySignature(DisplayPreferences display, IReadOnlyList<AmbientTrayItem> items)
     {
         const char field = '\u001f';
-        var sb = new StringBuilder(128);
+        var sb = new StringBuilder(160);
         sb.Append(AppStrings.ResolveLanguage(display.Language)).Append(field)
           .Append(display.MiniWidget ? '1' : '0').Append(field)
+          .Append(display.FavoritesOnly ? '1' : '0').Append(field)
+          .Append(display.UnifyAccounts ? '1' : '0').Append(field)
+          .Append(display.HideAccountNames ? '1' : '0').Append(field)
+          .Append((int)display.RefreshInterval).Append(field)
           .Append(PresentationTheme.SystemThemeVersion).Append(field)
-          .Append(favorites.Count);
-        foreach (var text in favorites)
-            sb.Append(field).Append(text);
+          .Append(items.Count);
+        foreach (var item in items)
+        {
+            sb.Append(field).Append(item.Text)
+              .Append('|').Append((int)item.HealthSeverity)
+              .Append('|').Append((int)item.RecoveryKind)
+              .Append('|').Append(item.TargetAccount?.Id.ToString("N") ?? "");
+            if (item.TargetAccountIds is { Count: > 0 } ids)
+            {
+                foreach (var id in ids.Order())
+                    sb.Append(',').Append(id.ToString("N"));
+            }
+        }
         return sb.ToString();
     }
     private void Toggle() { if (Visible) Hide(); else ShowPanel(); }
@@ -511,16 +574,22 @@ public sealed class MainForm : Form
         try { store.Edit(state => change(state.Display)); shell.RefreshPreferences(); Render(); }
         catch (Exception error) { AppLog.Error("MiniWidget", error); ShowError(error); }
     }
-    private void SyncMini()
+    private void SyncMini() => SyncMini(DateTimeOffset.UtcNow);
+    private void SyncMini(DateTimeOffset now)
     {
         if (!store.State.Display.MiniWidget) { if (mini is not null) { mini.Dispose(); mini = null; } return; }
         if (mini is null)
         {
             mini = new MiniWidgetForm(store);
-            mini.OpenRequested += ShowPanel; mini.RefreshRequested += () => _ = RefreshAsync(force: true);
-            mini.HideRequested += ToggleMini; mini.PreferenceChanged += EditMini;
+            mini.OpenRequested += ShowPanel;
+            mini.RefreshRequested += () => _ = RefreshAsync(force: true);
+            mini.HideRequested += ToggleMini;
+            mini.PreferenceChanged += EditMini;
+            mini.SignInAgainRequested += SignInAgain;
+            mini.RefreshAccountsRequested += ids => _ = RefreshAsync(force: true, onlyAccountIds: ids);
+            mini.ManageRequested += () => { ShowPanel(); shell.Navigate("Accounts"); };
         }
-        mini.Render(statuses, statusText);
+        mini.Render(statuses, statusText, now);
     }
     private void ShowPanel()
     {
@@ -552,11 +621,13 @@ public sealed class MainForm : Form
     {
         shell.InvalidateSignatures();
         trayMenuSignature = null;
+        trayIconSignature = null;
         mini?.InvalidateSignatures();
     }
     private void OnUserPreferenceChanged(object? sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
     {
         PresentationTheme.InvalidateSystemThemeCache();
+        TrayIconRenderer.InvalidateThemeCache();
         if (IsDisposed) return;
         InvalidateSignatures();
         if (!IsHandleCreated) { pendingRender = true; return; }
@@ -574,6 +645,7 @@ public sealed class MainForm : Form
                 pendingRender = true;
             }
             SyncMini();
+            UpdateTrayIcon();
         });
     }
     protected override void OnDpiChanged(DpiChangedEventArgs e)
@@ -592,6 +664,7 @@ public sealed class MainForm : Form
             needsFit = true;
         }
         SyncMini();
+        UpdateTrayIcon();
     }
     protected override void OnHandleCreated(EventArgs e)
     {
@@ -775,6 +848,8 @@ public sealed class MainForm : Form
         {
             await Task.Delay(TimeSpan.FromSeconds(15), lifetime.Token);
             if (lifetime.IsCancellationRequested || IsDisposed) return;
+            await Task.Run(updateService.CleanupOldFiles, lifetime.Token);
+            if (lifetime.IsCancellationRequested || IsDisposed) return;
             if (store.State.Updates.AutoCheck)
                 await CheckForUpdatesAsync(manual: false);
         }
@@ -928,7 +1003,7 @@ public sealed class MainForm : Form
             if (ownsUpdateService) updateService.Dispose();
             if (hotkeyRegistered) WindowsIntegration.UnregisterHotKey(Handle, 1);
             mini?.Dispose();
-            tray.Visible = false; tray.Dispose(); trayMenu.Dispose(); lifetime.Dispose();
+            tray.Visible = false; tray.Dispose(); dynamicTrayIcon?.Dispose(); dynamicTrayIcon = null; trayMenu.Dispose(); lifetime.Dispose();
         }
         base.Dispose(disposing);
     }

@@ -182,6 +182,9 @@ fun rememberRuntimePermissionsState(
     fun allPermissionsGranted(): Boolean =
         permissions.all(::isPermissionGranted)
 
+    fun shouldShowRationale(activity: Activity?, permission: String): Boolean? =
+        activity?.let { ActivityCompat.shouldShowRequestPermissionRationale(it, permission) }
+
     var status by remember(permissions) {
         mutableStateOf(
             if (allPermissionsGranted()) PermissionStatus.Granted else PermissionStatus.NotRequested,
@@ -194,19 +197,14 @@ fun rememberRuntimePermissionsState(
         mutableStateOf(false)
     }
 
-    val singleLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        val permission = permissions.firstOrNull() ?: return@rememberLauncherForActivityResult
+    fun handlePermissionsResult(grants: Map<String, Boolean>) {
         val activity = context.findActivity()
         val outcome = classifyPermissionsResult(
             requiredPermissions = permissions,
-            grants = mapOf(permission to granted),
+            grants = grants,
             isPermissionGranted = ::isPermissionGranted,
             rationaleBeforeByPermission = rationaleBeforeByPermission,
-            shouldShowRationaleAfter = { perm ->
-                activity?.let { ActivityCompat.shouldShowRequestPermissionRationale(it, perm) }
-            },
+            shouldShowRationaleAfter = { perm -> shouldShowRationale(activity, perm) },
         )
         status = outcome
         currentOnResult(outcome)
@@ -215,24 +213,24 @@ fun rememberRuntimePermissionsState(
         }
     }
 
+    fun launchSettings(openSettings: (Context) -> Boolean): Boolean {
+        pendingSettingsReturn = true
+        val opened = openSettings(context)
+        if (!opened) pendingSettingsReturn = false
+        return opened
+    }
+
+    val singleLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        val permission = permissions.firstOrNull() ?: return@rememberLauncherForActivityResult
+        handlePermissionsResult(mapOf(permission to granted))
+    }
+
     val multiLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
     ) { grants ->
-        val activity = context.findActivity()
-        val outcome = classifyPermissionsResult(
-            requiredPermissions = permissions,
-            grants = grants,
-            isPermissionGranted = ::isPermissionGranted,
-            rationaleBeforeByPermission = rationaleBeforeByPermission,
-            shouldShowRationaleAfter = { perm ->
-                activity?.let { ActivityCompat.shouldShowRequestPermissionRationale(it, perm) }
-            },
-        )
-        status = outcome
-        currentOnResult(outcome)
-        if (outcome == PermissionStatus.Granted) {
-            currentOnGranted()
-        }
+        handlePermissionsResult(grants)
     }
 
     fun refreshState() {
@@ -269,7 +267,7 @@ fun rememberRuntimePermissionsState(
                 } else {
                     val activity = context.findActivity()
                     rationaleBeforeByPermission = permissions.associateWith { perm ->
-                        activity?.let { ActivityCompat.shouldShowRequestPermissionRationale(it, perm) }
+                        shouldShowRationale(activity, perm)
                     }
                     if (permissions.size == 1) {
                         singleLauncher.launch(permissions.first())
@@ -278,18 +276,8 @@ fun rememberRuntimePermissionsState(
                     }
                 }
             },
-            onOpenAppSettings = {
-                pendingSettingsReturn = true
-                val opened = openAppDetailsSettings(context)
-                if (!opened) pendingSettingsReturn = false
-                opened
-            },
-            onOpenNotificationSettings = {
-                pendingSettingsReturn = true
-                val opened = openAppNotificationSettings(context)
-                if (!opened) pendingSettingsReturn = false
-                opened
-            },
+            onOpenAppSettings = { launchSettings(::openAppDetailsSettings) },
+            onOpenNotificationSettings = { launchSettings(::openAppNotificationSettings) },
             onRefresh = ::refreshState,
         )
     }
