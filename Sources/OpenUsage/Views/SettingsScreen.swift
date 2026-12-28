@@ -20,10 +20,12 @@ struct SettingsScreen: View {
         return PopoverScrollView {
             Form {
                 Section {
-                    Toggle("Launch at Login", isOn: Binding(
-                        get: { launchAtLogin.isEnabled },
-                        set: { launchAtLogin.update(to: $0) }
-                    ))
+                    Toggle(
+                        "Launch at Login",
+                        isOn: Binding(
+                            get: { launchAtLogin.isEnabled },
+                            set: { launchAtLogin.update(to: $0) }
+                        ))
                     Picker("Refresh", selection: $dataStore.refreshMode) {
                         ForEach(RefreshMode.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
@@ -88,19 +90,23 @@ struct SettingsScreen: View {
             Text("Notifications")
         } footer: {
             if notificationsDenied {
-                Text("Notifications are off for OpenUsage in [System Settings](x-apple.systempreferences:com.apple.Notifications-Settings.extension).")
-                    .font(.footnote)
-                    .foregroundStyle(Theme.notice)
+                Text(
+                    "Notifications are off for OpenUsage in [System Settings](x-apple.systempreferences:com.apple.Notifications-Settings.extension)."
+                )
+                .font(.footnote)
+                .foregroundStyle(Theme.notice)
             }
         }
     }
 
     private var privacySection: some View {
         Section {
-            Toggle("Help Make OpenUsage Better", isOn: Binding(
-                get: { container.telemetry.isEnabled },
-                set: { container.telemetry.setEnabled($0) }
-            ))
+            Toggle(
+                "Help Make OpenUsage Better",
+                isOn: Binding(
+                    get: { container.telemetry.isEnabled },
+                    set: { container.telemetry.setEnabled($0) }
+                ))
         } header: {
             Text("Privacy")
         } footer: {
@@ -136,8 +142,10 @@ struct SettingsScreen: View {
                     Text(errorMessage)
                         .foregroundStyle(Theme.notice)
                 } else if case .linkedToAnotherCopy = commandLineTool.status {
-                    Text("\(commandLineTool.destinationPath) points at another copy of OpenUsage. Install points it at this one.")
-                        .foregroundStyle(.secondary)
+                    Text(
+                        "\(commandLineTool.destinationPath) points at another copy of OpenUsage. Install points it at this one."
+                    )
+                    .foregroundStyle(.secondary)
                 }
             }
             .font(.footnote)

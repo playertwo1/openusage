@@ -208,8 +208,8 @@ public static class LocalizationChecks
 
         var refreshBox = Descendants(shell).OfType<C.ComboBox>().Single(c => AutomationProperties.GetName(c) == "Intervalo de atualização");
         var refreshOptions = refreshBox.Items.OfType<C.ComboBoxItem>().Select(i => i.Content?.ToString()).ToArray();
-        Check(refreshOptions.SequenceEqual(["Manual", "1 min", "2 min", "5 min", "15 min", "30 min"]), "Refresh interval options must match spec");
-        refreshBox.SelectedIndex = 4; // 15 min
+        Check(refreshOptions.SequenceEqual(["Adaptativo", "Manual", "1 min", "2 min", "5 min", "15 min", "30 min"]), "Refresh interval options must match spec");
+        refreshBox.SelectedIndex = 5; // 15 min
         Check(store.State.Display.RefreshInterval == RefreshInterval.FifteenMinutes, "Selecting 15 min must persist RefreshInterval.FifteenMinutes");
 
         // Switch to English via UI ComboBox and verify LaunchAtLoginChanged is never fired.

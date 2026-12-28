@@ -46,12 +46,16 @@ struct PopoverFooter: View {
     /// its menu item directly.
     private var optionsMenu: some View {
         Menu {
-            Button { popover.toggle(.accounts) } label: {
+            Button {
+                popover.toggle(.accounts)
+            } label: {
                 Label("Accounts", systemImage: "person.crop.circle")
             }
             .keyboardShortcut(.return, modifiers: [])
 
-            Button { popover.toggle(.settings) } label: {
+            Button {
+                popover.toggle(.settings)
+            } label: {
                 Label("Settings", systemImage: "gearshape")
             }
             .keyboardShortcut(",")
@@ -62,10 +66,14 @@ struct PopoverFooter: View {
                 Label("Report an Issue…", systemImage: "ladybug")
             }
 
-            Button { AboutPanel.present() } label: {
+            Button {
+                AboutPanel.present()
+            } label: {
                 Label("About OpenUsage", systemImage: "info.circle")
             }
-            Button(role: .destructive) { NSApplication.shared.terminate(nil) } label: {
+            Button(role: .destructive) {
+                NSApplication.shared.terminate(nil)
+            } label: {
                 Label("Quit OpenUsage", systemImage: "power")
             }
             .keyboardShortcut("q")
@@ -122,11 +130,13 @@ struct PopoverFooter: View {
         Button {
             refreshNow()
         } label: {
-            TimelineView(PopoverFooterTimelineSchedule(
-                isVisible: isPopoverVisible,
-                isUpdating: isUpdating,
-                nextRefreshAt: nextRefreshAt
-            )) { context in
+            TimelineView(
+                PopoverFooterTimelineSchedule(
+                    isVisible: isPopoverVisible,
+                    isUpdating: isUpdating,
+                    nextRefreshAt: nextRefreshAt
+                )
+            ) { context in
                 HStack(spacing: 5) {
                     Text(updateStatusText(now: context.date))
                         .monospacedDigit()

@@ -58,7 +58,9 @@ final class AppContainer {
                 return TelemetryConfigSnapshot(
                     enabledProviders: kinds,
                     enabledMetricIDs: layout.visibleDescriptors.map(\.kindScopedKey),
-                    pinnedMetricIDs: layout.pinnedMetricIDs.compactMap { layout.registry.descriptor(id: $0)?.kindScopedKey }.sorted()
+                    pinnedMetricIDs: layout.pinnedMetricIDs.compactMap {
+                        layout.registry.descriptor(id: $0)?.kindScopedKey
+                    }.sorted()
                 )
             }
         )
@@ -84,9 +86,10 @@ final class AppContainer {
     func recordUserInteraction(triggerRefreshIfStale: Bool = false) {
         dataStore.recordUserInteraction()
         if triggerRefreshIfStale,
-           dataStore.refreshMode == .adaptive,
-           dataStore.refreshingProviderIDs.isEmpty,
-           dataStore.hasStaleProviderForActiveOpen() {
+            dataStore.refreshMode == .adaptive,
+            dataStore.refreshingProviderIDs.isEmpty,
+            dataStore.hasStaleProviderForActiveOpen()
+        {
             wakeRefreshLoop()
         }
     }
@@ -194,7 +197,7 @@ final class AppContainer {
         let center = NotificationCenter.default
         let names: [Notification.Name] = [
             .NSProcessInfoPowerStateDidChange,
-            ProcessInfo.thermalStateDidChangeNotification
+            ProcessInfo.thermalStateDidChangeNotification,
         ]
         powerObservers = names.map { name in
             center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in

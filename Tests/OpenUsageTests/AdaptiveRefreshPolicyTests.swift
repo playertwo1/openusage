@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import OpenUsage
 
 @MainActor
@@ -242,12 +243,13 @@ final class AdaptiveRefreshPolicyTests: XCTestCase {
             refreshedAt: fetchedAt
         )
 
-        let data = LimitsEnvelope.encode(LimitsEnvelope.Input(
-            providerIDs: ["codex"],
-            snapshots: ["codex": snapshot],
-            generatedAt: base,
-            refreshInterval: 30 * 60
-        ))
+        let data = LimitsEnvelope.encode(
+            LimitsEnvelope.Input(
+                providerIDs: ["codex"],
+                snapshots: ["codex": snapshot],
+                generatedAt: base,
+                refreshInterval: 30 * 60
+            ))
         let root = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let providers = try XCTUnwrap(root["providers"] as? [String: Any])
         let providerJSON = try XCTUnwrap(providers["codex"] as? [String: Any])
@@ -273,12 +275,13 @@ final class AdaptiveRefreshPolicyTests: XCTestCase {
             provider: provider,
             descriptors: [descriptor]
         ) { _ in
-            .success(ProviderSnapshot(
-                providerID: "test",
-                displayName: "Test",
-                lines: [.progress(label: "Session", used: used, limit: 100, format: .percent)],
-                refreshedAt: refreshedAt()
-            ))
+            .success(
+                ProviderSnapshot(
+                    providerID: "test",
+                    displayName: "Test",
+                    lines: [.progress(label: "Session", used: used, limit: 100, format: .percent)],
+                    refreshedAt: refreshedAt()
+                ))
         }
     }
 }
