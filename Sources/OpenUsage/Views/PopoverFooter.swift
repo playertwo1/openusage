@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 struct PopoverFooter: View {
+    @Environment(AppContainer.self) private var container
     @Environment(PopoverState.self) private var popover
     @Environment(WidgetDataStore.self) private var dataStore
     @Environment(\.isPopoverVisible) private var isPopoverVisible
@@ -121,7 +122,8 @@ struct PopoverFooter: View {
     }
 
     private var nextRefreshAt: Date? {
-        dataStore.lastRefreshAt?.addingTimeInterval(RefreshSetting.interval)
+        guard let interval = dataStore.effectiveRefreshInterval else { return nil }
+        return dataStore.nextRefreshAt ?? dataStore.lastRefreshAt?.addingTimeInterval(interval)
     }
 
     private var nextUpdateButton: some View {
@@ -158,18 +160,27 @@ struct PopoverFooter: View {
 
     private func refreshNow() {
         guard !isUpdating else { return }
-        Task { await dataStore.refreshAll(force: true) }
+        Task { await container.refreshNow() }
     }
 
     private func updateStatusText(now: Date) -> String {
         if isUpdating { return "Updating…" }
-        let base = dataStore.lastRefreshAt ?? now
-        let remaining = max(0, base.addingTimeInterval(RefreshSetting.interval).timeIntervalSince(now))
+        guard let interval = dataStore.effectiveRefreshInterval else {
+            return "Manual refresh"
+        }
+        let target = dataStore.nextRefreshAt ?? (dataStore.lastRefreshAt ?? now).addingTimeInterval(interval)
+        let remaining = max(0, target.timeIntervalSince(now))
         let totalSeconds = Int(remaining.rounded(.up))
+        let countdown: String
         if totalSeconds >= 60 {
             let minutes = Int((Double(totalSeconds) / 60).rounded(.up))
-            return "Next update in \(minutes)m"
+            countdown = "\(minutes)m"
+        } else {
+            countdown = "\(totalSeconds)s"
         }
-        return "Next update in \(totalSeconds)s"
+        if dataStore.refreshMode == .adaptive {
+            return "Adaptive · Next in \(countdown)"
+        }
+        return "Next update in \(countdown)"
     }
 }
