@@ -405,19 +405,8 @@ public sealed class UsageService(Api api, Func<DateTimeOffset>? clock = null)
 
     public static (string User, string Session)? CursorSession(string token)
     {
-        var parts = token.Split('.');
-        if (parts.Length < 2) return null;
-        try
-        {
-            var payload = parts[1].Replace('-', '+').Replace('_', '/');
-            payload = payload.PadRight((payload.Length + 3) / 4 * 4, '=');
-            var subject = JsonNode.Parse(Convert.FromBase64String(payload))?["sub"].Text()?.Trim();
-            if (string.IsNullOrEmpty(subject)) return null;
-            var subjectParts = subject.Split('|');
-            var user = subjectParts.Length > 1 ? subjectParts[1] : subjectParts[0];
-            return string.IsNullOrEmpty(user) ? null : (user, user + "%3A%3A" + token);
-        }
-        catch (Exception ex) when (ex is FormatException or System.Text.Json.JsonException) { return null; }
+        var user = ProviderLogin.CursorUserId(ProviderLogin.Jwt(token));
+        return user is null ? null : (user, user + "%3A%3A" + token);
     }
 
     private async Task<UsageSnapshot> Antigravity(Credential credential, CancellationToken ct, Guid? accountId)

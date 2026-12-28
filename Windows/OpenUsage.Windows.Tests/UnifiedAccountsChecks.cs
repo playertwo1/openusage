@@ -70,12 +70,13 @@ public static class UnifiedAccountsChecks
 
         // Errors, reauth, and staleness metadata stay tracked for unified recovery.
         var now = new DateTimeOffset(2026, 4, 20, 12, 0, 0, TimeSpan.Zero);
+        var staleDisplay = new DisplayPreferences { UnifyAccounts = true, RefreshInterval = RefreshInterval.FiveMinutes };
         var staleGroup = UnifiedAccounts.Build(
             [a, b],
             acc => acc.Id == a.Id
                 ? new AccountStatus { Snapshot = new UsageSnapshot("Max", [new Metric("Session", 40)]), FetchedAt = now.AddMinutes(-20) }
                 : new AccountStatus { Error = "expired", NeedsReauth = true, FetchedAt = now.AddMinutes(-2) },
-            on,
+            staleDisplay,
             now: now)!;
         Check(staleGroup.ErrorCount == 1 && staleGroup.ErroredAccounts.Count == 1 && staleGroup.ErroredAccounts[0].Id == b.Id,
             "ErroredAccounts must capture errored accounts");
