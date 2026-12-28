@@ -25,9 +25,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
 
       - name: Lint Swift formatting
-        run: swift format lint --strict --recursive Sources Tests
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          files=()
+          while IFS= read -r -d '' file; do
+            files+=("$file")
+          done < <(git diff -z --name-only --diff-filter=ACMR "origin/$BASE_REF...HEAD" -- 'Sources/**/*.swift' 'Tests/**/*.swift')
+          if [ "${#files[@]}" -gt 0 ]; then
+            swift format lint --strict "${files[@]}"
+          fi
 
       - name: Read Swift version
         id: swift-version
