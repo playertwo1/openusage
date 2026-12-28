@@ -10,7 +10,7 @@ internal sealed class ReauthenticateForm : Form
     private readonly Account account;
     private readonly Func<ProviderKind, Func<LoginPrompt, CancellationToken, Task<string?>>, CancellationToken, Task<LoginResult>> signInAsync;
     private readonly Func<string, CancellationToken, Task>? validateKey;
-    private readonly C.PasswordBox? key;
+    private readonly DialogSurface.SecretFieldControl? key;
     private readonly C.Button? keyPage;
     private readonly C.TextBlock status;
     private readonly C.Button actionButton;
@@ -123,9 +123,8 @@ internal sealed class ReauthenticateForm : Form
             keyLabel.Margin = new W.Thickness(0, 0, 0, 6);
             content.Children.Add(keyLabel);
 
-            key = new C.PasswordBox { MaxLength = 32768 };
-            A.SetName(key, S("AddAccount.ApiKey"));
-            content.Children.Add(key);
+            key = DialogSurface.SecretField(S("AddAccount.ApiKey"), S("AddAccount.ShowApiKeyA11y"), S("AddAccount.HideApiKeyA11y"));
+            content.Children.Add(key.Root);
 
             keyPage = DialogSurface.Button(S("AddAccount.CreateApiKey"), () =>
             {
@@ -139,6 +138,7 @@ internal sealed class ReauthenticateForm : Form
 
         status = DialogSurface.Text(F(usesApiKey ? "Reauth.StatusApiKey" : "Reauth.StatusOAuth", providerName), 12, true);
         status.Margin = new W.Thickness(0, 0, 0, 18);
+        A.SetLiveSetting(status, System.Windows.Automation.AutomationLiveSetting.Polite);
         content.Children.Add(status);
 
         var buttons = new C.StackPanel
@@ -174,7 +174,8 @@ internal sealed class ReauthenticateForm : Form
         if (signingIn is not null || IsDisposed || lifetime is not { } formLifetime) return;
         var display = store.State.Display;
         var usesApiKey = account.Kind.UsesApiKey(account.Credential);
-        if (usesApiKey && !AccountStore.ValidSecret(key?.Password.Trim()))
+        var trimmedKey = usesApiKey ? key?.Value.Trim() : null;
+        if (usesApiKey && !AccountStore.ValidSecret(trimmedKey))
         {
             SetStatus(AppStrings.Get("AddAccount.InvalidApiKey", display), isError: true);
             return;
@@ -188,9 +189,9 @@ internal sealed class ReauthenticateForm : Form
         {
             if (usesApiKey && validateKey is not null)
                 // A key OpenCode rejects never replaces the one in use.
-                await validateKey(key!.Password.Trim(), cts.Token);
+                await validateKey(trimmedKey!, cts.Token);
             var loginResult = usesApiKey
-                ? new LoginResult(account.Label, new Credential(key!.Password.Trim()))
+                ? new LoginResult(account.Label, new Credential(trimmedKey!))
                 : await signInAsync(account.Kind, (prompt, ct) => LoginPromptForm.PromptAsync(this, prompt, store.State.Display, ct), cts.Token);
             cts.Token.ThrowIfCancellationRequested();
             if (!usesApiKey && IsDuplicateIdentity(store, account, loginResult.Credential))
@@ -227,6 +228,7 @@ internal sealed class ReauthenticateForm : Form
     {
         status.Text = text;
         status.SetResourceReference(C.TextBlock.ForegroundProperty, isError ? "Danger" : "Muted");
+        DialogSurface.Announce(status, isError ? System.Windows.Automation.AutomationLiveSetting.Assertive : System.Windows.Automation.AutomationLiveSetting.Polite);
     }
 
     protected override void Dispose(bool disposing)

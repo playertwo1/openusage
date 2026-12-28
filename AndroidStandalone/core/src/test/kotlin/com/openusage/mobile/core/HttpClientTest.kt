@@ -28,23 +28,50 @@ class HttpClientTest {
         }
 
         override fun usingProxy(): Boolean = delegate.usingProxy()
+
         override fun connect() = delegate.connect()
+
         override fun setInstanceFollowRedirects(followRedirects: Boolean) {
             delegate.instanceFollowRedirects = followRedirects
         }
+
         override fun getInstanceFollowRedirects(): Boolean = delegate.instanceFollowRedirects
-        override fun setConnectTimeout(timeout: Int) { delegate.connectTimeout = timeout }
+
+        override fun setConnectTimeout(timeout: Int) {
+            delegate.connectTimeout = timeout
+        }
+
         override fun getConnectTimeout(): Int = delegate.connectTimeout
-        override fun setReadTimeout(timeout: Int) { delegate.readTimeout = timeout }
+
+        override fun setReadTimeout(timeout: Int) {
+            delegate.readTimeout = timeout
+        }
+
         override fun getReadTimeout(): Int = delegate.readTimeout
-        override fun setRequestMethod(method: String) { delegate.requestMethod = method }
+
+        override fun setRequestMethod(method: String) {
+            delegate.requestMethod = method
+        }
+
         override fun getRequestMethod(): String = delegate.requestMethod
-        override fun setRequestProperty(key: String, value: String?) = delegate.setRequestProperty(key, value)
-        override fun setDoOutput(dooutput: Boolean) { delegate.doOutput = dooutput }
+
+        override fun setRequestProperty(
+            key: String,
+            value: String?,
+        ) = delegate.setRequestProperty(key, value)
+
+        override fun setDoOutput(dooutput: Boolean) {
+            delegate.doOutput = dooutput
+        }
+
         override fun getDoOutput(): Boolean = delegate.doOutput
+
         override fun getOutputStream(): OutputStream = delegate.outputStream
+
         override fun getResponseCode(): Int = delegate.responseCode
+
         override fun getInputStream(): InputStream = delegate.inputStream
+
         override fun getErrorStream(): InputStream? = delegate.errorStream
     }
 
@@ -53,7 +80,12 @@ class HttpClientTest {
         val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
         thread(isDaemon = true) {
             while (!server.isClosed) {
-                val socket = try { server.accept() } catch (_: Exception) { break }
+                val socket =
+                    try {
+                        server.accept()
+                    } catch (_: Exception) {
+                        break
+                    }
                 accepted.incrementAndGet()
                 thread(isDaemon = true) {
                     socket.use { s ->
@@ -81,11 +113,14 @@ class HttpClientTest {
         return true
     }
 
-    private fun loopbackClient(disconnects: AtomicInteger): JdkHttpClient = JdkHttpClient { uri ->
-        val raw = URI("http", uri.userInfo, uri.host, uri.port, uri.path, uri.query, uri.fragment)
-            .toURL().openConnection() as HttpURLConnection
-        TrackingHttpURLConnection(raw, disconnects)
-    }
+    private fun loopbackClient(disconnects: AtomicInteger): JdkHttpClient =
+        JdkHttpClient { uri ->
+            val raw =
+                URI("http", uri.userInfo, uri.host, uri.port, uri.path, uri.query, uri.fragment)
+                    .toURL()
+                    .openConnection() as HttpURLConnection
+            TrackingHttpURLConnection(raw, disconnects)
+        }
 
     @Test
     fun rejectsNonHttpsUrls() {
@@ -98,20 +133,22 @@ class HttpClientTest {
     @Test
     fun reusesTcpConnectionAcrossRepeatedRequestsWithoutDisconnecting() {
         val body = """{"ok":true}"""
-        val responseBytes = (
-            "HTTP/1.1 200 OK\r\n" +
-                "Content-Type: application/json\r\n" +
-                "Content-Length: ${body.length}\r\n" +
-                "Connection: keep-alive\r\n\r\n" +
-                body
+        val responseBytes =
+            (
+                "HTTP/1.1 200 OK\r\n" +
+                    "Content-Type: application/json\r\n" +
+                    "Content-Length: ${body.length}\r\n" +
+                    "Connection: keep-alive\r\n\r\n" +
+                    body
             ).toByteArray(Charsets.UTF_8)
 
-        val (server, accepted) = startLoopbackServer { _, reader, out ->
-            while (readRequestHeaders(reader)) {
-                out.write(responseBytes)
-                out.flush()
+        val (server, accepted) =
+            startLoopbackServer { _, reader, out ->
+                while (readRequestHeaders(reader)) {
+                    out.write(responseBytes)
+                    out.flush()
+                }
             }
-        }
         val disconnects = AtomicInteger(0)
         try {
             val client = loopbackClient(disconnects)
@@ -132,25 +169,27 @@ class HttpClientTest {
     fun disconnectsWhenResponseExceedsMaxBytes() {
         val oversizedSize = (1 shl 20) + 1024
         val chunk = ByteArray(8192) { 'a'.code.toByte() }
-        val (server, _) = startLoopbackServer { _, reader, out ->
-            if (readRequestHeaders(reader)) {
-                val header = "HTTP/1.1 200 OK\r\nContent-Length: $oversizedSize\r\nConnection: keep-alive\r\n\r\n"
-                out.write(header.toByteArray(Charsets.UTF_8))
-                var remaining = oversizedSize
-                while (remaining > 0) {
-                    val toWrite = minOf(remaining, chunk.size)
-                    out.write(chunk, 0, toWrite)
-                    remaining -= toWrite
+        val (server, _) =
+            startLoopbackServer { _, reader, out ->
+                if (readRequestHeaders(reader)) {
+                    val header = "HTTP/1.1 200 OK\r\nContent-Length: $oversizedSize\r\nConnection: keep-alive\r\n\r\n"
+                    out.write(header.toByteArray(Charsets.UTF_8))
+                    var remaining = oversizedSize
+                    while (remaining > 0) {
+                        val toWrite = minOf(remaining, chunk.size)
+                        out.write(chunk, 0, toWrite)
+                        remaining -= toWrite
+                    }
+                    out.flush()
                 }
-                out.flush()
             }
-        }
         val disconnects = AtomicInteger(0)
         try {
             val client = loopbackClient(disconnects)
-            val error = assertThrows(IOException::class.java) {
-                client.send(HttpRequest("GET", "https://127.0.0.1:${server.localPort}/large"))
-            }
+            val error =
+                assertThrows(IOException::class.java) {
+                    client.send(HttpRequest("GET", "https://127.0.0.1:${server.localPort}/large"))
+                }
             assertTrue(error.message?.contains("grande") == true)
             assertEquals("connection.disconnect() must be called on MAX_BYTES overflow", 1, disconnects.get())
         } finally {
@@ -160,16 +199,17 @@ class HttpClientTest {
 
     @Test
     fun disconnectsOnReadIoException() {
-        val (server, _) = startLoopbackServer { socket, reader, out ->
-            if (readRequestHeaders(reader)) {
-                // Advertise 1000 bytes but send only 5 and reset the socket.
-                val header = "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nConnection: keep-alive\r\n\r\nhello"
-                out.write(header.toByteArray(Charsets.UTF_8))
-                out.flush()
-                socket.setSoLinger(true, 0)
-                socket.close()
+        val (server, _) =
+            startLoopbackServer { socket, reader, out ->
+                if (readRequestHeaders(reader)) {
+                    // Advertise 1000 bytes but send only 5 and reset the socket.
+                    val header = "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nConnection: keep-alive\r\n\r\nhello"
+                    out.write(header.toByteArray(Charsets.UTF_8))
+                    out.flush()
+                    socket.setSoLinger(true, 0)
+                    socket.close()
+                }
             }
-        }
         val disconnects = AtomicInteger(0)
         try {
             val client = loopbackClient(disconnects)

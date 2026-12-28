@@ -49,15 +49,16 @@ class MobileApp : Application() {
         notificationSettings = NotificationSettingsStore(this)
         providerOrder = ProviderOrderStore(this)
         notifier = QuotaNotifier(this, notificationSettings)
-        repository = AccountRepository(
-            KeystoreSecretStore(this),
-            login,
-            UsageService(api),
-            log = { message, error -> Log.w(TAG, message, error) },
-            onAlerts = notifier::post,
-            onWeeklyRenewals = notifier::postWeeklyRenewals,
-            onAccountCountChanged = { count -> syncBackgroundWorkers(count > 0) },
-        )
+        repository =
+            AccountRepository(
+                KeystoreSecretStore(this),
+                login,
+                UsageService(api),
+                log = { message, error -> Log.w(TAG, message, error) },
+                onAlerts = notifier::post,
+                onWeeklyRenewals = notifier::postWeeklyRenewals,
+                onAccountCountChanged = { count -> syncBackgroundWorkers(count > 0) },
+            )
         appScope.launch {
             repository.ensureLoaded()
             syncBackgroundWorkers(repository.accounts.value.isNotEmpty())
@@ -67,13 +68,18 @@ class MobileApp : Application() {
     private fun syncBackgroundWorkers(hasAccounts: Boolean) {
         val workManager = WorkManager.getInstance(this)
         if (hasAccounts) {
-            val refreshRequest = PeriodicWorkRequestBuilder<RefreshWorker>(30, TimeUnit.MINUTES)
-                .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-                .build()
+            val refreshRequest =
+                PeriodicWorkRequestBuilder<RefreshWorker>(30, TimeUnit.MINUTES)
+                    .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                    .build()
             workManager.enqueueUniquePeriodicWork(REFRESH_WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, refreshRequest)
 
             val renewalRequest = PeriodicWorkRequestBuilder<WeeklyRenewalWorker>(1, TimeUnit.HOURS).build()
-            workManager.enqueueUniquePeriodicWork(WEEKLY_RENEWALS_WORK_NAME, ExistingPeriodicWorkPolicy.KEEP, renewalRequest)
+            workManager.enqueueUniquePeriodicWork(
+                WEEKLY_RENEWALS_WORK_NAME,
+                ExistingPeriodicWorkPolicy.KEEP,
+                renewalRequest,
+            )
         } else {
             workManager.cancelUniqueWork(REFRESH_WORK_NAME)
             workManager.cancelUniqueWork(WEEKLY_RENEWALS_WORK_NAME)

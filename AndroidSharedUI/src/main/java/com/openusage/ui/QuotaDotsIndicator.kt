@@ -30,20 +30,22 @@ fun QuotaDotsIndicator(
     dotSpacing: Dp = 6.dp,
 ) {
     val totalDots = 10
-    val clampedPercent = if (isUnavailable || usedPercent == null) {
-        null
-    } else {
-        usedPercent.coerceIn(0.0, 100.0)
-    }
+    val clampedPercent =
+        if (isUnavailable || usedPercent == null) {
+            null
+        } else {
+            usedPercent.coerceIn(0.0, 100.0)
+        }
     val filledDotsEquivalent = clampedPercent?.let { (it / 10.0).toFloat() } ?: 0f
     val totalWidth = (dotDiameter * totalDots) + (dotSpacing * (totalDots - 1))
 
     Canvas(
-        modifier = modifier
-            .size(width = totalWidth, height = dotDiameter)
-            .semantics {
-                quotaFilledDotsFraction = filledDotsEquivalent
-            },
+        modifier =
+            modifier
+                .size(width = totalWidth, height = dotDiameter)
+                .semantics {
+                    quotaFilledDotsFraction = filledDotsEquivalent
+                },
     ) {
         val radius = dotDiameter.toPx() / 2f
         val step = dotDiameter.toPx() + dotSpacing.toPx()

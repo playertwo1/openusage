@@ -43,7 +43,6 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w412dp-h915dp-xxhdpi", application = Application::class)
 class NotificationFeedbackTest {
-
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
 
@@ -65,9 +64,10 @@ class NotificationFeedbackTest {
         assertTrue(okNotifier.postTest())
 
         // SecurityException thrown while posting -> SecurityFailure / false
-        val failingNotifier = QuotaNotifier(app, settings) { _, _ ->
-            throw SecurityException("Permission revoked")
-        }
+        val failingNotifier =
+            QuotaNotifier(app, settings) { _, _ ->
+                throw SecurityException("Permission revoked")
+            }
         assertEquals(TestNotificationResult.SecurityFailure, failingNotifier.postTestResult())
         assertFalse(failingNotifier.postTest())
 
@@ -94,7 +94,8 @@ class NotificationFeedbackTest {
         }
 
         compose.onNodeWithText("Enviar Notificação de Teste").assertIsDisplayed().performClick()
-        compose.onNodeWithText("Notificação de teste enviada", substring = true)
+        compose
+            .onNodeWithText("Notificação de teste enviada", substring = true)
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         compose.onNodeWithText("Não Perturbe", substring = true).assertIsDisplayed()
@@ -119,7 +120,8 @@ class NotificationFeedbackTest {
         }
 
         compose.onNodeWithText("Enviar Notificação de Teste").performClick()
-        compose.onNodeWithText("O Android bloqueou o envio da notificação de teste", substring = true)
+        compose
+            .onNodeWithText("O Android bloqueou o envio da notificação de teste", substring = true)
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         compose.onNodeWithText("Abrir configurações de notificação").assertIsDisplayed().performClick()
@@ -127,7 +129,8 @@ class NotificationFeedbackTest {
 
         testResult = TestNotificationResult.SecurityFailure
         compose.waitForIdle()
-        compose.onNodeWithText("o Android negou a permissão", substring = true)
+        compose
+            .onNodeWithText("o Android negou a permissão", substring = true)
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         compose.onNodeWithText("Abrir configurações de notificação").assertIsDisplayed().performClick()
@@ -155,10 +158,12 @@ class NotificationFeedbackTest {
             }
         }
 
-        compose.onNodeWithText("o Android negou a permissão", substring = true)
+        compose
+            .onNodeWithText("o Android negou a permissão", substring = true)
             .performScrollTo()
             .assertIsDisplayed()
-        compose.onNodeWithText("Abrir configurações de notificação")
+        compose
+            .onNodeWithText("Abrir configurações de notificação")
             .performScrollTo()
             .assertIsDisplayed()
             .performClick()

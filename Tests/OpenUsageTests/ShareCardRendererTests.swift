@@ -1,5 +1,6 @@
-import XCTest
 import SwiftUI
+import XCTest
+
 @testable import OpenUsage
 
 @MainActor
@@ -7,7 +8,8 @@ final class ShareCardRendererTests: XCTestCase {
     private func sampleCard() -> ShareCardView {
         let provider = MockData.claude
         let lines = MockData.descriptors(for: provider.id).map { DashboardLine(descriptor: $0, data: $0.sample) }
-        let family = DashboardFamily(id: provider.id, provider: provider, accounts: [DashboardAccount(provider: provider, lines: lines)])
+        let family = DashboardFamily(
+            id: provider.id, provider: provider, accounts: [DashboardAccount(provider: provider, lines: lines)])
         return ShareCardView(family: family, plans: [provider.id: "Max"], appearance: .light)
     }
 
@@ -33,7 +35,8 @@ final class ShareCardRendererTests: XCTestCase {
     }
 
     func testRendersEmptyProviderWithoutCrashing() throws {
-        let empty = DashboardFamily(id: "cursor", provider: MockData.cursor, accounts: [DashboardAccount(provider: MockData.cursor, lines: [])])
+        let empty = DashboardFamily(
+            id: "cursor", provider: MockData.cursor, accounts: [DashboardAccount(provider: MockData.cursor, lines: [])])
         let card = ShareCardView(family: empty, appearance: .dark)
         let rep = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(ShareCardRenderer.png(for: card))))
         XCTAssertEqual(rep.pixelsWide % Int(ShareCardView.width), 0)

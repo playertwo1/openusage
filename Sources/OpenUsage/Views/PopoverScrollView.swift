@@ -15,4 +15,3 @@ struct PopoverScrollView<Content: View>: View {
         .scrollBounceBehavior(.basedOnSize)
     }
 }
-

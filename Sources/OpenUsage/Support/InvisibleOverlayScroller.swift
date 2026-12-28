@@ -1,5 +1,5 @@
-import SwiftUI
 import AppKit
+import SwiftUI
 
 extension View {
     /// Hides the scrollbar on the enclosing `NSScrollView` without losing the native scroll edge

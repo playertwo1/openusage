@@ -15,7 +15,7 @@ REPO="${REPO:-robinebers/openusage}"
 # settings, so let GitHub be the judge and surface its error if not.
 echo "==> Branch protection on main (required CI check, 2 approvals, code owners, conversation resolution; admins exempt)"
 BRANCH_PROTECTION='{
-  "required_status_checks": {"strict": true, "contexts": ["Build and Test"]},
+  "required_status_checks": {"strict": true, "contexts": ["CI Gate"]},
   "enforce_admins": false,
   "required_pull_request_reviews": {
     "dismiss_stale_reviews": true,

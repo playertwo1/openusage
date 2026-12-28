@@ -5,9 +5,15 @@ import kotlin.math.abs
 
 /** The lowest remaining percentage already notified for one metric window. */
 @Serializable
-data class AlertMark(val threshold: Int, val resetsAtMillis: Long? = null)
+data class AlertMark(
+    val threshold: Int,
+    val resetsAtMillis: Long? = null,
+)
 
-data class QuotaAlert(val metric: Metric, val threshold: Int)
+data class QuotaAlert(
+    val metric: Metric,
+    val threshold: Int,
+)
 
 object QuotaAlerts {
     /** Remaining quota percentages. */
@@ -35,13 +41,18 @@ object QuotaAlerts {
         return next to alerts
     }
 
-    private fun AlertMark.migrateLegacy(): AlertMark = when (threshold) {
-        80 -> copy(threshold = 20)
-        95 -> copy(threshold = 10)
-        else -> this
-    }
+    private fun AlertMark.migrateLegacy(): AlertMark =
+        when (threshold) {
+            80 -> copy(threshold = 20)
+            95 -> copy(threshold = 10)
+            else -> this
+        }
 
-    private fun newWindow(mark: AlertMark, metric: Metric, used: Double): Boolean {
+    private fun newWindow(
+        mark: AlertMark,
+        metric: Metric,
+        used: Double,
+    ): Boolean {
         if (used < 50) return true
         val before = mark.resetsAtMillis ?: return false
         val now = metric.resetsAtMillis ?: return false
@@ -50,10 +61,17 @@ object QuotaAlerts {
 }
 
 @Serializable
-data class WeeklyRenewalMark(val resetsAtMillis: Long, val notifiedLeadHours: Set<Int> = emptySet())
+data class WeeklyRenewalMark(
+    val resetsAtMillis: Long,
+    val notifiedLeadHours: Set<Int> = emptySet(),
+)
 
 @Serializable
-data class WeeklyRenewalReminder(val metric: Metric, val hoursBeforeReset: Int, val resetsAtMillis: Long)
+data class WeeklyRenewalReminder(
+    val metric: Metric,
+    val hoursBeforeReset: Int,
+    val resetsAtMillis: Long,
+)
 
 object WeeklyRenewals {
     private val weeklyLabels = setOf("weekly", "spark weekly", "sonnet", "fable", "gemini", "argon", "claude weekly")

@@ -21,8 +21,9 @@ extension ResetClaimOutcome {
         case .unconfirmed:
             "Your reset may still be going through. Check again in a minute."
         case .unavailableNow(let until):
-            "Resets can't be used right now." + (until.flatMap { Formatters.whenLabel(at: $0, mode: .relative, now: now) }
-                .map { $0 == Formatters.imminent ? " Try again soon." : " Try again in \($0)." } ?? "")
+            "Resets can't be used right now."
+                + (until.flatMap { Formatters.whenLabel(at: $0, mode: .relative, now: now) }
+                    .map { $0 == Formatters.imminent ? " Try again soon." : " Try again in \($0)." } ?? "")
         case .failed(.signInExpired):
             "Your sign-in expired. Remove the account and add it again."
         case .failed(.notPermitted):

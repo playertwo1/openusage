@@ -33,8 +33,8 @@ extension AccountProviderRuntime {
         let body = ProviderParse.jsonObject(response.body)
         if body?["shouldLogout"] as? Bool == true { throw ProviderError.signInExpired(.cursor) }
         guard (200..<300).contains(response.statusCode),
-              let accessToken = body?["access_token"] as? String,
-              !accessToken.isEmpty
+            let accessToken = body?["access_token"] as? String,
+            !accessToken.isEmpty
         else { throw ProviderError.signInExpired(.cursor) }
         var refreshed = tokens
         refreshed.accessToken = accessToken

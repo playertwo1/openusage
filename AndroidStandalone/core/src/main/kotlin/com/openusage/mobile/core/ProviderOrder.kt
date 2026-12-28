@@ -6,10 +6,14 @@ object ProviderOrder {
      * Orders [present] by the [saved] provider names. Providers missing from [saved] keep the order they
      * arrive in (their first account's position) and go after the saved ones.
      */
-    fun apply(present: List<Provider>, saved: List<String>): List<Provider> {
+    fun apply(
+        present: List<Provider>,
+        saved: List<String>,
+    ): List<Provider> {
         val distinct = present.distinct()
         val rank = saved.distinct().withIndex().associate { (index, name) -> name to index }
-        return distinct.withIndex()
+        return distinct
+            .withIndex()
             .sortedWith(compareBy({ rank[it.value.name] ?: Int.MAX_VALUE }, { it.index }))
             .map { it.value }
     }

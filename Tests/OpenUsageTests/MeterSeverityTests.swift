@@ -1,14 +1,18 @@
 import XCTest
+
 @testable import OpenUsage
 
 final class MeterSeverityTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_700_000_000)
     private let week: TimeInterval = 7 * 24 * 60 * 60
 
-    private func percentData(used: Double, limit: Double? = 100,
-                             displayMode: WidgetDisplayMode = .used) -> WidgetData {
-        WidgetData(title: "Session", kind: .percent,
-                   used: used, limit: limit, displayMode: displayMode)
+    private func percentData(
+        used: Double, limit: Double? = 100,
+        displayMode: WidgetDisplayMode = .used
+    ) -> WidgetData {
+        WidgetData(
+            title: "Session", kind: .percent,
+            used: used, limit: limit, displayMode: displayMode)
     }
 
     private func pacedData(used: Double, elapsed: Double) -> WidgetData {
@@ -25,7 +29,7 @@ final class MeterSeverityTests: XCTestCase {
     func testTheBandsUseRoundedPercentages() {
         let cases: [(used: Double, severity: WidgetData.MeterSeverity)] = [
             (0, .normal), (74, .normal), (74.4, .normal), (74.6, .warning), (75, .warning), (76, .warning),
-            (80, .warning), (89.4, .warning), (89.6, .critical), (90, .critical)
+            (80, .warning), (89.4, .warning), (89.6, .critical), (90, .critical),
         ]
 
         for testCase in cases {
@@ -70,8 +74,9 @@ final class MeterSeverityTests: XCTestCase {
 
     func testRemainderRoundingToZeroIsSpent() {
         XCTAssertEqual(pacedData(used: 99.6, elapsed: 0.997).meterState(now: now), .spent)
-        let dollars = WidgetData(title: "Credits", kind: .dollars,
-                                 used: 99.996, limit: 100)
+        let dollars = WidgetData(
+            title: "Credits", kind: .dollars,
+            used: 99.996, limit: 100)
         XCTAssertEqual(dollars.meterState(now: now), .spent)
     }
 
@@ -82,15 +87,20 @@ final class MeterSeverityTests: XCTestCase {
     }
 
     func testNonPercentKindsBandOnTheirShareOfTheLimit() {
-        let dollars = WidgetData(title: "Credits", kind: .dollars,
-                                 used: 45, limit: 50)
+        let dollars = WidgetData(
+            title: "Credits", kind: .dollars,
+            used: 45, limit: 50)
         XCTAssertEqual(severity(dollars), .critical)
 
-        let counts = WidgetData(title: "Requests", kind: .count,
-                                used: 375, limit: 500)
+        let counts = WidgetData(
+            title: "Requests", kind: .count,
+            used: 375, limit: 500)
         XCTAssertEqual(severity(counts), .warning)
-        XCTAssertEqual(severity(WidgetData(title: "Requests", kind: .count,
-                                           used: 370, limit: 500)), .normal)
+        XCTAssertEqual(
+            severity(
+                WidgetData(
+                    title: "Requests", kind: .count,
+                    used: 370, limit: 500)), .normal)
     }
 
     func testUnboundedAndZeroLimitMetricsStayNormal() {

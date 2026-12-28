@@ -117,24 +117,28 @@ final class TelemetryRecorder {
 
     private func emitDailyActive() {
         let config = snapshot()
-        sink.capture("app_daily_active", [
-            "install_id": installID,
-            "app_version": AppInfo.version,
-            "os_version": ProcessInfo.processInfo.operatingSystemVersionString,
-            "enabled_providers": config.enabledProviders,
-            "enabled_metric_ids": config.enabledMetricIDs,
-            "pinned_metric_ids": config.pinnedMetricIDs
-        ])
+        sink.capture(
+            "app_daily_active",
+            [
+                "install_id": installID,
+                "app_version": AppInfo.version,
+                "os_version": ProcessInfo.processInfo.operatingSystemVersionString,
+                "enabled_providers": config.enabledProviders,
+                "enabled_metric_ids": config.enabledMetricIDs,
+                "pinned_metric_ids": config.pinnedMetricIDs,
+            ])
         sink.flush()
     }
 
     private func emitProviderRollup(providerID: String, counter: ProviderDailyCounter) {
-        sink.capture("provider_refresh_daily", [
-            "provider_id": providerID,
-            "success_count": counter.success,
-            "failure_count": counter.failure,
-            "manual_refresh_count": counter.manual
-        ])
+        sink.capture(
+            "provider_refresh_daily",
+            [
+                "provider_id": providerID,
+                "success_count": counter.success,
+                "failure_count": counter.failure,
+                "manual_refresh_count": counter.manual,
+            ])
         sink.flush()
     }
 

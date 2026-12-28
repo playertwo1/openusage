@@ -8,7 +8,6 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -21,6 +20,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -88,20 +88,31 @@ fun SettingsScreen(onBack: () -> Unit) {
         )
     }
     var rationaleBefore by remember { mutableStateOf(false) }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        allowed = app.notifier.systemAllows()
-        val activity = context as? Activity
-        val rationaleAfter = activity != null &&
-            ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.POST_NOTIFICATIONS)
-        // Android stops showing the dialog after two refusals: send the user to the system screen instead.
-        if (!granted && !rationaleBefore && !rationaleAfter) openSystemSettings()
-    }
+    val launcher =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            allowed = app.notifier.systemAllows()
+            val activity = context as? Activity
+            val rationaleAfter =
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    activity != null &&
+                    ActivityCompat.shouldShowRequestPermissionRationale(
+                        activity,
+                        Manifest.permission.POST_NOTIFICATIONS,
+                    )
+            // Android stops showing the dialog after two refusals: send the user to the system screen instead.
+            if (!granted && !rationaleBefore && !rationaleAfter) openSystemSettings()
+        }
     val requestPermission = {
         val activity = context as? Activity
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && activity != null &&
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            activity != null &&
             !hasPostPermission(context)
         ) {
-            rationaleBefore = ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.POST_NOTIFICATIONS)
+            rationaleBefore =
+                ActivityCompat.shouldShowRequestPermissionRationale(
+                    activity,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                )
             launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
             openSystemSettings()
@@ -111,11 +122,13 @@ fun SettingsScreen(onBack: () -> Unit) {
     Scaffold { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(
-                start = 20.dp, end = 20.dp,
-                top = padding.calculateTopPadding() + 8.dp,
-                bottom = padding.calculateBottomPadding() + 28.dp,
-            ),
+            contentPadding =
+                PaddingValues(
+                    start = 20.dp,
+                    end = 20.dp,
+                    top = padding.calculateTopPadding() + 8.dp,
+                    bottom = padding.calculateBottomPadding() + 28.dp,
+                ),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             item(key = "header") {
@@ -157,12 +170,13 @@ fun SettingsScreen(onBack: () -> Unit) {
                     }
                     GroupItemDivider()
                     val anyWindowEnabled = settings.fiveHour || settings.weekly
-                    val alertWarning = when {
-                        !settings.enabled -> null
-                        !anyWindowEnabled -> "Nenhuma janela ativa. Ative Sessão de 5 horas ou Semanal para receber alertas de cota."
-                        settings.thresholds.isEmpty() -> "Nenhum limite selecionado. Escolha ao menos um percentual para receber alertas de cota."
-                        else -> null
-                    }
+                    val alertWarning =
+                        when {
+                            !settings.enabled -> null
+                            !anyWindowEnabled -> "Nenhuma janela ativa. Ative Sessão de 5 horas ou Semanal para receber alertas de cota."
+                            settings.thresholds.isEmpty() -> "Nenhum limite selecionado. Escolha ao menos um percentual para receber alertas de cota."
+                            else -> null
+                        }
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Avisar quando restar", style = MaterialTheme.typography.bodyLarge, color = CompanionTokens.TextPrimary)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -213,8 +227,11 @@ fun SettingsScreen(onBack: () -> Unit) {
                             if (index > 0) GroupItemDivider()
                             val visual = resolveProviderVisual(provider.name)
                             Row(
-                                modifier = Modifier.fillMaxWidth().heightIn(min = CompanionTokens.MinTouchTarget)
-                                    .padding(start = 16.dp, end = 4.dp),
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = CompanionTokens.MinTouchTarget)
+                                        .padding(start = 16.dp, end = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text("${index + 1}", style = MaterialTheme.typography.bodyLarge, color = CompanionTokens.TextSecondary, modifier = Modifier.width(24.dp))
@@ -259,8 +276,11 @@ internal fun NotificationPermissionCard(
                 color = if (allowed) CompanionTokens.ConnectedAccent else CompanionTokens.WarningAccent,
             )
             Text(
-                if (allowed) "O Android deixa o OpenUsage avisar sobre as suas cotas."
-                else "Sem essa permissão o OpenUsage não consegue mostrar nenhum alerta.",
+                if (allowed) {
+                    "O Android deixa o OpenUsage avisar sobre as suas cotas."
+                } else {
+                    "Sem essa permissão o OpenUsage não consegue mostrar nenhum alerta."
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = CompanionTokens.TextSecondary,
             )
@@ -325,16 +345,16 @@ internal fun SwitchRow(
     onChange: (Boolean) -> Unit,
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = CompanionTokens.MinTouchTarget)
-            .toggleable(
-                value = checked,
-                enabled = enabled,
-                role = Role.Switch,
-                onValueChange = onChange,
-            )
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = CompanionTokens.MinTouchTarget)
+                .toggleable(
+                    value = checked,
+                    enabled = enabled,
+                    role = Role.Switch,
+                    onValueChange = onChange,
+                ).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -351,5 +371,8 @@ internal fun SwitchRow(
 }
 
 private fun hasPostPermission(context: android.content.Context): Boolean =
-    androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
-        android.content.pm.PackageManager.PERMISSION_GRANTED
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        androidx.core.content.ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED

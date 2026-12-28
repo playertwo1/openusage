@@ -112,16 +112,18 @@ class CompanionSnapshotFetcher(
         val tailscaleToken = vault.readToken()?.takeIf { it.isNotBlank() }
         val bluetoothToken = vault.readBluetoothToken()?.takeIf { it.isNotBlank() }
         val lanTokens = listOfNotNull(bluetoothToken, tailscaleToken).distinct()
-        val credentials = CredentialAvailability(
-            hasTailscaleToken = tailscaleToken != null,
-            hasBluetoothToken = bluetoothToken != null,
-            hasLanToken = lanTokens.isNotEmpty(),
-        )
+        val credentials =
+            CredentialAvailability(
+                hasTailscaleToken = tailscaleToken != null,
+                hasBluetoothToken = bluetoothToken != null,
+                hasLanToken = lanTokens.isNotEmpty(),
+            )
 
-        val hasBle = request.allowBluetooth &&
-            request.bluetoothDeviceAddress.isNotBlank() &&
-            bluetoothClient != null &&
-            bluetoothToken != null
+        val hasBle =
+            request.allowBluetooth &&
+                request.bluetoothDeviceAddress.isNotBlank() &&
+                bluetoothClient != null &&
+                bluetoothToken != null
         val hasTailscale = request.hostUrl.isNotBlank() && tailscaleToken != null
         val hasLan = lanClient != null && request.hostId.isNotBlank() && lanTokens.isNotEmpty()
 
@@ -132,36 +134,40 @@ class CompanionSnapshotFetcher(
             )
         }
 
-        val channels = when (request.transportMode) {
-            TransportMode.AUTO -> {
-                val baseChannels = listOfNotNull(
-                    ActiveChannel.WIFI.takeIf { hasLan && isWifiConnected() },
-                    ActiveChannel.BLUETOOTH.takeIf { hasBle },
-                    ActiveChannel.TAILSCALE.takeIf { hasTailscale },
-                )
-                val preferred = request.preferredChannel?.takeIf {
-                    it != ActiveChannel.LAST_READING && it in baseChannels
+        val channels =
+            when (request.transportMode) {
+                TransportMode.AUTO -> {
+                    val baseChannels =
+                        listOfNotNull(
+                            ActiveChannel.WIFI.takeIf { hasLan && isWifiConnected() },
+                            ActiveChannel.BLUETOOTH.takeIf { hasBle },
+                            ActiveChannel.TAILSCALE.takeIf { hasTailscale },
+                        )
+                    val preferred =
+                        request.preferredChannel?.takeIf {
+                            it != ActiveChannel.LAST_READING && it in baseChannels
+                        }
+                    if (preferred != null) {
+                        listOf(preferred) + baseChannels.filterNot { it == preferred }
+                    } else {
+                        baseChannels
+                    }
                 }
-                if (preferred != null) {
-                    listOf(preferred) + baseChannels.filterNot { it == preferred }
-                } else {
-                    baseChannels
-                }
+                TransportMode.BLUETOOTH -> listOfNotNull(ActiveChannel.BLUETOOTH.takeIf { hasBle })
+                TransportMode.TAILSCALE -> listOfNotNull(ActiveChannel.TAILSCALE.takeIf { hasTailscale })
+                TransportMode.WIFI -> listOfNotNull(ActiveChannel.WIFI.takeIf { hasLan })
             }
-            TransportMode.BLUETOOTH -> listOfNotNull(ActiveChannel.BLUETOOTH.takeIf { hasBle })
-            TransportMode.TAILSCALE -> listOfNotNull(ActiveChannel.TAILSCALE.takeIf { hasTailscale })
-            TransportMode.WIFI -> listOfNotNull(ActiveChannel.WIFI.takeIf { hasLan })
-        }
 
         if (channels.isEmpty()) {
-            val issue = if (request.transportMode == TransportMode.AUTO && hasLan) {
-                ConnectionIssue.TransportError(
-                    ActiveChannel.WIFI,
-                    "Wi-Fi local indisponível neste aparelho.",
-                )
-            } else {
-                ConnectionIssue.UnpairedTransportMode(request.transportMode)
-            }
+            val issue =
+                if (request.transportMode == TransportMode.AUTO && hasLan) {
+                    ConnectionIssue.TransportError(
+                        ActiveChannel.WIFI,
+                        "Wi-Fi local indisponível neste aparelho.",
+                    )
+                } else {
+                    ConnectionIssue.UnpairedTransportMode(request.transportMode)
+                }
             return SnapshotFetchOutcome.Failure(
                 issue = issue,
                 credentials = credentials,
@@ -171,25 +177,28 @@ class CompanionSnapshotFetcher(
         if (request.transportMode != TransportMode.AUTO || channels.size == 1) {
             val channel = channels.first()
             return when (
-                val result = probeChannel(
-                    channel = channel,
-                    request = request,
-                    lanTokens = lanTokens,
-                    bluetoothToken = bluetoothToken,
-                    tailscaleToken = tailscaleToken,
-                    cancellableBlockingIo = false,
-                )
+                val result =
+                    probeChannel(
+                        channel = channel,
+                        request = request,
+                        lanTokens = lanTokens,
+                        bluetoothToken = bluetoothToken,
+                        tailscaleToken = tailscaleToken,
+                        cancellableBlockingIo = false,
+                    )
             ) {
-                is ChannelProbeResult.Success -> SnapshotFetchOutcome.Success(
-                    rawJson = result.rawJson,
-                    channel = result.channel,
-                    credentials = credentials,
-                )
-                is ChannelProbeResult.Failure -> aggregateFailures(
-                    channels = channels,
-                    failuresByChannel = mapOf(channel to result),
-                    credentials = credentials,
-                )
+                is ChannelProbeResult.Success ->
+                    SnapshotFetchOutcome.Success(
+                        rawJson = result.rawJson,
+                        channel = result.channel,
+                        credentials = credentials,
+                    )
+                is ChannelProbeResult.Failure ->
+                    aggregateFailures(
+                        channels = channels,
+                        failuresByChannel = mapOf(channel to result),
+                        credentials = credentials,
+                    )
             }
         }
 
@@ -210,81 +219,88 @@ class CompanionSnapshotFetcher(
         bluetoothToken: String?,
         tailscaleToken: String?,
         credentials: CredentialAvailability,
-    ): SnapshotFetchOutcome = coroutineScope {
-        val results = Channel<Pair<ActiveChannel, ChannelProbeResult>>(capacity = channels.size)
-        val primaryDeferred = CompletableDeferred<ChannelProbeResult>()
-        val activeJobs = mutableListOf<Job>()
+    ): SnapshotFetchOutcome =
+        coroutineScope {
+            val results = Channel<Pair<ActiveChannel, ChannelProbeResult>>(capacity = channels.size)
+            val primaryDeferred = CompletableDeferred<ChannelProbeResult>()
+            val activeJobs = mutableListOf<Job>()
 
-        fun launchProbe(channel: ActiveChannel, isPrimary: Boolean) {
-            val job = launch(ioDispatcher) {
-                val probeResult = probeChannel(
-                    channel = channel,
-                    request = request,
-                    lanTokens = lanTokens,
-                    bluetoothToken = bluetoothToken,
-                    tailscaleToken = tailscaleToken,
-                    cancellableBlockingIo = true,
-                )
-                if (isPrimary) {
-                    primaryDeferred.complete(probeResult)
-                }
-                results.trySend(channel to probeResult)
-            }
-            activeJobs += job
-        }
-
-        val failuresByChannel = LinkedHashMap<ActiveChannel, ChannelProbeResult.Failure>(channels.size)
-        try {
-            val primaryChannel = channels.first()
-            val fallbackChannels = channels.drop(1)
-            launchProbe(primaryChannel, isPrimary = true)
-
-            val earlyPrimary = if (hedgeDelayMs > 0L) {
-                withTimeoutOrNull(hedgeDelayMs) {
-                    primaryDeferred.await()
-                }
-            } else {
-                null
-            }
-
-            if (earlyPrimary is ChannelProbeResult.Success) {
-                return@coroutineScope SnapshotFetchOutcome.Success(
-                    rawJson = earlyPrimary.rawJson,
-                    channel = earlyPrimary.channel,
-                    credentials = credentials,
-                )
-            }
-
-            for (fallback in fallbackChannels) {
-                launchProbe(fallback, isPrimary = false)
-            }
-
-            var completedCount = 0
-            while (completedCount < channels.size) {
-                val (channel, result) = results.receive()
-                completedCount++
-                when (result) {
-                    is ChannelProbeResult.Success -> {
-                        return@coroutineScope SnapshotFetchOutcome.Success(
-                            rawJson = result.rawJson,
-                            channel = result.channel,
-                            credentials = credentials,
-                        )
+            fun launchProbe(
+                channel: ActiveChannel,
+                isPrimary: Boolean,
+            ) {
+                val job =
+                    launch(ioDispatcher) {
+                        val probeResult =
+                            probeChannel(
+                                channel = channel,
+                                request = request,
+                                lanTokens = lanTokens,
+                                bluetoothToken = bluetoothToken,
+                                tailscaleToken = tailscaleToken,
+                                cancellableBlockingIo = true,
+                            )
+                        if (isPrimary) {
+                            primaryDeferred.complete(probeResult)
+                        }
+                        results.trySend(channel to probeResult)
                     }
-                    is ChannelProbeResult.Failure -> {
-                        failuresByChannel[channel] = result
-                    }
-                }
+                activeJobs += job
             }
 
-            aggregateFailures(channels, failuresByChannel, credentials)
-        } finally {
-            for (job in activeJobs) {
-                job.cancel()
+            val failuresByChannel = LinkedHashMap<ActiveChannel, ChannelProbeResult.Failure>(channels.size)
+            try {
+                val primaryChannel = channels.first()
+                val fallbackChannels = channels.drop(1)
+                launchProbe(primaryChannel, isPrimary = true)
+
+                val earlyPrimary =
+                    if (hedgeDelayMs > 0L) {
+                        withTimeoutOrNull(hedgeDelayMs) {
+                            primaryDeferred.await()
+                        }
+                    } else {
+                        null
+                    }
+
+                if (earlyPrimary is ChannelProbeResult.Success) {
+                    return@coroutineScope SnapshotFetchOutcome.Success(
+                        rawJson = earlyPrimary.rawJson,
+                        channel = earlyPrimary.channel,
+                        credentials = credentials,
+                    )
+                }
+
+                for (fallback in fallbackChannels) {
+                    launchProbe(fallback, isPrimary = false)
+                }
+
+                var completedCount = 0
+                while (completedCount < channels.size) {
+                    val (channel, result) = results.receive()
+                    completedCount++
+                    when (result) {
+                        is ChannelProbeResult.Success -> {
+                            return@coroutineScope SnapshotFetchOutcome.Success(
+                                rawJson = result.rawJson,
+                                channel = result.channel,
+                                credentials = credentials,
+                            )
+                        }
+                        is ChannelProbeResult.Failure -> {
+                            failuresByChannel[channel] = result
+                        }
+                    }
+                }
+
+                aggregateFailures(channels, failuresByChannel, credentials)
+            } finally {
+                for (job in activeJobs) {
+                    job.cancel()
+                }
+                results.close()
             }
-            results.close()
         }
-    }
 
     private suspend fun probeChannel(
         channel: ActiveChannel,
@@ -293,115 +309,135 @@ class CompanionSnapshotFetcher(
         bluetoothToken: String?,
         tailscaleToken: String?,
         cancellableBlockingIo: Boolean,
-    ): ChannelProbeResult = when (channel) {
-        ActiveChannel.WIFI -> {
-            // LAN errors are unauthenticated, so they never mark the phone as revoked.
-            val lanRes = if (cancellableBlockingIo) {
-                runCancellableBlockingIo { lanClient!!.fetchSnapshot(request.hostId, lanTokens) }
-            } else {
-                lanClient!!.fetchSnapshot(request.hostId, lanTokens)
-            }
-            when (lanRes) {
-                is LanSnapshotResult.Success -> ChannelProbeResult.Success(
-                    rawJson = lanRes.rawJson,
-                    channel = ActiveChannel.WIFI,
-                )
-                LanSnapshotResult.WarmingUp -> ChannelProbeResult.Failure(
-                    notice = "OpenUsage Windows ainda iniciando coleta.",
-                )
-                is LanSnapshotResult.Error -> ChannelProbeResult.Failure(
-                    transportError = ConnectionIssue.TransportError(ActiveChannel.WIFI, lanRes.message),
-                )
-                LanSnapshotResult.NotFound -> ChannelProbeResult.Failure(
-                    transportError = ConnectionIssue.TransportError(
-                        ActiveChannel.WIFI,
-                        "PC não encontrado na rede Wi-Fi local.",
-                    ),
-                )
-                LanSnapshotResult.Unauthorized -> ChannelProbeResult.Failure(
-                    transportError = ConnectionIssue.TransportError(
-                        ActiveChannel.WIFI,
-                        "Acesso Wi-Fi local recusado pelo PC.",
-                    ),
-                )
-            }
-        }
-
-        ActiveChannel.BLUETOOTH -> {
-            when (
-                val bleRes = bluetoothClient!!.fetchSnapshot(
-                    request.bluetoothDeviceAddress,
-                    bluetoothToken!!,
-                    request.hostId,
-                )
-            ) {
-                is BluetoothSnapshotResult.Success -> ChannelProbeResult.Success(
-                    rawJson = bleRes.rawJson,
-                    channel = ActiveChannel.BLUETOOTH,
-                )
-                BluetoothSnapshotResult.Unauthorized -> ChannelProbeResult.Failure(
-                    revokedIssue = ConnectionIssue.Revoked(ActiveChannel.BLUETOOTH),
-                    bleError = "Bluetooth revogado ou não autorizado no Windows.",
-                )
-                BluetoothSnapshotResult.WarmingUp -> ChannelProbeResult.Failure(
-                    notice = "OpenUsage Windows ainda iniciando coleta.",
-                )
-                is BluetoothSnapshotResult.HostMismatch -> {
-                    val err = "Identidade Bluetooth não corresponde ao notebook pareado."
-                    ChannelProbeResult.Failure(
-                        transportError = ConnectionIssue.TransportError(ActiveChannel.BLUETOOTH, err),
-                        bleError = err,
-                    )
+    ): ChannelProbeResult =
+        when (channel) {
+            ActiveChannel.WIFI -> {
+                // LAN errors are unauthenticated, so they never mark the phone as revoked.
+                val lanRes =
+                    if (cancellableBlockingIo) {
+                        runCancellableBlockingIo { lanClient!!.fetchSnapshot(request.hostId, lanTokens) }
+                    } else {
+                        lanClient!!.fetchSnapshot(request.hostId, lanTokens)
+                    }
+                when (lanRes) {
+                    is LanSnapshotResult.Success ->
+                        ChannelProbeResult.Success(
+                            rawJson = lanRes.rawJson,
+                            channel = ActiveChannel.WIFI,
+                        )
+                    LanSnapshotResult.WarmingUp ->
+                        ChannelProbeResult.Failure(
+                            notice = "OpenUsage Windows ainda iniciando coleta.",
+                        )
+                    is LanSnapshotResult.Error ->
+                        ChannelProbeResult.Failure(
+                            transportError = ConnectionIssue.TransportError(ActiveChannel.WIFI, lanRes.message),
+                        )
+                    LanSnapshotResult.NotFound ->
+                        ChannelProbeResult.Failure(
+                            transportError =
+                                ConnectionIssue.TransportError(
+                                    ActiveChannel.WIFI,
+                                    "PC não encontrado na rede Wi-Fi local.",
+                                ),
+                        )
+                    LanSnapshotResult.Unauthorized ->
+                        ChannelProbeResult.Failure(
+                            transportError =
+                                ConnectionIssue.TransportError(
+                                    ActiveChannel.WIFI,
+                                    "Acesso Wi-Fi local recusado pelo PC.",
+                                ),
+                        )
                 }
-                is BluetoothSnapshotResult.Error -> ChannelProbeResult.Failure(
-                    transportError = ConnectionIssue.TransportError(ActiveChannel.BLUETOOTH, bleRes.message),
-                    bleError = bleRes.message,
-                )
             }
-        }
 
-        ActiveChannel.TAILSCALE -> {
-            val remote = if (cancellableBlockingIo) {
-                runCancellableBlockingIo { api.fetchSnapshot(request.hostUrl, tailscaleToken!!) }
-            } else {
-                api.fetchSnapshot(request.hostUrl, tailscaleToken!!)
+            ActiveChannel.BLUETOOTH -> {
+                when (
+                    val bleRes =
+                        bluetoothClient!!.fetchSnapshot(
+                            request.bluetoothDeviceAddress,
+                            bluetoothToken!!,
+                            request.hostId,
+                        )
+                ) {
+                    is BluetoothSnapshotResult.Success ->
+                        ChannelProbeResult.Success(
+                            rawJson = bleRes.rawJson,
+                            channel = ActiveChannel.BLUETOOTH,
+                        )
+                    BluetoothSnapshotResult.Unauthorized ->
+                        ChannelProbeResult.Failure(
+                            revokedIssue = ConnectionIssue.Revoked(ActiveChannel.BLUETOOTH),
+                            bleError = "Bluetooth revogado ou não autorizado no Windows.",
+                        )
+                    BluetoothSnapshotResult.WarmingUp ->
+                        ChannelProbeResult.Failure(
+                            notice = "OpenUsage Windows ainda iniciando coleta.",
+                        )
+                    is BluetoothSnapshotResult.HostMismatch -> {
+                        val err = "Identidade Bluetooth não corresponde ao notebook pareado."
+                        ChannelProbeResult.Failure(
+                            transportError = ConnectionIssue.TransportError(ActiveChannel.BLUETOOTH, err),
+                            bleError = err,
+                        )
+                    }
+                    is BluetoothSnapshotResult.Error ->
+                        ChannelProbeResult.Failure(
+                            transportError = ConnectionIssue.TransportError(ActiveChannel.BLUETOOTH, bleRes.message),
+                            bleError = bleRes.message,
+                        )
+                }
             }
-            when (remote) {
-                is RemoteSnapshotResult.Success -> ChannelProbeResult.Success(
-                    rawJson = remote.rawJson,
-                    channel = ActiveChannel.TAILSCALE,
-                )
-                RemoteSnapshotResult.Unauthorized -> ChannelProbeResult.Failure(
-                    revokedIssue = ConnectionIssue.Revoked(ActiveChannel.TAILSCALE),
-                )
-                RemoteSnapshotResult.WarmingUp -> ChannelProbeResult.Failure(
-                    notice = "OpenUsage Windows ainda iniciando coleta.",
-                )
-                is RemoteSnapshotResult.Error -> ChannelProbeResult.Failure(
-                    transportError = ConnectionIssue.TransportError(ActiveChannel.TAILSCALE, remote.message),
-                )
-            }
-        }
 
-        ActiveChannel.LAST_READING -> ChannelProbeResult.Failure()
-    }
+            ActiveChannel.TAILSCALE -> {
+                val remote =
+                    if (cancellableBlockingIo) {
+                        runCancellableBlockingIo { api.fetchSnapshot(request.hostUrl, tailscaleToken!!) }
+                    } else {
+                        api.fetchSnapshot(request.hostUrl, tailscaleToken!!)
+                    }
+                when (remote) {
+                    is RemoteSnapshotResult.Success ->
+                        ChannelProbeResult.Success(
+                            rawJson = remote.rawJson,
+                            channel = ActiveChannel.TAILSCALE,
+                        )
+                    RemoteSnapshotResult.Unauthorized ->
+                        ChannelProbeResult.Failure(
+                            revokedIssue = ConnectionIssue.Revoked(ActiveChannel.TAILSCALE),
+                        )
+                    RemoteSnapshotResult.WarmingUp ->
+                        ChannelProbeResult.Failure(
+                            notice = "OpenUsage Windows ainda iniciando coleta.",
+                        )
+                    is RemoteSnapshotResult.Error ->
+                        ChannelProbeResult.Failure(
+                            transportError = ConnectionIssue.TransportError(ActiveChannel.TAILSCALE, remote.message),
+                        )
+                }
+            }
+
+            ActiveChannel.LAST_READING -> ChannelProbeResult.Failure()
+        }
 
     private suspend fun <T> runCancellableBlockingIo(block: () -> T): T =
         suspendCancellableCoroutine { cont ->
-            val task = blockingProbeScope.launch(ioDispatcher) {
-                try {
-                    val result = runInterruptible { block() }
-                    if (cont.isActive) {
-                        cont.resume(result)
-                    }
-                } catch (_: CancellationException) {
-                    // Cancelled by caller; continuation is already cancelled.
-                } catch (t: Throwable) {
-                    if (cont.isActive) {
-                        cont.resumeWithException(t)
+            val task =
+                blockingProbeScope.launch(ioDispatcher) {
+                    try {
+                        val result = runInterruptible { block() }
+                        if (cont.isActive) {
+                            cont.resume(result)
+                        }
+                    } catch (_: CancellationException) {
+                        // Cancelled by caller; continuation is already cancelled.
+                    } catch (t: Throwable) {
+                        if (cont.isActive) {
+                            cont.resumeWithException(t)
+                        }
                     }
                 }
-            }
             cont.invokeOnCancellation {
                 task.cancel()
             }

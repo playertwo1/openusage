@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import OpenUsage
 
 @MainActor
@@ -16,7 +17,8 @@ final class OAuthRefreshPersistenceTests: XCTestCase {
                 return HTTPResponse(
                     statusCode: 200,
                     headers: [:],
-                    body: Data(#"{"access_token":"new-access","refresh_token":"rotated-refresh","expires_in":3600}"#.utf8)
+                    body: Data(
+                        #"{"access_token":"new-access","refresh_token":"rotated-refresh","expires_in":3600}"#.utf8)
                 )
             }
             return HTTPResponse(statusCode: 401, headers: [:], body: Data())
@@ -43,9 +45,11 @@ final class OAuthRefreshPersistenceTests: XCTestCase {
         let http = RoutingHTTPClient { request in
             switch request.url.absoluteString {
             case "https://oauth2.googleapis.com/token":
-                return HTTPResponse(statusCode: 200, headers: [:], body: Data(#"{"access_token":"new-access","expires_in":3600}"#.utf8))
+                return HTTPResponse(
+                    statusCode: 200, headers: [:], body: Data(#"{"access_token":"new-access","expires_in":3600}"#.utf8))
             case "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary":
-                let body = #"{"groups":[{"displayName":"Gemini Models","buckets":[{"bucketId":"gemini-5h","remainingFraction":0.8}]}]}"#
+                let body =
+                    #"{"groups":[{"displayName":"Gemini Models","buckets":[{"bucketId":"gemini-5h","remainingFraction":0.8}]}]}"#
                 return HTTPResponse(statusCode: 200, headers: [:], body: Data(body.utf8))
             default:
                 return HTTPResponse(statusCode: 404, headers: [:], body: Data())
@@ -56,18 +60,22 @@ final class OAuthRefreshPersistenceTests: XCTestCase {
         let snapshot = try await runtime.refresh().get()
 
         let tokenRequest = try XCTUnwrap(http.requests.first { $0.url.host() == "oauth2.googleapis.com" })
-        XCTAssertEqual(String(decoding: tokenRequest.body ?? Data(), as: UTF8.self),
-                       "client_id=\(AntigravityLogin.clientID.urlFormEncoded)&client_secret=\(AntigravityLogin.clientSecret.urlFormEncoded)"
-                       + "&refresh_token=google-refresh&grant_type=refresh_token")
+        XCTAssertEqual(
+            String(decoding: tokenRequest.body ?? Data(), as: UTF8.self),
+            "client_id=\(AntigravityLogin.clientID.urlFormEncoded)&client_secret=\(AntigravityLogin.clientSecret.urlFormEncoded)"
+                + "&refresh_token=google-refresh&grant_type=refresh_token")
         let quotaRequests = http.requests.filter { $0.url.path.hasSuffix("retrieveUserQuotaSummary") }
         XCTAssertFalse(quotaRequests.isEmpty)
-        XCTAssertTrue(quotaRequests.allSatisfy { $0.headers["Authorization"] == "Bearer new-access" }, "\(quotaRequests)")
+        XCTAssertTrue(
+            quotaRequests.allSatisfy { $0.headers["Authorization"] == "Bearer new-access" }, "\(quotaRequests)")
         guard case .oauth(let saved)? = try vault.load(account.id) else {
             return XCTFail("Expected the refreshed OAuth credential in the vault")
         }
         XCTAssertEqual(saved.accessToken, "new-access")
         XCTAssertEqual(saved.refreshToken, "google-refresh")
-        XCTAssertEqual(try XCTUnwrap(saved.expiresAt).timeIntervalSinceNow, 3600, accuracy: 5, "the provider's own expiry; the refresh margin applies when it is read")
+        XCTAssertEqual(
+            try XCTUnwrap(saved.expiresAt).timeIntervalSinceNow, 3600, accuracy: 5,
+            "the provider's own expiry; the refresh margin applies when it is read")
     }
 
     func testAntigravityRefusedRefreshTokenReadsAsExpiredSignIn() async throws {
@@ -87,11 +95,14 @@ final class OAuthRefreshPersistenceTests: XCTestCase {
         XCTAssertEqual(http.requests.map(\.url.absoluteString), ["https://oauth2.googleapis.com/token"])
         guard let text = snapshot.failure?.message else { return XCTFail("Expected an error snapshot") }
         XCTAssertEqual(text, ProviderError.signInExpired(.antigravity).localizedDescription)
-        guard case .oauth(let saved)? = try vault.load(account.id) else { return XCTFail("Expected the credential to survive") }
+        guard case .oauth(let saved)? = try vault.load(account.id) else {
+            return XCTFail("Expected the credential to survive")
+        }
         XCTAssertEqual(saved.accessToken, "old-access", "a refused refresh must not touch the stored credential")
     }
     func testClaudeRefusedRefreshTokenReadsAsExpiredSignIn() async throws {
-        try await assertRefusedRefreshTokenReadsAsExpiredSignIn(kind: .claude, tokenURL: "https://platform.claude.com/v1/oauth/token")
+        try await assertRefusedRefreshTokenReadsAsExpiredSignIn(
+            kind: .claude, tokenURL: "https://platform.claude.com/v1/oauth/token")
     }
 
     func testGrokRefusedRefreshTokenReadsAsExpiredSignIn() async throws {
@@ -113,7 +124,9 @@ final class OAuthRefreshPersistenceTests: XCTestCase {
         let snapshot = await runtime.refresh()
 
         XCTAssertEqual(snapshot.failure?.message, ProviderError.requestFailed(400).localizedDescription)
-        guard case .oauth(let saved)? = try vault.load(account.id) else { return XCTFail("Expected the credential to survive") }
+        guard case .oauth(let saved)? = try vault.load(account.id) else {
+            return XCTFail("Expected the credential to survive")
+        }
         XCTAssertEqual(saved.accessToken, "old-access")
     }
 
@@ -134,7 +147,9 @@ final class OAuthRefreshPersistenceTests: XCTestCase {
         XCTAssertEqual(http.requests.map(\.url.absoluteString), [tokenURL])
         guard let text = snapshot.failure?.message else { return XCTFail("Expected an error snapshot") }
         XCTAssertEqual(text, ProviderError.signInExpired(kind).localizedDescription)
-        guard case .oauth(let saved)? = try vault.load(account.id) else { return XCTFail("Expected the credential to survive") }
+        guard case .oauth(let saved)? = try vault.load(account.id) else {
+            return XCTFail("Expected the credential to survive")
+        }
         XCTAssertEqual(saved.accessToken, "old-access", "a refused refresh must not touch the stored credential")
     }
 }

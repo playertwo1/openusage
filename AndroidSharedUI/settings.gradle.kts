@@ -1,4 +1,5 @@
 pluginManagement {
+    includeBuild("../AndroidBuildLogic")
     repositories {
         google()
         // Google's mirror of Maven Central first: Maven Central rate-limits shared CI runners (HTTP 429).

@@ -5,18 +5,32 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class QuotaAlertsTest {
-    private fun snapshot(used: Double, reset: Long? = 10_000_000L) =
-        UsageSnapshot(null, listOf(Metric("Weekly", used, resetsAtMillis = reset), Metric("Extra Usage", 99.0, unit = "usd")))
+    private fun snapshot(
+        used: Double,
+        reset: Long? = 10_000_000L,
+    ) = UsageSnapshot(
+        null,
+        listOf(Metric("Weekly", used, resetsAtMillis = reset), Metric("Extra Usage", 99.0, unit = "usd")),
+    )
 
     @Test
     fun firesEachRemainingThresholdOncePerWindow() {
         var (marks, alerts) = QuotaAlerts.evaluate(emptyMap(), snapshot(40.0))
         assertTrue("60% remaining is above every threshold", alerts.isEmpty())
-        QuotaAlerts.evaluate(marks, snapshot(55.0)).let { marks = it.first; alerts = it.second }
+        QuotaAlerts.evaluate(marks, snapshot(55.0)).let {
+            marks = it.first
+            alerts = it.second
+        }
         assertEquals(listOf(50), alerts.map { it.threshold })
-        QuotaAlerts.evaluate(marks, snapshot(58.0)).let { marks = it.first; alerts = it.second }
+        QuotaAlerts.evaluate(marks, snapshot(58.0)).let {
+            marks = it.first
+            alerts = it.second
+        }
         assertTrue("50% remaining was already sent for this window", alerts.isEmpty())
-        QuotaAlerts.evaluate(marks, snapshot(92.0)).let { marks = it.first; alerts = it.second }
+        QuotaAlerts.evaluate(marks, snapshot(92.0)).let {
+            marks = it.first
+            alerts = it.second
+        }
         assertEquals("A jump sends only the lowest threshold crossed", listOf(10), alerts.map { it.threshold })
         assertEquals(setOf("Weekly"), marks.keys)
     }
@@ -56,15 +70,28 @@ class QuotaAlertsTest {
     fun weeklyRenewalRemindsAt48And24HoursOnce() {
         val hour = 3_600_000L
         val reset = 100 * hour
-        val weekly = UsageSnapshot(null, listOf(Metric("Weekly", 30.0, resetsAtMillis = reset), Metric("Session", 10.0, resetsAtMillis = reset)))
+        val weekly =
+            UsageSnapshot(
+                null,
+                listOf(Metric("Weekly", 30.0, resetsAtMillis = reset), Metric("Session", 10.0, resetsAtMillis = reset)),
+            )
         var (marks, reminders) = WeeklyRenewals.evaluate(emptyMap(), weekly, now = reset - 50 * hour)
         assertTrue(reminders.isEmpty())
-        WeeklyRenewals.evaluate(marks, weekly, now = reset - 47 * hour).let { marks = it.first; reminders = it.second }
+        WeeklyRenewals.evaluate(marks, weekly, now = reset - 47 * hour).let {
+            marks = it.first
+            reminders = it.second
+        }
         assertEquals(listOf(48), reminders.map { it.hoursBeforeReset })
         assertEquals("Only weekly windows get renewal reminders", listOf("Weekly"), reminders.map { it.metric.label })
-        WeeklyRenewals.evaluate(marks, weekly, now = reset - 30 * hour).let { marks = it.first; reminders = it.second }
+        WeeklyRenewals.evaluate(marks, weekly, now = reset - 30 * hour).let {
+            marks = it.first
+            reminders = it.second
+        }
         assertTrue(reminders.isEmpty())
-        WeeklyRenewals.evaluate(marks, weekly, now = reset - 23 * hour).let { marks = it.first; reminders = it.second }
+        WeeklyRenewals.evaluate(marks, weekly, now = reset - 23 * hour).let {
+            marks = it.first
+            reminders = it.second
+        }
         assertEquals(listOf(24), reminders.map { it.hoursBeforeReset })
     }
 
@@ -80,11 +107,16 @@ class QuotaAlertsTest {
     fun weeklyRenewalIgnoresAResetTimeThatDriftsBetweenReads() {
         val hour = 3_600_000L
         val reset = 100 * hour
+
         fun read(drift: Long) = UsageSnapshot(null, listOf(Metric("Weekly", 30.0, resetsAtMillis = reset + drift)))
         var (marks, reminders) = WeeklyRenewals.evaluate(emptyMap(), read(0), now = reset - 23 * hour)
         assertEquals(listOf(24), reminders.map { it.hoursBeforeReset })
         listOf(1_234L, -800L, 59_000L).forEachIndexed { i, drift ->
-            WeeklyRenewals.evaluate(marks, read(drift), now = reset - 22 * hour + i * 30 * 60_000L).let { marks = it.first; reminders = it.second }
+            WeeklyRenewals.evaluate(marks, read(drift), now = reset - 22 * hour + i * 30 * 60_000L).let {
+                marks =
+                    it.first
+                ; reminders = it.second
+            }
             assertTrue("Drift of $drift ms must not repeat the reminder", reminders.isEmpty())
         }
     }

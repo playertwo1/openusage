@@ -23,14 +23,15 @@ struct OpenRouterUsageClient: Sendable {
             throw ProviderError.invalidResponse
         }
 
-        return try await http.send(HTTPRequest(
-            method: "GET",
-            url: url,
-            headers: [
-                "Authorization": "Bearer \(apiKey)",
-                "Accept": "application/json"
-            ],
-            timeout: 15
-        ))
+        return try await http.send(
+            HTTPRequest(
+                method: "GET",
+                url: url,
+                headers: [
+                    "Authorization": "Bearer \(apiKey)",
+                    "Accept": "application/json",
+                ],
+                timeout: 15
+            ))
     }
 }

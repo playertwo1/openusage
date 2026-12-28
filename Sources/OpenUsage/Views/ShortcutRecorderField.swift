@@ -97,12 +97,16 @@ struct ShortcutRecorderField: View {
 
     private func startRecording() {
         stopRecording()
-        guard let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { event in
-            MainActor.assumeIsolated {
-                handleRecorded(event)
-            }
-            return nil
-        }) else {
+        guard
+            let monitor = NSEvent.addLocalMonitorForEvents(
+                matching: .keyDown,
+                handler: { event in
+                    MainActor.assumeIsolated {
+                        handleRecorded(event)
+                    }
+                    return nil
+                })
+        else {
             NSSound.beep()
             return
         }
@@ -117,11 +121,15 @@ struct ShortcutRecorderField: View {
     }
 
     private func handleRecorded(_ event: NSEvent) {
-        if event.keyCode == UInt16(kVK_Escape), event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
+        if event.keyCode == UInt16(kVK_Escape),
+            event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+        {
             stopRecording()
             return
         }
-        if event.keyCode == UInt16(kVK_Delete), event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty {
+        if event.keyCode == UInt16(kVK_Delete),
+            event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
+        {
             clear()
             stopRecording()
             return

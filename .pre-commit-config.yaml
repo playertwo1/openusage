@@ -19,3 +19,8 @@ repos:
         entry: python3 script/check_hygiene.py
         language: system
         pass_filenames: false
+      - id: kotlin-format
+        name: Check Kotlin formatting with Spotless
+        entry: bash script/check_kotlin_format.sh
+        language: system
+        files: '^(Android|AndroidStandalone|AndroidSharedUI|AndroidBuildLogic)/.*\.(kt|kts)$'

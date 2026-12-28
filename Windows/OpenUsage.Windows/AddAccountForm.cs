@@ -8,7 +8,7 @@ internal sealed class AddAccountForm : Form
 {
     private readonly C.ComboBox provider = new() { MinHeight = 40 };
     private readonly C.TextBox label = new() { MaxLength = 100 };
-    private readonly C.PasswordBox key = new() { MaxLength = 32768 };
+    private readonly DialogSurface.SecretFieldControl key;
     private readonly C.RadioButton methodConsole = new() { GroupName = "OpenCodeMethod", IsChecked = true, Margin = new W.Thickness(0, 6, 0, 0) };
     private readonly C.RadioButton methodKey = new() { GroupName = "OpenCodeMethod", Margin = new W.Thickness(0, 6, 0, 0) };
     private readonly C.StackPanel methodBlock = new() { Margin = new W.Thickness(0, 16, 0, 0) };
@@ -46,7 +46,8 @@ internal sealed class AddAccountForm : Form
         A.SetName(methodConsole, S("AddAccount.MethodConsole")); A.SetName(methodKey, S("AddAccount.MethodApiKey"));
         methodConsole.SetResourceReference(C.Control.ForegroundProperty, "Foreground"); methodKey.SetResourceReference(C.Control.ForegroundProperty, "Foreground");
         methodBlock.Children.Add(DialogSurface.Text(S("AddAccount.Method"), 12)); methodBlock.Children.Add(methodConsole); methodBlock.Children.Add(methodKey); content.Children.Add(methodBlock);
-        keyBlock.Children.Add(DialogSurface.Text(S("AddAccount.ApiKey"), 12)); A.SetName(key, S("AddAccount.ApiKey")); keyBlock.Children.Add(key);
+        key = DialogSurface.SecretField(S("AddAccount.ApiKey"), S("AddAccount.ShowApiKeyA11y"), S("AddAccount.HideApiKeyA11y"));
+        keyBlock.Children.Add(DialogSurface.Text(S("AddAccount.ApiKey"), 12)); keyBlock.Children.Add(key.Root);
         keyPage = DialogSurface.Button(S("AddAccount.CreateApiKey"), () =>
         {
             try { WindowsIntegration.OpenUrl(Selected.KeyPage()!); }
@@ -83,22 +84,23 @@ internal sealed class AddAccountForm : Form
         var kind = Selected;
         var display = store.State.Display;
         var usesKey = UsesKey;
-        if (usesKey && !AccountStore.ValidSecret(key.Password.Trim())) { SetStatus(AppStrings.Get("AddAccount.InvalidApiKey", display), isError: true); return; }
+        if (usesKey && !AccountStore.ValidSecret(key.Value.Trim())) { SetStatus(AppStrings.Get("AddAccount.InvalidApiKey", display), isError: true); return; }
         signingIn = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token); signingIn.CancelAfter(TimeSpan.FromMinutes(15));
         provider.IsEnabled = signIn.IsEnabled = key.IsEnabled = keyPage.IsEnabled = label.IsEnabled = methodConsole.IsEnabled = methodKey.IsEnabled = false; SetStatus(AppStrings.Get(kind.OffersConsoleSignIn() && usesKey ? "AddAccount.CheckingKey" : "AddAccount.Connecting", display), isError: false);
         try
         {
+            var trimmedKey = usesKey ? key.Value.Trim() : "";
             if (kind.OffersConsoleSignIn() && usesKey)
                 // A rejected key or a missing Go subscription surfaces here, before anything is saved.
-                await new UsageService(api).FetchAsync(kind, new Credential(key.Password.Trim()), signingIn.Token);
+                await new UsageService(api).FetchAsync(kind, new Credential(trimmedKey), signingIn.Token);
             string? capyName = null;
             if (kind == ProviderKind.Capy && usesKey)
             {
                 // A rejected Capy key surfaces here, before anything is saved.
-                var body = await UsageMappers.CapyBalanceBodyAsync(api, new Credential(key.Password.Trim()), signingIn.Token);
+                var body = await UsageMappers.CapyBalanceBodyAsync(api, new Credential(trimmedKey), signingIn.Token);
                 capyName = CapyUsage.OrganizationName(body) ?? "Capy";
             }
-            var result = usesKey ? new LoginResult(capyName ?? kind.Name() + " Account", new Credential(key.Password.Trim())) : await login.SignInAsync(kind, (prompt, ct) => LoginPromptForm.PromptAsync(this, prompt, store.State.Display, ct), signingIn.Token);
+            var result = usesKey ? new LoginResult(capyName ?? kind.Name() + " Account", new Credential(trimmedKey)) : await login.SignInAsync(kind, (prompt, ct) => LoginPromptForm.PromptAsync(this, prompt, store.State.Display, ct), signingIn.Token);
             signingIn.Token.ThrowIfCancellationRequested();
             var name = string.IsNullOrWhiteSpace(label.Text) ? result.Label : label.Text.Trim();
             store.Add(new Account(Guid.NewGuid(), kind, name, result.Credential));
@@ -113,6 +115,7 @@ internal sealed class AddAccountForm : Form
     {
         status.Text = text;
         status.SetResourceReference(C.TextBlock.ForegroundProperty, isError ? "Danger" : "Muted");
+        DialogSurface.Announce(status, isError ? System.Windows.Automation.AutomationLiveSetting.Assertive : System.Windows.Automation.AutomationLiveSetting.Polite);
     }
     protected override void Dispose(bool disposing)
     {

@@ -1,5 +1,6 @@
 import XCTest
 import os
+
 @testable import OpenUsage
 
 @MainActor
@@ -37,7 +38,8 @@ final class WidgetDataStoreTests: XCTestCase {
     func testAFinishedAccountShowsAndPersistsWithoutWaitingForThePass() async {
         let fast = makeRuntime("fast")
         let slowProvider = Provider(id: "slow", kind: .codex)
-        let slowSnapshot = ProviderSnapshot(providerID: slowProvider.id, displayName: slowProvider.displayName, lines: [])
+        let slowSnapshot = ProviderSnapshot(
+            providerID: slowProvider.id, displayName: slowProvider.displayName, lines: [])
         let slow = SuspendedProviderRuntime(provider: slowProvider, snapshot: slowSnapshot)
         let defaults = isolatedDefaults()
         let store = WidgetDataStore.forTesting(
@@ -50,7 +52,9 @@ final class WidgetDataStoreTests: XCTestCase {
         for _ in 0..<1_000 where store.snapshots[fast.0.id] == nil { await Task.yield() }
         XCTAssertTrue(slow.didStart)
         XCTAssertNotNil(store.snapshots[fast.0.id], "a finished account shows without waiting for the pass")
-        XCTAssertNotNil(ProviderSnapshotCache(userDefaults: defaults, storageKey: "snapshots").load()[fast.0.id], "and its snapshot is on disk")
+        XCTAssertNotNil(
+            ProviderSnapshotCache(userDefaults: defaults, storageKey: "snapshots").load()[fast.0.id],
+            "and its snapshot is on disk")
 
         slow.complete()
         await refreshTask.value
@@ -59,7 +63,8 @@ final class WidgetDataStoreTests: XCTestCase {
     func testRefreshingSeveralAccountsStartsThemAllBeforeAnyFinishes() async {
         let providers = ["first", "second"].map { Provider(id: $0, kind: .codex) }
         let runtimes = providers.map {
-            SuspendedProviderRuntime(provider: $0, snapshot: ProviderSnapshot(providerID: $0.id, displayName: $0.displayName, lines: []))
+            SuspendedProviderRuntime(
+                provider: $0, snapshot: ProviderSnapshot(providerID: $0.id, displayName: $0.displayName, lines: []))
         }
         let defaults = isolatedDefaults()
         let store = WidgetDataStore.forTesting(
@@ -93,14 +98,16 @@ final class WidgetDataStoreTests: XCTestCase {
             snapshot: ProviderSnapshot(
                 providerID: provider.id,
                 displayName: provider.displayName,
-                lines: [.progress(
-                    label: "Session",
-                    used: 42,
-                    limit: 100,
-                    format: .percent,
-                    resetsAt: Date(timeIntervalSinceNow: 60 * 60),
-                    periodDurationMs: 5 * 60 * 60 * 1000
-                )]
+                lines: [
+                    .progress(
+                        label: "Session",
+                        used: 42,
+                        limit: 100,
+                        format: .percent,
+                        resetsAt: Date(timeIntervalSinceNow: 60 * 60),
+                        periodDurationMs: 5 * 60 * 60 * 1000
+                    )
+                ]
             )
         )
         let defaults = isolatedDefaults()
@@ -119,7 +126,7 @@ final class WidgetDataStoreTests: XCTestCase {
 
     func testBarFractionMatchesRoundedValue() {
         for (used, value, fraction) in [
-            (0.3915, "0%", 0.0), (0.6, "1%", 0.01), (99.6, "100%", 1.0)
+            (0.3915, "0%", 0.0), (0.6, "1%", 0.01), (99.6, "100%", 1.0),
         ] {
             let data = WidgetData(
                 title: "Total usage", kind: .percent,
@@ -176,8 +183,11 @@ final class WidgetDataStoreTests: XCTestCase {
             snapshot: ProviderSnapshot(
                 providerID: provider.id,
                 displayName: provider.displayName,
-                lines: [.values(label: "Rate Limit Resets",
-                                values: [MetricValue(number: 1, kind: .count, label: "available")])]
+                lines: [
+                    .values(
+                        label: "Rate Limit Resets",
+                        values: [MetricValue(number: 1, kind: .count, label: "available")])
+                ]
             )
         )
         let defaults = isolatedDefaults()
@@ -207,8 +217,11 @@ final class WidgetDataStoreTests: XCTestCase {
             snapshot: ProviderSnapshot(
                 providerID: provider.id,
                 displayName: provider.displayName,
-                lines: [.values(label: "Rate Limit Resets",
-                                values: [MetricValue(number: 0, kind: .count, label: "available")])]
+                lines: [
+                    .values(
+                        label: "Rate Limit Resets",
+                        values: [MetricValue(number: 0, kind: .count, label: "available")])
+                ]
             )
         )
         let defaults = isolatedDefaults()
@@ -241,7 +254,7 @@ final class WidgetDataStoreTests: XCTestCase {
                 displayName: provider.displayName,
                 lines: [
                     .progress(label: "Budget", used: 12.48, limit: 20, format: .dollars),
-                    .progress(label: "Requests", used: 412, limit: 500, format: .count(suffix: "requests"))
+                    .progress(label: "Requests", used: 412, limit: 500, format: .count(suffix: "requests")),
                 ]
             )
         )
@@ -303,8 +316,11 @@ final class WidgetDataStoreTests: XCTestCase {
             snapshot: ProviderSnapshot(
                 providerID: provider.id,
                 displayName: provider.displayName,
-                lines: [.values(label: "Extra usage spent",
-                                values: [MetricValue(number: 1234.56, kind: .dollars)])]
+                lines: [
+                    .values(
+                        label: "Extra usage spent",
+                        values: [MetricValue(number: 1234.56, kind: .dollars)])
+                ]
             )
         )
         let defaults = isolatedDefaults()
@@ -336,12 +352,14 @@ final class WidgetDataStoreTests: XCTestCase {
         )
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let cache = ProviderSnapshotCache(userDefaults: isolatedDefaults(), storageKey: "snapshots")
-        cache.save([provider.id: ProviderSnapshot(
-            providerID: provider.id,
-            displayName: provider.displayName,
-            lines: [.progress(label: "Session", used: 20, limit: 100, format: .percent)],
-            refreshedAt: now.addingTimeInterval(-60)
-        )])
+        cache.save([
+            provider.id: ProviderSnapshot(
+                providerID: provider.id,
+                displayName: provider.displayName,
+                lines: [.progress(label: "Session", used: 20, limit: 100, format: .percent)],
+                refreshedAt: now.addingTimeInterval(-60)
+            )
+        ])
         let runtime = StubRuntime(
             provider: provider,
             descriptors: [descriptor],
@@ -371,12 +389,14 @@ final class WidgetDataStoreTests: XCTestCase {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let defaults = isolatedDefaults()
         let cache = ProviderSnapshotCache(userDefaults: defaults, storageKey: "snapshots")
-        cache.save([provider.id: ProviderSnapshot(
-            providerID: provider.id,
-            displayName: provider.displayName,
-            lines: [.progress(label: "Session", used: 20, limit: 100, format: .percent)],
-            refreshedAt: now.addingTimeInterval(-601)
-        )])
+        cache.save([
+            provider.id: ProviderSnapshot(
+                providerID: provider.id,
+                displayName: provider.displayName,
+                lines: [.progress(label: "Session", used: 20, limit: 100, format: .percent)],
+                refreshedAt: now.addingTimeInterval(-601)
+            )
+        ])
         let runtime = StubRuntime(
             provider: provider,
             descriptors: [descriptor],
@@ -394,7 +414,6 @@ final class WidgetDataStoreTests: XCTestCase {
         XCTAssertEqual(runtime.refreshCount, 1)
         XCTAssertEqual(store.data(for: descriptor).valueText, "20%")
     }
-
 
     func testRefreshHourlyReadsStartsProvidersConcurrentlyAndBatchesCacheSave() async {
         let suite = "\(type(of: self)).hourly.\(UUID().uuidString)"
@@ -428,12 +447,14 @@ final class WidgetDataStoreTests: XCTestCase {
             await Task.yield()
         }
 
-        XCTAssertTrue(runtimes.allSatisfy(\.didStartHourlyRead), "all eligible providers start hourly reads before any finishes")
+        XCTAssertTrue(
+            runtimes.allSatisfy(\.didStartHourlyRead), "all eligible providers start hourly reads before any finishes")
 
         for runtime in runtimes { runtime.completeHourlyRead() }
         await hourlyTask.value
 
-        XCTAssertEqual(countingDefaults.setObjectCount - writesBefore, 1, "hourly read pass persists all updates in one write")
+        XCTAssertEqual(
+            countingDefaults.setObjectCount - writesBefore, 1, "hourly read pass persists all updates in one write")
         let persisted = cache.load()
         for id in ids {
             XCTAssertEqual(store.snapshots[id]?.plan, "Pro")

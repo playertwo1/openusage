@@ -57,24 +57,25 @@ import kotlin.math.abs
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w412dp-h915dp-xxhdpi", application = android.app.Application::class)
 class AccountCardAndSignInTest {
-
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
     fun accountCardOptionsMenuAnchorsNearTrailingOverflowButton() {
         val now = 1_765_550_000_000L
-        val account = Account(
-            id = "codex-1",
-            provider = Provider.CODEX,
-            label = "usuario@exemplo.com",
-            credential = Credential("demo"),
-            lastSnapshot = UsageSnapshot(
-                plan = "Plus",
-                metrics = listOf(Metric("Session", 34.0, resetsAtMillis = now + 3_600_000L)),
-            ),
-            lastUpdatedMillis = now,
-        )
+        val account =
+            Account(
+                id = "codex-1",
+                provider = Provider.CODEX,
+                label = "usuario@exemplo.com",
+                credential = Credential("demo"),
+                lastSnapshot =
+                    UsageSnapshot(
+                        plan = "Plus",
+                        metrics = listOf(Metric("Session", 34.0, resetsAtMillis = now + 3_600_000L)),
+                    ),
+                lastUpdatedMillis = now,
+            )
 
         compose.setContent {
             MobileTheme {
@@ -104,9 +105,10 @@ class AccountCardAndSignInTest {
         compose.onNodeWithText("Atualizar").assertIsDisplayed()
 
         val windowManagerShadow = Shadows.shadowOf(compose.activity.windowManager) as ShadowWindowManagerImpl
-        val popupParams = windowManagerShadow.views
-            .mapNotNull { it.layoutParams as? WindowManager.LayoutParams }
-            .lastOrNull { it.type == WindowManager.LayoutParams.TYPE_APPLICATION_SUB_PANEL }
+        val popupParams =
+            windowManagerShadow.views
+                .mapNotNull { it.layoutParams as? WindowManager.LayoutParams }
+                .lastOrNull { it.type == WindowManager.LayoutParams.TYPE_APPLICATION_SUB_PANEL }
         assertTrue("Expected DropdownMenu popup window to be attached", popupParams != null)
 
         val cardWidthPx = with(compose.density) { cardBounds.right.toPx() }
@@ -127,11 +129,12 @@ class AccountCardAndSignInTest {
             CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
                 MobileTheme {
                     SignInDialog(
-                        state = SignInState.Device(
-                            provider = Provider.CODEX,
-                            userCode = "ABCD-EFGH",
-                            url = "https://auth.openai.com/codex/device/very-long-verification-path",
-                        ),
+                        state =
+                            SignInState.Device(
+                                provider = Provider.CODEX,
+                                userCode = "ABCD-EFGH",
+                                url = "https://auth.openai.com/codex/device/very-long-verification-path",
+                            ),
                         onPaste = {},
                         onUseDeviceCode = {},
                         onRetry = {},
@@ -155,12 +158,13 @@ class AccountCardAndSignInTest {
 
     @Test
     fun signInDialogDismissesOnSystemBackOnlyWhenFailed() {
-        val states = listOf(
-            SignInState.Device(Provider.GROK, "ABCD-EFGH", "https://accounts.x.ai/device"),
-            SignInState.Working(Provider.CLAUDE),
-            SignInState.Failed(Provider.CODEX, "Falha ao autenticar."),
-            SignInState.Browser(Provider.CODEX, "https://auth.openai.com/oauth/authorize", canUseDeviceCode = true),
-        )
+        val states =
+            listOf(
+                SignInState.Device(Provider.GROK, "ABCD-EFGH", "https://accounts.x.ai/device"),
+                SignInState.Working(Provider.CLAUDE),
+                SignInState.Failed(Provider.CODEX, "Falha ao autenticar."),
+                SignInState.Browser(Provider.CODEX, "https://auth.openai.com/oauth/authorize", canUseDeviceCode = true),
+            )
         var currentState by mutableStateOf<SignInState>(states.first())
         var cancelCount = 0
 
@@ -204,8 +208,15 @@ class AccountCardAndSignInTest {
     @Test
     fun claudeOpensInANormalBrowserTabSoItsGooglePopupCanReportBack() {
         val session = "android.support.customtabs.extra.SESSION"
+
         fun intent(provider: Provider) =
-            com.openusage.mobile.ui.browserIntent("https://example.org", "b", com.openusage.mobile.ui.usesCustomTab(provider))
+            com.openusage.mobile.ui
+                .browserIntent(
+                    "https://example.org",
+                    "b",
+                    com.openusage.mobile.ui
+                        .usesCustomTab(provider),
+                )
         assertFalse(intent(Provider.CLAUDE).hasExtra(session))
         assertTrue(intent(Provider.CLAUDE).flags and android.content.Intent.FLAG_ACTIVITY_NEW_TASK != 0)
         assertTrue(intent(Provider.ANTIGRAVITY).hasExtra(session))
@@ -213,12 +224,13 @@ class AccountCardAndSignInTest {
 
     @Test
     fun signInDialogDismissesOnOutsideTapOnlyWhenFailed() {
-        val cases = listOf(
-            SignInState.Device(Provider.GROK, "ABCD-EFGH", "https://accounts.x.ai/device") to false,
-            SignInState.Working(Provider.CLAUDE) to false,
-            SignInState.Failed(Provider.CODEX, "Falha ao autenticar.") to true,
-            SignInState.Browser(Provider.CODEX, "https://auth.openai.com/oauth/authorize", canUseDeviceCode = true) to false,
-        )
+        val cases =
+            listOf(
+                SignInState.Device(Provider.GROK, "ABCD-EFGH", "https://accounts.x.ai/device") to false,
+                SignInState.Working(Provider.CLAUDE) to false,
+                SignInState.Failed(Provider.CODEX, "Falha ao autenticar.") to true,
+                SignInState.Browser(Provider.CODEX, "https://auth.openai.com/oauth/authorize", canUseDeviceCode = true) to false,
+            )
         var currentState by mutableStateOf<SignInState>(cases.first().first)
         var cancelCount = 0
 
@@ -292,8 +304,16 @@ class AccountCardAndSignInTest {
 
         compose.onNodeWithText("Copiar código").assertIsDisplayed().performClick()
         assertTrue("Standalone copy must not open browser", openedUrls.isEmpty())
-        assertEquals("ABCD-EFGH", clipboard?.primaryClip?.getItemAt(0)?.text?.toString())
-        compose.onNodeWithText("Código copiado")
+        assertEquals(
+            "ABCD-EFGH",
+            clipboard
+                ?.primaryClip
+                ?.getItemAt(0)
+                ?.text
+                ?.toString(),
+        )
+        compose
+            .onNodeWithText("Código copiado")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
 
@@ -303,7 +323,14 @@ class AccountCardAndSignInTest {
 
         compose.onNodeWithText("Copiar código e abrir página").assertIsDisplayed().performClick()
         assertEquals(listOf("https://accounts.x.ai/device"), openedUrls)
-        assertEquals("ABCD-EFGH", clipboard?.primaryClip?.getItemAt(0)?.text?.toString())
+        assertEquals(
+            "ABCD-EFGH",
+            clipboard
+                ?.primaryClip
+                ?.getItemAt(0)
+                ?.text
+                ?.toString(),
+        )
         compose.onNodeWithText("Código copiado").assertIsDisplayed()
 
         state = SignInState.Device(Provider.GROK, "WXYZ-1234", "https://accounts.x.ai/device")
@@ -331,12 +358,16 @@ class AccountCardAndSignInTest {
         statusRow.assertIsDisplayed()
         statusRow.assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
 
-        val spinnerBounds = compose.onNode(
-            SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo),
-            useUnmergedTree = true,
-        ).getUnclippedBoundsInRoot()
-        val labelBounds = compose.onNodeWithText("Concluindo o login…", useUnmergedTree = true)
-            .getUnclippedBoundsInRoot()
+        val spinnerBounds =
+            compose
+                .onNode(
+                    SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo),
+                    useUnmergedTree = true,
+                ).getUnclippedBoundsInRoot()
+        val labelBounds =
+            compose
+                .onNodeWithText("Concluindo o login…", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
 
         assertTrue("Expected spinner to be left of status text", spinnerBounds.right <= labelBounds.left)
         val spinnerCenterY = (spinnerBounds.top.value + spinnerBounds.bottom.value) / 2f
@@ -346,7 +377,8 @@ class AccountCardAndSignInTest {
             abs(spinnerCenterY - labelCenterY) <= 4f,
         )
 
-        compose.onNodeWithText("Para interromper o login, use Cancelar.")
+        compose
+            .onNodeWithText("Para interromper o login, use Cancelar.")
             .assertIsDisplayed()
     }
 
@@ -355,19 +387,21 @@ class AccountCardAndSignInTest {
         val now = 1_765_550_000_000L
         var refreshing by mutableStateOf(false)
         var retryClicks = 0
-        val account = Account(
-            id = "claude-err",
-            provider = Provider.CLAUDE,
-            label = "dev@claude.ai",
-            credential = Credential("demo"),
-            lastSnapshot = UsageSnapshot(
-                plan = "Max",
-                metrics = listOf(Metric("Session", 42.0, resetsAtMillis = now + 3_600_000L)),
-            ),
-            lastUpdatedMillis = now - 5 * 60_000L,
-            lastError = "Sem conexão com o provedor.",
-            needsReauth = false,
-        )
+        val account =
+            Account(
+                id = "claude-err",
+                provider = Provider.CLAUDE,
+                label = "dev@claude.ai",
+                credential = Credential("demo"),
+                lastSnapshot =
+                    UsageSnapshot(
+                        plan = "Max",
+                        metrics = listOf(Metric("Session", 42.0, resetsAtMillis = now + 3_600_000L)),
+                    ),
+                lastUpdatedMillis = now - 5 * 60_000L,
+                lastError = "Sem conexão com o provedor.",
+                needsReauth = false,
+            )
 
         compose.setContent {
             MobileTheme {

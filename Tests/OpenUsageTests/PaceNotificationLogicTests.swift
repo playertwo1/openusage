@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import OpenUsage
 
 final class PaceNotificationLogicTests: XCTestCase {

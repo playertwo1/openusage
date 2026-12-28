@@ -80,43 +80,48 @@ fun BluetoothPairingScreen(
         }
     }
 
-    val requiredPermissions = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
-        } else {
-            emptyList()
-        }
-    }
-
-    val bluetoothPermissions = rememberRuntimePermissionsState(
-        permissions = requiredPermissions,
-        onGranted = {
-            permissionMessage = null
-            onEvent(CompanionEvent.ScanBluetoothHosts)
-        },
-        onResult = { result ->
-            permissionMessage = when (result) {
-                PermissionStatus.Granted -> null
-                PermissionStatus.RetryableDenied ->
-                    "Permissão de dispositivos próximos recusada. O Tailscale continua funcionando normalmente."
-                PermissionStatus.PermanentlyDenied ->
-                    "O Android bloqueou novos pedidos de dispositivos próximos. Abra os ajustes do app para liberar o Bluetooth. O Tailscale continua funcionando normalmente."
-                PermissionStatus.NotRequested -> permissionMessage
+    val requiredPermissions =
+        remember {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+            } else {
+                emptyList()
             }
-        },
-    )
+        }
+
+    val bluetoothPermissions =
+        rememberRuntimePermissionsState(
+            permissions = requiredPermissions,
+            onGranted = {
+                permissionMessage = null
+                onEvent(CompanionEvent.ScanBluetoothHosts)
+            },
+            onResult = { result ->
+                permissionMessage =
+                    when (result) {
+                        PermissionStatus.Granted -> null
+                        PermissionStatus.RetryableDenied ->
+                            "Permissão de dispositivos próximos recusada. O Tailscale continua funcionando normalmente."
+                        PermissionStatus.PermanentlyDenied ->
+                            "O Android bloqueou novos pedidos de dispositivos próximos. Abra os ajustes do app para liberar o Bluetooth. O Tailscale continua funcionando normalmente."
+                        PermissionStatus.NotRequested -> permissionMessage
+                    }
+            },
+        )
 
     LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .background(CompanionTokens.Background)
-            .testTag("screen-bluetooth-pairing"),
-        contentPadding = PaddingValues(
-            start = CompanionTokens.ScreenHorizontalPadding,
-            end = CompanionTokens.ScreenHorizontalPadding,
-            top = safePadding.calculateTopPadding() + 4.dp,
-            bottom = safePadding.calculateBottomPadding() + 28.dp,
-        ),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(CompanionTokens.Background)
+                .testTag("screen-bluetooth-pairing"),
+        contentPadding =
+            PaddingValues(
+                start = CompanionTokens.ScreenHorizontalPadding,
+                end = CompanionTokens.ScreenHorizontalPadding,
+                top = safePadding.calculateTopPadding() + 4.dp,
+                bottom = safePadding.calculateBottomPadding() + 28.dp,
+            ),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item(key = "header") {
@@ -146,10 +151,11 @@ fun BluetoothPairingScreen(
                         enabled = !uiState.isScanningBluetooth && !uiState.isPairing,
                         border = BorderStroke(1.dp, CompanionTokens.ActionAccent),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = CompanionTokens.ActionAccent),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
-                            .testTag("btn-scan-bluetooth"),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                                .testTag("btn-scan-bluetooth"),
                     ) {
                         if (uiState.isScanningBluetooth) {
                             Row(
@@ -157,9 +163,10 @@ fun BluetoothPairingScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 CircularProgressIndicator(
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .testTag("spinner-scan-bluetooth"),
+                                    modifier =
+                                        Modifier
+                                            .size(16.dp)
+                                            .testTag("spinner-scan-bluetooth"),
                                     strokeWidth = 2.dp,
                                     color = LocalContentColor.current,
                                 )
@@ -190,10 +197,11 @@ fun BluetoothPairingScreen(
                             onClick = { bluetoothPermissions.openAppSettings() },
                             border = BorderStroke(1.dp, CompanionTokens.WarningAccent),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = CompanionTokens.WarningAccent),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
-                                .testTag("btn-bluetooth-open-settings"),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                                    .testTag("btn-bluetooth-open-settings"),
                         ) {
                             Text(
                                 text = "Abrir ajustes",
@@ -229,15 +237,18 @@ fun BluetoothPairingScreen(
                         singleLine = true,
                         enabled = !uiState.isPairing,
                         isError = uiState.bluetoothError != null,
-                        keyboardOptions = KeyboardOptions(
-                            imeAction = ImeAction.Done,
-                        ),
-                        keyboardActions = KeyboardActions(
-                            onDone = { submitBluetoothPairing() },
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("input-ble-pair-code"),
+                        keyboardOptions =
+                            KeyboardOptions(
+                                imeAction = ImeAction.Done,
+                            ),
+                        keyboardActions =
+                            KeyboardActions(
+                                onDone = { submitBluetoothPairing() },
+                            ),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .testTag("input-ble-pair-code"),
                     )
 
                     if (uiState.bluetoothError != null) {
@@ -250,35 +261,39 @@ fun BluetoothPairingScreen(
                     }
 
                     if (!uiState.isPairing && (selectedAddress.isBlank() || codeInput.isBlank())) {
-                        val prereqHint = when {
-                            selectedAddress.isBlank() && codeInput.isBlank() ->
-                                "Selecione um PC encontrado e digite o código de 6 dígitos para parear."
-                            selectedAddress.isBlank() ->
-                                "Selecione um PC encontrado para parear."
-                            else ->
-                                "Digite o código de 6 dígitos exibido no Windows para parear."
-                        }
+                        val prereqHint =
+                            when {
+                                selectedAddress.isBlank() && codeInput.isBlank() ->
+                                    "Selecione um PC encontrado e digite o código de 6 dígitos para parear."
+                                selectedAddress.isBlank() ->
+                                    "Selecione um PC encontrado para parear."
+                                else ->
+                                    "Digite o código de 6 dígitos exibido no Windows para parear."
+                            }
                         Text(
                             text = prereqHint,
                             style = MaterialTheme.typography.bodySmall,
                             color = CompanionTokens.TextSecondary,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("text-ble-pair-prereq"),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .testTag("text-ble-pair-prereq"),
                         )
                     }
 
                     Button(
                         onClick = submitBluetoothPairing,
                         enabled = canSubmit,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = CompanionTokens.ActionAccent,
-                            contentColor = CompanionTokens.Background,
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
-                            .testTag("btn-submit-ble-pair"),
+                        colors =
+                            ButtonDefaults.buttonColors(
+                                containerColor = CompanionTokens.ActionAccent,
+                                contentColor = CompanionTokens.Background,
+                            ),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                                .testTag("btn-submit-ble-pair"),
                     ) {
                         if (uiState.isPairing) {
                             Row(
@@ -286,9 +301,10 @@ fun BluetoothPairingScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 CircularProgressIndicator(
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .testTag("spinner-submit-ble-pair"),
+                                    modifier =
+                                        Modifier
+                                            .size(16.dp)
+                                            .testTag("spinner-submit-ble-pair"),
                                     strokeWidth = 2.dp,
                                     color = LocalContentColor.current,
                                 )

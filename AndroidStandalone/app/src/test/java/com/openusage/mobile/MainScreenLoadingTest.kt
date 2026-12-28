@@ -33,7 +33,6 @@ import java.util.concurrent.TimeUnit
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w412dp-h915dp-xxhdpi", application = android.app.Application::class)
 class MainScreenLoadingTest {
-
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
 
@@ -41,14 +40,16 @@ class MainScreenLoadingTest {
     fun mainScreenWaitsForInitialLoadAndDisplaysReactiveLoadError() {
         val readStarted = CountDownLatch(1)
         val releaseRead = CountDownLatch(1)
-        val store = object : SecretStore {
-            override fun read(): String? {
-                readStarted.countDown()
-                assertTrue(releaseRead.await(5, TimeUnit.SECONDS))
-                throw IllegalStateException("Keystore decryption failed")
+        val store =
+            object : SecretStore {
+                override fun read(): String? {
+                    readStarted.countDown()
+                    assertTrue(releaseRead.await(5, TimeUnit.SECONDS))
+                    error("Keystore decryption failed")
+                }
+
+                override fun write(text: String) = Unit
             }
-            override fun write(text: String) = Unit
-        }
         val executor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "test-screen-load") }
         try {
             val ioDispatcher = executor.asCoroutineDispatcher()
@@ -79,9 +80,10 @@ class MainScreenLoadingTest {
 
             // After loading fails, MainScreen displays EmptyState and reactive loadError.
             compose.onNodeWithText("Nenhuma conta ainda").assertIsDisplayed()
-            compose.onNodeWithText(
-                "Não foi possível ler as contas salvas neste aparelho. Adicione as contas de novo.",
-            ).assertIsDisplayed()
+            compose
+                .onNodeWithText(
+                    "Não foi possível ler as contas salvas neste aparelho. Adicione as contas de novo.",
+                ).assertIsDisplayed()
         } finally {
             releaseRead.countDown()
             executor.shutdownNow()
@@ -94,14 +96,16 @@ class MainScreenLoadingTest {
         val releaseRead = CountDownLatch(1)
         val storedJson =
             """{"version":1,"accounts":[{"id":"a1","provider":"CODEX","label":"saved@exemplo.com","credential":{"accessToken":"tok"}}]}"""
-        val store = object : SecretStore {
-            override fun read(): String {
-                readStarted.countDown()
-                assertTrue(releaseRead.await(5, TimeUnit.SECONDS))
-                return storedJson
+        val store =
+            object : SecretStore {
+                override fun read(): String {
+                    readStarted.countDown()
+                    assertTrue(releaseRead.await(5, TimeUnit.SECONDS))
+                    return storedJson
+                }
+
+                override fun write(text: String) = Unit
             }
-            override fun write(text: String) = Unit
-        }
         val executor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "test-screen-accounts") }
         try {
             val ioDispatcher = executor.asCoroutineDispatcher()

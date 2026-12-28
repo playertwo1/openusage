@@ -22,7 +22,7 @@ extension Bundle {
             Bundle.main.bundleURL,
             containingAppResources,
             Bundle(for: ResourceBundleToken.self).resourceURL,
-            Bundle(for: ResourceBundleToken.self).bundleURL
+            Bundle(for: ResourceBundleToken.self).bundleURL,
         ]
         for case let base? in searchBases {
             guard let bundle = Bundle(url: base.appendingPathComponent(bundleName)) else { continue }

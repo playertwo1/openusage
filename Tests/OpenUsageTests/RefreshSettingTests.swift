@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import OpenUsage
 
 @MainActor
@@ -17,8 +18,9 @@ final class RefreshSettingTests: XCTestCase {
         let store = makeStore(runtime: runtime, suite: suite, now: now)
         await store.refreshAll()
         XCTAssertEqual(runtime.refreshCount, 0, "a snapshot under 5 minutes old is fresh at launch")
-        XCTAssertEqual(store.snapshots["test"]?.line(label: "Session"),
-                       .progress(label: "Session", used: 20, limit: 100, format: .percent))
+        XCTAssertEqual(
+            store.snapshots["test"]?.line(label: "Session"),
+            .progress(label: "Session", used: 20, limit: 100, format: .percent))
     }
 
     func testRelaunchRefetchesASnapshotOlderThanTheInterval() async {
@@ -28,13 +30,15 @@ final class RefreshSettingTests: XCTestCase {
 
         let runtime = makeRuntime(used: 80)
         let store = makeStore(runtime: runtime, suite: suite, now: now)
-        XCTAssertEqual(store.snapshots["test"]?.line(label: "Session"),
-                       .progress(label: "Session", used: 20, limit: 100, format: .percent),
-                       "the saved snapshot paints at launch")
+        XCTAssertEqual(
+            store.snapshots["test"]?.line(label: "Session"),
+            .progress(label: "Session", used: 20, limit: 100, format: .percent),
+            "the saved snapshot paints at launch")
         await store.refreshAll()
         XCTAssertEqual(runtime.refreshCount, 1)
-        XCTAssertEqual(store.snapshots["test"]?.line(label: "Session"),
-                       .progress(label: "Session", used: 80, limit: 100, format: .percent))
+        XCTAssertEqual(
+            store.snapshots["test"]?.line(label: "Session"),
+            .progress(label: "Session", used: 80, limit: 100, format: .percent))
     }
 
     func testASnapshotFromTheFutureIsRefetched() async {
@@ -52,12 +56,14 @@ final class RefreshSettingTests: XCTestCase {
         let suite = isolatedDefaults()
 
         let cache = ProviderSnapshotCache(userDefaults: suite, storageKey: "snapshots")
-        cache.save(["test": ProviderSnapshot(
-            providerID: "test",
-            displayName: "Test",
-            lines: [.progress(label: "Session", used: 20, limit: 100, format: .percent)],
-            refreshedAt: now.addingTimeInterval(-240)
-        )])
+        cache.save([
+            "test": ProviderSnapshot(
+                providerID: "test",
+                displayName: "Test",
+                lines: [.progress(label: "Session", used: 20, limit: 100, format: .percent)],
+                refreshedAt: now.addingTimeInterval(-240)
+            )
+        ])
 
         let runtime = makeRuntime(used: 80)
         let store = WidgetDataStore.forTesting([runtime], cache: cache, defaults: suite, now: { now })
@@ -74,12 +80,14 @@ final class RefreshSettingTests: XCTestCase {
     private func storeSnapshot(
         used: Double, age: TimeInterval, into suite: UserDefaults, now: Date
     ) {
-        ProviderSnapshotCache(userDefaults: suite, storageKey: "snapshots").save(["test": ProviderSnapshot(
-            providerID: "test",
-            displayName: "Test",
-            lines: [.progress(label: "Session", used: used, limit: 100, format: .percent)],
-            refreshedAt: now.addingTimeInterval(-age)
-        )])
+        ProviderSnapshotCache(userDefaults: suite, storageKey: "snapshots").save([
+            "test": ProviderSnapshot(
+                providerID: "test",
+                displayName: "Test",
+                lines: [.progress(label: "Session", used: used, limit: 100, format: .percent)],
+                refreshedAt: now.addingTimeInterval(-age)
+            )
+        ])
     }
 
     private func makeRuntime(used: Double) -> StubRuntime {

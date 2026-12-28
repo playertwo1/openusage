@@ -162,7 +162,8 @@ struct WidgetData: Hashable {
 extension WidgetData {
     private var paceContext: (limit: Double, resetsAt: Date, period: TimeInterval)? {
         guard hasData, let limit, limit > 0, let resetsAt,
-              let periodDurationMs, periodDurationMs > 0 else { return nil }
+            let periodDurationMs, periodDurationMs > 0
+        else { return nil }
         return (limit, resetsAt, TimeInterval(periodDurationMs) / 1000)
     }
 
@@ -194,8 +195,9 @@ extension WidgetData {
 
     private func pace(now: Date) -> (status: Pace.Status, projectedFraction: Double)? {
         guard !isFreshSessionWindow(now: now), let ctx = paceContext,
-              let result = Pace.evaluate(used: used, limit: ctx.limit, resetsAt: ctx.resetsAt,
-                                         periodDuration: ctx.period, now: now)
+            let result = Pace.evaluate(
+                used: used, limit: ctx.limit, resetsAt: ctx.resetsAt,
+                periodDuration: ctx.period, now: now)
         else { return nil }
         guard result.status == .ahead || used / ctx.limit >= 0.05 else { return nil }
         return (result.status, result.projectedUsage / ctx.limit)

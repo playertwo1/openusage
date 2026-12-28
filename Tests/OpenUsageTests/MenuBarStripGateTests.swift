@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import OpenUsage
 
 @MainActor
@@ -23,10 +24,12 @@ final class MenuBarStripGateTests: XCTestCase {
     private func makeContent(value: String) -> MenuBarContent {
         let metric = MenuBarContent.Metric(id: "claude.session", label: "Session", value: value)
         return MenuBarContent(
-            groups: [MenuBarContent.Group(
-                provider: Provider(id: "claude", kind: .claude),
-                metrics: [metric]
-            )]
+            groups: [
+                MenuBarContent.Group(
+                    provider: Provider(id: "claude", kind: .claude),
+                    metrics: [metric]
+                )
+            ]
         )
     }
 }

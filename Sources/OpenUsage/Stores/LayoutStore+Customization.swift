@@ -107,8 +107,9 @@ extension LayoutStore {
     /// macOS drag-reorder math from crafcat7/Peakmon (Apache-2.0).
     static func reordered(_ ids: [String], dragged: String, target: String) -> [String]? {
         guard dragged != target,
-              let from = ids.firstIndex(of: dragged),
-              let to = ids.firstIndex(of: target) else { return nil }
+            let from = ids.firstIndex(of: dragged),
+            let to = ids.firstIndex(of: target)
+        else { return nil }
         var next = ids
         next.remove(at: from)
         guard let adjusted = next.firstIndex(of: target) else { return nil }

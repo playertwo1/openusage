@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import OpenUsage
 
 @MainActor
@@ -59,8 +60,9 @@ final class StalenessLabelTests: XCTestCase {
         XCTAssertEqual(runtime.refreshCount, 1)
         XCTAssertEqual(store.plan(for: "devin"), "Team 5x", "stale-while-revalidate keeps the last good snapshot")
         XCTAssertNotNil(store.errorMessage(for: "devin"), "the failed refresh still raises the warning")
-        XCTAssertEqual(store.stalenessHint(for: "devin"), "Last updated 3h ago",
-                       "the fossil is now visibly labelled as old")
+        XCTAssertEqual(
+            store.stalenessHint(for: "devin"), "Last updated 3h ago",
+            "the fossil is now visibly labelled as old")
     }
 
     private func snapshot(refreshedAt: Date) -> ProviderSnapshot {
@@ -77,8 +79,9 @@ final class StalenessLabelTests: XCTestCase {
             provider: provider, key: "weekly", metricLabel: "Weekly quota",
             sample: WidgetData(title: "Weekly", kind: .percent, used: 0, limit: 100)
         )
-        let runtime = StubRuntime(provider: provider, descriptors: [descriptor],
-                                          snapshot: snapshot(refreshedAt: now))
+        let runtime = StubRuntime(
+            provider: provider, descriptors: [descriptor],
+            snapshot: snapshot(refreshedAt: now))
         return makeStore(provider: provider, descriptor: descriptor, runtime: runtime)
     }
 

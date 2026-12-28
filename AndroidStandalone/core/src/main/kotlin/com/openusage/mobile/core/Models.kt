@@ -3,7 +3,9 @@ package com.openusage.mobile.core
 import kotlinx.serialization.Serializable
 
 /** The providers this app signs in to directly. Each one is read-only: the app reads usage and nothing else. */
-enum class Provider(val displayName: String) {
+enum class Provider(
+    val displayName: String,
+) {
     CODEX("ChatGPT"),
     CLAUDE("Claude"),
     ANTIGRAVITY("Antigravity"),
@@ -38,15 +40,19 @@ data class Metric(
 ) {
     /** 0–100 when the metric is a share of a limit, otherwise null. */
     val percent: Double?
-        get() = when {
-            limit != null && limit > 0 -> (value / limit * 100).coerceIn(0.0, 100.0)
-            unit == "percent" -> value.coerceIn(0.0, 100.0)
-            else -> null
-        }
+        get() =
+            when {
+                limit != null && limit > 0 -> (value / limit * 100).coerceIn(0.0, 100.0)
+                unit == "percent" -> value.coerceIn(0.0, 100.0)
+                else -> null
+            }
 }
 
 @Serializable
-data class UsageSnapshot(val plan: String?, val metrics: List<Metric>)
+data class UsageSnapshot(
+    val plan: String?,
+    val metrics: List<Metric>,
+)
 
 @Serializable
 data class Account(
@@ -68,8 +74,12 @@ data class Account(
 class ProviderException(
     message: String,
     val statusCode: Int? = null,
-) : Exception(message) {
+    cause: Throwable? = null,
+) : Exception(message, cause) {
     val isAuthFailure: Boolean get() = statusCode == 401
 }
 
-data class LoginResult(val label: String, val credential: Credential)
+data class LoginResult(
+    val label: String,
+    val credential: Credential,
+)

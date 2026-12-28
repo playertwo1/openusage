@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import OpenUsage
 
 /// The Claude "Rate Limit Resets" row, read from the reset-grants response's `cedar_ember` block
@@ -17,38 +18,43 @@ final class ClaudeResetGrantsTests: XCTestCase {
     }
 
     func testMapsEachRemainingResetWithItsGrantDeadline() throws {
-        let line = try resetsLine("""
-        { "cedar_ember": {
-            "eligible": true, "at_limit": false, "exhausted": [],
-            "grants": [
-              { "id": "opus55-launch-promax-20260921", "resets_total": 1, "resets_left": 1,
-                "starts_at": "2026-09-22T16:00:00+00:00", "ends_at": "2026-10-22T16:00:00+00:00",
-                "clears": ["five_hour", "seven_day"], "paused": false, "usable_now": true },
-              { "id": "other", "resets_total": 2, "resets_left": 2, "ends_at": "2026-10-01T00:00:00+00:00" },
-              { "id": "spent", "resets_total": 1, "resets_left": 0, "ends_at": "2026-10-05T00:00:00+00:00" },
-              { "id": "lapsed", "resets_total": 1, "resets_left": 1, "ends_at": "2026-09-01T00:00:00+00:00" }
-            ],
-            "next_grant_id": "opus55-launch-promax-20260921" } }
-        """)
+        let line = try resetsLine(
+            """
+            { "cedar_ember": {
+                "eligible": true, "at_limit": false, "exhausted": [],
+                "grants": [
+                  { "id": "opus55-launch-promax-20260921", "resets_total": 1, "resets_left": 1,
+                    "starts_at": "2026-09-22T16:00:00+00:00", "ends_at": "2026-10-22T16:00:00+00:00",
+                    "clears": ["five_hour", "seven_day"], "paused": false, "usable_now": true },
+                  { "id": "other", "resets_total": 2, "resets_left": 2, "ends_at": "2026-10-01T00:00:00+00:00" },
+                  { "id": "spent", "resets_total": 1, "resets_left": 0, "ends_at": "2026-10-05T00:00:00+00:00" },
+                  { "id": "lapsed", "resets_total": 1, "resets_left": 1, "ends_at": "2026-09-01T00:00:00+00:00" }
+                ],
+                "next_grant_id": "opus55-launch-promax-20260921" } }
+            """)
 
         let (count, expiries) = try XCTUnwrap(countAndExpiries(line))
         XCTAssertEqual(count, 3)
-        XCTAssertEqual(expiries, [
-            OpenUsageISO8601.date(from: "2026-10-01T00:00:00+00:00")!,
-            OpenUsageISO8601.date(from: "2026-10-01T00:00:00+00:00")!,
-            OpenUsageISO8601.date(from: "2026-10-22T16:00:00+00:00")!
-        ])
+        XCTAssertEqual(
+            expiries,
+            [
+                OpenUsageISO8601.date(from: "2026-10-01T00:00:00+00:00")!,
+                OpenUsageISO8601.date(from: "2026-10-01T00:00:00+00:00")!,
+                OpenUsageISO8601.date(from: "2026-10-22T16:00:00+00:00")!,
+            ])
     }
 
     func testGrantWithoutDeadlineCountsWithNoExpiry() throws {
-        let line = try resetsLine(#"{"cedar_ember":{"eligible":true,"grants":[{"id":"g","resets_left":1,"ends_at":null}]}}"#)
+        let line = try resetsLine(
+            #"{"cedar_ember":{"eligible":true,"grants":[{"id":"g","resets_left":1,"ends_at":null}]}}"#)
         let (count, expiries) = try XCTUnwrap(countAndExpiries(line))
         XCTAssertEqual(count, 1)
         XCTAssertEqual(expiries, [])
     }
 
     func testIneligibleAccountReadsZeroAvailable() throws {
-        let line = try resetsLine(#"{"cedar_ember":{"eligible":false,"ineligible_reason":"tier","grants":[{"id":"g","resets_left":1}]}}"#)
+        let line = try resetsLine(
+            #"{"cedar_ember":{"eligible":false,"ineligible_reason":"tier","grants":[{"id":"g","resets_left":1}]}}"#)
         let (count, expiries) = try XCTUnwrap(countAndExpiries(line))
         XCTAssertEqual(count, 0)
         XCTAssertEqual(expiries, [])
@@ -78,7 +84,8 @@ final class ClaudeResetGrantsTests: XCTestCase {
         _ = try await ClaudeUsageClient(httpClient: http)
             .fetchResetGrants(accessToken: "token")
         let request = try XCTUnwrap(http.requests.first)
-        XCTAssertEqual(request.url.absoluteString, "https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1")
+        XCTAssertEqual(
+            request.url.absoluteString, "https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1")
         XCTAssertEqual(request.headers["Authorization"], "Bearer token")
         let userAgent = try XCTUnwrap(request.headers["User-Agent"])
         XCTAssertTrue(userAgent.hasPrefix("claude-cli/"), userAgent)

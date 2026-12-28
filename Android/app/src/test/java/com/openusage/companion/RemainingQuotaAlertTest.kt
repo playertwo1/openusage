@@ -22,8 +22,6 @@ import com.openusage.companion.model.AccountSnapshot
 import com.openusage.companion.model.LimitKind
 import com.openusage.companion.model.LimitSnapshot
 import com.openusage.companion.model.LimitStatus
-import com.openusage.companion.model.SnapshotParseResult
-import com.openusage.companion.model.SnapshotParser
 import com.openusage.companion.model.SnapshotV1
 import com.openusage.companion.network.BluetoothCompanionClient
 import com.openusage.companion.network.BluetoothControlExchange
@@ -61,7 +59,6 @@ import java.util.concurrent.Executors
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class RemainingQuotaAlertTest {
-
     private lateinit var context: Context
 
     @Before
@@ -103,64 +100,71 @@ class RemainingQuotaAlertTest {
         ag3ThreePWeekly: Double = 20.0,
         observedAt: Instant = Instant.parse("2026-12-01T12:40:00Z"),
         windowSuffix: String = "1",
-    ): SnapshotV1 = SnapshotV1(
-        schemaVersion = 1,
-        generatedAt = observedAt.plusSeconds(30),
-        accounts = listOf(
-            AccountSnapshot(
-                accountId = "cl-1",
-                provider = "claude",
-                label = "Conta 1",
-                limits = listOf(
-                    limit("5h", LimitKind.SESSION, "Janela de 5 h", cl1Used5h, observedAt, windowId = "w-cl1-5h-$windowSuffix"),
-                    limit("weekly", LimitKind.WEEKLY, "Semanal", cl1UsedWeekly, observedAt, windowId = "w-cl1-wk-$windowSuffix"),
+    ): SnapshotV1 =
+        SnapshotV1(
+            schemaVersion = 1,
+            generatedAt = observedAt.plusSeconds(30),
+            accounts =
+                listOf(
+                    AccountSnapshot(
+                        accountId = "cl-1",
+                        provider = "claude",
+                        label = "Conta 1",
+                        limits =
+                            listOf(
+                                limit("5h", LimitKind.SESSION, "Janela de 5 h", cl1Used5h, observedAt, windowId = "w-cl1-5h-$windowSuffix"),
+                                limit("weekly", LimitKind.WEEKLY, "Semanal", cl1UsedWeekly, observedAt, windowId = "w-cl1-wk-$windowSuffix"),
+                            ),
+                    ),
+                    AccountSnapshot(
+                        accountId = "cl-2",
+                        provider = "claude",
+                        label = "Conta 2",
+                        limits =
+                            listOf(
+                                limit("5h", LimitKind.SESSION, "Janela de 5 h", cl2Used5h, observedAt, windowId = "w-cl2-5h-$windowSuffix"),
+                                limit("weekly", LimitKind.WEEKLY, "Semanal", cl2UsedWeekly, observedAt, windowId = "w-cl2-wk-$windowSuffix"),
+                            ),
+                    ),
+                    AccountSnapshot(
+                        accountId = "ag-1",
+                        provider = "antigravity",
+                        label = "Conta 1",
+                        limits =
+                            listOf(
+                                limit("gemini-5h", LimitKind.GROUP, "Gemini 5h", ag1Gem5h, observedAt, windowId = "w-ag1-g5-$windowSuffix"),
+                                limit("gemini-weekly", LimitKind.GROUP, "Gemini", ag1GemWeekly, observedAt, windowId = "w-ag1-gw-$windowSuffix"),
+                                limit("3p-5h", LimitKind.GROUP, "Claude 5h", ag1ThreeP5h, observedAt, windowId = "w-ag1-3p5-$windowSuffix"),
+                                limit("3p-weekly", LimitKind.GROUP, "Claude Weekly", ag1ThreePWeekly, observedAt, windowId = "w-ag1-3pw-$windowSuffix"),
+                                limit("unknown-group", LimitKind.GROUP, "Desconhecido", 95.0, observedAt, windowId = "w-ag1-unk-$windowSuffix"),
+                            ),
+                    ),
+                    AccountSnapshot(
+                        accountId = "ag-2",
+                        provider = "antigravity",
+                        label = "Conta 2",
+                        limits =
+                            listOf(
+                                limit("gemini-5h", LimitKind.GROUP, "Gemini 5h", ag2Gem5h, observedAt, windowId = "w-ag2-g5-$windowSuffix"),
+                                limit("gemini-weekly", LimitKind.GROUP, "Gemini", 10.0, observedAt, windowId = "w-ag2-gw-$windowSuffix"),
+                                limit("3p-5h", LimitKind.GROUP, "Claude 5h", 10.0, observedAt, windowId = "w-ag2-3p5-$windowSuffix"),
+                                limit("3p-weekly", LimitKind.GROUP, "Claude Weekly", 10.0, observedAt, windowId = "w-ag2-3pw-$windowSuffix"),
+                            ),
+                    ),
+                    AccountSnapshot(
+                        accountId = "ag-3",
+                        provider = "antigravity",
+                        label = "Conta 3",
+                        limits =
+                            listOf(
+                                limit("gemini-5h", LimitKind.GROUP, "Gemini 5h", 10.0, observedAt, windowId = "w-ag3-g5-$windowSuffix"),
+                                limit("gemini-weekly", LimitKind.GROUP, "Gemini", 10.0, observedAt, windowId = "w-ag3-gw-$windowSuffix"),
+                                limit("3p-5h", LimitKind.GROUP, "Claude 5h", 10.0, observedAt, windowId = "w-ag3-3p5-$windowSuffix"),
+                                limit("3p-weekly", LimitKind.GROUP, "Claude Weekly", ag3ThreePWeekly, observedAt, windowId = "w-ag3-3pw-$windowSuffix"),
+                            ),
+                    ),
                 ),
-            ),
-            AccountSnapshot(
-                accountId = "cl-2",
-                provider = "claude",
-                label = "Conta 2",
-                limits = listOf(
-                    limit("5h", LimitKind.SESSION, "Janela de 5 h", cl2Used5h, observedAt, windowId = "w-cl2-5h-$windowSuffix"),
-                    limit("weekly", LimitKind.WEEKLY, "Semanal", cl2UsedWeekly, observedAt, windowId = "w-cl2-wk-$windowSuffix"),
-                ),
-            ),
-            AccountSnapshot(
-                accountId = "ag-1",
-                provider = "antigravity",
-                label = "Conta 1",
-                limits = listOf(
-                    limit("gemini-5h", LimitKind.GROUP, "Gemini 5h", ag1Gem5h, observedAt, windowId = "w-ag1-g5-$windowSuffix"),
-                    limit("gemini-weekly", LimitKind.GROUP, "Gemini", ag1GemWeekly, observedAt, windowId = "w-ag1-gw-$windowSuffix"),
-                    limit("3p-5h", LimitKind.GROUP, "Claude 5h", ag1ThreeP5h, observedAt, windowId = "w-ag1-3p5-$windowSuffix"),
-                    limit("3p-weekly", LimitKind.GROUP, "Claude Weekly", ag1ThreePWeekly, observedAt, windowId = "w-ag1-3pw-$windowSuffix"),
-                    limit("unknown-group", LimitKind.GROUP, "Desconhecido", 95.0, observedAt, windowId = "w-ag1-unk-$windowSuffix"),
-                ),
-            ),
-            AccountSnapshot(
-                accountId = "ag-2",
-                provider = "antigravity",
-                label = "Conta 2",
-                limits = listOf(
-                    limit("gemini-5h", LimitKind.GROUP, "Gemini 5h", ag2Gem5h, observedAt, windowId = "w-ag2-g5-$windowSuffix"),
-                    limit("gemini-weekly", LimitKind.GROUP, "Gemini", 10.0, observedAt, windowId = "w-ag2-gw-$windowSuffix"),
-                    limit("3p-5h", LimitKind.GROUP, "Claude 5h", 10.0, observedAt, windowId = "w-ag2-3p5-$windowSuffix"),
-                    limit("3p-weekly", LimitKind.GROUP, "Claude Weekly", 10.0, observedAt, windowId = "w-ag2-3pw-$windowSuffix"),
-                ),
-            ),
-            AccountSnapshot(
-                accountId = "ag-3",
-                provider = "antigravity",
-                label = "Conta 3",
-                limits = listOf(
-                    limit("gemini-5h", LimitKind.GROUP, "Gemini 5h", 10.0, observedAt, windowId = "w-ag3-g5-$windowSuffix"),
-                    limit("gemini-weekly", LimitKind.GROUP, "Gemini", 10.0, observedAt, windowId = "w-ag3-gw-$windowSuffix"),
-                    limit("3p-5h", LimitKind.GROUP, "Claude 5h", 10.0, observedAt, windowId = "w-ag3-3p5-$windowSuffix"),
-                    limit("3p-weekly", LimitKind.GROUP, "Claude Weekly", ag3ThreePWeekly, observedAt, windowId = "w-ag3-3pw-$windowSuffix"),
-                ),
-            ),
-        ),
-    )
+        )
 
     @Test
     fun exactEqualityOnFiveThresholdsWithoutRoundingAndIndependentAccountsWindows() {
@@ -174,22 +178,24 @@ class RemainingQuotaAlertTest {
         assertTrue(evaluator.evaluate(host, justAbove50, prefs, t0.plusSeconds(10), true).isEmpty())
 
         // Exact 50, 40, 30, 20, 10 remaining across 2 Claude + 3 Antigravity accounts simultaneously.
-        val exactHits = evaluator.evaluate(
-            host = host,
-            snapshot = fiveAccountFixture(
-                cl1Used5h = 50.0,       // 50% remaining
-                cl1UsedWeekly = 60.0,   // 40% remaining
-                cl2Used5h = 70.0,       // 30% remaining
-                ag1Gem5h = 80.0,        // 20% remaining
-                ag1ThreePWeekly = 90.0, // 10% remaining
-                ag2Gem5h = 79.6,        // 20.4% remaining -> REM_30 (not rounded to 20%)
-                ag3ThreePWeekly = 90.0, // 10% remaining
-                observedAt = t0.plusSeconds(20),
-            ),
-            prefs = prefs,
-            now = t0.plusSeconds(30),
-            connectionOnline = true,
-        )
+        val exactHits =
+            evaluator.evaluate(
+                host = host,
+                snapshot =
+                    fiveAccountFixture(
+                        cl1Used5h = 50.0, // 50% remaining
+                        cl1UsedWeekly = 60.0, // 40% remaining
+                        cl2Used5h = 70.0, // 30% remaining
+                        ag1Gem5h = 80.0, // 20% remaining
+                        ag1ThreePWeekly = 90.0, // 10% remaining
+                        ag2Gem5h = 79.6, // 20.4% remaining -> REM_30 (not rounded to 20%)
+                        ag3ThreePWeekly = 90.0, // 10% remaining
+                        observedAt = t0.plusSeconds(20),
+                    ),
+                prefs = prefs,
+                now = t0.plusSeconds(30),
+                connectionOnline = true,
+            )
 
         assertEquals(7, exactHits.size)
         val byKey = exactHits.associateBy { "${it.accountId}:${it.metricId}" }
@@ -213,44 +219,48 @@ class RemainingQuotaAlertTest {
 
         // 63% remaining (37% used) -> no alert.
         assertTrue(
-            evaluator.evaluate(host, fiveAccountFixture(cl2Used5h = 37.0, observedAt = t0), prefs, t0.plusSeconds(5), true)
+            evaluator
+                .evaluate(host, fiveAccountFixture(cl2Used5h = 37.0, observedAt = t0), prefs, t0.plusSeconds(5), true)
                 .isEmpty(),
         )
 
         // Jump 63% -> 18% remaining (82% used) -> emits ONLY 20% band with "restam 18%".
-        val at18 = evaluator.evaluate(
-            host,
-            fiveAccountFixture(cl2Used5h = 82.0, observedAt = t0.plusSeconds(60)),
-            prefs,
-            t0.plusSeconds(65),
-            true,
-        )
+        val at18 =
+            evaluator.evaluate(
+                host,
+                fiveAccountFixture(cl2Used5h = 82.0, observedAt = t0.plusSeconds(60)),
+                prefs,
+                t0.plusSeconds(65),
+                true,
+            )
         assertEquals(1, at18.size)
         assertEquals(AlertBand.REM_20, at18.single().band)
         val copy18 = CompanionNotificationHelper.formatNotificationCopy(at18.single(), t0.plusSeconds(65), ZoneId.of("UTC"))
         assertTrue(copy18.summaryLine.contains("restam 18%"))
 
         // Jump 18% -> 9% remaining (91% used) -> emits ONLY 10% band with "restam 9%".
-        val at9 = evaluator.evaluate(
-            host,
-            fiveAccountFixture(cl2Used5h = 91.0, observedAt = t0.plusSeconds(120)),
-            prefs,
-            t0.plusSeconds(125),
-            true,
-        )
+        val at9 =
+            evaluator.evaluate(
+                host,
+                fiveAccountFixture(cl2Used5h = 91.0, observedAt = t0.plusSeconds(120)),
+                prefs,
+                t0.plusSeconds(125),
+                true,
+            )
         assertEquals(1, at9.size)
         assertEquals(AlertBand.REM_10, at9.single().band)
         val copy9 = CompanionNotificationHelper.formatNotificationCopy(at9.single(), t0.plusSeconds(125), ZoneId.of("UTC"))
         assertTrue(copy9.summaryLine.contains("restam 9%"))
 
         // First reading in a new cycle already at 18% remaining -> emits ONLY REM_20 and covers 50/40/30/20.
-        val firstLow = evaluator.evaluate(
-            host,
-            fiveAccountFixture(cl1Used5h = 82.0, observedAt = t0.plusSeconds(180), windowSuffix = "2"),
-            prefs,
-            t0.plusSeconds(185),
-            true,
-        )
+        val firstLow =
+            evaluator.evaluate(
+                host,
+                fiveAccountFixture(cl1Used5h = 82.0, observedAt = t0.plusSeconds(180), windowSuffix = "2"),
+                prefs,
+                t0.plusSeconds(185),
+                true,
+            )
         assertEquals(1, firstLow.size)
         assertEquals(AlertBand.REM_20, firstLow.single().band)
     }
@@ -263,68 +273,74 @@ class RemainingQuotaAlertTest {
         val t0 = Instant.parse("2026-12-01T12:00:00Z")
 
         // 29% remaining (71% used) -> emits REM_30.
-        val first29 = evaluator.evaluate(
-            host,
-            fiveAccountFixture(cl1Used5h = 71.0, observedAt = t0),
-            prefs,
-            t0.plusSeconds(5),
-            true,
-        )
+        val first29 =
+            evaluator.evaluate(
+                host,
+                fiveAccountFixture(cl1Used5h = 71.0, observedAt = t0),
+                prefs,
+                t0.plusSeconds(5),
+                true,
+            )
         assertEquals(1, first29.size)
         assertEquals(AlertBand.REM_30, first29.single().band)
 
         // Repeating 29% with newer timestamp -> NO re-alert.
         assertTrue(
-            evaluator.evaluate(
-                host,
-                fiveAccountFixture(cl1Used5h = 71.0, observedAt = t0.plusSeconds(30)),
-                prefs,
-                t0.plusSeconds(35),
-                true,
-            ).isEmpty(),
+            evaluator
+                .evaluate(
+                    host,
+                    fiveAccountFixture(cl1Used5h = 71.0, observedAt = t0.plusSeconds(30)),
+                    prefs,
+                    t0.plusSeconds(35),
+                    true,
+                ).isEmpty(),
         )
 
         // Out-of-order reading at 34% with OLDER timestamp -> ignored, must NOT recover.
         assertTrue(
-            evaluator.evaluate(
-                host,
-                fiveAccountFixture(cl1Used5h = 66.0, observedAt = t0.minusSeconds(10)),
-                prefs,
-                t0.plusSeconds(40),
-                true,
-            ).isEmpty(),
+            evaluator
+                .evaluate(
+                    host,
+                    fiveAccountFixture(cl1Used5h = 66.0, observedAt = t0.minusSeconds(10)),
+                    prefs,
+                    t0.plusSeconds(40),
+                    true,
+                ).isEmpty(),
         )
 
         // Valid newer reading at 34% remaining (66% used) -> recovers to level 40 without emitting.
         assertTrue(
-            evaluator.evaluate(
-                host,
-                fiveAccountFixture(cl1Used5h = 66.0, observedAt = t0.plusSeconds(60)),
-                prefs,
-                t0.plusSeconds(65),
-                true,
-            ).isEmpty(),
+            evaluator
+                .evaluate(
+                    host,
+                    fiveAccountFixture(cl1Used5h = 66.0, observedAt = t0.plusSeconds(60)),
+                    prefs,
+                    t0.plusSeconds(65),
+                    true,
+                ).isEmpty(),
         )
 
         // Drops back to 29% remaining (71% used) -> re-emits REM_30.
-        val second29 = evaluator.evaluate(
-            host,
-            fiveAccountFixture(cl1Used5h = 71.0, observedAt = t0.plusSeconds(90)),
-            prefs,
-            t0.plusSeconds(95),
-            true,
-        )
+        val second29 =
+            evaluator.evaluate(
+                host,
+                fiveAccountFixture(cl1Used5h = 71.0, observedAt = t0.plusSeconds(90)),
+                prefs,
+                t0.plusSeconds(95),
+                true,
+            )
         assertEquals(1, second29.size)
         assertEquals(AlertBand.REM_30, second29.single().band)
 
         // Confirmed reset (new windowId) -> recalculates and emits again.
-        val resetHit = evaluator.evaluate(
-            host,
-            fiveAccountFixture(cl1Used5h = 71.0, observedAt = t0.plusSeconds(120), windowSuffix = "2"),
-            prefs,
-            t0.plusSeconds(125),
-            true,
-        )
+        val resetHit =
+            evaluator.evaluate(
+                host,
+                fiveAccountFixture(cl1Used5h = 71.0, observedAt = t0.plusSeconds(120), windowSuffix = "2"),
+                prefs,
+                t0.plusSeconds(125),
+                true,
+            )
         assertEquals(1, resetHit.size)
         assertEquals(AlertBand.REM_30, resetHit.single().band)
     }
@@ -336,64 +352,71 @@ class RemainingQuotaAlertTest {
         val prefs = AlertPreferences()
         val now = Instant.parse("2026-12-01T12:40:00Z")
 
-        val badSnapshot = SnapshotV1(
-            schemaVersion = 1,
-            generatedAt = now,
-            accounts = listOf(
-                AccountSnapshot(
-                    accountId = "cl-1",
-                    provider = "claude",
-                    label = "Conta 1",
-                    limits = listOf(
-                        limit("5h", LimitKind.SESSION, "Janela de 5 h", 95.0, observedAt = now.minusSeconds(3600), status = LimitStatus.CURRENT),
-                        limit("weekly", LimitKind.WEEKLY, "Semanal", 95.0, observedAt = now, windowId = null),
-                        limit("other-5h", LimitKind.OTHER, "Janela de 5 h", 95.0, observedAt = now, windowId = "w-oth"),
-                        limit("unavail", LimitKind.SESSION, "Janela de 5 h", 95.0, observedAt = now, status = LimitStatus.UNAVAILABLE),
+        val badSnapshot =
+            SnapshotV1(
+                schemaVersion = 1,
+                generatedAt = now,
+                accounts =
+                    listOf(
+                        AccountSnapshot(
+                            accountId = "cl-1",
+                            provider = "claude",
+                            label = "Conta 1",
+                            limits =
+                                listOf(
+                                    limit("5h", LimitKind.SESSION, "Janela de 5 h", 95.0, observedAt = now.minusSeconds(3600), status = LimitStatus.CURRENT),
+                                    limit("weekly", LimitKind.WEEKLY, "Semanal", 95.0, observedAt = now, windowId = null),
+                                    limit("other-5h", LimitKind.OTHER, "Janela de 5 h", 95.0, observedAt = now, windowId = "w-oth"),
+                                    limit("unavail", LimitKind.SESSION, "Janela de 5 h", 95.0, observedAt = now, status = LimitStatus.UNAVAILABLE),
+                                ),
+                        ),
                     ),
-                ),
-            ),
-        )
+            )
 
         assertTrue(evaluator.evaluate(host, badSnapshot, prefs, now, connectionOnline = true).isEmpty())
         assertTrue(evaluator.evaluate(host, fiveAccountFixture(cl1Used5h = 90.0, observedAt = now), prefs, now, connectionOnline = false).isEmpty())
     }
 
     @Test
-    fun concurrentManualAndWorkerEvaluationsEmitOnlyOnceAtomically() = runBlocking {
-        val store = CompanionSqliteStore(context)
-        val host = "host-concurrent"
-        val now = Instant.parse("2026-12-01T12:41:00Z")
-        val snap = fiveAccountFixture(cl1Used5h = 82.0, observedAt = Instant.parse("2026-12-01T12:40:00Z"))
-        store.saveConfig(isPaired = true, demoMode = false, hostUrl = "https://pc.ts.net", favorites = emptyList(), hostId = host)
+    fun concurrentManualAndWorkerEvaluationsEmitOnlyOnceAtomically() =
+        runBlocking {
+            val store = CompanionSqliteStore(context)
+            val host = "host-concurrent"
+            val now = Instant.parse("2026-12-01T12:41:00Z")
+            val snap = fiveAccountFixture(cl1Used5h = 82.0, observedAt = Instant.parse("2026-12-01T12:40:00Z"))
+            store.saveConfig(isPaired = true, demoMode = false, hostUrl = "https://pc.ts.net", favorites = emptyList(), hostId = host)
 
-        val pool = Executors.newFixedThreadPool(2)
-        val ready = CountDownLatch(2)
-        val go = CountDownLatch(1)
+            val pool = Executors.newFixedThreadPool(2)
+            val ready = CountDownLatch(2)
+            val go = CountDownLatch(1)
 
-        val results = (1..2).map {
-            async(Dispatchers.IO) {
-                val future = pool.submit<List<LocalAlertRecord>> {
-                    ready.countDown()
-                    go.await()
-                    store.evaluateAndCommitSnapshot(
-                        host = host,
-                        incomingSnapshot = snap,
-                        now = now,
-                        connectionOnline = true,
-                        notificationsPermissionGranted = true,
-                    ).newAlerts
+            val results =
+                (1..2).map {
+                    async(Dispatchers.IO) {
+                        val future =
+                            pool.submit<List<LocalAlertRecord>> {
+                                ready.countDown()
+                                go.await()
+                                store
+                                    .evaluateAndCommitSnapshot(
+                                        host = host,
+                                        incomingSnapshot = snap,
+                                        now = now,
+                                        connectionOnline = true,
+                                        notificationsPermissionGranted = true,
+                                    ).newAlerts
+                            }
+                        future.get()
+                    }
                 }
-                future.get()
-            }
-        }
-        ready.await()
-        go.countDown()
-        val allEmitted = results.awaitAll().flatten()
-        pool.shutdown()
+            ready.await()
+            go.countDown()
+            val allEmitted = results.awaitAll().flatten()
+            pool.shutdown()
 
-        assertEquals("Only one concurrent caller may win the emission", 1, allEmitted.size)
-        assertEquals(AlertBand.REM_20, allEmitted.single().band)
-    }
+            assertEquals("Only one concurrent caller may win the emission", 1, allEmitted.size)
+            assertEquals(AlertBand.REM_20, allEmitted.single().band)
+        }
 
     @Test
     fun sqliteMigratesV1PreferencesWith80DisabledAndDedupWithoutAlertBurst() {
@@ -410,7 +433,12 @@ class RemainingQuotaAlertTest {
                 db.execSQL("INSERT INTO alert_dedup VALUES ('host-v1', 'cl-1', '5h', 'w-cl1-5h-1', 'WARN_80', 1764592800000)")
                 db.execSQL("INSERT INTO alert_history VALUES ('old-1', 'cl-1', 'claude', 'Conta 1', '5h', 'Janela de 5 h', 82.0, 'WARN_80', NULL, 1764592800000)")
             }
-            override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+
+            override fun onUpgrade(
+                db: SQLiteDatabase,
+                oldVersion: Int,
+                newVersion: Int,
+            ) = Unit
         }.use { it.writableDatabase }
 
         val store = CompanionSqliteStore(context, dbName = dbName)
@@ -424,13 +452,14 @@ class RemainingQuotaAlertTest {
 
         // Evaluating at 82% used (18% remaining) must NOT emit a burst for 50/40/30/20!
         val now = Instant.parse("2026-12-01T12:41:00Z")
-        val commit = store.evaluateAndCommitSnapshot(
-            host = "host-v1",
-            incomingSnapshot = fiveAccountFixture(cl1Used5h = 82.0, observedAt = Instant.parse("2026-12-01T12:40:00Z")),
-            now = now,
-            connectionOnline = true,
-            notificationsPermissionGranted = true,
-        )
+        val commit =
+            store.evaluateAndCommitSnapshot(
+                host = "host-v1",
+                incomingSnapshot = fiveAccountFixture(cl1Used5h = 82.0, observedAt = Instant.parse("2026-12-01T12:40:00Z")),
+                now = now,
+                connectionOnline = true,
+                notificationsPermissionGranted = true,
+            )
         assertTrue("Migrated dedup must prevent alert burst", commit.newAlerts.isEmpty())
     }
 
@@ -446,7 +475,12 @@ class RemainingQuotaAlertTest {
                 db.execSQL("CREATE TABLE alert_history (id TEXT PRIMARY KEY, account_id TEXT NOT NULL, provider TEXT NOT NULL, account_label TEXT NOT NULL, metric_id TEXT NOT NULL, metric_label TEXT NOT NULL, used_percent REAL NOT NULL, band TEXT NOT NULL, resets_at_ms INTEGER, emitted_at_ms INTEGER NOT NULL)")
                 db.execSQL("INSERT INTO kv_state (k, v) VALUES ('alert_80', '0'), ('alert_95', '0')")
             }
-            override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+
+            override fun onUpgrade(
+                db: SQLiteDatabase,
+                oldVersion: Int,
+                newVersion: Int,
+            ) = Unit
         }.use { it.writableDatabase }
 
         val loaded = CompanionSqliteStore(context, dbName = dbName).load()
@@ -459,36 +493,38 @@ class RemainingQuotaAlertTest {
         val now = Instant.parse("2026-12-01T12:40:00Z")
         val zone = ZoneId.of("America/Sao_Paulo")
 
-        val claudeNoReset = LocalAlertRecord(
-            id = "id-1",
-            accountId = "cl-2",
-            provider = "claude",
-            accountLabel = "Conta 2",
-            metricId = "5h",
-            metricLabel = "Janela de 5 h",
-            window = AlertWindow.FIVE_HOURS,
-            remainingPercent = 30.0,
-            usedPercent = 70.0,
-            band = AlertBand.REM_30,
-            resetsAt = null,
-            emittedAt = now,
-        )
+        val claudeNoReset =
+            LocalAlertRecord(
+                id = "id-1",
+                accountId = "cl-2",
+                provider = "claude",
+                accountLabel = "Conta 2",
+                metricId = "5h",
+                metricLabel = "Janela de 5 h",
+                window = AlertWindow.FIVE_HOURS,
+                remainingPercent = 30.0,
+                usedPercent = 70.0,
+                band = AlertBand.REM_30,
+                resetsAt = null,
+                emittedAt = now,
+            )
         val copyNoReset = CompanionNotificationHelper.formatNotificationCopy(claudeNoReset, now, zone)
         assertEquals("Claude · Conta 2: restam 30% da cota de 5 h", copyNoReset.summaryLine)
         assertFalse(copyNoReset.summaryLine.contains("renova"))
 
-        val agWithReset = claudeNoReset.copy(
-            accountId = "ag-1",
-            provider = "antigravity",
-            accountLabel = "Conta 1",
-            metricId = "3p-weekly",
-            metricLabel = "Claude Weekly",
-            window = AlertWindow.WEEKLY,
-            remainingPercent = 18.0,
-            usedPercent = 82.0,
-            band = AlertBand.REM_20,
-            resetsAt = resetInstant,
-        )
+        val agWithReset =
+            claudeNoReset.copy(
+                accountId = "ag-1",
+                provider = "antigravity",
+                accountLabel = "Conta 1",
+                metricId = "3p-weekly",
+                metricLabel = "Claude Weekly",
+                window = AlertWindow.WEEKLY,
+                remainingPercent = 18.0,
+                usedPercent = 82.0,
+                band = AlertBand.REM_20,
+                resetsAt = resetInstant,
+            )
         val copyAg = CompanionNotificationHelper.formatNotificationCopy(agWithReset, now, zone)
         assertTrue(copyAg.summaryLine.startsWith("Antigravity · Conta 1: restam 18% da cota Claude (3P) semanal"))
         assertTrue(copyAg.summaryLine.contains("renova"))
@@ -503,148 +539,191 @@ class RemainingQuotaAlertTest {
     }
 
     @Test
-    fun transportSwitchBleToTailscalePreservesDedupAcrossRestart() = runBlocking {
-        val store = CompanionSqliteStore(context)
-        val hostId = "host-ble-ts"
-        val now = Instant.parse("2026-12-01T12:41:00Z")
-        val json = """
-        {
-          "schemaVersion": 1,
-          "generatedAt": "2026-12-01T12:41:00Z",
-          "accounts": [
-            {
-              "accountId": "cl-2",
-              "provider": "claude",
-              "label": "Conta 2",
-              "limits": [
+    fun transportSwitchBleToTailscalePreservesDedupAcrossRestart() =
+        runBlocking {
+            val store = CompanionSqliteStore(context)
+            val hostId = "host-ble-ts"
+            val now = Instant.parse("2026-12-01T12:41:00Z")
+            val json =
+                """
                 {
-                  "metricId": "5h",
-                  "kind": "session",
-                  "label": "Janela de 5 h",
-                  "usedPercent": 70,
-                  "observedAt": "2026-12-01T12:40:00Z",
-                  "resetsAt": "2026-12-01T15:00:00Z",
-                  "windowId": "w-cl2-5h-1",
-                  "status": "current"
+                  "schemaVersion": 1,
+                  "generatedAt": "2026-12-01T12:41:00Z",
+                  "accounts": [
+                    {
+                      "accountId": "cl-2",
+                      "provider": "claude",
+                      "label": "Conta 2",
+                      "limits": [
+                        {
+                          "metricId": "5h",
+                          "kind": "session",
+                          "label": "Janela de 5 h",
+                          "usedPercent": 70,
+                          "observedAt": "2026-12-01T12:40:00Z",
+                          "resetsAt": "2026-12-01T15:00:00Z",
+                          "windowId": "w-cl2-5h-1",
+                          "status": "current"
+                        }
+                      ]
+                    }
+                  ]
                 }
-              ]
-            }
-          ]
+                """.trimIndent()
+
+            val vault =
+                object : SecretVault {
+                    var tsToken: String? = "ts-token"
+                    var bleToken: String? = "ble-token"
+
+                    override fun saveToken(token: String) {
+                        tsToken = token
+                    }
+
+                    override fun readToken(): String? = tsToken
+
+                    override fun saveBluetoothToken(token: String) {
+                        bleToken = token
+                    }
+
+                    override fun readBluetoothToken(): String? = bleToken
+
+                    override fun clearBluetoothToken() {
+                        bleToken = null
+                    }
+
+                    override fun clear() {
+                        tsToken = null
+                        bleToken = null
+                    }
+                }
+            store.saveConfig(
+                isPaired = true,
+                demoMode = false,
+                hostUrl = "https://pc.tailnet.ts.net",
+                hostId = hostId,
+                bluetoothDeviceAddress = "11:22:33:44:55:66",
+                bluetoothHostLabel = "Notebook",
+                transportMode = TransportMode.AUTO,
+                favorites = emptyList(),
+            )
+
+            val api =
+                CompanionApiClient(
+                    object : CompanionTransport {
+                        override fun execute(
+                            method: String,
+                            url: String,
+                            bearerToken: String?,
+                            jsonBody: String?,
+                        ) = HttpResponseData(200, json)
+                    },
+                )
+            val jsonBytes = json.toByteArray(Charsets.UTF_8)
+            val sha256 =
+                MessageDigest
+                    .getInstance("SHA-256")
+                    .digest(jsonBytes)
+                    .joinToString("") { "%02x".format(it) }
+            val singleFrame =
+                ByteBuffer
+                    .allocate(12 + jsonBytes.size)
+                    .order(ByteOrder.LITTLE_ENDIAN)
+                    .putInt(1)
+                    .putShort(0)
+                    .putShort(1)
+                    .putInt(jsonBytes.size)
+                    .put(jsonBytes)
+                    .array()
+            val bleClient =
+                BluetoothCompanionClient(
+                    object : BluetoothGattTransport {
+                        override suspend fun scanForHosts(timeoutMs: Long) = emptyList<DiscoveredBluetoothHost>()
+
+                        override suspend fun exchange(
+                            deviceAddress: String,
+                            controlWrite: ByteArray,
+                            timeoutMs: Long,
+                        ): BluetoothControlExchange {
+                            val manifest =
+                                JSONObject()
+                                    .put("ok", true)
+                                    .put("op", "snapshot")
+                                    .put("hostId", hostId)
+                                    .put("version", 1)
+                                    .put("totalBytes", jsonBytes.size)
+                                    .put("chunkSize", jsonBytes.size)
+                                    .put("totalChunks", 1)
+                                    .put("sha256", sha256)
+                                    .toString()
+                                    .toByteArray(Charsets.UTF_8)
+                            return BluetoothControlExchange(controlPayload = manifest, dataFrames = listOf(singleFrame))
+                        }
+                    },
+                )
+
+            val emitted = mutableListOf<LocalAlertRecord>()
+            val repo1 =
+                LiveCompanionRepository(
+                    appContext = context,
+                    sqliteStore = store,
+                    vault = vault,
+                    api = api,
+                    fixtureReader = { "" },
+                    bluetoothClient = bleClient,
+                    clock = { now },
+                    ioDispatcher = Dispatchers.Unconfined,
+                    mainDispatcher = Dispatchers.Unconfined,
+                    scheduleWork = {},
+                    cancelWork = {},
+                    notifyAlerts = { emitted.addAll(it) },
+                    updateWidgets = {},
+                )
+            repo1.updateNotificationPermission(true)
+            repo1.refreshNowForTest()
+            assertEquals(ActiveChannel.BLUETOOTH, repo1.state.value.activeChannel)
+            assertEquals(1, emitted.size)
+
+            // Switch to Tailscale in a fresh repository instance (simulating restart + transport switch).
+            val repo2 =
+                LiveCompanionRepository(
+                    appContext = context,
+                    sqliteStore = CompanionSqliteStore(context),
+                    vault = vault,
+                    api = api,
+                    fixtureReader = { "" },
+                    bluetoothClient = bleClient,
+                    clock = { now.plusSeconds(60) },
+                    ioDispatcher = Dispatchers.Unconfined,
+                    mainDispatcher = Dispatchers.Unconfined,
+                    scheduleWork = {},
+                    cancelWork = {},
+                    notifyAlerts = { emitted.addAll(it) },
+                    updateWidgets = {},
+                )
+            repo2.setTransportMode(TransportMode.TAILSCALE)
+            repo2.refreshNowForTest()
+            assertEquals(ActiveChannel.TAILSCALE, repo2.state.value.activeChannel)
+            assertEquals("Transport switch + restart must not duplicate alert", 1, emitted.size)
         }
-        """.trimIndent()
-
-        val vault = object : SecretVault {
-            var tsToken: String? = "ts-token"
-            var bleToken: String? = "ble-token"
-            override fun saveToken(token: String) { tsToken = token }
-            override fun readToken(): String? = tsToken
-            override fun saveBluetoothToken(token: String) { bleToken = token }
-            override fun readBluetoothToken(): String? = bleToken
-            override fun clearBluetoothToken() { bleToken = null }
-            override fun clear() { tsToken = null; bleToken = null }
-        }
-        store.saveConfig(
-            isPaired = true,
-            demoMode = false,
-            hostUrl = "https://pc.tailnet.ts.net",
-            hostId = hostId,
-            bluetoothDeviceAddress = "11:22:33:44:55:66",
-            bluetoothHostLabel = "Notebook",
-            transportMode = TransportMode.AUTO,
-            favorites = emptyList(),
-        )
-
-        val api = CompanionApiClient(object : CompanionTransport {
-            override fun execute(method: String, url: String, bearerToken: String?, jsonBody: String?) =
-                HttpResponseData(200, json)
-        })
-        val jsonBytes = json.toByteArray(Charsets.UTF_8)
-        val sha256 = MessageDigest.getInstance("SHA-256").digest(jsonBytes)
-            .joinToString("") { "%02x".format(it) }
-        val singleFrame = ByteBuffer.allocate(12 + jsonBytes.size).order(ByteOrder.LITTLE_ENDIAN)
-            .putInt(1)
-            .putShort(0)
-            .putShort(1)
-            .putInt(jsonBytes.size)
-            .put(jsonBytes)
-            .array()
-        val bleClient = BluetoothCompanionClient(object : BluetoothGattTransport {
-            override suspend fun scanForHosts(timeoutMs: Long) = emptyList<DiscoveredBluetoothHost>()
-            override suspend fun exchange(deviceAddress: String, controlWrite: ByteArray, timeoutMs: Long): BluetoothControlExchange {
-                val manifest = JSONObject()
-                    .put("ok", true)
-                    .put("op", "snapshot")
-                    .put("hostId", hostId)
-                    .put("version", 1)
-                    .put("totalBytes", jsonBytes.size)
-                    .put("chunkSize", jsonBytes.size)
-                    .put("totalChunks", 1)
-                    .put("sha256", sha256)
-                    .toString()
-                    .toByteArray(Charsets.UTF_8)
-                return BluetoothControlExchange(controlPayload = manifest, dataFrames = listOf(singleFrame))
-            }
-        })
-
-        val emitted = mutableListOf<LocalAlertRecord>()
-        val repo1 = LiveCompanionRepository(
-            appContext = context,
-            sqliteStore = store,
-            vault = vault,
-            api = api,
-            fixtureReader = { "" },
-            bluetoothClient = bleClient,
-            clock = { now },
-            ioDispatcher = Dispatchers.Unconfined,
-            mainDispatcher = Dispatchers.Unconfined,
-            scheduleWork = {},
-            cancelWork = {},
-            notifyAlerts = { emitted.addAll(it) },
-            updateWidgets = {},
-        )
-        repo1.updateNotificationPermission(true)
-        repo1.refreshNowForTest()
-        assertEquals(ActiveChannel.BLUETOOTH, repo1.state.value.activeChannel)
-        assertEquals(1, emitted.size)
-
-        // Switch to Tailscale in a fresh repository instance (simulating restart + transport switch).
-        val repo2 = LiveCompanionRepository(
-            appContext = context,
-            sqliteStore = CompanionSqliteStore(context),
-            vault = vault,
-            api = api,
-            fixtureReader = { "" },
-            bluetoothClient = bleClient,
-            clock = { now.plusSeconds(60) },
-            ioDispatcher = Dispatchers.Unconfined,
-            mainDispatcher = Dispatchers.Unconfined,
-            scheduleWork = {},
-            cancelWork = {},
-            notifyAlerts = { emitted.addAll(it) },
-            updateWidgets = {},
-        )
-        repo2.setTransportMode(TransportMode.TAILSCALE)
-        repo2.refreshNowForTest()
-        assertEquals(ActiveChannel.TAILSCALE, repo2.state.value.activeChannel)
-        assertEquals("Transport switch + restart must not duplicate alert", 1, emitted.size)
-    }
 
     @Test
-    fun workManagerSkipsWhenMasterAlertsDisabled() = runBlocking {
-        val store = CompanionSqliteStore(context)
-        store.saveConfig(
-            isPaired = true,
-            demoMode = false,
-            hostUrl = "https://pc.tailnet.ts.net",
-            alertsEnabled = false,
-            favorites = emptyList(),
-            hostId = "host-wm",
-        )
-        val worker = TestListenableWorkerBuilder<CompanionRefreshWorker>(context).build()
-        val result = worker.doWork()
-        assertEquals(ListenableWorker.Result.success(), result)
-        assertFalse(store.load().alertsEnabled)
-    }
+    fun workManagerSkipsWhenMasterAlertsDisabled() =
+        runBlocking {
+            val store = CompanionSqliteStore(context)
+            store.saveConfig(
+                isPaired = true,
+                demoMode = false,
+                hostUrl = "https://pc.tailnet.ts.net",
+                alertsEnabled = false,
+                favorites = emptyList(),
+                hostId = "host-wm",
+            )
+            val worker = TestListenableWorkerBuilder<CompanionRefreshWorker>(context).build()
+            val result = worker.doWork()
+            assertEquals(ListenableWorker.Result.success(), result)
+            assertFalse(store.load().alertsEnabled)
+        }
 
     @Test
     fun evaluateAndCommitSnapshotPrunesExpiredAndStaleNullResetWindowsWhileKeepingActive() {
@@ -679,35 +758,46 @@ class RemainingQuotaAlertTest {
                 (?, 'cl-1', 'weekly', 'w-null-recent', 30, NULL, NULL, ?)
             """.trimIndent(),
             arrayOf<Any>(
-                host, expiredResetMs, expiredResetMs, expiredResetMs,
-                host, graceResetMs, graceResetMs, graceResetMs,
-                host, staleNullUpdatedMs,
-                host, recentNullUpdatedMs,
+                host,
+                expiredResetMs,
+                expiredResetMs,
+                expiredResetMs,
+                host,
+                graceResetMs,
+                graceResetMs,
+                graceResetMs,
+                host,
+                staleNullUpdatedMs,
+                host,
+                recentNullUpdatedMs,
             ),
         )
 
-        val activeSnapshot = SnapshotV1(
-            schemaVersion = 1,
-            generatedAt = now,
-            accounts = listOf(
-                AccountSnapshot(
-                    accountId = "cl-1",
-                    provider = "claude",
-                    label = "Conta 1",
-                    limits = listOf(
-                        limit(
-                            metricId = "5h",
-                            kind = LimitKind.SESSION,
-                            label = "Janela de 5 h",
-                            usedPercent = 82.0,
-                            observedAt = now.minusSeconds(30),
-                            resetsAt = now.plus(Duration.ofHours(3)),
-                            windowId = "w-active",
+        val activeSnapshot =
+            SnapshotV1(
+                schemaVersion = 1,
+                generatedAt = now,
+                accounts =
+                    listOf(
+                        AccountSnapshot(
+                            accountId = "cl-1",
+                            provider = "claude",
+                            label = "Conta 1",
+                            limits =
+                                listOf(
+                                    limit(
+                                        metricId = "5h",
+                                        kind = LimitKind.SESSION,
+                                        label = "Janela de 5 h",
+                                        usedPercent = 82.0,
+                                        observedAt = now.minusSeconds(30),
+                                        resetsAt = now.plus(Duration.ofHours(3)),
+                                        windowId = "w-active",
+                                    ),
+                                ),
                         ),
                     ),
-                ),
-            ),
-        )
+            )
 
         store.evaluateAndCommitSnapshot(
             host = host,
@@ -787,30 +877,37 @@ class RemainingQuotaAlertTest {
         assertFalse(defaultPrefs.enableResetNotifications)
 
         // Reset notifications must work even when all low-usage bands are disabled.
-        val resetOnlyPrefs = AlertPreferences(
-            alertsEnabled = true,
-            enable5hWindow = true,
-            enableWeeklyWindow = true,
-            enabledRemainingBands = emptySet(),
-            enableResetNotifications = true,
-            notificationsPermissionGranted = true,
-        )
+        val resetOnlyPrefs =
+            AlertPreferences(
+                alertsEnabled = true,
+                enable5hWindow = true,
+                enableWeeklyWindow = true,
+                enabledRemainingBands = emptySet(),
+                enableResetNotifications = true,
+                notificationsPermissionGranted = true,
+            )
 
-        fun snapshotOf(used: Double, observedAt: Instant, resetsAt: Instant = reset1, windowId: String = "w-5h-1") =
-            SnapshotV1(
-                schemaVersion = 1,
-                generatedAt = observedAt.plusSeconds(5),
-                accounts = listOf(
+        fun snapshotOf(
+            used: Double,
+            observedAt: Instant,
+            resetsAt: Instant = reset1,
+            windowId: String = "w-5h-1",
+        ) = SnapshotV1(
+            schemaVersion = 1,
+            generatedAt = observedAt.plusSeconds(5),
+            accounts =
+                listOf(
                     AccountSnapshot(
                         accountId = "cl-1",
                         provider = "claude",
                         label = "Conta 1",
-                        limits = listOf(
-                            limit("5h", LimitKind.SESSION, "Janela de 5 h", used, observedAt, resetsAt, windowId),
-                        ),
+                        limits =
+                            listOf(
+                                limit("5h", LimitKind.SESSION, "Janela de 5 h", used, observedAt, resetsAt, windowId),
+                            ),
                     ),
                 ),
-            )
+        )
 
         // First-ever reading must never emit a reset alert.
         assertTrue(evaluator.evaluate(host, snapshotOf(0.0, t0), resetOnlyPrefs, t0.plusSeconds(10), true).isEmpty())
@@ -838,49 +935,61 @@ class RemainingQuotaAlertTest {
     fun resetNotificationsWindowShiftJitterSuppressionAndStaleRejection() {
         val evaluator = StatefulAlertEvaluator()
         val host = "host-reset-shift"
-        val prefs = AlertPreferences(
-            enabledRemainingBands = emptySet(),
-            enableResetNotifications = true,
-        )
+        val prefs =
+            AlertPreferences(
+                enabledRemainingBands = emptySet(),
+                enableResetNotifications = true,
+            )
         val t0 = Instant.parse("2026-12-01T12:00:00Z")
         val reset1 = Instant.parse("2026-12-01T15:00:00Z")
 
-        fun snap(used: Double, observedAt: Instant, resetsAt: Instant, windowId: String = "w-1", status: LimitStatus = LimitStatus.CURRENT) =
-            SnapshotV1(
-                schemaVersion = 1,
-                generatedAt = observedAt.plusSeconds(5),
-                accounts = listOf(
+        fun snap(
+            used: Double,
+            observedAt: Instant,
+            resetsAt: Instant,
+            windowId: String = "w-1",
+            status: LimitStatus = LimitStatus.CURRENT,
+        ) = SnapshotV1(
+            schemaVersion = 1,
+            generatedAt = observedAt.plusSeconds(5),
+            accounts =
+                listOf(
                     AccountSnapshot(
                         accountId = "cl-1",
                         provider = "claude",
                         label = "Conta 1",
-                        limits = listOf(
-                            limit("5h", LimitKind.SESSION, "Janela de 5 h", used, observedAt, resetsAt, windowId, status),
-                        ),
+                        limits =
+                            listOf(
+                                limit("5h", LimitKind.SESSION, "Janela de 5 h", used, observedAt, resetsAt, windowId, status),
+                            ),
                     ),
                 ),
-            )
+        )
 
         // Initial used state (60% used -> 40% remaining).
         assertTrue(evaluator.evaluate(host, snap(60.0, t0, reset1), prefs, t0.plusSeconds(10), true).isEmpty())
 
         // Jitter <= 5 minutes with higher remaining quota must remain suppressed.
         assertTrue(
-            evaluator.evaluate(host, snap(20.0, t0.plusSeconds(60), reset1.plusSeconds(180)), prefs, t0.plusSeconds(65), true)
+            evaluator
+                .evaluate(host, snap(20.0, t0.plusSeconds(60), reset1.plusSeconds(180)), prefs, t0.plusSeconds(65), true)
                 .isEmpty(),
         )
 
         // Stale or offline or out-of-order reset reading must remain suppressed.
         assertTrue(
-            evaluator.evaluate(host, snap(0.0, t0.plusSeconds(120), reset1.plusSeconds(5 * 3600), windowId = "w-2"), prefs, t0.plusSeconds(125), connectionOnline = false)
+            evaluator
+                .evaluate(host, snap(0.0, t0.plusSeconds(120), reset1.plusSeconds(5 * 3600), windowId = "w-2"), prefs, t0.plusSeconds(125), connectionOnline = false)
                 .isEmpty(),
         )
         assertTrue(
-            evaluator.evaluate(host, snap(0.0, t0.minusSeconds(10), reset1.plusSeconds(5 * 3600), windowId = "w-2"), prefs, t0.plusSeconds(130), connectionOnline = true)
+            evaluator
+                .evaluate(host, snap(0.0, t0.minusSeconds(10), reset1.plusSeconds(5 * 3600), windowId = "w-2"), prefs, t0.plusSeconds(130), connectionOnline = true)
                 .isEmpty(),
         )
         assertTrue(
-            evaluator.evaluate(host, snap(0.0, t0.minusSeconds(3600), reset1.plusSeconds(5 * 3600), windowId = "w-2"), prefs, t0.plusSeconds(135), connectionOnline = true)
+            evaluator
+                .evaluate(host, snap(0.0, t0.minusSeconds(3600), reset1.plusSeconds(5 * 3600), windowId = "w-2"), prefs, t0.plusSeconds(135), connectionOnline = true)
                 .isEmpty(),
         )
 
@@ -914,43 +1023,51 @@ class RemainingQuotaAlertTest {
             favorites = emptyList(),
         )
 
-        fun snap(used: Double, observedAt: Instant, resetsAt: Instant, windowId: String) =
-            SnapshotV1(
-                schemaVersion = 1,
-                generatedAt = observedAt.plusSeconds(5),
-                accounts = listOf(
+        fun snap(
+            used: Double,
+            observedAt: Instant,
+            resetsAt: Instant,
+            windowId: String,
+        ) = SnapshotV1(
+            schemaVersion = 1,
+            generatedAt = observedAt.plusSeconds(5),
+            accounts =
+                listOf(
                     AccountSnapshot(
                         accountId = "cl-1",
                         provider = "claude",
                         label = "Conta 1",
-                        limits = listOf(
-                            limit("5h", LimitKind.SESSION, "Janela de 5 h", used, observedAt, resetsAt, windowId),
-                        ),
+                        limits =
+                            listOf(
+                                limit("5h", LimitKind.SESSION, "Janela de 5 h", used, observedAt, resetsAt, windowId),
+                            ),
                     ),
                 ),
-            )
+        )
 
         // Record used window w-1 (70% used -> 30% remaining).
-        val first = store1.evaluateAndCommitSnapshot(
-            host = host,
-            incomingSnapshot = snap(70.0, t0, reset1, "w-1"),
-            now = t0.plusSeconds(10),
-            connectionOnline = true,
-            notificationsPermissionGranted = true,
-        )
+        val first =
+            store1.evaluateAndCommitSnapshot(
+                host = host,
+                incomingSnapshot = snap(70.0, t0, reset1, "w-1"),
+                now = t0.plusSeconds(10),
+                connectionOnline = true,
+                notificationsPermissionGranted = true,
+            )
         assertTrue(first.newAlerts.isEmpty())
         store1.close()
 
         // Restart store and rollover to w-2 with 0% used (100% remaining) -> detects prior w-1 and emits reset alert.
         val store2 = CompanionSqliteStore(context, dbName = dbName)
         assertTrue(store2.load().enableResetNotifications)
-        val rollover = store2.evaluateAndCommitSnapshot(
-            host = host,
-            incomingSnapshot = snap(0.0, t0.plusSeconds(120), reset2, "w-2"),
-            now = t0.plusSeconds(125),
-            connectionOnline = true,
-            notificationsPermissionGranted = true,
-        )
+        val rollover =
+            store2.evaluateAndCommitSnapshot(
+                host = host,
+                incomingSnapshot = snap(0.0, t0.plusSeconds(120), reset2, "w-2"),
+                now = t0.plusSeconds(125),
+                connectionOnline = true,
+                notificationsPermissionGranted = true,
+            )
         assertEquals(1, rollover.newAlerts.size)
         assertTrue(rollover.newAlerts.single().isReset)
         assertEquals(1, rollover.alertHistory.size)
@@ -959,16 +1076,23 @@ class RemainingQuotaAlertTest {
 
         // Restart store again and poll w-2 -> deduplicates.
         val store3 = CompanionSqliteStore(context, dbName = dbName)
-        val repeat = store3.evaluateAndCommitSnapshot(
-            host = host,
-            incomingSnapshot = snap(0.0, t0.plusSeconds(240), reset2, "w-2"),
-            now = t0.plusSeconds(245),
-            connectionOnline = true,
-            notificationsPermissionGranted = true,
-        )
+        val repeat =
+            store3.evaluateAndCommitSnapshot(
+                host = host,
+                incomingSnapshot = snap(0.0, t0.plusSeconds(240), reset2, "w-2"),
+                now = t0.plusSeconds(245),
+                connectionOnline = true,
+                notificationsPermissionGranted = true,
+            )
         assertTrue("Repeated poll of w-2 after restart must deduplicate", repeat.newAlerts.isEmpty())
         assertEquals(1, store3.load().alertHistory.size)
-        assertTrue(store3.load().alertHistory.single().isReset)
+        assertTrue(
+            store3
+                .load()
+                .alertHistory
+                .single()
+                .isReset,
+        )
         store3.close()
     }
 
@@ -1017,7 +1141,11 @@ class RemainingQuotaAlertTest {
                 db.execSQL("INSERT INTO alert_window_state VALUES ('host-v2', 'cl-1', '5h', 'w-1', 20, 1764592800000, 1764603600000, 1764592800000)")
             }
 
-            override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+            override fun onUpgrade(
+                db: SQLiteDatabase,
+                oldVersion: Int,
+                newVersion: Int,
+            ) = Unit
         }.use { it.writableDatabase }
 
         val store = CompanionSqliteStore(context, dbName = dbName)
@@ -1047,14 +1175,15 @@ class RemainingQuotaAlertTest {
             hostId = host,
         )
 
-        val commit = store.evaluateAndCommitSnapshot(
-            host = host,
-            incomingSnapshot = fiveAccountFixture(cl1Used5h = 82.0, observedAt = Instant.parse("2026-12-01T12:40:00Z")),
-            now = now,
-            connectionOnline = true,
-            notificationsPermissionGranted = true,
-            includeAlertHistory = false,
-        )
+        val commit =
+            store.evaluateAndCommitSnapshot(
+                host = host,
+                incomingSnapshot = fiveAccountFixture(cl1Used5h = 82.0, observedAt = Instant.parse("2026-12-01T12:40:00Z")),
+                now = now,
+                connectionOnline = true,
+                notificationsPermissionGranted = true,
+                includeAlertHistory = false,
+            )
 
         assertEquals(1, commit.newAlerts.size)
         assertEquals(AlertBand.REM_20, commit.newAlerts.single().band)
@@ -1073,21 +1202,22 @@ class RemainingQuotaAlertTest {
         val nextReset = Instant.parse("2026-12-01T20:00:00Z")
         val zone = ZoneId.of("America/Sao_Paulo")
 
-        val resetRecord = LocalAlertRecord(
-            id = "id-reset-1",
-            accountId = "cl-1",
-            provider = "claude",
-            accountLabel = "Conta 1",
-            metricId = "5h",
-            metricLabel = "Janela de 5 h",
-            window = AlertWindow.FIVE_HOURS,
-            remainingPercent = 100.0,
-            usedPercent = 0.0,
-            band = null,
-            resetsAt = nextReset,
-            emittedAt = now,
-            isReset = true,
-        )
+        val resetRecord =
+            LocalAlertRecord(
+                id = "id-reset-1",
+                accountId = "cl-1",
+                provider = "claude",
+                accountLabel = "Conta 1",
+                metricId = "5h",
+                metricLabel = "Janela de 5 h",
+                window = AlertWindow.FIVE_HOURS,
+                remainingPercent = 100.0,
+                usedPercent = 0.0,
+                band = null,
+                resetsAt = nextReset,
+                emittedAt = now,
+                isReset = true,
+            )
         val copy = CompanionNotificationHelper.formatNotificationCopy(resetRecord, now, zone)
         assertEquals("Claude · Conta 1", copy.title)
         assertTrue(copy.body.startsWith("Reinício da cota de 5 h · restam 100%"))
@@ -1129,31 +1259,37 @@ class RemainingQuotaAlertTest {
         val t0 = Instant.parse("2026-12-01T12:00:00Z")
         val reset1 = Instant.parse("2026-12-01T15:00:00Z")
 
-        val resetOnlyMasterOffPrefs = AlertPreferences(
-            alertsEnabled = false,
-            enable5hWindow = true,
-            enableWeeklyWindow = true,
-            enabledRemainingBands = AlertBand.entries.toSet(),
-            enableResetNotifications = true,
-            notificationsPermissionGranted = true,
-        )
+        val resetOnlyMasterOffPrefs =
+            AlertPreferences(
+                alertsEnabled = false,
+                enable5hWindow = true,
+                enableWeeklyWindow = true,
+                enabledRemainingBands = AlertBand.entries.toSet(),
+                enableResetNotifications = true,
+                notificationsPermissionGranted = true,
+            )
         val bothOffPrefs = resetOnlyMasterOffPrefs.copy(enableResetNotifications = false)
 
-        fun snapshotOf(used: Double, observedAt: Instant, windowId: String = "w-5h-decoupled") =
-            SnapshotV1(
-                schemaVersion = 1,
-                generatedAt = observedAt.plusSeconds(5),
-                accounts = listOf(
+        fun snapshotOf(
+            used: Double,
+            observedAt: Instant,
+            windowId: String = "w-5h-decoupled",
+        ) = SnapshotV1(
+            schemaVersion = 1,
+            generatedAt = observedAt.plusSeconds(5),
+            accounts =
+                listOf(
                     AccountSnapshot(
                         accountId = "cl-1",
                         provider = "claude",
                         label = "Conta 1",
-                        limits = listOf(
-                            limit("5h", LimitKind.SESSION, "Janela de 5 h", used, observedAt, reset1, windowId),
-                        ),
+                        limits =
+                            listOf(
+                                limit("5h", LimitKind.SESSION, "Janela de 5 h", used, observedAt, reset1, windowId),
+                            ),
                     ),
                 ),
-            )
+        )
 
         // Baseline reading -> no alert.
         assertTrue(evaluator.evaluate(host, snapshotOf(10.0, t0), resetOnlyMasterOffPrefs, t0.plusSeconds(10), true).isEmpty())
@@ -1188,15 +1324,16 @@ class RemainingQuotaAlertTest {
             connectionOnline: Boolean,
             ttl: Duration? = snapshot.effectiveTtl(),
         ): List<com.openusage.companion.data.LocalAlertRecord> {
-            val result = AlertEvaluator.evaluatePure(
-                host = host,
-                snapshot = snapshot,
-                prefs = prefs,
-                now = now,
-                connectionOnline = connectionOnline,
-                ttl = ttl,
-                existingStates = states,
-            )
+            val result =
+                AlertEvaluator.evaluatePure(
+                    host = host,
+                    snapshot = snapshot,
+                    prefs = prefs,
+                    now = now,
+                    connectionOnline = connectionOnline,
+                    ttl = ttl,
+                    existingStates = states,
+                )
             states.putAll(result.updatedStates)
             return result.emitted
         }

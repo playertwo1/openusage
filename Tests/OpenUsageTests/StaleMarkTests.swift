@@ -1,5 +1,6 @@
 import AppKit
 import XCTest
+
 @testable import OpenUsage
 
 @MainActor
@@ -24,7 +25,11 @@ final class StaleMarkTests: XCTestCase {
         XCTAssertFalse(store.hasStaleAccount, "a failure on current numbers is not stale yet")
 
         let redrawn = TestSwitch(false)
-        withObservationTracking { _ = store.hasStaleAccount } onChange: { redrawn.value = true }
+        withObservationTracking {
+            _ = store.hasStaleAccount
+        } onChange: {
+            redrawn.value = true
+        }
         clock.set(start.addingTimeInterval(RefreshSetting.interval))
         XCTAssertFalse(store.hasStaleAccount, "the mark follows the refresh passes, not the clock")
         await store.refreshAll()
@@ -41,7 +46,8 @@ final class StaleMarkTests: XCTestCase {
     func testAnAccountThatIsOnlyRefreshingShowsNoMark() async {
         let clock = TestClock(start)
         let runtime = HangingProviderRuntime(provider: provider, descriptors: [])
-        let store = WidgetDataStore.forTesting([runtime], defaults: isolatedDefaults(), now: { clock.now }, providerRefreshTimeout: 0.2)
+        let store = WidgetDataStore.forTesting(
+            [runtime], defaults: isolatedDefaults(), now: { clock.now }, providerRefreshTimeout: 0.2)
         store.snapshots["test"] = ok(at: start.addingTimeInterval(-3600))
 
         let refresh = Task { await store.refreshAll(force: true) }
@@ -90,11 +96,12 @@ final class StaleMarkTests: XCTestCase {
     private func maxAlpha(_ image: NSImage) throws -> UInt8 {
         let cgImage = try XCTUnwrap(image.cgImage(forProposedRect: nil, context: nil, hints: nil))
         var alpha = [UInt8](repeating: 0, count: cgImage.width * cgImage.height)
-        let context = try XCTUnwrap(CGContext(
-            data: &alpha, width: cgImage.width, height: cgImage.height, bitsPerComponent: 8,
-            bytesPerRow: cgImage.width, space: CGColorSpaceCreateDeviceGray(),
-            bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue
-        ))
+        let context = try XCTUnwrap(
+            CGContext(
+                data: &alpha, width: cgImage.width, height: cgImage.height, bitsPerComponent: 8,
+                bytesPerRow: cgImage.width, space: CGColorSpaceCreateDeviceGray(),
+                bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue
+            ))
         context.draw(cgImage, in: CGRect(x: 0, y: 0, width: cgImage.width, height: cgImage.height))
         return alpha.max() ?? 0
     }

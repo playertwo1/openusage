@@ -1,11 +1,13 @@
 import XCTest
+
 @testable import OpenUsage
 
 final class CodexWindowClassificationTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
     func testAWeeklyWindowInThePrimarySlotIsTheWeeklyMeter() throws {
-        let meters = try windows(#"{"primary_window":{"used_percent":30,"limit_window_seconds":604800,"reset_after_seconds":100}}"#)
+        let meters = try windows(
+            #"{"primary_window":{"used_percent":30,"limit_window_seconds":604800,"reset_after_seconds":100}}"#)
 
         XCTAssertEqual(meters.map(\.label), ["Weekly"])
         XCTAssertEqual(meters.first?.used, 30)
@@ -54,14 +56,19 @@ final class CodexWindowClassificationTests: XCTestCase {
         XCTAssertNil(meters.first?.resetsAt)
     }
 
-    private func windows(_ rateLimit: String) throws -> [(label: String, used: Double, resetsAt: Date?, periodMs: Int?)] {
+    private func windows(_ rateLimit: String) throws -> [(label: String, used: Double, resetsAt: Date?, periodMs: Int?)]
+    {
         let response = HTTPResponse(statusCode: 200, headers: [:], body: Data(#"{"rate_limit":\#(rateLimit)}"#.utf8))
         return Self.meters(try CodexUsageMapper.mapUsageResponse(response, now: now).lines)
     }
 
-    private static func meters(_ lines: [MetricLine]) -> [(label: String, used: Double, resetsAt: Date?, periodMs: Int?)] {
+    private static func meters(_ lines: [MetricLine]) -> [(
+        label: String, used: Double, resetsAt: Date?, periodMs: Int?
+    )] {
         lines.compactMap { line in
-            guard case .progress(let label, let used, 100, .percent, let resetsAt, let periodMs) = line else { return nil }
+            guard case .progress(let label, let used, 100, .percent, let resetsAt, let periodMs) = line else {
+                return nil
+            }
             return (label, used, resetsAt, periodMs)
         }
     }

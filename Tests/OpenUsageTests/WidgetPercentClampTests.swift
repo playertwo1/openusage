@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import OpenUsage
 
 @MainActor
@@ -11,13 +12,17 @@ final class WidgetPercentClampTests: XCTestCase {
 
             for (mode, value, word) in [
                 (WidgetDisplayMode.remaining, remainingText, "left"),
-                (.used, usedText, "used")
+                (.used, usedText, "used"),
             ] {
                 store.meterStyle = mode
                 let data = store.data(for: descriptor)
                 XCTAssertEqual(data.used, clamped, suite)
                 XCTAssertEqual(data.valueText, value, suite)
-                XCTAssertEqual(data.dashboardRow().mark, .bar(fill: mode == .remaining ? 1 - clamped / 100 : clamped / 100, severity: clamped == 100 ? .critical : .normal, value: value, reset: nil), "\(suite) \(word)")
+                XCTAssertEqual(
+                    data.dashboardRow().mark,
+                    .bar(
+                        fill: mode == .remaining ? 1 - clamped / 100 : clamped / 100,
+                        severity: clamped == 100 ? .critical : .normal, value: value, reset: nil), "\(suite) \(word)")
                 XCTAssertEqual(data.menuBarValue, value, suite)
             }
 

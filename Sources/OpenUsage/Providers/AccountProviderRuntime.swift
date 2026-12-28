@@ -58,7 +58,8 @@ final class AccountProviderRuntime: ProviderRuntime {
                 accountID: account.cardID,
                 isClaimable: status?.claimableGrantID != nil,
                 confirmDetail: status?.confirmDetail,
-                claimReset: { [self] _, redeemRequestID in await claimClaudeResetGrant(redeemRequestID: redeemRequestID) },
+                claimReset: { [self] _, redeemRequestID in await claimClaudeResetGrant(redeemRequestID: redeemRequestID)
+                },
                 refreshAccount: refreshAccount,
                 refreshDelay: .seconds(30)
             )
@@ -152,10 +153,12 @@ final class AccountProviderRuntime: ProviderRuntime {
 
     private func refreshCodex(_ credential: AccountCredential) async throws -> ProviderUsage {
         let (tokens, response) = try await authorizedRead(credential, grant: CodexLogin.refresh) { tokens in
-            try await CodexUsageClient(http: http).fetchUsage(accessToken: tokens.accessToken, accountID: tokens.extras["chatgpt_account_id"])
+            try await CodexUsageClient(http: http).fetchUsage(
+                accessToken: tokens.accessToken, accountID: tokens.extras["chatgpt_account_id"])
         }
         let accountID = tokens.extras["chatgpt_account_id"]
-        let resetCredits = await codexResetCredits(after: response, accessToken: tokens.accessToken, accountID: accountID)
+        let resetCredits = await codexResetCredits(
+            after: response, accessToken: tokens.accessToken, accountID: accountID)
         return try CodexUsageMapper.mapUsageResponse(response, resetCredits: resetCredits, now: now())
     }
 
@@ -205,7 +208,9 @@ final class AccountProviderRuntime: ProviderRuntime {
             token: tokens.accessToken,
             project: codeAssist.flatMap(AntigravityUsageMapper.parseProject)
         )
-        guard let lines = AntigravityUsageMapper.parseQuotaSummaries(bodies) else { throw ProviderError.invalidResponse }
+        guard let lines = AntigravityUsageMapper.parseQuotaSummaries(bodies) else {
+            throw ProviderError.invalidResponse
+        }
         return ProviderUsage(plan: codeAssist.flatMap(AntigravityUsageMapper.parseLoadCodeAssistPlan), lines: lines)
     }
 
