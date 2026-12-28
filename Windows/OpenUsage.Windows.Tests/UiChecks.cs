@@ -2042,12 +2042,14 @@ public static class UiChecks
             "Expanded Mini Normal And Missing Percentages Must Keep Foreground Brush And Normal Weight");
 
         var barFills = Descendants(expanded).OfType<C.Grid>()
-            .Where(g => g.Height == 4 && g.Children.Count == 2)
+            .Where(g => g.Height == 4 && g.Children.Count >= 2)
             .Select(g => (C.Border)g.Children[1])
             .ToArray();
         Check(barFills.Count(b => ReferenceEquals(b.Background, expanded.TryFindResource("S5h"))) == 3
             && barFills.Count(b => ReferenceEquals(b.Background, expanded.TryFindResource("Swk"))) == 2,
             "Expanded Mini Bar Fills Must Stay On Static S5h And Swk Brushes");
+        Check(Descendants(expanded).OfType<C.Border>().Count(b => Equals(b.Tag, "PaceTick")) == 1,
+            "Expanded Mini Weekly Bar With Pace Must Render Pace Tick Marker");
 
         var enCells = Descendants(expanded).OfType<C.Grid>()
             .Select(AutomationProperties.GetName)
