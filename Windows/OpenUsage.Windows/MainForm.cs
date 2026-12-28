@@ -651,6 +651,8 @@ public sealed class MainForm : Form
     {
         if (IsDisposed) return;
         Volatile.Write(ref pendingThemeRefresh, 0);
+        TrayIconRenderer.InvalidateThemeCache();
+        InvalidateSignatures();
         if (Visible)
         {
             shell.Render(statuses, refreshing, statusText);

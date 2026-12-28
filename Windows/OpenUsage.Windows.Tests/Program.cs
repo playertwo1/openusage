@@ -168,7 +168,7 @@ try
     var offHoursPace = WeeklyPace.From(new Metric("Weekly", 12, ResetsAt: monReset), [], monBeforeWork, weekdayDisplay)!;
     Check(Math.Abs(offHoursPace.Projection - 12) < 0.01 && offHoursPace.RunOutHours is null && offHoursPace.IsPendingWorkdayRate,
         "Sub-Hour Active Elapsed Time Must Return Projection Equal To Used, Null RunOutHours, And IsPendingWorkdayRate");
-    Check(offHoursPace.FormatVerdict(weekdayDisplay) == "Rate starts at 09:00",
+    Check(offHoursPace.FormatVerdict(weekdayDisplay) == "Waiting for work hours",
         $"Pending Workday Rate Verdict Mismatch: {offHoursPace.FormatVerdict(weekdayDisplay)}");
     Check(tueWork.IsWorkScheduleActive && !tueCalendar.IsWorkScheduleActive, "IsWorkScheduleActive Must Reflect Active Work Schedule");
     Check(tueWork.ExpectedCurve.Count > 2 && tueWork.InactiveBands.Count > 0 && tueCalendar.InactiveBands.Count == 0,
@@ -185,7 +185,7 @@ try
     var ptWeekdayDisplay = new DisplayPreferences { Language = AppLanguage.PtBr, WorkScheduleEnabled = true, ExcludeWeekends = true, WorkStartHour = 9, WorkEndHour = 17 };
     Check(WeeklyPace.FormatWorkScheduleBadge(ptWeekdayDisplay) == "Seg–Sex · 09:00–17:00",
         $"pt-BR Weekday Badge Mismatch: {WeeklyPace.FormatWorkScheduleBadge(ptWeekdayDisplay)}");
-    Check(offHoursPace.FormatVerdict(ptWeekdayDisplay) == "Ritmo começa às 09:00",
+    Check(offHoursPace.FormatVerdict(ptWeekdayDisplay) == "Aguardando horário de trabalho",
         $"pt-BR Pending Workday Rate Verdict Mismatch: {offHoursPace.FormatVerdict(ptWeekdayDisplay)}");
 
     // Inline expected-pace tick position in Used vs Remaining modes, and suppression when Expected is out of bounds.
