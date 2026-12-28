@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 struct PopoverFooter: View {
+    @Environment(AppContainer.self) private var container
     @Environment(PopoverState.self) private var popover
     @Environment(WidgetDataStore.self) private var dataStore
     @Environment(\.isPopoverVisible) private var isPopoverVisible
@@ -45,12 +46,16 @@ struct PopoverFooter: View {
     /// its menu item directly.
     private var optionsMenu: some View {
         Menu {
-            Button { popover.toggle(.accounts) } label: {
+            Button {
+                popover.toggle(.accounts)
+            } label: {
                 Label("Accounts", systemImage: "person.crop.circle")
             }
             .keyboardShortcut(.return, modifiers: [])
 
-            Button { popover.toggle(.settings) } label: {
+            Button {
+                popover.toggle(.settings)
+            } label: {
                 Label("Settings", systemImage: "gearshape")
             }
             .keyboardShortcut(",")
@@ -61,10 +66,14 @@ struct PopoverFooter: View {
                 Label("Report an Issue…", systemImage: "ladybug")
             }
 
-            Button { AboutPanel.present() } label: {
+            Button {
+                AboutPanel.present()
+            } label: {
                 Label("About OpenUsage", systemImage: "info.circle")
             }
-            Button(role: .destructive) { NSApplication.shared.terminate(nil) } label: {
+            Button(role: .destructive) {
+                NSApplication.shared.terminate(nil)
+            } label: {
                 Label("Quit OpenUsage", systemImage: "power")
             }
             .keyboardShortcut("q")
@@ -113,18 +122,21 @@ struct PopoverFooter: View {
     }
 
     private var nextRefreshAt: Date? {
-        dataStore.lastRefreshAt?.addingTimeInterval(RefreshSetting.interval)
+        guard let interval = dataStore.effectiveRefreshInterval else { return nil }
+        return dataStore.nextRefreshAt ?? dataStore.lastRefreshAt?.addingTimeInterval(interval)
     }
 
     private var nextUpdateButton: some View {
         Button {
             refreshNow()
         } label: {
-            TimelineView(PopoverFooterTimelineSchedule(
-                isVisible: isPopoverVisible,
-                isUpdating: isUpdating,
-                nextRefreshAt: nextRefreshAt
-            )) { context in
+            TimelineView(
+                PopoverFooterTimelineSchedule(
+                    isVisible: isPopoverVisible,
+                    isUpdating: isUpdating,
+                    nextRefreshAt: nextRefreshAt
+                )
+            ) { context in
                 HStack(spacing: 5) {
                     Text(updateStatusText(now: context.date))
                         .monospacedDigit()
@@ -148,18 +160,27 @@ struct PopoverFooter: View {
 
     private func refreshNow() {
         guard !isUpdating else { return }
-        Task { await dataStore.refreshAll(force: true) }
+        Task { await container.refreshNow() }
     }
 
     private func updateStatusText(now: Date) -> String {
         if isUpdating { return "Updating…" }
-        let base = dataStore.lastRefreshAt ?? now
-        let remaining = max(0, base.addingTimeInterval(RefreshSetting.interval).timeIntervalSince(now))
+        guard let interval = dataStore.effectiveRefreshInterval else {
+            return "Manual refresh"
+        }
+        let target = dataStore.nextRefreshAt ?? (dataStore.lastRefreshAt ?? now).addingTimeInterval(interval)
+        let remaining = max(0, target.timeIntervalSince(now))
         let totalSeconds = Int(remaining.rounded(.up))
+        let countdown: String
         if totalSeconds >= 60 {
             let minutes = Int((Double(totalSeconds) / 60).rounded(.up))
-            return "Next update in \(minutes)m"
+            countdown = "\(minutes)m"
+        } else {
+            countdown = "\(totalSeconds)s"
         }
-        return "Next update in \(totalSeconds)s"
+        if dataStore.refreshMode == .adaptive {
+            return "Adaptive · Next in \(countdown)"
+        }
+        return "Next update in \(countdown)"
     }
 }

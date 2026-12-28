@@ -8,6 +8,7 @@ enum LimitsEnvelope {
         var snapshots: [String: ProviderSnapshot]
         var limitDescriptors: [String: [WidgetDescriptor]] = [:]
         var generatedAt = Date()
+        var refreshInterval: TimeInterval = RefreshSetting.defaultInterval
     }
 
     static func encode(_ input: Input) -> Data {
@@ -17,7 +18,8 @@ enum LimitsEnvelope {
             providers[providerID] = WireProvider(
                 snapshot: snapshot,
                 descriptors: input.limitDescriptors[providerID] ?? [],
-                generatedAt: input.generatedAt
+                generatedAt: input.generatedAt,
+                refreshInterval: input.refreshInterval
             )
         }
         let encoder = JSONEncoder()
@@ -46,11 +48,16 @@ enum LimitsEnvelope {
         let stale: Bool
         let resources: [String: WireResource]
 
-        init(snapshot: ProviderSnapshot, descriptors: [WidgetDescriptor], generatedAt: Date) {
+        init(
+            snapshot: ProviderSnapshot,
+            descriptors: [WidgetDescriptor],
+            generatedAt: Date,
+            refreshInterval: TimeInterval
+        ) {
             displayName = snapshot.displayName
             plan = snapshot.plan
             fetchedAt = OpenUsageISO8601.string(from: snapshot.refreshedAt)
-            let expiry = snapshot.refreshedAt.addingTimeInterval(RefreshSetting.interval)
+            let expiry = snapshot.refreshedAt.addingTimeInterval(refreshInterval)
             expiresAt = OpenUsageISO8601.string(from: expiry)
             stale = generatedAt >= expiry
 
@@ -85,7 +92,7 @@ enum LimitsEnvelope {
 
             switch (resource.source, line) {
             case (.progress, .progress(_, let rawUsed, let rawLimit, _, let reset, let periodMs)),
-                 (.progressOrValue, .progress(_, let rawUsed, let rawLimit, _, let reset, let periodMs)):
+                (.progressOrValue, .progress(_, let rawUsed, let rawLimit, _, let reset, let periodMs)):
                 let boundedLimit = max(0, rawLimit)
                 let boundedUsed = max(0, rawUsed)
                 used = resource.kind == .consumption ? boundedUsed : nil
@@ -97,10 +104,12 @@ enum LimitsEnvelope {
                 windowSeconds = periodMs.map { Double($0) / 1_000 }
 
             case (.value(let expectedKind, let expectedLabel), .values(_, let values, let expiries)),
-                 (.progressOrValue(let expectedKind, let expectedLabel), .values(_, let values, let expiries)):
-                guard let metric = values.first(where: { value in
-                    value.kind == expectedKind && (expectedLabel == nil || value.label == expectedLabel)
-                }) else { return nil }
+                (.progressOrValue(let expectedKind, let expectedLabel), .values(_, let values, let expiries)):
+                guard
+                    let metric = values.first(where: { value in
+                        value.kind == expectedKind && (expectedLabel == nil || value.label == expectedLabel)
+                    })
+                else { return nil }
                 if resource.kind == .balance {
                     available = metric.number
                 } else {
