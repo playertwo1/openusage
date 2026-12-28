@@ -16,7 +16,8 @@ struct SettingsScreen: View {
     @State private var scrollPosition = ScrollPosition(edge: .top)
 
     var body: some View {
-        PopoverScrollView {
+        @Bindable var dataStore = dataStore
+        return PopoverScrollView {
             Form {
                 Section {
                     Toggle(
@@ -25,6 +26,9 @@ struct SettingsScreen: View {
                             get: { launchAtLogin.isEnabled },
                             set: { launchAtLogin.update(to: $0) }
                         ))
+                    Picker("Refresh", selection: $dataStore.refreshMode) {
+                        ForEach(RefreshMode.allCases, id: \.self) { Text($0.label).tag($0) }
+                    }
                     LabeledContent("Global Shortcut") {
                         ShortcutRecorderField(name: .togglePopover, isVisible: popover.screen == .settings)
                     }

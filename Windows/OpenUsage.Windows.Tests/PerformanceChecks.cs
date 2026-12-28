@@ -235,7 +235,7 @@ public static class PerformanceChecks
         var store = new AccountStore(Path.Combine(directory, "render-gating"));
         var account = new Account(Guid.NewGuid(), ProviderKind.Codex, "Work", new Credential("fixture-token"));
         store.Add(account);
-        store.Edit(s => { s.Display.Language = AppLanguage.En; s.Display.Theme = ColorTheme.Light; s.Display.MiniWidget = false; });
+        store.Edit(s => { s.Display.Language = AppLanguage.En; s.Display.Theme = ColorTheme.Light; s.Display.MiniWidget = false; s.Display.RefreshInterval = RefreshInterval.FiveMinutes; });
 
         var now = new DateTimeOffset(2026, 12, 19, 12, 0, 0, TimeSpan.Zero);
         var statuses = new Dictionary<Guid, AccountStatus>

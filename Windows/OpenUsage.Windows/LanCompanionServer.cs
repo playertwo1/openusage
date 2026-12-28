@@ -40,11 +40,12 @@ public sealed class LanCompanionServer : IDisposable
         Func<IReadOnlyDictionary<Guid, AccountStatus>> statusProvider,
         Func<DateTimeOffset>? clock = null,
         int port = Port,
-        bool loopbackOnly = false)
+        bool loopbackOnly = false,
+        Func<TimeSpan?>? effectiveRefreshInterval = null)
     {
         this.store = store;
         this.clock = clock ?? (() => DateTimeOffset.UtcNow);
-        snapshotGate = new CompanionSnapshotGate(this.store, statusProvider, this.clock);
+        snapshotGate = new CompanionSnapshotGate(this.store, statusProvider, this.clock, effectiveRefreshInterval);
         this.port = port;
         this.loopbackOnly = loopbackOnly;
     }

@@ -4,14 +4,15 @@
 
 | Trigger | What refreshes |
 | --- | --- |
-| Launch | Every account whose saved values are 5 minutes old or more |
-| Every 5 minutes | Every account, whatever you are doing, so the menu bar stays current; a pass whose time came while the Mac slept runs as soon as it wakes |
+| Launch | Every account whose saved values are older than the active refresh interval |
+| Scheduled pass | Every account on the configured cadence (**Adaptive** by default: 2 min when active within 10 min, 5 min within 30 min, 15 min within 2 hours, 30 min when idle or in Low Power Mode / elevated thermal state; or a fixed 1–30 min interval, or **Manual**); a pass whose time came while the Mac slept runs as soon as it wakes |
+| Opening the popover | In **Adaptive** mode, refreshes immediately if cached values are older than 2 minutes (and not rate-limited) |
 | Adding an account | That account |
 | **⌘R**, or clicking the footer's **Next update in …** | Every account, skipping the cache, the hourly reads and the wait after a failure, never a wait the provider asked for |
 | An account's **Refresh** menu item | Its accounts, the same way as ⌘R |
 | Claiming a rate-limit reset | That account, once the result has shown: 5 seconds after a ChatGPT claim, 30 seconds after a Claude claim |
 
-There is no setting for the interval. A wait a provider asked for (HTTP 429) holds for every trigger,
+You can choose **Adaptive** (default), **Manual**, or a fixed interval (**1–30 min**) in Settings. A wait a provider asked for (HTTP 429) holds for every trigger,
 ⌘R included. Accounts fetch in parallel, so a fast provider never waits for a slow one. Each account's
 result shows and is saved as soon as it lands. While an account is fetching, a spinner shows next to
 its name and in the footer.

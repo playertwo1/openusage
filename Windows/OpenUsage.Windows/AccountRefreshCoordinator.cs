@@ -17,6 +17,7 @@ internal sealed class AccountRefreshCoordinator
     private readonly TimeSpan secondaryTimeout;
     private readonly TimeSpan offlineRetryDelay;
     private readonly Action? onCacheWrite;
+    private readonly Func<TimeSpan?>? effectiveRefreshInterval;
 
     public AccountRefreshCoordinator(
         AccountStore store,
@@ -30,7 +31,8 @@ internal sealed class AccountRefreshCoordinator
         TimeSpan? primaryTimeout = null,
         TimeSpan? secondaryTimeout = null,
         Action? onCacheWrite = null,
-        TimeSpan? offlineRetryDelay = null)
+        TimeSpan? offlineRetryDelay = null,
+        Func<TimeSpan?>? effectiveRefreshInterval = null)
     {
         this.store = store;
         this.usage = usage;
@@ -44,6 +46,7 @@ internal sealed class AccountRefreshCoordinator
         this.secondaryTimeout = secondaryTimeout ?? TimeSpan.FromMinutes(1);
         this.offlineRetryDelay = offlineRetryDelay ?? TimeSpan.FromSeconds(1);
         this.onCacheWrite = onCacheWrite;
+        this.effectiveRefreshInterval = effectiveRefreshInterval;
     }
 
     internal static bool IsOfflineError(Exception error)
@@ -141,7 +144,9 @@ internal sealed class AccountRefreshCoordinator
         if (state.RetryAfter > now) return;
         if (!force && state.FetchedAt is DateTimeOffset fetchedAt)
         {
-            var interval = store.State.Display.PrimaryRefreshInterval();
+            var interval = effectiveRefreshInterval is not null
+                ? effectiveRefreshInterval()
+                : store.State.Display.PrimaryRefreshInterval();
             if (interval is null || fetchedAt > now - interval.Value) return;
         }
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetimeToken);
