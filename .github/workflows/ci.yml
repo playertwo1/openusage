@@ -1,17 +1,6 @@
 name: Swift
 
 on:
-  push:
-    branches: [main]
-    paths-ignore:
-      - 'Windows/**'
-      - 'Android/**'
-      - 'AndroidStandalone/**'
-      - 'AndroidSharedUI/**'
-      - 'script/windows.ps1'
-      - 'docs/**'
-      - '**.md'
-  workflow_call:
   workflow_dispatch:
 
 permissions:
