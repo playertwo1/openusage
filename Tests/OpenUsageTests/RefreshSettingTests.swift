@@ -3,7 +3,8 @@ import XCTest
 
 @MainActor
 final class RefreshSettingTests: XCTestCase {
-    func testCadenceIsFixedAtFiveMinutes() {
+    func testDefaultModeIsAdaptiveWithFiveMinuteFallbackInterval() {
+        XCTAssertEqual(RefreshSetting.defaultMode, .adaptive)
         XCTAssertEqual(RefreshSetting.interval, 300)
     }
 

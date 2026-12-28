@@ -241,6 +241,7 @@ final class StatusItemController: NSObject {
         let buttonRectOnScreen = buttonWindow.convertToScreen(button.convert(button.bounds, to: nil))
         heightController.prepareForOpening(below: buttonRectOnScreen)
         container.popover.popoverShown = true
+        container.recordUserInteraction(triggerRefreshIfStale: true)
 
         hostingController.view.layoutSubtreeIfNeeded()
 

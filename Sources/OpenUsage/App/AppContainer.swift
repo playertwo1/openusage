@@ -11,7 +11,9 @@ final class AppContainer {
     let popover = PopoverState()
     let telemetry: TelemetryRecorder
     @ObservationIgnored private var providers: [AccountProviderRuntime]
-    @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    @ObservationIgnored private nonisolated(unsafe) var refreshTask: Task<Void, Never>?
+    @ObservationIgnored private nonisolated(unsafe) var sleepTask: Task<Void, Never>?
+    @ObservationIgnored private nonisolated(unsafe) var powerObservers: [NSObjectProtocol] = []
 
     @ObservationIgnored private let http: any HTTPClient
     @ObservationIgnored private let defaults: UserDefaults
@@ -64,11 +66,35 @@ final class AppContainer {
             telemetry?.record(providerID: kind.rawValue, result: result, manual: manual)
         }
         self.telemetry = telemetry
+        dataStore.onRefreshScheduleChange = { [weak self] in
+            self?.wakeRefreshLoop()
+        }
         accounts.didChange = { [weak self] in self?.syncAccounts() }
+        startPowerObservers()
     }
 
     deinit {
         refreshTask?.cancel()
+        sleepTask?.cancel()
+        for observer in powerObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    func recordUserInteraction(triggerRefreshIfStale: Bool = false) {
+        dataStore.recordUserInteraction()
+        if triggerRefreshIfStale,
+           dataStore.refreshMode == .adaptive,
+           dataStore.refreshingProviderIDs.isEmpty,
+           dataStore.hasStaleProviderForActiveOpen() {
+            wakeRefreshLoop()
+        }
+    }
+
+    func refreshNow() async {
+        dataStore.recordUserInteraction()
+        await dataStore.refreshAll(force: true)
+        wakeRefreshLoop()
     }
 
     func resetClaim(for providerID: String) -> ResetClaimService? {
@@ -81,21 +107,98 @@ final class AppContainer {
     func startRefreshing() {
         guard refreshTask == nil else { return }
         refreshTask = Task {
+            await runRefreshPass()
+            var didRunHourlyForPass = false
             while !Task.isCancelled {
-                await dataStore.refreshAll()
-                await quotaNotifications.evaluate(
-                    layout.visibleDescriptors,
-                    data: dataStore.data(for:),
-                    isOn: { [defaults] in defaults.bool(forKey: $0.settingKey) },
-                    now: Date(),
-                    providerName: { [layout] id in layout.provider(id: id)?.fullName ?? id }
-                )
-                telemetry.tick()
-                let next = ContinuousClock.now + .seconds(RefreshSetting.interval)
-                try? await Task.sleep(until: next - .seconds(RefreshSetting.interval / 2), clock: .continuous)
+                guard let interval = dataStore.effectiveRefreshInterval else {
+                    dataStore.nextRefreshAt = nil
+                    _ = await sleepIndefinitelyUntilWoken()
+                    continue
+                }
+                let base = dataStore.lastRefreshAt ?? Date()
+                let nextRefreshDate = base.addingTimeInterval(interval)
+                dataStore.nextRefreshAt = nextRefreshDate
+                let remaining = nextRefreshDate.timeIntervalSinceNow
+                if remaining <= 0 {
+                    await runRefreshPass()
+                    didRunHourlyForPass = false
+                    continue
+                }
+                if !didRunHourlyForPass {
+                    let midpoint = base.addingTimeInterval(interval / 2)
+                    let untilMidpoint = midpoint.timeIntervalSinceNow
+                    if untilMidpoint > 0 {
+                        let woken = await sleepInterruptibly(for: untilMidpoint)
+                        guard !Task.isCancelled else { return }
+                        if woken { continue }
+                    }
+                    await dataStore.refreshHourlyReads()
+                    didRunHourlyForPass = true
+                    guard !Task.isCancelled else { return }
+                    continue
+                }
+                let woken = await sleepInterruptibly(for: remaining)
                 guard !Task.isCancelled else { return }
-                await dataStore.refreshHourlyReads()
-                try? await Task.sleep(until: next, clock: .continuous)
+                if !woken {
+                    await runRefreshPass()
+                    didRunHourlyForPass = false
+                }
+            }
+        }
+    }
+
+    private func runRefreshPass() async {
+        await dataStore.refreshAll()
+        await quotaNotifications.evaluate(
+            layout.visibleDescriptors,
+            data: dataStore.data(for:),
+            isOn: { [defaults] in defaults.bool(forKey: $0.settingKey) },
+            now: Date(),
+            providerName: { [layout] id in layout.provider(id: id)?.fullName ?? id }
+        )
+        telemetry.tick()
+    }
+
+    private func wakeRefreshLoop() {
+        sleepTask?.cancel()
+        sleepTask = nil
+    }
+
+    private func sleepInterruptibly(for seconds: TimeInterval) async -> Bool {
+        guard seconds > 0 else { return false }
+        let target = ContinuousClock.now + .seconds(seconds)
+        let task = Task {
+            try? await Task.sleep(until: target, clock: .continuous)
+        }
+        sleepTask = task
+        await task.value
+        let wasWoken = task.isCancelled
+        if sleepTask == task { sleepTask = nil }
+        return wasWoken
+    }
+
+    private func sleepIndefinitelyUntilWoken() async -> Bool {
+        let task = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(3600))
+            }
+        }
+        sleepTask = task
+        await task.value
+        let wasWoken = task.isCancelled
+        if sleepTask == task { sleepTask = nil }
+        return wasWoken
+    }
+
+    private func startPowerObservers() {
+        let center = NotificationCenter.default
+        let names: [Notification.Name] = [
+            .NSProcessInfoPowerStateDidChange,
+            ProcessInfo.thermalStateDidChangeNotification
+        ]
+        powerObservers = names.map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.dataStore.refreshPowerState() }
             }
         }
     }

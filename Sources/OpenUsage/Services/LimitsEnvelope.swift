@@ -8,6 +8,7 @@ enum LimitsEnvelope {
         var snapshots: [String: ProviderSnapshot]
         var limitDescriptors: [String: [WidgetDescriptor]] = [:]
         var generatedAt = Date()
+        var refreshInterval: TimeInterval = RefreshSetting.defaultInterval
     }
 
     static func encode(_ input: Input) -> Data {
@@ -17,7 +18,8 @@ enum LimitsEnvelope {
             providers[providerID] = WireProvider(
                 snapshot: snapshot,
                 descriptors: input.limitDescriptors[providerID] ?? [],
-                generatedAt: input.generatedAt
+                generatedAt: input.generatedAt,
+                refreshInterval: input.refreshInterval
             )
         }
         let encoder = JSONEncoder()
@@ -46,11 +48,16 @@ enum LimitsEnvelope {
         let stale: Bool
         let resources: [String: WireResource]
 
-        init(snapshot: ProviderSnapshot, descriptors: [WidgetDescriptor], generatedAt: Date) {
+        init(
+            snapshot: ProviderSnapshot,
+            descriptors: [WidgetDescriptor],
+            generatedAt: Date,
+            refreshInterval: TimeInterval
+        ) {
             displayName = snapshot.displayName
             plan = snapshot.plan
             fetchedAt = OpenUsageISO8601.string(from: snapshot.refreshedAt)
-            let expiry = snapshot.refreshedAt.addingTimeInterval(RefreshSetting.interval)
+            let expiry = snapshot.refreshedAt.addingTimeInterval(refreshInterval)
             expiresAt = OpenUsageISO8601.string(from: expiry)
             stale = generatedAt >= expiry
 

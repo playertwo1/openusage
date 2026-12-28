@@ -23,11 +23,16 @@ public enum UsageReader {
         where !descriptor.limitResources.isEmpty {
             limitDescriptors[descriptor.providerID, default: []].append(descriptor)
         }
+        let now = Date()
+        let refreshInterval = RefreshSetting.effectiveInterval(from: defaults, now: now)
+            ?? RefreshSetting.defaultInterval
         let snapshots = ProviderSnapshotCache(userDefaults: defaults).load().filter { providerIDs.contains($0.key) }
         let data = LimitsEnvelope.encode(LimitsEnvelope.Input(
             providerIDs: providerIDs,
             snapshots: snapshots,
-            limitDescriptors: limitDescriptors
+            limitDescriptors: limitDescriptors,
+            generatedAt: now,
+            refreshInterval: refreshInterval
         ))
         return UsageReadResult(data: data, hasSnapshots: !snapshots.isEmpty)
     }

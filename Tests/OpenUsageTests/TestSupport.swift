@@ -150,14 +150,20 @@ extension WidgetDataStore {
         cache: ProviderSnapshotCache? = nil,
         defaults: UserDefaults,
         now: @escaping () -> Date = Date.init,
+        powerStateProvider: @escaping () -> AdaptiveRefreshPolicy.PowerState = { .normal },
+        refreshMode: RefreshMode? = .fiveMinutes,
         providerRefreshTimeout: TimeInterval = WidgetDataStore.defaultProviderRefreshTimeout
     ) -> WidgetDataStore {
-        WidgetDataStore(
+        if let refreshMode, defaults.object(forKey: RefreshSetting.modeKey) == nil {
+            defaults.set(refreshMode.rawValue, forKey: RefreshSetting.modeKey)
+        }
+        return WidgetDataStore(
             registry: registry ?? .from(runtimes),
             providers: runtimes,
             cache: cache ?? ProviderSnapshotCache(userDefaults: defaults, storageKey: "snapshots"),
             defaults: defaults,
             now: now,
+            powerStateProvider: powerStateProvider,
             providerRefreshTimeout: providerRefreshTimeout
         )
     }
