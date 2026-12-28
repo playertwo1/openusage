@@ -115,7 +115,7 @@ jobs:
 
       - name: Decode release keystore
         env:
-          KEYSTORE_B64: ${{ secrets.OPENUSAGE_ANDROID_KEYSTORE_B64 }}
+          KEYSTORE_B64: ${{ secrets.OPENUSAGE_ANDROID_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.OPENUSAGE_ANDROID_STORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.OPENUSAGE_ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.OPENUSAGE_ANDROID_KEY_PASSWORD }}
@@ -127,7 +127,7 @@ jobs:
             printf '%s' "$KEYSTORE_B64" | base64 -d > "$keystore_path"
             echo "OPENUSAGE_ANDROID_STORE_FILE=$keystore_path" >> "$GITHUB_ENV"
           elif [ "$DRY_RUN" != "true" ]; then
-            echo "ERROR: Missing Android Companion signing secrets (OPENUSAGE_ANDROID_KEYSTORE_B64 / STORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD)." >&2
+            echo "ERROR: Missing Android Companion signing secrets (OPENUSAGE_ANDROID_KEYSTORE_BASE64 / STORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD)." >&2
             exit 1
           fi
 
