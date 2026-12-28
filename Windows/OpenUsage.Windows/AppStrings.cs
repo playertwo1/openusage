@@ -61,6 +61,7 @@ public static partial class AppStrings
 
     public static string RefreshIntervalOptionLabel(RefreshInterval interval, DisplayPreferences? display = null) => interval switch
     {
+        RefreshInterval.Adaptive => Get("Settings.RefreshInterval.Adaptive", display),
         RefreshInterval.Manual => Get("Settings.RefreshInterval.Manual", display),
         RefreshInterval.OneMinute => Get("Settings.RefreshInterval.OneMinute", display),
         RefreshInterval.TwoMinutes => Get("Settings.RefreshInterval.TwoMinutes", display),
@@ -70,9 +71,10 @@ public static partial class AppStrings
         _ => interval.ToString()
     };
 
-    public static string RefreshStatusText(DisplayPreferences? display = null) => (display?.RefreshInterval ?? RefreshInterval.FiveMinutes) switch
+    public static string RefreshStatusText(DisplayPreferences? display = null, TimeSpan? effectiveInterval = null) => (display?.RefreshInterval ?? RefreshInterval.Adaptive) switch
     {
         RefreshInterval.Manual => Get("Status.RefreshManual", display),
+        RefreshInterval.Adaptive => Format("Status.RefreshAdaptive", display, Math.Max(1, (int)Math.Round((effectiveInterval ?? AdaptiveRefreshPolicy.MaxInterval).TotalMinutes))),
         RefreshInterval.OneMinute => Get("Status.RefreshesEveryOneMinute", display),
         var interval => Format("Status.RefreshesEveryMinutes", display, (int)interval)
     };

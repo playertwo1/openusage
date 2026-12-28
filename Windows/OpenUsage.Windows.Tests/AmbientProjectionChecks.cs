@@ -232,7 +232,7 @@ public static class AmbientProjectionChecks
     private static void CheckTrayTooltipPriorityAndLength(string directory, DateTimeOffset now)
     {
         var store = new AccountStore(directory);
-        store.Edit(s => s.Display.Language = AppLanguage.En);
+        store.Edit(s => { s.Display.Language = AppLanguage.En; s.Display.RefreshInterval = RefreshInterval.FiveMinutes; });
 
         Check(AmbientProjection.FormatTrayTooltip([]) == "OpenUsage", "Empty tray items must format tooltip as OpenUsage");
 

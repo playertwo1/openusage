@@ -85,7 +85,9 @@ try
     pushed.SetWarningLeft(12);
     Check(pushed.WarningLeft == 20 && pushed.IsValid, "Out Of Range Warning Must Clamp");
     Check(!new DisplayPreferences { WarningLeft = 20, CriticalLeft = 20 }.IsValid, "Equal Warning And Critical Must Be Rejected");
-    Check(pushed.RefreshInterval == RefreshInterval.FiveMinutes, "Default RefreshInterval Must Be FiveMinutes");
+    Check(pushed.RefreshInterval == RefreshInterval.Adaptive, "Default RefreshInterval Must Be Adaptive");
+    Check(DisplayPreferences.PrimaryRefreshInterval(RefreshInterval.Adaptive) == TimeSpan.FromMinutes(30) && DisplayPreferences.SecondaryRefreshInterval(RefreshInterval.Adaptive) == TimeSpan.FromMinutes(15), "Adaptive Default RefreshInterval Timers Must Match Idle Cap");
+    Check(DisplayPreferences.PrimaryRefreshInterval(RefreshInterval.Adaptive, TimeSpan.FromMinutes(2)) == TimeSpan.FromMinutes(2) && DisplayPreferences.SecondaryRefreshInterval(RefreshInterval.Adaptive, TimeSpan.FromMinutes(2)) == TimeSpan.FromMinutes(1), "Adaptive Active RefreshInterval Timers Must Match");
     Check(DisplayPreferences.PrimaryRefreshInterval(RefreshInterval.Manual) is null && DisplayPreferences.SecondaryRefreshInterval(RefreshInterval.Manual) is null, "Manual RefreshInterval Must Return Null Timers");
     Check(DisplayPreferences.PrimaryRefreshInterval(RefreshInterval.OneMinute) == TimeSpan.FromMinutes(1) && DisplayPreferences.SecondaryRefreshInterval(RefreshInterval.OneMinute) == TimeSpan.FromSeconds(30), "OneMinute RefreshInterval Timers Must Match");
     Check(DisplayPreferences.PrimaryRefreshInterval(RefreshInterval.TwoMinutes) == TimeSpan.FromMinutes(2) && DisplayPreferences.SecondaryRefreshInterval(RefreshInterval.TwoMinutes) == TimeSpan.FromMinutes(1), "TwoMinutes RefreshInterval Timers Must Match");
@@ -437,7 +439,7 @@ try
     });
     File.WriteAllBytes(Path.Combine(directory, "accounts.dat"), ProtectedData.Protect(legacy, null, DataProtectionScope.CurrentUser));
     var upgraded = new AccountStore(directory);
-    Check(upgraded.State.Display.IsValid && upgraded.State.Display.RefreshInterval == RefreshInterval.FiveMinutes && !upgraded.State.ResetNotifications && upgraded.State.Accounts.Count == store.State.Accounts.Count, "Existing Account Files Must Acquire Display And ResetNotifications Defaults Without Losing Accounts");
+    Check(upgraded.State.Display.IsValid && upgraded.State.Display.RefreshInterval == RefreshInterval.Adaptive && !upgraded.State.ResetNotifications && upgraded.State.Accounts.Count == store.State.Accounts.Count, "Existing Account Files Must Acquire Display And ResetNotifications Defaults Without Losing Accounts");
     Check(upgraded.State.Accounts.First(x => x.Id == c.Id).Credential.RefreshToken == "rotated-refresh", "Display Upgrade Must Preserve Saved Tokens");
     var legacyWithDisplay = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
     {
@@ -452,7 +454,21 @@ try
     });
     File.WriteAllBytes(Path.Combine(directory, "accounts.dat"), ProtectedData.Protect(legacyWithDisplay, null, DataProtectionScope.CurrentUser));
     var upgradedDisplay = new AccountStore(directory);
-    Check(upgradedDisplay.State.Display.IsValid && upgradedDisplay.State.Display.RefreshInterval == RefreshInterval.FiveMinutes && upgradedDisplay.State.Display.Theme == ColorTheme.Dark, "Existing Account Files Without RefreshInterval Must Default To FiveMinutes");
+    Check(upgradedDisplay.State.Display.IsValid && upgradedDisplay.State.Display.RefreshInterval == RefreshInterval.Adaptive && upgradedDisplay.State.Display.Theme == ColorTheme.Dark, "Existing Account Files Without RefreshInterval Must Default To Adaptive");
+    var legacyWithFixedInterval = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
+    {
+        Schema = 1,
+        Accounts = store.State.Accounts,
+        Pins = store.State.Pins,
+        Hidden = store.State.Hidden,
+        MetricOrder = store.State.MetricOrder,
+        RetryAfter = store.State.RetryAfter,
+        Notifications = store.State.Notifications,
+        Display = new { Theme = ColorTheme.Dark, TextSize = 110, RefreshInterval = RefreshInterval.FiveMinutes }
+    });
+    File.WriteAllBytes(Path.Combine(directory, "accounts.dat"), ProtectedData.Protect(legacyWithFixedInterval, null, DataProtectionScope.CurrentUser));
+    var preservedFixed = new AccountStore(directory);
+    Check(preservedFixed.State.Display.IsValid && preservedFixed.State.Display.RefreshInterval == RefreshInterval.FiveMinutes, "Existing Account Files With Explicit Fixed RefreshInterval Must Preserve It");
     File.WriteAllBytes(Path.Combine(directory, "accounts.dat"), [1, 2, 3]);
     try { _ = new AccountStore(directory); throw new Exception("Corruption Silently Accepted"); } catch (CryptographicException) { }
 
@@ -604,6 +620,7 @@ try
     LegacyMigrationChecks.Run();
     CliRefreshPipeChecks.Run();
     LimitsCacheChecks.Run(directory);
+    AdaptiveRefreshChecks.Run(directory);
     DisabledAccountChecks.Run(directory);
     StorageConcurrencyChecks.Run(directory);
     RefreshConcurrencyChecks.Run(directory);
