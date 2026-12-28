@@ -93,6 +93,10 @@ public sealed partial class DashboardView : C.UserControl
           .Append(display.UnifyAccounts ? '1' : '0').Append(field)
           .Append(display.WarningLeft).Append(field)
           .Append(display.CriticalLeft).Append(field)
+          .Append(display.WorkScheduleEnabled ? '1' : '0').Append(field)
+          .Append(display.ExcludeWeekends ? '1' : '0').Append(field)
+          .Append(display.WorkStartHour).Append(field)
+          .Append(display.WorkEndHour).Append(field)
           .Append((int)display.RefreshInterval);
         if (!manage) sb.Append(field).Append(expanded?.ToString("N") ?? "");
 
@@ -133,7 +137,7 @@ public sealed partial class DashboardView : C.UserControl
 
                     if (manage && MetricPresentation.IsWeekly(metric))
                     {
-                        var pace = WeeklyPace.From(metric, store.State.History.GetValueOrDefault(account.Id) ?? [], now);
+                        var pace = WeeklyPace.From(metric, store.State.History.GetValueOrDefault(account.Id) ?? [], now, display);
                         managePaces[(account.Id, metric.Label)] = pace;
                         sb.Append('|').Append(pace?.RunsOut == true ? '1' : '0');
                     }
@@ -142,7 +146,7 @@ public sealed partial class DashboardView : C.UserControl
                 if (!manage)
                 {
                     var weekly = MetricPresentation.Window(snapshot.Metrics, true, m => IsOverviewVisible(account, m), m => store.IsPinned(account, m));
-                    var pace = weekly is null ? null : WeeklyPace.From(weekly, store.State.History.GetValueOrDefault(account.Id) ?? [], now);
+                    var pace = weekly is null ? null : WeeklyPace.From(weekly, store.State.History.GetValueOrDefault(account.Id) ?? [], now, display);
                     overviewPaces[account.Id] = pace;
                     if (pace is not null)
                     {

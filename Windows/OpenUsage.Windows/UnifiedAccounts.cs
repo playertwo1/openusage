@@ -47,7 +47,7 @@ public static class UnifiedAccounts
         foreach (var account in accounts)
         {
             var status = statusOf(account);
-            if (status?.Error is not null)
+            if (!string.IsNullOrEmpty(status?.Error) || status?.NeedsReauth == true)
             {
                 errors++;
                 errorAccounts.Add(account);

@@ -24,7 +24,9 @@ covering the installer and portable binaries: a per-user install in
 `%LOCALAPPDATA%\Programs\OpenUsage` with a Start menu entry, an uninstaller in Settings → Apps, an
 optional (on by default) launch at sign-in, and an optional (on by default) user `PATH` entry for
 `{app}\bin` so `openusage` is available in new terminals. Uninstalling removes the binary and `PATH`
-entry while keeping your account data. Windows CI builds, tests and uploads the x64
+entry while keeping your account data. Setup closes a running copy first, including a portable
+`OpenUsage-windows-*.exe`, and points launch at sign-in to the installed app; if OpenUsage stays open,
+it stops and asks you to exit it. Windows CI builds, tests and uploads the x64
 executables separately from macOS releases.
 
 ## Accounts And Usage
