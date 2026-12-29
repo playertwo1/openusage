@@ -163,18 +163,30 @@ public sealed class MiniWidgetView : C.UserControl
         if (display.MiniCollapsed)
         {
             var iconPillVertical = VerticalFor(display, dockedEdges);
-            var providers = rows.Select(r => r.Account.Kind).Distinct().ToArray();
+            var providers = new List<ProviderKind>();
+            var providerHealth = new Dictionary<ProviderKind, (bool HasErrorOrReauth, bool IsStale)>();
+            for (var i = 0; i < rows.Count; i++)
+            {
+                var row = rows[i];
+                var kind = row.Account.Kind;
+                var rowError = row.NeedsReauth || row.HasError;
+                if (providerHealth.TryGetValue(kind, out var existing))
+                    providerHealth[kind] = (existing.HasErrorOrReauth || rowError, existing.IsStale || row.IsStale);
+                else
+                {
+                    providers.Add(kind);
+                    providerHealth[kind] = (rowError, row.IsStale);
+                }
+            }
             var icons = new C.StackPanel { Orientation = iconPillVertical ? C.Orientation.Vertical : C.Orientation.Horizontal };
-            if (providers.Length == 0) icons.Children.Add(PresentationTheme.AppIcon(20));
-            for (var i = 0; i < providers.Length; i++)
+            if (providers.Count == 0) icons.Children.Add(PresentationTheme.AppIcon(20));
+            for (var i = 0; i < providers.Count; i++)
             {
                 var kind = providers[i];
-                var providerRows = rows.Where(r => r.Account.Kind == kind).ToList();
-                var hasErrorOrReauth = providerRows.Any(r => r.NeedsReauth || r.HasError);
-                var isStale = providerRows.Any(r => r.IsStale);
+                var (hasErrorOrReauth, isStale) = providerHealth[kind];
                 var margin = iconPillVertical
-                    ? new W.Thickness(0, 0, 0, i + 1 < providers.Length ? 10 : 0)
-                    : new W.Thickness(0, 0, i + 1 < providers.Length ? 10 : 0, 0);
+                    ? new W.Thickness(0, 0, 0, i + 1 < providers.Count ? 10 : 0)
+                    : new W.Thickness(0, 0, i + 1 < providers.Count ? 10 : 0, 0);
 
                 var icon = PresentationTheme.ProviderIcon(kind, 20);
                 if (!hasErrorOrReauth && !isStale)
@@ -210,7 +222,7 @@ public sealed class MiniWidgetView : C.UserControl
             iconPill.PreviewMouseLeftButtonDown += (_, e) => { if (PressStarted is not null) { PressStarted.Invoke(); e.Handled = true; } };
             iconPill.Click += (_, _) => CollapseRequested?.Invoke();
             iconPill.MouseEnter += (_, _) => HoverStarted?.Invoke();
-            var iconPillName = providers.Length == 0 ? AppStrings.Get("Mini.ExpandA11y", display)
+            var iconPillName = providers.Count == 0 ? AppStrings.Get("Mini.ExpandA11y", display)
                 : AppStrings.Format("Mini.ExpandWithProvidersA11y", display, string.Join(", ", providers.Select(kind => kind.Name())));
             iconPillName = AppendHealthSummary(iconPillName, rows, display);
             if (AlertLabel(pillAlert, display) is string pillAlertLabel) iconPillName = $"{iconPillName}. {pillAlertLabel}";

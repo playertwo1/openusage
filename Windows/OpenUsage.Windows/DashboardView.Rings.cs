@@ -1,6 +1,7 @@
 using W = System.Windows;
 using C = System.Windows.Controls;
 using M = System.Windows.Media;
+using MA = System.Windows.Media.Animation;
 using S = System.Windows.Shapes;
 using A = System.Windows.Automation;
 
@@ -64,11 +65,10 @@ public sealed partial class DashboardView
         var list = new C.StackPanel();
         for (var i = 0; i < rows.Count; i++)
         {
-            if (i != 0) { var line = new C.Border { Height = 1 }; line.SetResourceReference(C.Border.BackgroundProperty, "Border"); list.Children.Add(line); }
+            if (i != 0) list.Children.Add(Line());
             list.Children.Add(rows[i]);
         }
-        var card = new C.Border { CornerRadius = new W.CornerRadius(10), Child = list, ClipToBounds = true, Margin = new W.Thickness(0, 0, 0, 8) };
-        card.SetResourceReference(C.Border.BackgroundProperty, "Surface"); A.AutomationProperties.SetName(card, AppStrings.Get("Dashboard.A11y.AccountsGroup", display)); groups.Children.Add(card);
+        groups.Children.Add(SurfaceCard(list, AppStrings.Get("Dashboard.A11y.AccountsGroup", display)));
     }
 
     private W.UIElement ListItem(Account account, AccountStatus? status, DateTimeOffset now, WeeklyPace? pace, TimeSpan? effectiveInterval = null)
@@ -404,6 +404,14 @@ public sealed partial class DashboardView
             state.Margin = new W.Thickness(0, 0, 0, 4); C.Grid.SetRow(state, 2); panel.Children.Add(state);
         }
         else panel.Children.Add(Text(AppStrings.Get("Dashboard.NoWeeklyWindow", display), 11, "Muted"));
+        if (IsLoaded && W.SystemParameters.ClientAreaAnimation)
+        {
+            var ease = new MA.CubicEase { EasingMode = MA.EasingMode.EaseOut };
+            var shift = new M.TranslateTransform(0, -4);
+            panel.RenderTransform = shift;
+            panel.BeginAnimation(W.UIElement.OpacityProperty, new MA.DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(150)) { EasingFunction = ease });
+            shift.BeginAnimation(M.TranslateTransform.YProperty, new MA.DoubleAnimation(-4, 0, TimeSpan.FromMilliseconds(150)) { EasingFunction = ease });
+        }
         return panel;
     }
 

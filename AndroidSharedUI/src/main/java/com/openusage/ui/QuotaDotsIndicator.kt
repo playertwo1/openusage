@@ -1,8 +1,12 @@
 package com.openusage.ui
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -49,6 +53,12 @@ fun QuotaDotsIndicator(
             expectedPercent
         }
     val filledDotsEquivalent = clampedPercent?.let { (it / 10.0).toFloat() } ?: 0f
+    val animatedPercent by
+        animateFloatAsState(
+            targetValue = clampedPercent?.toFloat() ?: 0f,
+            animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+            label = "quotaDotsPercent",
+        )
     val totalWidth = (dotDiameter * totalDots) + (dotSpacing * (totalDots - 1))
 
     Canvas(
@@ -73,8 +83,8 @@ fun QuotaDotsIndicator(
                 radius = radius,
                 center = Offset(cx, cy),
             )
-            if (clampedPercent != null && clampedPercent > index * 10.0) {
-                val dotFraction = ((clampedPercent - index * 10.0) / 10.0).coerceIn(0.0, 1.0).toFloat()
+            if (clampedPercent != null && animatedPercent > index * 10f) {
+                val dotFraction = ((animatedPercent - index * 10f) / 10f).coerceIn(0f, 1f)
                 if (dotFraction >= 0.999f) {
                     drawCircle(
                         color = fillColor,

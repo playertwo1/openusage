@@ -1,6 +1,5 @@
 using W = System.Windows;
 using C = System.Windows.Controls;
-using S = System.Windows.Shapes;
 using A = System.Windows.Automation;
 
 namespace OpenUsage.Windows;
@@ -94,8 +93,7 @@ public sealed partial class DashboardView
             Put(pausedRow, resume, 1);
             list.Children.Add(pausedRow);
 
-            var pausedCard = new C.Border { CornerRadius = new W.CornerRadius(10), Child = list, ClipToBounds = true, Margin = new W.Thickness(0, 0, 0, 8), Opacity = 0.85 };
-            pausedCard.SetResourceReference(C.Border.BackgroundProperty, "Surface"); A.AutomationProperties.SetName(pausedCard, AppStrings.Format("Dashboard.AccountMetricsA11y", display, account.Label)); return pausedCard;
+            return SurfaceCard(list, AppStrings.Format("Dashboard.AccountMetricsA11y", display, account.Label), opacity: 0.85);
         }
         if (status?.Error is string error) list.Children.Add(ErrorNotice(account, error, status.NeedsReauth, new W.Thickness(12, 0, 12, 8)));
         if (status?.Snapshot is UsageSnapshot snapshot)
@@ -107,8 +105,22 @@ public sealed partial class DashboardView
             var stale = display.IsStale(fetched, now, effectiveInterval) ? AppStrings.Get("Dashboard.OutOfDateSuffix", display) : "";
             var updated = Text(AppStrings.Format("Dashboard.UpdatedAt", display, fetched.ToLocalTime().ToString("HH:mm", AppStrings.CultureFor(display)), stale), 10, "Muted"); updated.Margin = new W.Thickness(12, 4, 12, 4); updated.MinHeight = 26; updated.VerticalAlignment = W.VerticalAlignment.Center; list.Children.Add(updated);
         }
-        var card = new C.Border { CornerRadius = new W.CornerRadius(10), Child = list, ClipToBounds = true, Margin = new W.Thickness(0, 0, 0, 8) };
-        card.SetResourceReference(C.Border.BackgroundProperty, "Surface"); A.AutomationProperties.SetName(card, AppStrings.Format("Dashboard.AccountMetricsA11y", display, account.Label)); return card;
+        return SurfaceCard(list, AppStrings.Format("Dashboard.AccountMetricsA11y", display, account.Label));
+    }
+
+    private static C.Border SurfaceCard(W.UIElement child, string a11yName, double opacity = 1)
+    {
+        var card = new C.Border
+        {
+            CornerRadius = new W.CornerRadius(10),
+            Child = child,
+            ClipToBounds = true,
+            Margin = new W.Thickness(0, 0, 0, 8),
+            Opacity = opacity
+        };
+        card.SetResourceReference(C.Border.BackgroundProperty, "Surface");
+        A.AutomationProperties.SetName(card, a11yName);
+        return card;
     }
 
     private static C.Border Line() { var line = new C.Border { Height = 1 }; line.SetResourceReference(C.Border.BackgroundProperty, "Border"); return line; }

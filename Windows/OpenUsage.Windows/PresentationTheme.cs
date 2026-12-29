@@ -253,6 +253,8 @@ public static partial class PresentationTheme
                                   VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
               </Border>
               <ControlTemplate.Triggers>
+                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="chrome" Property="BorderBrush" Value="{DynamicResource Muted}" /></Trigger>
+                <Trigger Property="IsPressed" Value="True"><Setter TargetName="chrome" Property="Opacity" Value="0.86" /></Trigger>
                 <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45" /></Trigger>
               </ControlTemplate.Triggers>
             </ControlTemplate></Setter.Value></Setter>
@@ -279,17 +281,20 @@ public static partial class PresentationTheme
                 <ToggleButton x:Name="toggle" Focusable="False" ClickMode="Press"
                               IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
                   <ToggleButton.Template><ControlTemplate TargetType="ToggleButton">
-                    <Border Background="{DynamicResource Raised}" BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="6">
+                    <Border x:Name="choiceChrome" Background="{DynamicResource Raised}" BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="6">
                       <StackPanel HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,7,0">
                         <Path Data="M0,3 L3,0 L6,3" Stroke="{DynamicResource Muted}" StrokeThickness="1.2" HorizontalAlignment="Center" Margin="0,0,0,2" />
                         <Path Data="M0,0 L3,3 L6,0" Stroke="{DynamicResource Muted}" StrokeThickness="1.2" HorizontalAlignment="Center" />
                       </StackPanel>
                     </Border>
+                    <ControlTemplate.Triggers>
+                      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="choiceChrome" Property="BorderBrush" Value="{DynamicResource Muted}" /></Trigger>
+                    </ControlTemplate.Triggers>
                   </ControlTemplate></ToggleButton.Template>
                 </ToggleButton>
                 <ContentPresenter Margin="9,2,22,2" VerticalAlignment="Center" HorizontalAlignment="Left" IsHitTestVisible="False"
                                   Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" />
-                <Popup x:Name="PART_Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True" Focusable="False" PopupAnimation="None">
+                <Popup x:Name="PART_Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True" Focusable="False" PopupAnimation="Fade">
                   <Border Background="{DynamicResource Raised}" BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="8" Padding="3" MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}">
                     <ScrollViewer MaxHeight="320" CanContentScroll="True"><ItemsPresenter /></ScrollViewer>
                   </Border>
@@ -307,13 +312,33 @@ public static partial class PresentationTheme
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                 <ContentPresenter x:Name="content" VerticalAlignment="Center" Margin="0,0,14,0" RecognizesAccessKey="True" />
                 <Border x:Name="track" Grid.Column="1" Width="28" Height="16" CornerRadius="8" Background="{DynamicResource Track}" VerticalAlignment="Center">
-                  <Ellipse x:Name="thumb" Width="12" Height="12" Fill="White" HorizontalAlignment="Left" Margin="2,0,0,0" />
+                  <Ellipse x:Name="thumb" Width="12" Height="12" Fill="White" HorizontalAlignment="Left" Margin="2,0,0,0">
+                    <Ellipse.RenderTransform>
+                      <TranslateTransform x:Name="thumbShift" X="0" />
+                    </Ellipse.RenderTransform>
+                  </Ellipse>
                 </Border>
               </Grid>
               <ControlTemplate.Triggers>
                 <Trigger Property="HasContent" Value="False"><Setter TargetName="content" Property="Visibility" Value="Collapsed" /></Trigger>
-                <Trigger Property="IsChecked" Value="True"><Setter TargetName="track" Property="Background" Value="{DynamicResource Accent}" /><Setter TargetName="thumb" Property="HorizontalAlignment" Value="Right" /><Setter TargetName="thumb" Property="Margin" Value="0,0,2,0" /></Trigger>
-                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="track" Property="Opacity" Value="0.8" /></Trigger>
+                <Trigger Property="IsChecked" Value="True">
+                  <Setter TargetName="track" Property="Background" Value="{DynamicResource Accent}" />
+                  <Trigger.EnterActions>
+                    <BeginStoryboard><Storyboard>
+                      <DoubleAnimation Storyboard.TargetName="thumbShift" Storyboard.TargetProperty="X" To="12" Duration="0:0:0.13">
+                        <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                      </DoubleAnimation>
+                    </Storyboard></BeginStoryboard>
+                  </Trigger.EnterActions>
+                  <Trigger.ExitActions>
+                    <BeginStoryboard><Storyboard>
+                      <DoubleAnimation Storyboard.TargetName="thumbShift" Storyboard.TargetProperty="X" To="0" Duration="0:0:0.13">
+                        <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
+                      </DoubleAnimation>
+                    </Storyboard></BeginStoryboard>
+                  </Trigger.ExitActions>
+                </Trigger>
+                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="track" Property="Opacity" Value="0.86" /></Trigger>
                 <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45" /></Trigger>
               </ControlTemplate.Triggers>
             </ControlTemplate></Setter.Value></Setter>
@@ -328,7 +353,13 @@ public static partial class PresentationTheme
                        Value="{Binding Value, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
                   <Track.DecreaseRepeatButton><RepeatButton Command="ScrollBar.PageUpCommand" Opacity="0" Focusable="False" /></Track.DecreaseRepeatButton>
                   <Track.Thumb><Thumb MinHeight="24" Margin="2,0" Background="{DynamicResource Muted}">
-                    <Thumb.Template><ControlTemplate TargetType="Thumb"><Border Background="{TemplateBinding Background}" CornerRadius="3" Opacity="0.5" /></ControlTemplate></Thumb.Template>
+                    <Thumb.Template><ControlTemplate TargetType="Thumb">
+                      <Border x:Name="thumbBar" Background="{TemplateBinding Background}" CornerRadius="3" Opacity="0.36" />
+                      <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="thumbBar" Property="Opacity" Value="0.72" /></Trigger>
+                        <Trigger Property="IsDragging" Value="True"><Setter TargetName="thumbBar" Property="Opacity" Value="0.85" /></Trigger>
+                      </ControlTemplate.Triggers>
+                    </ControlTemplate></Thumb.Template>
                   </Thumb></Track.Thumb>
                   <Track.IncreaseRepeatButton><RepeatButton Command="ScrollBar.PageDownCommand" Opacity="0" Focusable="False" /></Track.IncreaseRepeatButton>
                 </Track>

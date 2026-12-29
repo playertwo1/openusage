@@ -60,20 +60,16 @@ internal sealed class CoalescedRenderScheduler : IDisposable
         }
 
         if (context is not null)
-        {
-            context.Post(_ =>
-            {
-                bool shouldRun;
-                lock (sync) shouldRun = !disposed && generation == expectedGeneration;
-                if (shouldRun) render();
-            }, null);
-        }
+            context.Post(_ => RunIfCurrent(expectedGeneration), null);
         else
-        {
-            bool shouldRun;
-            lock (sync) shouldRun = !disposed && generation == expectedGeneration;
-            if (shouldRun) render();
-        }
+            RunIfCurrent(expectedGeneration);
+    }
+
+    private void RunIfCurrent(long expectedGeneration)
+    {
+        bool shouldRun;
+        lock (sync) shouldRun = !disposed && generation == expectedGeneration;
+        if (shouldRun) render();
     }
 
     public void Dispose()
