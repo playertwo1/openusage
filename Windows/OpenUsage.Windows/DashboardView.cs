@@ -50,22 +50,22 @@ public sealed partial class DashboardView : C.UserControl
         Content = scroll;
         SetResourceReference(BackgroundProperty, "Background");
     }
-    public bool Render(AccountStore store, IReadOnlyDictionary<Guid, AccountStatus> statuses)
-        => Render(store, statuses, DateTimeOffset.UtcNow);
+    public bool Render(AccountStore store, IReadOnlyDictionary<Guid, AccountStatus> statuses, TimeSpan? effectiveInterval = null)
+        => Render(store, statuses, DateTimeOffset.UtcNow, effectiveInterval);
 
-    internal bool Render(AccountStore store, IReadOnlyDictionary<Guid, AccountStatus> statuses, DateTimeOffset now)
+    internal bool Render(AccountStore store, IReadOnlyDictionary<Guid, AccountStatus> statuses, DateTimeOffset now, TimeSpan? effectiveInterval = null)
     {
         RenderCount++;
         this.store = store; display = store.State.Display;
         if (!manage) EnsureExpansionInitialized(statuses);
-        var signature = BuildRenderSignature(statuses, now, out var overviewPaces, out var managePaces);
+        var signature = BuildRenderSignature(statuses, now, effectiveInterval, out var overviewPaces, out var managePaces);
         if (renderSignature == signature) return false;
         renderSignature = signature;
         RebuildCount++;
         var offset = scroll.VerticalOffset;
         groups.Children.Clear();
-        if (!manage) { RenderList(statuses, now, overviewPaces); scroll.ScrollToVerticalOffset(offset); return true; }
-        RenderManage(statuses, now, managePaces);
+        if (!manage) { RenderList(statuses, now, overviewPaces, effectiveInterval); scroll.ScrollToVerticalOffset(offset); return true; }
+        RenderManage(statuses, now, managePaces, effectiveInterval);
         scroll.ScrollToVerticalOffset(offset);
         return true;
     }
@@ -73,6 +73,7 @@ public sealed partial class DashboardView : C.UserControl
     private string BuildRenderSignature(
         IReadOnlyDictionary<Guid, AccountStatus> statuses,
         DateTimeOffset now,
+        TimeSpan? effectiveInterval,
         out Dictionary<Guid, WeeklyPace?> overviewPaces,
         out Dictionary<(Guid AccountId, string MetricLabel), WeeklyPace?> managePaces)
     {
@@ -97,7 +98,8 @@ public sealed partial class DashboardView : C.UserControl
           .Append(display.ExcludeWeekends ? '1' : '0').Append(field)
           .Append(display.WorkStartHour).Append(field)
           .Append(display.WorkEndHour).Append(field)
-          .Append((int)display.RefreshInterval);
+          .Append((int)display.RefreshInterval).Append(field)
+          .Append(effectiveInterval?.Ticks ?? -1);
         if (!manage) sb.Append(field).Append(expanded?.ToString("N") ?? "");
 
         foreach (var account in store.State.Accounts)
@@ -116,7 +118,7 @@ public sealed partial class DashboardView : C.UserControl
             if (status?.FetchedAt is DateTimeOffset fetched)
             {
                 sb.Append(fetched.ToLocalTime().ToString("HH:mm", culture)).Append(field)
-                  .Append(display.IsStale(fetched, now) ? '1' : '0');
+                  .Append(display.IsStale(fetched, now, effectiveInterval) ? '1' : '0');
             }
             sb.Append(field);
 

@@ -9,6 +9,7 @@ namespace OpenUsage.Windows;
 public sealed class MiniWidgetForm : Form
 {
     private readonly AccountStore store;
+    private readonly Func<TimeSpan?>? effectiveRefreshInterval;
     private readonly MiniWidgetView view = new();
     private readonly FlyoutForm flyout;
     private readonly AlertForm alert = new();
@@ -53,10 +54,11 @@ public sealed class MiniWidgetForm : Form
     public event Action<IReadOnlySet<Guid>>? RefreshAccountsRequested;
     public event Action? ManageRequested;
 
-    public MiniWidgetForm(AccountStore store)
+    public MiniWidgetForm(AccountStore store, Func<TimeSpan?>? effectiveRefreshInterval = null)
     {
         this.store = store;
-        status = AppStrings.RefreshStatusText(store.State.Display);
+        this.effectiveRefreshInterval = effectiveRefreshInterval;
+        status = AppStrings.RefreshStatusText(store.State.Display, effectiveRefreshInterval?.Invoke());
         FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; AutoScaleMode = AutoScaleMode.Dpi;
         BackColor = Color.FromArgb(0, 0, 0);
         Controls.Add(new ElementHost { Dock = DockStyle.Fill, Child = view, BackColor = BackColor });
@@ -128,15 +130,22 @@ public sealed class MiniWidgetForm : Form
 
     internal void Render(IReadOnlyDictionary<Guid, AccountStatus> statuses, string statusText, DateTimeOffset now)
     {
-        var display = store.State.Display;
-        var opacity = display.SoftTransparency && !System.Windows.SystemParameters.HighContrast ? .90 : 1;
-        if (Opacity != opacity) Opacity = opacity;
-        rows = AmbientProjection.BuildRows(store, statuses, now);
-        updated = rows
+        var builtRows = AmbientProjection.BuildRows(store, statuses, now, effectiveRefreshInterval?.Invoke());
+        var newestFetchedAt = builtRows
             .Select(r => r.FetchedAt)
             .Where(t => t.HasValue)
             .DefaultIfEmpty(null)
             .Max();
+        Render(builtRows, statusText, newestFetchedAt);
+    }
+
+    internal void Render(IReadOnlyList<MiniRow> prebuiltRows, string statusText, DateTimeOffset? newestFetchedAt)
+    {
+        var display = store.State.Display;
+        var opacity = display.SoftTransparency && !System.Windows.SystemParameters.HighContrast ? .90 : 1;
+        if (Opacity != opacity) Opacity = opacity;
+        rows = prebuiltRows;
+        updated = newestFetchedAt;
         status = statusText;
         var screen = SavedScreen();
         var dockedEdges = display.MiniCollapsed && screen is not null
@@ -431,9 +440,10 @@ public sealed class MiniWidgetForm : Form
         alert.Hide();
         var now = DateTimeOffset.UtcNow;
         var display = store.State.Display;
+        var effectiveInterval = effectiveRefreshInterval?.Invoke();
         var currentRows = rows.Select(r =>
             r.FetchedAt is DateTimeOffset fetched
-                ? r with { IsStale = r.IsStale || display.IsStale(fetched, now) }
+                ? r with { IsStale = r.IsStale || display.IsStale(fetched, now, effectiveInterval) }
                 : r).ToList();
         var area = WidgetWorkingArea();
         flyout.Render(currentRows, updated, status, area);

@@ -126,10 +126,10 @@ fun SettingsScreen(
                     Text(
                         text =
                             when {
-                                uiState.isPaired && uiState.demoMode -> "Host pareado (simulado)"
-                                uiState.isBluetoothPaired && uiState.isTailscalePaired -> "Bluetooth e Tailscale pareados"
-                                uiState.isBluetoothPaired -> "Host pareado via Bluetooth"
-                                uiState.isTailscalePaired -> "Host pareado via Tailscale"
+                                uiState.isPaired && uiState.demoMode -> "PC conectado (simulado)"
+                                uiState.isBluetoothPaired && uiState.isTailscalePaired -> "Bluetooth e Tailscale conectados"
+                                uiState.isBluetoothPaired -> "PC conectado via Bluetooth"
+                                uiState.isTailscalePaired -> "PC conectado via Tailscale"
                                 else -> "Não conectado"
                             },
                         style = MaterialTheme.typography.bodyLarge,
@@ -138,11 +138,9 @@ fun SettingsScreen(
                     Text(
                         text =
                             when {
-                                uiState.hostUrl.isNotBlank() && uiState.hostId.isNotBlank() ->
-                                    "${uiState.hostUrl} · ${uiState.hostId}"
                                 uiState.hostUrl.isNotBlank() -> uiState.hostUrl
-                                uiState.hostId.isNotBlank() -> "${uiState.bluetoothHostLabel.ifBlank { "Notebook" }} · ${uiState.hostId}"
-                                else -> "Nenhum PC pareado neste celular."
+                                uiState.isBluetoothPaired -> uiState.bluetoothHostLabel.ifBlank { "Notebook Windows" }
+                                else -> "Nenhum PC conectado neste celular."
                             },
                         style = MaterialTheme.typography.bodySmall,
                         color = CompanionTokens.TextSecondary,
@@ -241,17 +239,19 @@ fun SettingsScreen(
         }
 
         item(key = "alerts-card") {
+            val notificationsGranted = uiState.alertPrefs.notificationsPermissionGranted
             GroupedCard {
                 CompanionSwitchRow(
                     title = "Alertas de cota restante",
                     subtitle =
-                        if (uiState.alertPrefs.alertsEnabled) {
-                            "Ativados para janelas e faixas selecionadas"
-                        } else {
-                            "Desativados neste aparelho"
+                        when {
+                            !notificationsGranted -> "Notificações bloqueadas no Android — toque abaixo para liberar"
+                            uiState.alertPrefs.alertsEnabled -> "Ativados para janelas e faixas selecionadas"
+                            else -> "Desativados neste aparelho"
                         },
                     checked = uiState.alertPrefs.alertsEnabled,
                     onCheckedChange = { onEvent(CompanionEvent.SetAlertsEnabled(it)) },
+                    enabled = notificationsGranted,
                     modifier = Modifier.testTag("settings-switch-alerts-enabled"),
                 )
                 GroupItemDivider()
@@ -434,7 +434,7 @@ fun PairingScreen(
             onQrDecoded = { rawQr ->
                 val parsed = PairingQrParser.parse(rawQr, urlValidator::validateHostUrl)
                 if (parsed == null) {
-                    scannerError = "QR inválido. Escaneie o QR exibido em Settings no OpenUsage Windows."
+                    scannerError = "QR inválido. Escaneie o QR exibido em Ajustes no OpenUsage Windows."
                     false
                 } else {
                     hostInput = parsed.hostUrl
@@ -465,7 +465,7 @@ fun PairingScreen(
         parentLabel = parentLabel,
         onBack = onBackToSettings,
         title = "Conectar ao PC",
-        subtitle = "Escaneie o QR Code no OpenUsage Windows ou informe seu MagicDNS.",
+        subtitle = "Escaneie o QR Code no OpenUsage Windows ou informe o endereço Tailscale do PC.",
         formItemKey = "form",
         steps =
             listOf(
@@ -579,6 +579,9 @@ fun PairingScreen(
 }
 
 private fun formatSettingsAlertSummary(prefs: com.openusage.companion.data.AlertPreferences): String {
+    if (!prefs.notificationsPermissionGranted) {
+        return "Notificações bloqueadas no Android — alertas não serão enviados"
+    }
     if (!prefs.alertsEnabled && !prefs.enableResetNotifications) {
         return "Alertas desativados"
     }

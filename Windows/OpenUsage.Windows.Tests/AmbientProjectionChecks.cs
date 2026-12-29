@@ -15,6 +15,7 @@ public static class AmbientProjectionChecks
         CheckFavoritesOnlyAndUnifyParity(Path.Combine(directory, "ambient-prefs"), now);
         CheckTrayTooltipPriorityAndLength(Path.Combine(directory, "ambient-tooltip"), now);
         CheckRenderSignatureInvalidation(Path.Combine(directory, "ambient-signatures"), now);
+        CheckAdaptiveEffectiveIntervalAndParity(Path.Combine(directory, "ambient-adaptive"), now);
     }
 
     private static void CheckNullSnapshotErrorsAndReauth(string directory, DateTimeOffset now)
@@ -321,5 +322,52 @@ public static class AmbientProjectionChecks
         var unifyMini = MiniSig(now);
         var unifyTray = TraySig(now);
         Check(unifyMini != favMini && unifyTray != favTray, "UnifyAccounts toggle must invalidate Mini and Tray signatures");
+    }
+
+    private static void CheckAdaptiveEffectiveIntervalAndParity(string directory, DateTimeOffset now)
+    {
+        var store = new AccountStore(directory);
+        store.Edit(s =>
+        {
+            s.Display.Language = AppLanguage.En;
+            s.Display.RefreshInterval = RefreshInterval.Adaptive;
+            s.Display.HideAccountNames = true;
+        });
+
+        var a1 = new Account(Guid.NewGuid(), ProviderKind.Claude, "Secret One", new Credential("tok-1"));
+        var a2 = new Account(Guid.NewGuid(), ProviderKind.Claude, "Secret Two", new Credential("tok-2"));
+        var a3 = new Account(Guid.NewGuid(), ProviderKind.Codex, "Secret Three", new Credential("tok-3"));
+        store.Add(a1);
+        store.Add(a2);
+        store.Add(a3);
+
+        var fetchedAt = now.AddMinutes(-10);
+        var statuses = new Dictionary<Guid, AccountStatus>
+        {
+            [a1.Id] = new() { Snapshot = new UsageSnapshot("Max", [new Metric("Session", 20), new Metric("Weekly", 30)]), FetchedAt = fetchedAt },
+            [a2.Id] = new() { Snapshot = new UsageSnapshot("Max", [new Metric("Session", 40), new Metric("Weekly", 50)]), FetchedAt = fetchedAt },
+            [a3.Id] = new() { Snapshot = new UsageSnapshot("Pro", [new Metric("Session", 10), new Metric("Weekly", 15)]), FetchedAt = fetchedAt }
+        };
+
+        // At 10m age: fresh under 15m effective interval, stale under 3m effective interval.
+        var freshBuild = AmbientProjection.Build(store, statuses, now, TimeSpan.FromMinutes(15));
+        var freshRows = AmbientProjection.BuildRows(store, statuses, now, TimeSpan.FromMinutes(15));
+        var freshTray = AmbientProjection.BuildTrayItems(store, statuses, now, TimeSpan.FromMinutes(15));
+        Check(freshBuild.Rows.All(r => !r.IsStale), "10m snapshot must be fresh under 15m adaptive effective interval");
+        Check(freshBuild.TrayItems.All(t => t.HealthSeverity != AmbientHealthSeverity.Stale), "10m tray items must be fresh under 15m adaptive effective interval");
+        Check(freshBuild.Rows.Select(r => r.Short).SequenceEqual(freshRows.Select(r => r.Short)), "Build and BuildRows must match short names");
+        Check(freshBuild.TrayItems.Select(t => t.Text).SequenceEqual(freshTray.Select(t => t.Text)), "Build and BuildTrayItems must match tray items");
+        Check(freshBuild.TrayItems.All(t => !t.Text.Contains("Secret", StringComparison.Ordinal)), "Hidden account names must use ordinals in tray items");
+
+        var staleBuild = AmbientProjection.Build(store, statuses, now, TimeSpan.FromMinutes(3));
+        Check(staleBuild.Rows.All(r => r.IsStale), "10m snapshot must be stale under 3m adaptive effective interval");
+        Check(staleBuild.TrayItems.All(t => t.HealthSeverity == AmbientHealthSeverity.Stale), "10m tray items must be stale under 3m adaptive effective interval");
+
+        // Unified mode respects effectiveInterval too.
+        store.Edit(s => s.Display.UnifyAccounts = true);
+        var unifiedFresh = AmbientProjection.Build(store, statuses, now, TimeSpan.FromMinutes(15));
+        var unifiedStale = AmbientProjection.Build(store, statuses, now, TimeSpan.FromMinutes(3));
+        Check(unifiedFresh.Rows.All(r => !r.IsStale && r.StaleCount == 0), "Unified rows must be fresh under 15m adaptive effective interval");
+        Check(unifiedStale.Rows.All(r => r.IsStale), "Unified rows must be stale under 3m adaptive effective interval");
     }
 }

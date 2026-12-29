@@ -35,7 +35,8 @@ public static class UnifiedAccounts
         Func<Account, AccountStatus?> statusOf,
         DisplayPreferences display,
         Func<Account, Metric, bool>? visible = null,
-        DateTimeOffset? now = null)
+        DateTimeOffset? now = null,
+        TimeSpan? effectiveInterval = null)
     {
         if (!ShouldUnify(display, accounts.Count)) return null;
         var perAccount = new List<IReadOnlyList<Metric>>();
@@ -57,7 +58,7 @@ public static class UnifiedAccounts
             if (status?.FetchedAt is DateTimeOffset fetched)
             {
                 if (oldestFetched is null || fetched < oldestFetched) oldestFetched = fetched;
-                if (now is DateTimeOffset current && display.IsStale(fetched, current)) stale++;
+                if (now is DateTimeOffset current && display.IsStale(fetched, current, effectiveInterval)) stale++;
             }
             if (status?.Snapshot is UsageSnapshot snapshot)
             {

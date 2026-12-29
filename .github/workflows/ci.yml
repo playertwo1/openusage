@@ -1,6 +1,24 @@
 name: Swift
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "Sources/**"
+      - "Tests/**"
+      - "Package.swift"
+      - "Package.resolved"
+      - ".swift-format"
+      - ".github/workflows/ci.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "Sources/**"
+      - "Tests/**"
+      - "Package.swift"
+      - "Package.resolved"
+      - ".swift-format"
+      - ".github/workflows/ci.yml"
   workflow_dispatch:
 
 permissions:

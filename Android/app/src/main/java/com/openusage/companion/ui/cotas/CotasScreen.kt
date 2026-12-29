@@ -25,8 +25,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,7 +61,7 @@ import com.openusage.ui.ProviderVisual
 import com.openusage.ui.QuotaDotsIndicator
 import com.openusage.ui.resolveProviderVisual
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun CotasScreen(
     uiState: CompanionUiState,
@@ -75,203 +77,253 @@ fun CotasScreen(
     val snapshot = uiState.snapshot
     val groups = snapshot?.groupedByProvider().orEmpty()
     val latestObserved = snapshot?.latestObservedAt()
+    val notificationsBlocked =
+        uiState.isPaired &&
+            (uiState.alertPrefs.alertsEnabled || uiState.alertPrefs.enableResetNotifications) &&
+            !uiState.alertPrefs.notificationsPermissionGranted
+    val canPullToRefresh = uiState.isPaired && !uiState.demoMode
 
-    LazyColumn(
-        modifier =
-            modifier
-                .fillMaxSize()
-                .background(CompanionTokens.Background)
-                .testTag("screen-cotas"),
-        contentPadding =
-            PaddingValues(
-                start = CompanionTokens.ScreenHorizontalPadding,
-                end = CompanionTokens.ScreenHorizontalPadding,
-                top = safePadding.calculateTopPadding() + 8.dp,
-                bottom = safePadding.calculateBottomPadding() + 28.dp,
-            ),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        item(key = "header") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Text(
-                        text = "OpenUsage",
-                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = CompanionTokens.TextSecondary,
-                        modifier = Modifier.padding(vertical = 12.dp),
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    val listContent: @Composable (Modifier) -> Unit = { listModifier ->
+        LazyColumn(
+            modifier =
+                listModifier
+                    .fillMaxSize()
+                    .background(CompanionTokens.Background)
+                    .testTag("screen-cotas"),
+            contentPadding =
+                PaddingValues(
+                    start = CompanionTokens.ScreenHorizontalPadding,
+                    end = CompanionTokens.ScreenHorizontalPadding,
+                    top = safePadding.calculateTopPadding() + 8.dp,
+                    bottom = safePadding.calculateBottomPadding() + 28.dp,
+                ),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            item(key = "header") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalArrangement = Arrangement.Center,
                     ) {
+                        Text(
+                            text = "OpenUsage",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = CompanionTokens.TextSecondary,
+                            modifier = Modifier.padding(vertical = 12.dp),
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Row(
+                                modifier =
+                                    Modifier
+                                        .defaultMinSize(
+                                            minWidth = CompanionTokens.MinTouchTarget,
+                                            minHeight = CompanionTokens.MinTouchTarget,
+                                        ).clickable(role = Role.Button, onClick = onOpenAlerts)
+                                        .testTag("btn-open-alerts")
+                                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                BellIcon(tint = CompanionTokens.ActionAccent)
+                                Text(
+                                    text = "Alertas",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = CompanionTokens.ActionAccent,
+                                )
+                            }
+                            Row(
+                                modifier =
+                                    Modifier
+                                        .defaultMinSize(
+                                            minWidth = CompanionTokens.MinTouchTarget,
+                                            minHeight = CompanionTokens.MinTouchTarget,
+                                        ).clickable(role = Role.Button, onClick = onOpenSettings)
+                                        .semantics { contentDescription = "Ajustes" }
+                                        .testTag("btn-open-settings")
+                                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                GearIcon(tint = CompanionTokens.ActionAccent)
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "Cotas",
+                        style = MaterialTheme.typography.displaySmall,
+                        color = CompanionTokens.TextPrimary,
+                    )
+                    Text(
+                        text =
+                            if (uiState.connectionOnline && uiState.isPaired) {
+                                "Selecione uma conta para ver todos os limites."
+                            } else if (!uiState.isPaired) {
+                                "Conecte seu celular ao PC por Tailscale ou Bluetooth."
+                            } else {
+                                "Últimos valores guardados neste celular."
+                            },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = CompanionTokens.TextSecondary,
+                    )
+                }
+            }
+
+            if (uiState.transientNotice != null) {
+                item(key = "notice") {
+                    GroupedCard {
                         Row(
                             modifier =
                                 Modifier
-                                    .defaultMinSize(
-                                        minWidth = CompanionTokens.MinTouchTarget,
-                                        minHeight = CompanionTokens.MinTouchTarget,
-                                    ).clickable(role = Role.Button, onClick = onOpenAlerts)
-                                    .testTag("btn-open-alerts")
-                                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                                    .clickable(role = Role.Button) { onEvent(CompanionEvent.DismissNotice) }
+                                    .testTag("banner-transient-notice")
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            BellIcon(tint = CompanionTokens.ActionAccent)
                             Text(
-                                text = "Alertas",
-                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                text = uiState.transientNotice,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CompanionTokens.WarningAccent,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = "OK",
+                                style = MaterialTheme.typography.labelMedium,
                                 color = CompanionTokens.ActionAccent,
+                                modifier = Modifier.padding(start = 12.dp),
                             )
                         }
+                    }
+                }
+            }
+
+            if (notificationsBlocked) {
+                item(key = "notifications-blocked") {
+                    GroupedCard {
                         Row(
                             modifier =
                                 Modifier
-                                    .defaultMinSize(
-                                        minWidth = CompanionTokens.MinTouchTarget,
-                                        minHeight = CompanionTokens.MinTouchTarget,
-                                    ).clickable(role = Role.Button, onClick = onOpenSettings)
-                                    .semantics { contentDescription = "Ajustes" }
-                                    .testTag("btn-open-settings")
-                                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                                    .clickable(role = Role.Button, onClick = onOpenAlerts)
+                                    .testTag("banner-notifications-blocked")
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
                         ) {
-                            GearIcon(tint = CompanionTokens.ActionAccent)
+                            Text(
+                                text = "Notificações bloqueadas no Android. Alertas de cota não serão exibidos até você liberar a permissão.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CompanionTokens.WarningAccent,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = "Corrigir",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = CompanionTokens.ActionAccent,
+                                modifier = Modifier.padding(start = 12.dp),
+                            )
                         }
                     }
                 }
-
-                Text(
-                    text = "Cotas",
-                    style = MaterialTheme.typography.displaySmall,
-                    color = CompanionTokens.TextPrimary,
-                )
-                Text(
-                    text =
-                        if (uiState.connectionOnline && uiState.isPaired) {
-                            "Selecione uma conta para ver todos os limites."
-                        } else if (!uiState.isPaired) {
-                            "Conecte seu celular ao PC por Tailscale ou Bluetooth."
-                        } else {
-                            "Últimos valores guardados neste celular."
-                        },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = CompanionTokens.TextSecondary,
-                )
             }
-        }
 
-        if (uiState.transientNotice != null) {
-            item(key = "notice") {
-                GroupedCard {
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
-                                .clickable(role = Role.Button) { onEvent(CompanionEvent.DismissNotice) }
-                                .testTag("banner-transient-notice")
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+            if (uiState.schemaWarning != null) {
+                item(key = "schema-warning") {
+                    GroupedCard {
                         Text(
-                            text = uiState.transientNotice,
+                            text = uiState.schemaWarning,
                             style = MaterialTheme.typography.bodySmall,
                             color = CompanionTokens.WarningAccent,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = "OK",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = CompanionTokens.ActionAccent,
-                            modifier = Modifier.padding(start = 12.dp),
+                            modifier = Modifier.padding(16.dp),
                         )
                     }
                 }
             }
-        }
 
-        if (uiState.schemaWarning != null) {
-            item(key = "schema-warning") {
-                GroupedCard {
+            item(key = "connection-status") {
+                val ageText = latestObserved?.let { formatDataAge(it, uiState.now) }
+                ConnectionStatusSection(
+                    uiState = uiState,
+                    latestObservedText =
+                        latestObserved?.let {
+                            SnapshotFormatting.formatClockTime(it, uiState.zoneId)
+                        },
+                    dataAgeText = ageText,
+                    onRetry = { onEvent(CompanionEvent.RetryConnection) },
+                    onOpenSettings = onOpenSettings,
+                    onOpenPairing = onOpenPairing,
+                    onOpenBluetoothPairing = onOpenBluetoothPairing,
+                )
+            }
+
+            if (uiState.isPaired && groups.isEmpty()) {
+                item(key = "empty-accounts") {
+                    GroupedCard {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "Nenhuma conta compartilhada",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = CompanionTokens.TextPrimary,
+                            )
+                            Text(
+                                text = "Ative contas para o celular nas preferências do OpenUsage no Windows.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CompanionTokens.TextSecondary,
+                            )
+                        }
+                    }
+                }
+            }
+
+            items(
+                items = groups,
+                key = { group -> "provider-group-${group.provider}" },
+            ) { group ->
+                ProviderAccountsSection(
+                    group = group,
+                    uiState = uiState,
+                    onOpenAccount = onOpenAccount,
+                )
+            }
+
+            if (groups.isNotEmpty()) {
+                item(key = "footer-hint") {
                     Text(
-                        text = uiState.schemaWarning,
+                        text =
+                            if (uiState.connectionOnline) {
+                                "Toque na linha da conta para ver os limites."
+                            } else {
+                                "Nenhum alerta novo usa valores antigos."
+                            },
                         style = MaterialTheme.typography.bodySmall,
-                        color = CompanionTokens.WarningAccent,
-                        modifier = Modifier.padding(16.dp),
+                        color = CompanionTokens.TextSecondary,
                     )
                 }
             }
         }
+    }
 
-        item(key = "connection-status") {
-            val ageText = latestObserved?.let { formatDataAge(it, uiState.now) }
-            ConnectionStatusSection(
-                uiState = uiState,
-                latestObservedText =
-                    latestObserved?.let {
-                        SnapshotFormatting.formatClockTime(it, uiState.zoneId)
-                    },
-                dataAgeText = ageText,
-                onRetry = { onEvent(CompanionEvent.RetryConnection) },
-                onOpenSettings = onOpenSettings,
-                onOpenPairing = onOpenPairing,
-                onOpenBluetoothPairing = onOpenBluetoothPairing,
-            )
+    if (canPullToRefresh) {
+        PullToRefreshBox(
+            isRefreshing = uiState.isRefreshing,
+            onRefresh = { onEvent(CompanionEvent.RetryConnection) },
+            modifier = modifier.fillMaxSize().testTag("pull-refresh-cotas"),
+        ) {
+            listContent(Modifier)
         }
-
-        if (uiState.isPaired && groups.isEmpty()) {
-            item(key = "empty-accounts") {
-                GroupedCard {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Text(
-                            text = "Nenhuma conta compartilhada",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = CompanionTokens.TextPrimary,
-                        )
-                        Text(
-                            text = "Ative contas para o celular nas preferências do OpenUsage no Windows.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = CompanionTokens.TextSecondary,
-                        )
-                    }
-                }
-            }
-        }
-
-        items(
-            items = groups,
-            key = { group -> "provider-group-${group.provider}" },
-        ) { group ->
-            ProviderAccountsSection(
-                group = group,
-                uiState = uiState,
-                onOpenAccount = onOpenAccount,
-            )
-        }
-
-        if (groups.isNotEmpty()) {
-            item(key = "footer-hint") {
-                Text(
-                    text =
-                        if (uiState.connectionOnline) {
-                            "Toque na linha da conta para ver os limites."
-                        } else {
-                            "Nenhum alerta novo usa valores antigos."
-                        },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = CompanionTokens.TextSecondary,
-                )
-            }
-        }
+    } else {
+        listContent(modifier)
     }
 }
 

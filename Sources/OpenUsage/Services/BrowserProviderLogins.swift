@@ -67,8 +67,14 @@ struct CodexLogin: ProviderLogin {
     ) {
         let pkce = PKCE.generate()
         let state = UUID().uuidString
-        guard let server = try? await LoopbackCallbackServer.start(state: state, port: 1455, path: "/auth/callback")
-        else {
+        let server: LoopbackCallbackServer
+        do {
+            server = try await LoopbackCallbackServer.start(state: state, port: 1455, path: "/auth/callback")
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch LoginError.cancelled {
+            throw LoginError.cancelled
+        } catch {
             return try await deviceLogin(prompt: prompt)
         }
         let code = try await authorizeInBrowser(

@@ -235,6 +235,7 @@ fun CompanionApp(
                     uiState = uiState,
                     onBackToCotas = ::popToParent,
                     parentLabel = previousRoute?.navigationLabel() ?: "Cotas",
+                    onRefresh = { onEvent(CompanionEvent.RetryConnection) },
                     modifier = modifier,
                 )
             }

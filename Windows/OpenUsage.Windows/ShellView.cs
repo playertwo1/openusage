@@ -60,6 +60,7 @@ public sealed partial class ShellView : WpfUserControl
     private readonly StackPanel quickControls = new() { Orientation = WpfOrientation.Horizontal };
     private Grid? overviewPage;
     private IReadOnlyDictionary<Guid, AccountStatus> statuses = new Dictionary<Guid, AccountStatus>();
+    private TimeSpan? lastEffectiveInterval;
     private string currentPage = "Overview";
     private SettingsTab currentSettingsTab = SettingsTab.General;
     private ScrollViewer? settingsScroll;
@@ -155,18 +156,19 @@ public sealed partial class ShellView : WpfUserControl
         Accounts.InvalidateSignature();
     }
 
-    public void Render(IReadOnlyDictionary<Guid, AccountStatus> statuses, bool refreshing, string statusText)
+    public void Render(IReadOnlyDictionary<Guid, AccountStatus> statuses, bool refreshing, string statusText, TimeSpan? effectiveInterval = null)
     {
         RenderCount++;
         var layoutChanged = ApplyAppearance() || pendingLayoutFit;
         pendingLayoutFit = false;
         ApplyLocalizedChrome();
         this.statuses = statuses;
+        lastEffectiveInterval = effectiveInterval;
         refreshButton.IsEnabled = !refreshing;
         footerStatus.Text = refreshing ? AppStrings.Get("Footer.Refreshing", store.State.Display) : statusText;
         var viewChanged = false;
-        if (currentPage == "Overview") viewChanged = Dashboard.Render(store, statuses);
-        else if (currentPage == "Accounts") viewChanged = Accounts.Render(store, statuses);
+        if (currentPage == "Overview") viewChanged = Dashboard.Render(store, statuses, lastEffectiveInterval);
+        else if (currentPage == "Accounts") viewChanged = Accounts.Render(store, statuses, lastEffectiveInterval);
         UpdateQuickSelection();
         if (viewChanged || layoutChanged) ContentChanged?.Invoke();
     }
@@ -198,7 +200,7 @@ public sealed partial class ShellView : WpfUserControl
             syncSettingsDisplayState = null;
             syncSettingsUpdateState = null;
             pageHost.Content = Accounts;
-            Accounts.Render(store, statuses);
+            Accounts.Render(store, statuses, lastEffectiveInterval);
         }
         else
         {
@@ -215,7 +217,7 @@ public sealed partial class ShellView : WpfUserControl
                 Grid.SetRow(Dashboard, 1); overviewPage.Children.Add(Dashboard);
             }
             pageHost.Content = overviewPage;
-            Dashboard.Render(store, statuses);
+            Dashboard.Render(store, statuses, lastEffectiveInterval);
         }
         pendingLayoutFit = false;
         ContentChanged?.Invoke();
@@ -331,8 +333,8 @@ public sealed partial class ShellView : WpfUserControl
             else
             {
                 var changed = currentPage == "Overview"
-                    ? Dashboard.Render(store, statuses)
-                    : currentPage == "Accounts" && Accounts.Render(store, statuses);
+                    ? Dashboard.Render(store, statuses, lastEffectiveInterval)
+                    : currentPage == "Accounts" && Accounts.Render(store, statuses, lastEffectiveInterval);
                 if (changed || pendingLayoutFit)
                 {
                     pendingLayoutFit = false;

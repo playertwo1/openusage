@@ -51,6 +51,26 @@ public static class CompanionChecks
         var unauth = await http.GetAsync("/companion/v1/snapshot");
         Check(unauth.StatusCode == HttpStatusCode.Unauthorized, "Snapshot without token must return 401");
 
+        // HTTP/1.1 persistent connection reuse over a single TCP socket
+        using (var rawTcp = new TcpClient())
+        {
+            await rawTcp.ConnectAsync(IPAddress.Loopback, port);
+            using var rawStream = rawTcp.GetStream();
+            var req1 = Encoding.ASCII.GetBytes($"GET /unknown HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n");
+            await rawStream.WriteAsync(req1);
+            await rawStream.FlushAsync();
+            var resp1 = await ReadSingleHttpResponseAsync(rawStream);
+            Check(resp1.Contains("HTTP/1.1 404", StringComparison.Ordinal) && resp1.Contains("Connection: keep-alive", StringComparison.OrdinalIgnoreCase),
+                $"First HTTP/1.1 request must advertise keep-alive, got: {resp1}");
+
+            var req2 = Encoding.ASCII.GetBytes($"GET /companion/v1/snapshot HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+            await rawStream.WriteAsync(req2);
+            await rawStream.FlushAsync();
+            var resp2 = await ReadSingleHttpResponseAsync(rawStream);
+            Check(resp2.Contains("HTTP/1.1 401", StringComparison.Ordinal) && resp2.Contains("Connection: close", StringComparison.OrdinalIgnoreCase),
+                $"Second request on same socket with Connection: close must succeed and close, got: {resp2}");
+        }
+
         // Pairing lockout after 5 failures
         var (firstCode, _) = bridge.StartPairing();
         for (var i = 0; i < 4; i++)
@@ -454,5 +474,43 @@ public static class CompanionChecks
 
         var fiveAt21m = Project(RefreshInterval.FiveMinutes, now.AddMinutes(-21));
         Check(FirstLimitStatus(fiveAt21m) == "stale", "FiveMinutes at 21m must be stale");
+    }
+
+    private static async Task<string> ReadSingleHttpResponseAsync(NetworkStream stream)
+    {
+        var buffer = new byte[8192];
+        var total = 0;
+        var headerEnd = -1;
+        while (headerEnd < 0 && total < buffer.Length)
+        {
+            var read = await stream.ReadAsync(buffer.AsMemory(total, buffer.Length - total));
+            if (read == 0) break;
+            total += read;
+            for (var i = 0; i <= total - 4; i++)
+            {
+                if (buffer[i] == '\r' && buffer[i + 1] == '\n' && buffer[i + 2] == '\r' && buffer[i + 3] == '\n')
+                {
+                    headerEnd = i;
+                    break;
+                }
+            }
+        }
+        Check(headerEnd >= 0, "Expected HTTP response headers");
+        var headerText = Encoding.ASCII.GetString(buffer, 0, headerEnd);
+        var contentLength = 0;
+        foreach (var line in headerText.Split("\r\n"))
+        {
+            if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase)
+                && int.TryParse(line["Content-Length:".Length..].Trim(), out var parsed))
+                contentLength = parsed;
+        }
+        var bodyStart = headerEnd + 4;
+        while (total - bodyStart < contentLength)
+        {
+            var read = await stream.ReadAsync(buffer.AsMemory(total, buffer.Length - total));
+            if (read == 0) break;
+            total += read;
+        }
+        return Encoding.UTF8.GetString(buffer, 0, bodyStart + contentLength);
     }
 }

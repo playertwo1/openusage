@@ -14,8 +14,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,6 +39,7 @@ import com.openusage.ui.ProviderVisual
 import com.openusage.ui.QuotaDotsIndicator
 import com.openusage.ui.resolveProviderVisual
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AccountDetailScreen(
     account: AccountSnapshot,
@@ -44,10 +47,12 @@ fun AccountDetailScreen(
     onBackToCotas: () -> Unit,
     modifier: Modifier = Modifier,
     parentLabel: String = "Cotas",
+    onRefresh: (() -> Unit)? = null,
 ) {
     val safePadding = WindowInsets.safeDrawing.asPaddingValues()
     val providerVisual = resolveProviderVisual(account.provider)
     val latestAccountObs = account.limits.mapNotNull { it.observedAt }.maxOrNull()
+    val canPullToRefresh = !uiState.demoMode && onRefresh != null
     val subtitle =
         buildString {
             append(account.label)
@@ -60,81 +65,95 @@ fun AccountDetailScreen(
             }
         }
 
-    LazyColumn(
-        modifier =
-            modifier
-                .fillMaxSize()
-                .background(CompanionTokens.Background)
-                .testTag("screen-detail-${account.accountId}"),
-        contentPadding =
-            PaddingValues(
-                start = CompanionTokens.ScreenHorizontalPadding,
-                end = CompanionTokens.ScreenHorizontalPadding,
-                top = safePadding.calculateTopPadding() + 4.dp,
-                bottom = safePadding.calculateBottomPadding() + 28.dp,
-            ),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        item(key = "back") {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TopBackAction(parentLabel = parentLabel, onBack = onBackToCotas)
-                Text(
-                    text = providerVisual.displayName,
-                    style = MaterialTheme.typography.displaySmall,
-                    color = CompanionTokens.TextPrimary,
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = CompanionTokens.TextSecondary,
-                )
-            }
-        }
-
-        item(key = "section-header") {
-            Text(
-                text = "Limites desta conta",
-                style = MaterialTheme.typography.titleMedium,
-                color = CompanionTokens.TextPrimary,
-            )
-        }
-
-        item(key = "limits-card") {
-            if (account.limits.isEmpty()) {
-                GroupedCard {
+    val listContent: @Composable (Modifier) -> Unit = { listModifier ->
+        LazyColumn(
+            modifier =
+                listModifier
+                    .fillMaxSize()
+                    .background(CompanionTokens.Background)
+                    .testTag("screen-detail-${account.accountId}"),
+            contentPadding =
+                PaddingValues(
+                    start = CompanionTokens.ScreenHorizontalPadding,
+                    end = CompanionTokens.ScreenHorizontalPadding,
+                    top = safePadding.calculateTopPadding() + 4.dp,
+                    bottom = safePadding.calculateBottomPadding() + 28.dp,
+                ),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            item(key = "back") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TopBackAction(parentLabel = parentLabel, onBack = onBackToCotas)
                     Text(
-                        text = "Indisponível · Nenhuma cota reportada para esta conta.",
+                        text = providerVisual.displayName,
+                        style = MaterialTheme.typography.displaySmall,
+                        color = CompanionTokens.TextPrimary,
+                    )
+                    Text(
+                        text = subtitle,
                         style = MaterialTheme.typography.bodyMedium,
                         color = CompanionTokens.TextSecondary,
-                        modifier = Modifier.padding(16.dp),
                     )
                 }
-            } else {
-                GroupedCard {
-                    account.limits.forEachIndexed { index, limit ->
-                        if (index > 0) {
-                            GroupItemDivider()
-                        }
-                        AccountLimitDetailRow(
-                            account = account,
-                            limit = limit,
-                            providerVisual = providerVisual,
-                            uiState = uiState,
+            }
+
+            item(key = "section-header") {
+                Text(
+                    text = "Limites desta conta",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = CompanionTokens.TextPrimary,
+                )
+            }
+
+            item(key = "limits-card") {
+                if (account.limits.isEmpty()) {
+                    GroupedCard {
+                        Text(
+                            text = "Indisponível · Nenhuma cota reportada para esta conta.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = CompanionTokens.TextSecondary,
+                            modifier = Modifier.padding(16.dp),
                         )
+                    }
+                } else {
+                    GroupedCard {
+                        account.limits.forEachIndexed { index, limit ->
+                            if (index > 0) {
+                                GroupItemDivider()
+                            }
+                            AccountLimitDetailRow(
+                                account = account,
+                                limit = limit,
+                                providerVisual = providerVisual,
+                                uiState = uiState,
+                            )
+                        }
                     }
                 }
             }
-        }
 
-        if (account.provider.equals("antigravity", ignoreCase = true)) {
-            item(key = "antigravity-isolation-note") {
-                Text(
-                    text = "Os limites acima são só desta conta. O Claude desta conta não soma com sua assinatura Claude.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = CompanionTokens.TextSecondary,
-                )
+            if (account.provider.equals("antigravity", ignoreCase = true)) {
+                item(key = "antigravity-isolation-note") {
+                    Text(
+                        text = "Os limites acima são só desta conta. O Claude desta conta não soma com sua assinatura Claude.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CompanionTokens.TextSecondary,
+                    )
+                }
             }
         }
+    }
+
+    if (canPullToRefresh) {
+        PullToRefreshBox(
+            isRefreshing = uiState.isRefreshing,
+            onRefresh = onRefresh!!,
+            modifier = modifier.fillMaxSize().testTag("pull-refresh-detail"),
+        ) {
+            listContent(Modifier)
+        }
+    } else {
+        listContent(modifier)
     }
 }
 

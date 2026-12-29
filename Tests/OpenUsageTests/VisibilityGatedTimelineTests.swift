@@ -11,7 +11,7 @@ final class VisibilityGatedTimelineTests: XCTestCase {
         let schedule = PopoverFooterTimelineSchedule(
             isVisible: false,
             isUpdating: false,
-            nextRefreshAt: baseDate.addingTimeInterval(RefreshSetting.interval)
+            nextRefreshAt: baseDate.addingTimeInterval(RefreshSetting.defaultInterval)
         )
 
         let entries = Array(schedule.entries(from: baseDate, mode: .normal))
@@ -22,7 +22,7 @@ final class VisibilityGatedTimelineTests: XCTestCase {
         let schedule = PopoverFooterTimelineSchedule(
             isVisible: true,
             isUpdating: true,
-            nextRefreshAt: baseDate.addingTimeInterval(RefreshSetting.interval)
+            nextRefreshAt: baseDate.addingTimeInterval(RefreshSetting.defaultInterval)
         )
 
         let entries = Array(schedule.entries(from: baseDate, mode: .normal))
@@ -46,7 +46,7 @@ final class VisibilityGatedTimelineTests: XCTestCase {
     }
 
     func testFooterScheduleTicksOnMinuteBoundariesThenEverySecondInFinalMinute() {
-        let target = baseDate.addingTimeInterval(RefreshSetting.interval)
+        let target = baseDate.addingTimeInterval(RefreshSetting.defaultInterval)
         let schedule = PopoverFooterTimelineSchedule(
             isVisible: true,
             isUpdating: false,
@@ -72,7 +72,7 @@ final class VisibilityGatedTimelineTests: XCTestCase {
     }
 
     func testFooterScheduleAlignsMidMinuteStartToNextMinuteBoundary() {
-        let target = baseDate.addingTimeInterval(RefreshSetting.interval)
+        let target = baseDate.addingTimeInterval(RefreshSetting.defaultInterval)
         let openedAt = baseDate.addingTimeInterval(15.4)  // 284.6s remaining ("5m")
         let schedule = PopoverFooterTimelineSchedule(
             isVisible: true,
@@ -93,7 +93,7 @@ final class VisibilityGatedTimelineTests: XCTestCase {
     }
 
     func testFooterScheduleTicksEverySecondWithinFinalMinute() {
-        let target = baseDate.addingTimeInterval(RefreshSetting.interval)
+        let target = baseDate.addingTimeInterval(RefreshSetting.defaultInterval)
         let openedAt = target.addingTimeInterval(-59.4)  // totalSeconds = 60 ("1m")
         let schedule = PopoverFooterTimelineSchedule(
             isVisible: true,

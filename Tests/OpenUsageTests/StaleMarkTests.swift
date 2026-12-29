@@ -30,7 +30,7 @@ final class StaleMarkTests: XCTestCase {
         } onChange: {
             redrawn.value = true
         }
-        clock.set(start.addingTimeInterval(RefreshSetting.interval))
+        clock.set(start.addingTimeInterval(RefreshSetting.defaultInterval))
         XCTAssertFalse(store.hasStaleAccount, "the mark follows the refresh passes, not the clock")
         await store.refreshAll()
         XCTAssertNotNil(store.backoffs["test"], "the pass backed off and wrote no snapshot")

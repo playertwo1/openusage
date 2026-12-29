@@ -225,7 +225,8 @@ fun FavoritesScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    resolvedFavorites.forEachIndexed { slotIndex, _ ->
+                                    resolvedFavorites.forEachIndexed { slotIndex, slotItem ->
+                                        val slotLabel = slotItem.limit?.label ?: "cota indisponível"
                                         Row(
                                             modifier =
                                                 Modifier
@@ -243,7 +244,7 @@ fun FavoritesScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
                                             Text(
-                                                text = "Trocar posição ${slotIndex + 1}",
+                                                text = "Substituir ${slotIndex + 1} ($slotLabel)",
                                                 style = MaterialTheme.typography.labelMedium,
                                                 color = CompanionTokens.ActionAccent,
                                             )
@@ -284,9 +285,9 @@ private fun SelectedFavoriteRow(
             val visual = resolveProviderVisual(item.account.provider)
             "${visual.displayName} · ${item.account.label}"
         } else {
-            "Conta removida (${item.ref.accountId})"
+            "Conta removida"
         }
-    val subtitle = item.limit?.label ?: "Indisponível (${item.ref.metricId})"
+    val subtitle = item.limit?.label ?: "Cota indisponível"
 
     FlowRow(
         modifier =

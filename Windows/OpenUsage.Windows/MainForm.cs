@@ -475,18 +475,32 @@ public sealed class MainForm : Form
     {
         if (IsDisposed) return;
         renderScheduler.CancelPending();
+        var effectiveInterval = CurrentEffectiveRefreshInterval();
         if (Visible)
         {
             pendingRender = false;
-            shell.Render(statuses, refreshing, statusText);
+            shell.Render(statuses, refreshing, statusText, effectiveInterval);
         }
         else
         {
             pendingRender = true;
         }
-        SyncMini(now);
         var display = store.State.Display;
-        var trayItems = AmbientProjection.BuildTrayItems(store, statuses, now);
+        IReadOnlyList<AmbientTrayItem> trayItems;
+        string trayText;
+        if (display.MiniWidget)
+        {
+            var projection = AmbientProjection.Build(store, statuses, now, effectiveInterval);
+            SyncMini(projection);
+            trayItems = projection.TrayItems;
+            trayText = projection.TrayTooltip;
+        }
+        else
+        {
+            if (mini is not null) { mini.Dispose(); mini = null; }
+            trayItems = AmbientProjection.BuildTrayItems(store, statuses, now, effectiveInterval);
+            trayText = AmbientProjection.FormatTrayTooltip(trayItems);
+        }
         var traySignature = BuildTraySignature(display, trayItems);
         if (traySignature != trayMenuSignature)
         {
@@ -509,7 +523,6 @@ public sealed class MainForm : Form
             if (trayItems.Count != 0) trayMenu.Items.Add(new ToolStripSeparator());
             trayMenu.Items.Add(AppStrings.Get("Main.Tray.Exit", display), null, (_, _) => { exiting = true; Close(); });
         }
-        var trayText = AmbientProjection.FormatTrayTooltip(trayItems);
         if (tray.Text != trayText) tray.Text = trayText;
         UpdateTrayIcon();
     }
@@ -600,9 +613,18 @@ public sealed class MainForm : Form
     private void SyncMini(DateTimeOffset now)
     {
         if (!store.State.Display.MiniWidget) { if (mini is not null) { mini.Dispose(); mini = null; } return; }
+        EnsureMini().Render(statuses, statusText, now);
+    }
+    private void SyncMini(AmbientSnapshot projection)
+    {
+        if (!store.State.Display.MiniWidget) { if (mini is not null) { mini.Dispose(); mini = null; } return; }
+        EnsureMini().Render(projection.Rows, statusText, projection.NewestFetchedAt);
+    }
+    private MiniWidgetForm EnsureMini()
+    {
         if (mini is null)
         {
-            mini = new MiniWidgetForm(store);
+            mini = new MiniWidgetForm(store, CurrentEffectiveRefreshInterval);
             mini.OpenRequested += ShowPanel;
             mini.RefreshRequested += () => _ = RefreshAsync(force: true);
             mini.HideRequested += ToggleMini;
@@ -611,7 +633,7 @@ public sealed class MainForm : Form
             mini.RefreshAccountsRequested += ids => _ = RefreshAsync(force: true, onlyAccountIds: ids);
             mini.ManageRequested += () => { ShowPanel(); shell.Navigate("Accounts"); };
         }
-        mini.Render(statuses, statusText, now);
+        return mini;
     }
     private void ShowPanel()
     {
@@ -627,7 +649,7 @@ public sealed class MainForm : Form
     {
         if (IsDisposed || !Visible || !pendingRender) return;
         pendingRender = false;
-        shell.Render(statuses, refreshing, statusText);
+        shell.Render(statuses, refreshing, statusText, CurrentEffectiveRefreshInterval());
         ApplyAppearance();
         if (needsFit) FitContent();
     }
@@ -673,7 +695,7 @@ public sealed class MainForm : Form
         InvalidateSignatures();
         if (Visible)
         {
-            shell.Render(statuses, refreshing, statusText);
+            shell.Render(statuses, refreshing, statusText, CurrentEffectiveRefreshInterval());
             ApplyAppearance();
         }
         else
@@ -690,7 +712,7 @@ public sealed class MainForm : Form
         ApplyAppearance(resize: true);
         if (Visible)
         {
-            shell.Render(statuses, refreshing, statusText);
+            shell.Render(statuses, refreshing, statusText, CurrentEffectiveRefreshInterval());
             FitContent();
         }
         else

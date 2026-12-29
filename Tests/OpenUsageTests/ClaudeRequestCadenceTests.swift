@@ -20,7 +20,7 @@ final class ClaudeRequestCadenceTests: XCTestCase {
         await store.refreshAll()
         XCTAssertEqual(kinds(http), ["usage"])
 
-        clock.set(Self.start.addingTimeInterval(RefreshSetting.interval / 2))
+        clock.set(Self.start.addingTimeInterval(RefreshSetting.defaultInterval / 2))
         await store.refreshHourlyReads()
         XCTAssertEqual(kinds(http), ["usage", "profile", "grants"])
         let snapshot = try XCTUnwrap(store.snapshots[runtime.provider.id])
@@ -36,12 +36,12 @@ final class ClaudeRequestCadenceTests: XCTestCase {
         for minutes in stride(from: 0, to: 60, by: 5) {
             clock.set(Self.start.addingTimeInterval(TimeInterval(minutes) * 60))
             let snapshot = try await runtime.refresh().get()
-            clock.set(clock.now.addingTimeInterval(RefreshSetting.interval / 2))
+            clock.set(clock.now.addingTimeInterval(RefreshSetting.defaultInterval / 2))
             _ = await runtime.refreshHourlyReads(of: snapshot)
         }
         XCTAssertEqual(kinds(http).filter { $0 != "usage" }, ["profile", "grants"])
 
-        clock.set(Self.start.addingTimeInterval(RefreshSetting.interval / 2 + RefreshSetting.secondaryReadInterval))
+        clock.set(Self.start.addingTimeInterval(RefreshSetting.defaultInterval / 2 + RefreshSetting.secondaryReadInterval))
         _ = await runtime.refreshHourlyReads(of: try await runtime.refresh().get())
         XCTAssertEqual(kinds(http).filter { $0 != "usage" }, ["profile", "grants", "profile", "grants"])
     }
@@ -71,11 +71,11 @@ final class ClaudeRequestCadenceTests: XCTestCase {
         let runtime = try makeRuntime(http: http, clock: clock)
 
         _ = await runtime.refreshHourlyReads(of: try await runtime.refresh().get())
-        clock.set(Self.start.addingTimeInterval(RefreshSetting.interval))
+        clock.set(Self.start.addingTimeInterval(RefreshSetting.defaultInterval))
         let gated = await runtime.refresh()
 
         XCTAssertEqual(kinds(http), ["usage", "profile", "grants"])
-        XCTAssertEqual(gated.failure?.kind, .rateLimited(retryAfter: 3000 - RefreshSetting.interval))
+        XCTAssertEqual(gated.failure?.kind, .rateLimited(retryAfter: 3000 - RefreshSetting.defaultInterval))
     }
 
     func testTheWindowHoldsAcrossARelaunch() async throws {
@@ -206,7 +206,7 @@ final class ClaudeRequestCadenceTests: XCTestCase {
         down.value = true
         clock.set(Self.start.addingTimeInterval(RefreshSetting.secondaryReadInterval))
         let failed = await runtime.refreshHourlyReads(of: try await runtime.refresh().get())
-        clock.set(clock.now.addingTimeInterval(RefreshSetting.interval))
+        clock.set(clock.now.addingTimeInterval(RefreshSetting.defaultInterval))
         let next = await runtime.refreshHourlyReads(of: try await runtime.refresh().get())
 
         let shown = try await runtime.refresh().get()

@@ -44,7 +44,7 @@ final class SecondaryReadCadenceTests: XCTestCase {
             let runtime = AccountProviderRuntime(account: account, vault: vault, http: http, now: { clock.now })
             _ = await runtime.refresh()
             live.value = entry.live
-            clock.set(start.addingTimeInterval(RefreshSetting.interval))
+            clock.set(start.addingTimeInterval(RefreshSetting.defaultInterval))
             let snapshot = try await runtime.refresh().get()
 
             guard
@@ -178,10 +178,10 @@ final class SecondaryReadCadenceTests: XCTestCase {
             http.requests.reduce(into: [:]) { $0[$1.url.path, default: 0] += 1 }
         }
         await store.refreshAll()
-        clock.set(start.addingTimeInterval(RefreshSetting.interval))
+        clock.set(start.addingTimeInterval(RefreshSetting.defaultInterval))
         await store.refreshAll()
         let scheduled = counts()
-        clock.set(start.addingTimeInterval(RefreshSetting.interval + 60))
+        clock.set(start.addingTimeInterval(RefreshSetting.defaultInterval + 60))
         await store.refreshAll(force: true)
         return [scheduled, counts()]
     }
@@ -206,7 +206,7 @@ final class SecondaryReadCadenceTests: XCTestCase {
         let runtime = AccountProviderRuntime(account: account, vault: vault, http: http, now: { clock.now })
         var lastPlan: String?
         for pass in 0..<12 {
-            clock.set(start.addingTimeInterval(TimeInterval(pass) * RefreshSetting.interval))
+            clock.set(start.addingTimeInterval(TimeInterval(pass) * RefreshSetting.defaultInterval))
             lastPlan = (try? await runtime.refresh().get())?.plan
         }
         let hour = http.requests

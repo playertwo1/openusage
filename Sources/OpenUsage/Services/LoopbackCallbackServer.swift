@@ -17,9 +17,54 @@ final class LoopbackCallbackServer: @unchecked Sendable {
         self.path = path
     }
 
+    private final class StartupState: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<Void, Error>?
+        private var pendingResult: Result<Void, Error>?
+        private var finished = false
+        let listener: NWListener
+
+        init(listener: NWListener) {
+            self.listener = listener
+        }
+
+        func attach(_ continuation: CheckedContinuation<Void, Error>) {
+            lock.lock()
+            if let pendingResult {
+                self.pendingResult = nil
+                lock.unlock()
+                continuation.resume(with: pendingResult)
+                return
+            }
+            self.continuation = continuation
+            lock.unlock()
+        }
+
+        func finish(_ result: Result<Void, Error>, cancelListener: Bool) {
+            lock.lock()
+            guard !finished else {
+                lock.unlock()
+                return
+            }
+            finished = true
+            let cont = continuation
+            continuation = nil
+            if cont == nil {
+                pendingResult = result
+            }
+            lock.unlock()
+            listener.stateUpdateHandler = nil
+            if cancelListener {
+                listener.cancel()
+            }
+            cont?.resume(with: result)
+        }
+    }
+
     static func start(state: String, port: UInt16? = nil, path: String = "/callback") async throws
         -> LoopbackCallbackServer
     {
+        try Task.checkCancellation()
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = .hostPort(
             host: .ipv4(.loopback),
@@ -27,26 +72,44 @@ final class LoopbackCallbackServer: @unchecked Sendable {
         )
         let listener = try NWListener(using: parameters)
         let server = LoopbackCallbackServer(listener: listener, state: state, path: path)
+        let startup = StartupState(listener: listener)
         listener.newConnectionHandler = { [weak server] in server?.accept($0) }
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            listener.stateUpdateHandler = { listenerState in
-                switch listenerState {
-                case .ready:
-                    listener.stateUpdateHandler = nil
-                    guard let port = listener.port?.rawValue else {
-                        continuation.resume(throwing: LoginError.listenerFailed("No local port was assigned."))
-                        return
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                listener.stateUpdateHandler = { listenerState in
+                    switch listenerState {
+                    case .ready:
+                        guard let assignedPort = listener.port?.rawValue else {
+                            startup.finish(
+                                .failure(LoginError.listenerFailed("No local port was assigned.")),
+                                cancelListener: true)
+                            return
+                        }
+                        server.redirectURI = "http://localhost:\(assignedPort)\(path)"
+                        startup.finish(.success(()), cancelListener: false)
+                    case .waiting(let error):
+                        startup.finish(
+                            .failure(LoginError.listenerFailed(error.localizedDescription)),
+                            cancelListener: true)
+                    case .failed(let error):
+                        startup.finish(
+                            .failure(LoginError.listenerFailed(error.localizedDescription)),
+                            cancelListener: true)
+                    case .cancelled:
+                        startup.finish(.failure(LoginError.cancelled), cancelListener: false)
+                    default:
+                        break
                     }
-                    server.redirectURI = "http://localhost:\(port)\(path)"
-                    continuation.resume()
-                case .failed(let error):
-                    listener.stateUpdateHandler = nil
-                    continuation.resume(throwing: LoginError.listenerFailed(error.localizedDescription))
-                default:
-                    break
                 }
+                startup.attach(continuation)
+                if Task.isCancelled {
+                    startup.finish(.failure(CancellationError()), cancelListener: true)
+                    return
+                }
+                listener.start(queue: DispatchQueue(label: "com.robinebers.openusage.oauth-listener"))
             }
-            listener.start(queue: DispatchQueue(label: "com.robinebers.openusage.oauth-listener"))
+        } onCancel: {
+            startup.finish(.failure(CancellationError()), cancelListener: true)
         }
         return server
     }

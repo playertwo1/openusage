@@ -34,11 +34,11 @@ public sealed partial class DashboardView
         expansionInitialized = expanded is not null;
     }
 
-    private void RenderList(IReadOnlyDictionary<Guid, AccountStatus> statuses, DateTimeOffset now, IReadOnlyDictionary<Guid, WeeklyPace?> paces)
+    private void RenderList(IReadOnlyDictionary<Guid, AccountStatus> statuses, DateTimeOffset now, IReadOnlyDictionary<Guid, WeeklyPace?> paces, TimeSpan? effectiveInterval = null)
     {
         EnsureExpansionInitialized(statuses);
         var rows = new List<W.UIElement>();
-        var entries = AmbientProjection.EnumerateAccountEntries(store, statuses, display, IsOverviewVisible, now, out var enabledCount);
+        var entries = AmbientProjection.EnumerateAccountEntries(store, statuses, display, IsOverviewVisible, now, out var enabledCount, effectiveInterval);
         foreach (var entry in entries)
         {
             if (entry.Unified is UnifiedAccountGroup group)
@@ -49,7 +49,7 @@ public sealed partial class DashboardView
             var account = entry.Single!;
             var status = statuses.GetValueOrDefault(account.Id);
             if (!IsAccountVisible(account, status)) continue;
-            rows.Add(ListItem(account, status, now, paces.GetValueOrDefault(account.Id)));
+            rows.Add(ListItem(account, status, now, paces.GetValueOrDefault(account.Id), effectiveInterval));
         }
         if (rows.Count == 0)
         {
@@ -71,7 +71,7 @@ public sealed partial class DashboardView
         card.SetResourceReference(C.Border.BackgroundProperty, "Surface"); A.AutomationProperties.SetName(card, AppStrings.Get("Dashboard.A11y.AccountsGroup", display)); groups.Children.Add(card);
     }
 
-    private W.UIElement ListItem(Account account, AccountStatus? status, DateTimeOffset now, WeeklyPace? pace)
+    private W.UIElement ListItem(Account account, AccountStatus? status, DateTimeOffset now, WeeklyPace? pace, TimeSpan? effectiveInterval = null)
     {
         var snapshot = status?.Snapshot;
         var session = MetricPresentation.Window(snapshot?.Metrics, false, m => IsOverviewVisible(account, m), m => store.IsPinned(account, m));
@@ -81,7 +81,7 @@ public sealed partial class DashboardView
         var row = Columns(new W.GridLength(1, W.GridUnitType.Star), W.GridLength.Auto, W.GridLength.Auto);
         row.Margin = new W.Thickness(0, 12, 0, 10); row.Background = M.Brushes.Transparent;
         row.Children.Add(ProviderHeader(account.Kind, shown, wrapSubtitle: true));
-        DateTimeOffset? staleFetchedAt = status?.FetchedAt is DateTimeOffset fetched && display.IsStale(fetched, now) ? fetched : null;
+        DateTimeOffset? staleFetchedAt = status?.FetchedAt is DateTimeOffset fetched && display.IsStale(fetched, now, effectiveInterval) ? fetched : null;
         if (BadgeStrip(staleFetchedAt, snapshot?.Plan) is C.StackPanel badges) Put(row, badges, 1);
         var chevron = PresentationTheme.Icon(open ? "Up" : "Down", 16); chevron.Margin = new W.Thickness(8, 0, 0, 0); Put(row, chevron, 2);
         var head = new C.Button { Content = row, ContextMenu = RowMenu(account) };

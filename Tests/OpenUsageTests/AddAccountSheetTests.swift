@@ -120,6 +120,69 @@ final class AddAccountSheetTests: QuietWindowTestCase {
         }
     }
 
+    func testAPIKeyStepShowsValidatingStatusWhileWorking() async throws {
+        let defaults = isolatedDefaults()
+        let store = AccountStore(defaults: defaults, vault: InMemoryCredentialVault())
+        let flow = AddAccountFlow(
+            store: store,
+            openURL: { _ in },
+            login: { _ in HangingAPIKeyLogin() }
+        )
+        addTeardownBlock { flow.cancel() }
+        flow.choose(.openrouter)
+        flow.apiKey = "sk-or-v1-test"
+
+        let host = show(
+            AddAccountSheet(flow: flow).background(Color(nsColor: .windowBackgroundColor)),
+            in: .titled,
+            appearance: .aqua
+        ).host
+        try await Task.sleep(for: .milliseconds(200))
+        host.layoutSubtreeIfNeeded()
+        let idleHeight = host.bounds.size.height
+
+        flow.addKey()
+        try await waitUntil { flow.isWorking }
+        try await Task.sleep(for: .milliseconds(200))
+        host.layoutSubtreeIfNeeded()
+        XCTAssertFalse(flow.canAddKey, "Add Account must disable while validating")
+        XCTAssertGreaterThan(host.bounds.size.height, idleHeight, "Validating status row should appear below buttons")
+    }
+
+    func testBrowserSignInErrorOmitsSecondaryButtonSoTryAgainSpansFullWidth() async throws {
+        let defaults = isolatedDefaults()
+        let store = AccountStore(defaults: defaults, vault: InMemoryCredentialVault())
+        let flow = AddAccountFlow(
+            store: store,
+            openURL: { _ in },
+            login: { _ in FailingLogin() }
+        )
+        addTeardownBlock { flow.cancel() }
+        flow.choose(.codex)
+        try await waitUntil { flow.errorMessage != nil }
+        XCTAssertNil(flow.prompt)
+
+        let host = show(
+            AddAccountSheet(flow: flow).background(Color(nsColor: .windowBackgroundColor)),
+            in: .titled,
+            appearance: .aqua
+        ).host
+        try await Task.sleep(for: .milliseconds(300))
+        host.layoutSubtreeIfNeeded()
+        let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
+        let size = host.bounds.size
+        XCTAssertEqual(size.width, 300)
+        // With secondary button omitted, the primary accent-filled Try Again button spans both halves.
+        let buttons = (size.height - 90)..<(size.height - 44)
+        XCTAssertGreaterThan(
+            accent(rep, size: size, x: 25..<size.width / 2, y: buttons), 200,
+            "Try Again should span the left half when no secondary button is shown")
+        XCTAssertGreaterThan(
+            accent(rep, size: size, x: size.width / 2..<size.width - 25, y: buttons), 200,
+            "Try Again should span the right half")
+    }
+
     private func accent(_ rep: NSBitmapImageRep, size: CGSize, x: Range<CGFloat>, y: Range<CGFloat>) -> Int {
         let scale = CGFloat(rep.pixelsWide) / size.width
         var count = 0
@@ -197,5 +260,22 @@ private struct SlowLogin: ProviderLogin {
         await show(prompt)
         try await Task.sleep(for: .seconds(30))
         return ("late", .oauth(OAuthTokens(accessToken: "access")))
+    }
+}
+
+private struct HangingAPIKeyLogin: ProviderLogin {
+    func login(prompt show: @Sendable (LoginPrompt) async -> Void, pastedCode: AsyncStream<String>) async throws -> (
+        label: String, credential: AccountCredential
+    ) {
+        try await Task.sleep(for: .seconds(30))
+        return ("late", .apiKey("sk-or-v1-test"))
+    }
+}
+
+private struct FailingLogin: ProviderLogin {
+    func login(prompt show: @Sendable (LoginPrompt) async -> Void, pastedCode: AsyncStream<String>) async throws -> (
+        label: String, credential: AccountCredential
+    ) {
+        throw LoginError.listenerFailed("Port 1455 is already in use.")
     }
 }

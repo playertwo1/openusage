@@ -194,6 +194,40 @@ final class OAuthFoundationTests: XCTestCase {
                 error.localizedDescription, LoginError.authorizationFailed("access_denied").localizedDescription)
         }
     }
+
+    func testLoopbackStartFailsFastWhenFixedPortIsBusy() async throws {
+        let holder = try await LoopbackCallbackServer.start(state: "holder")
+        defer { holder.cancel() }
+        let busyPort = try XCTUnwrap(URL(string: holder.redirectURI)?.port.flatMap(UInt16.init))
+
+        do {
+            let duplicate = try await LoopbackCallbackServer.start(state: "duplicate", port: busyPort)
+            duplicate.cancel()
+            XCTFail("Expected busy port startup to throw LoginError.listenerFailed")
+        } catch LoginError.listenerFailed {
+            // Expected immediate failure on EADDRINUSE / .waiting.
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
+
+    func testLoopbackStartFailsImmediatelyWhenTaskIsAlreadyCancelled() async {
+        let task = Task {
+            try await LoopbackCallbackServer.start(state: "cancelled")
+        }
+        task.cancel()
+        do {
+            let server = try await task.value
+            server.cancel()
+            XCTFail("Expected cancelled task to throw")
+        } catch is CancellationError {
+            // Expected.
+        } catch LoginError.cancelled {
+            // Expected.
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
 }
 
 /// One browser-side TCP connection to the callback server, sending the request in whatever pieces a test wants.

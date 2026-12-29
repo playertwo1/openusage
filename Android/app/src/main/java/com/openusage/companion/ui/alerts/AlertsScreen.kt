@@ -142,20 +142,33 @@ fun AlertsScreen(
                         onEvent(CompanionEvent.SetNotificationPermission(wantEnable))
                     },
                 )
+                val notificationsGranted = uiState.alertPrefs.notificationsPermissionGranted
                 GroupItemDivider()
                 CompanionSwitchRow(
                     title = "Alertas de cota restante",
-                    subtitle = "Avisar ao atingir os marcos configurados",
+                    subtitle =
+                        if (notificationsGranted) {
+                            "Avisar ao atingir os marcos configurados"
+                        } else {
+                            "Libere a permissão de notificações acima para ativar"
+                        },
                     checked = uiState.alertPrefs.alertsEnabled,
                     onCheckedChange = { onEvent(CompanionEvent.SetAlertsEnabled(it)) },
+                    enabled = notificationsGranted,
                     modifier = Modifier.testTag("switch-alerts-enabled"),
                 )
                 GroupItemDivider()
                 CompanionSwitchRow(
                     title = "Alertas de reinício de cota",
-                    subtitle = "Avisar quando uma cota usada ou esgotada reiniciar",
+                    subtitle =
+                        if (notificationsGranted) {
+                            "Avisar quando uma cota usada ou esgotada reiniciar"
+                        } else {
+                            "Libere a permissão de notificações acima para ativar"
+                        },
                     checked = uiState.alertPrefs.enableResetNotifications,
                     onCheckedChange = { onEvent(CompanionEvent.SetResetNotifications(it)) },
+                    enabled = notificationsGranted,
                     modifier = Modifier.testTag("switch-alert-reset"),
                 )
                 val anyAlertEnabled = uiState.alertPrefs.alertsEnabled || uiState.alertPrefs.enableResetNotifications
@@ -165,7 +178,7 @@ fun AlertsScreen(
                     subtitle = "Cotas de sessão e grupos de 5 h",
                     checked = uiState.alertPrefs.enable5hWindow,
                     onCheckedChange = { onEvent(CompanionEvent.SetAlertWindow(AlertWindow.FIVE_HOURS, it)) },
-                    enabled = anyAlertEnabled,
+                    enabled = notificationsGranted && anyAlertEnabled,
                     modifier = Modifier.testTag("switch-window-5h"),
                 )
                 GroupItemDivider()
@@ -174,7 +187,7 @@ fun AlertsScreen(
                     subtitle = "Cotas semanais e grupos semanais",
                     checked = uiState.alertPrefs.enableWeeklyWindow,
                     onCheckedChange = { onEvent(CompanionEvent.SetAlertWindow(AlertWindow.WEEKLY, it)) },
-                    enabled = anyAlertEnabled,
+                    enabled = notificationsGranted && anyAlertEnabled,
                     modifier = Modifier.testTag("switch-window-weekly"),
                 )
                 AlertBand.entries.forEach { band ->
@@ -184,7 +197,7 @@ fun AlertsScreen(
                         subtitle = "Equivale a ${100 - band.remainingPercent}% usado",
                         checked = band in uiState.alertPrefs.enabledRemainingBands,
                         onCheckedChange = { onEvent(CompanionEvent.SetAlertBand(band, it)) },
-                        enabled = uiState.alertPrefs.alertsEnabled,
+                        enabled = notificationsGranted && uiState.alertPrefs.alertsEnabled,
                         modifier = Modifier.testTag("switch-band-${band.remainingPercent}"),
                     )
                 }

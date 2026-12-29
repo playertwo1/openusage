@@ -6,7 +6,7 @@ import XCTest
 final class RefreshSettingTests: XCTestCase {
     func testDefaultModeIsAdaptiveWithFiveMinuteFallbackInterval() {
         XCTAssertEqual(RefreshSetting.defaultMode, .adaptive)
-        XCTAssertEqual(RefreshSetting.interval, 300)
+        XCTAssertEqual(RefreshSetting.defaultInterval, 300)
     }
 
     func testRelaunchWithinTheIntervalShowsTheSavedSnapshotWithoutRefetching() async {

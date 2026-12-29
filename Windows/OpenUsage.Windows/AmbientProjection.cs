@@ -43,10 +43,12 @@ public static class AmbientProjection
     public static AmbientSnapshot Build(
         AccountStore store,
         IReadOnlyDictionary<Guid, AccountStatus> statuses,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        TimeSpan? effectiveInterval = null)
     {
-        var rows = BuildRows(store, statuses, now);
-        var trayItems = BuildTrayItems(store, statuses, now);
+        var index = ProjectionIndex.Build(store);
+        var rows = BuildRows(store, statuses, now, index, effectiveInterval);
+        var trayItems = BuildTrayItems(store, statuses, now, index, effectiveInterval);
         var tooltip = FormatTrayTooltip(trayItems);
 
         DateTimeOffset? oldest = null;
@@ -67,28 +69,72 @@ public static class AmbientProjection
 
     internal readonly record struct AccountDisplayEntry(Account? Single, UnifiedAccountGroup? Unified);
 
+    private sealed class ProjectionIndex
+    {
+        private readonly Dictionary<ProviderKind, List<Account>> enabledByKind = [];
+        private readonly Dictionary<ProviderKind, int> totalCountByKind = [];
+        private readonly Dictionary<Guid, int> ordinalById = [];
+
+        public List<Account> EnabledAccounts { get; } = [];
+
+        public static ProjectionIndex Build(AccountStore store)
+        {
+            var index = new ProjectionIndex();
+            foreach (var account in store.State.Accounts)
+            {
+                var ordinal = index.totalCountByKind.GetValueOrDefault(account.Kind) + 1;
+                index.totalCountByKind[account.Kind] = ordinal;
+                index.ordinalById[account.Id] = ordinal;
+
+                if (!store.IsEnabled(account.Id)) continue;
+                index.EnabledAccounts.Add(account);
+                if (!index.enabledByKind.TryGetValue(account.Kind, out var list))
+                {
+                    list = [];
+                    index.enabledByKind[account.Kind] = list;
+                }
+                list.Add(account);
+            }
+            return index;
+        }
+
+        public IReadOnlyList<Account> EnabledSiblings(ProviderKind kind)
+            => enabledByKind.TryGetValue(kind, out var list) ? list : [];
+
+        public int OrdinalOf(Guid accountId) => ordinalById.GetValueOrDefault(accountId);
+
+        public int ProviderCount(ProviderKind kind) => totalCountByKind.GetValueOrDefault(kind);
+    }
+
     internal static List<AccountDisplayEntry> EnumerateAccountEntries(
         AccountStore store,
         IReadOnlyDictionary<Guid, AccountStatus> statuses,
         DisplayPreferences display,
         Func<Account, Metric, bool> isVisibleMetric,
         DateTimeOffset now,
+        out int enabledCount,
+        TimeSpan? effectiveInterval = null)
+        => EnumerateAccountEntries(store, statuses, display, isVisibleMetric, now, ProjectionIndex.Build(store), effectiveInterval, out enabledCount);
+
+    private static List<AccountDisplayEntry> EnumerateAccountEntries(
+        AccountStore store,
+        IReadOnlyDictionary<Guid, AccountStatus> statuses,
+        DisplayPreferences display,
+        Func<Account, Metric, bool> isVisibleMetric,
+        DateTimeOffset now,
+        ProjectionIndex index,
+        TimeSpan? effectiveInterval,
         out int enabledCount)
     {
-        var entries = new List<AccountDisplayEntry>();
+        var entries = new List<AccountDisplayEntry>(index.EnabledAccounts.Count);
         var unified = new HashSet<ProviderKind>();
-        enabledCount = 0;
+        enabledCount = index.EnabledAccounts.Count;
 
-        foreach (var account in store.State.Accounts)
+        foreach (var account in index.EnabledAccounts)
         {
-            if (!store.IsEnabled(account.Id)) continue;
-            enabledCount++;
-
             if (display.UnifyAccounts)
             {
-                var siblings = store.State.Accounts
-                    .Where(a => a.Kind == account.Kind && store.IsEnabled(a.Id))
-                    .ToList();
+                var siblings = index.EnabledSiblings(account.Kind);
                 if (UnifiedAccounts.ShouldUnify(display, siblings.Count))
                 {
                     if (!unified.Add(account.Kind)) continue;
@@ -97,7 +143,8 @@ public static class AmbientProjection
                         a => statuses.GetValueOrDefault(a.Id),
                         display,
                         isVisibleMetric,
-                        now);
+                        now,
+                        effectiveInterval);
                     if (group is not null)
                         entries.Add(new AccountDisplayEntry(null, group));
                     continue;
@@ -113,7 +160,16 @@ public static class AmbientProjection
     public static List<MiniRow> BuildRows(
         AccountStore store,
         IReadOnlyDictionary<Guid, AccountStatus> statuses,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        TimeSpan? effectiveInterval = null)
+        => BuildRows(store, statuses, now, ProjectionIndex.Build(store), effectiveInterval);
+
+    private static List<MiniRow> BuildRows(
+        AccountStore store,
+        IReadOnlyDictionary<Guid, AccountStatus> statuses,
+        DateTimeOffset now,
+        ProjectionIndex index,
+        TimeSpan? effectiveInterval)
     {
         var display = store.State.Display;
         var rows = new List<MiniRow>();
@@ -121,7 +177,7 @@ public static class AmbientProjection
         bool IsVisibleMetric(Account account, Metric metric)
             => !store.IsHidden(account, metric) && (!display.FavoritesOnly || store.IsPinned(account, metric));
 
-        foreach (var entry in EnumerateAccountEntries(store, statuses, display, IsVisibleMetric, now, out _))
+        foreach (var entry in EnumerateAccountEntries(store, statuses, display, IsVisibleMetric, now, index, effectiveInterval, out _))
         {
             if (entry.Unified is UnifiedAccountGroup group)
             {
@@ -165,7 +221,7 @@ public static class AmbientProjection
             if (!hasError && session is null && weekly is null) continue;
 
             var fetchedAt = status?.FetchedAt;
-            var isStale = fetchedAt is DateTimeOffset fetched && display.IsStale(fetched, now);
+            var isStale = fetchedAt is DateTimeOffset fetched && display.IsStale(fetched, now, effectiveInterval);
             var pace = weekly is null
                 ? null
                 : WeeklyPace.From(weekly, store.State.History.GetValueOrDefault(account.Id) ?? [], now, display);
@@ -177,7 +233,7 @@ public static class AmbientProjection
 
             rows.Add(new MiniRow(
                 account,
-                MiniRow.ShortName(account, store.State.Accounts),
+                MiniRow.ShortName(account.Kind, index.OrdinalOf(account.Id), index.ProviderCount(account.Kind)),
                 session,
                 weekly,
                 pace,
@@ -194,7 +250,16 @@ public static class AmbientProjection
     public static List<AmbientTrayItem> BuildTrayItems(
         AccountStore store,
         IReadOnlyDictionary<Guid, AccountStatus> statuses,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        TimeSpan? effectiveInterval = null)
+        => BuildTrayItems(store, statuses, now, ProjectionIndex.Build(store), effectiveInterval);
+
+    private static List<AmbientTrayItem> BuildTrayItems(
+        AccountStore store,
+        IReadOnlyDictionary<Guid, AccountStatus> statuses,
+        DateTimeOffset now,
+        ProjectionIndex index,
+        TimeSpan? effectiveInterval)
     {
         var display = store.State.Display;
         var culture = AppStrings.CultureFor(display);
@@ -206,6 +271,8 @@ public static class AmbientProjection
             display,
             (acc, m) => !store.IsHidden(acc, m) && store.IsPinned(acc, m),
             now,
+            index,
+            effectiveInterval,
             out _))
         {
             if (entry.Unified is UnifiedAccountGroup group)
@@ -215,7 +282,7 @@ public static class AmbientProjection
             }
 
             var account = entry.Single!;
-            AddSingleTrayItems(items, store, account, statuses.GetValueOrDefault(account.Id), display, culture, now);
+            AddSingleTrayItems(items, store, account, index.OrdinalOf(account.Id), statuses.GetValueOrDefault(account.Id), display, culture, now, effectiveInterval);
         }
 
         return items;
@@ -269,16 +336,20 @@ public static class AmbientProjection
         List<AmbientTrayItem> items,
         AccountStore store,
         Account account,
+        int accountOrdinal,
         AccountStatus? status,
         DisplayPreferences display,
         System.Globalization.CultureInfo culture,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        TimeSpan? effectiveInterval = null)
     {
         var providerName = account.Kind.Name();
-        var accountName = MetricPresentation.AccountName(account, store.State.Accounts, display.HideAccountNames, display);
+        var accountName = display.HideAccountNames
+            ? AppStrings.Format("Metric.AccountOrdinal", display, accountOrdinal)
+            : account.Label;
         var needsReauth = status?.NeedsReauth == true;
         var hasError = needsReauth || !string.IsNullOrWhiteSpace(status?.Error);
-        var isStale = status?.FetchedAt is DateTimeOffset fetched && display.IsStale(fetched, now);
+        var isStale = status?.FetchedAt is DateTimeOffset fetched && display.IsStale(fetched, now, effectiveInterval);
 
         var errorLabel = needsReauth
             ? TrayReauthLabel(account, display)

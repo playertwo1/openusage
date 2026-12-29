@@ -92,13 +92,13 @@ fun BluetoothPairingScreen(
         parentLabel = parentLabel,
         onBack = onBackToSettings,
         title = "Adicionar por Bluetooth",
-        subtitle = "Conecte ao mesmo notebook Windows por Bluetooth autenticado e cifrado, sem precisar de Wi-Fi.",
+        subtitle = "Conecte ao seu notebook Windows por Bluetooth próximo, sem precisar de Wi-Fi.",
         formItemKey = "scan-card",
         steps =
             listOf(
                 "1. No OpenUsage Windows, ative Compartilhar por Bluetooth.",
                 "2. Clique em Gerar código Bluetooth para abrir a janela de 5 minutos.",
-                "3. Confirme o Host ID nos dois aparelhos. Segredos nunca entram em anúncios ou logs.",
+                "3. Confirme o nome do PC nos dois aparelhos. Suas credenciais continuam apenas no Windows.",
             ),
         modifier = modifier,
     ) {
@@ -138,7 +138,7 @@ fun BluetoothPairingScreen(
                     if (index > 0) GroupItemDivider()
                     CompanionRadioRow(
                         title = host.displayName,
-                        subtitle = "Confirme o código e o Host ID no OpenUsage Windows",
+                        subtitle = "Confirme o código e o nome do PC no OpenUsage Windows",
                         selected = selectedAddress == host.address,
                         onClick = {
                             selectedAddress = host.address

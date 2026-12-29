@@ -95,7 +95,7 @@ final class RefreshBackoffTests: XCTestCase {
         XCTAssertNil(store.errorMessage(for: "test"))
         XCTAssertNil(store.backoffs["test"])
 
-        clock.set(clock.now.addingTimeInterval(RefreshSetting.interval))
+        clock.set(clock.now.addingTimeInterval(RefreshSetting.defaultInterval))
         await store.refreshAll()
         XCTAssertEqual(runtime.refreshCount, 5)
         await assertNextAttempt(after: 300, store: store, runtime: runtime, clock: clock, force: false)

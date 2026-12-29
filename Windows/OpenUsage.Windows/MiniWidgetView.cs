@@ -62,11 +62,24 @@ public sealed record MiniRow(
         _ => "Z"
     };
 
+    internal static string ShortName(ProviderKind kind, int ordinal, int providerCount)
+    {
+        var letters = ProviderShortCode(kind);
+        return providerCount > 1 ? letters + ordinal : letters;
+    }
+
     public static string ShortName(Account account, IReadOnlyList<Account> all)
     {
-        var same = all.Where(a => a.Kind == account.Kind).ToList();
-        var letters = ProviderShortCode(account.Kind);
-        return same.Count > 1 ? letters + (same.FindIndex(a => a.Id == account.Id) + 1) : letters;
+        var count = 0;
+        var ordinal = 0;
+        for (var i = 0; i < all.Count; i++)
+        {
+            var candidate = all[i];
+            if (candidate.Kind != account.Kind) continue;
+            count++;
+            if (ordinal == 0 && candidate.Id == account.Id) ordinal = count;
+        }
+        return ShortName(account.Kind, ordinal, count);
     }
 }
 

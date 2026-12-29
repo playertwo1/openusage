@@ -5,7 +5,7 @@ using System.Text.Json.Nodes;
 
 namespace OpenUsage.Windows;
 
-public sealed class UsageService(Api api, Func<DateTimeOffset>? clock = null)
+public sealed class UsageService(Api api, Func<DateTimeOffset>? clock = null, TimeSpan? hedgeDelay = null)
 {
     private sealed class GrantsFlight(string token, TaskCompletionSource<JsonNode?> tcs, CancellationTokenSource cts)
     {
@@ -24,6 +24,7 @@ public sealed class UsageService(Api api, Func<DateTimeOffset>? clock = null)
     }
 
     private static readonly TimeSpan SecondaryTtl = TimeSpan.FromHours(1);
+    private readonly TimeSpan antigravityHedgeDelay = hedgeDelay ?? TimeSpan.FromSeconds(2);
     private readonly ConcurrentDictionary<string, (DateTimeOffset At, JsonNode? Body)> secondary = new();
     private readonly ConcurrentDictionary<string, JsonNode> claudeUsage = new();
     private readonly ConcurrentDictionary<string, DateTimeOffset> claudeBackoff = new();
@@ -73,19 +74,33 @@ public sealed class UsageService(Api api, Func<DateTimeOffset>? clock = null)
         var console = credential.IsOpenCodeConsole();
         var org = credential.Extras?.GetValueOrDefault(Providers.OpenCodeOrgKey);
         Dictionary<string, string>? headers = console ? new() { ["x-opencode-org-id"] = org! } : null;
+        using var planCts = console ? CancellationTokenSource.CreateLinkedTokenSource(ct) : null;
+        Task<JsonNode?>? planTask = null;
+        if (console)
+        {
+            var planToken = planCts!.Token;
+            planTask = Hourly(ProviderKind.OpenCode, credential, "plan", () => api.GetAsync(
+                "https://opencode.ai/console/api/go/status", token, new() { ["x-org-id"] = org! }, planToken), planToken, accountId: accountId);
+            Observe(planTask);
+        }
         JsonNode body;
         try { body = await api.GetAsync("https://opencode.ai/zen/go/v1/usage", token, headers, ct); }
         catch (ProviderException error) when (error.StatusCode is 401 or 403)
         {
+            planCts?.Cancel();
             if (error.StatusCode == 403 && UsageMappers.OpenCodeErrorType(error.ResponseBody) == "EntitlementError")
                 throw new ProviderException("No OpenCode Go Subscription On This Account.", 403);
             if (!console) throw new ProviderException("OpenCode Rejected The API Key. Replace It To Keep Your Settings.", error.StatusCode, requiresReauth: true);
             throw;
         }
+        catch
+        {
+            planCts?.Cancel();
+            throw;
+        }
         var usage = UsageMappers.OpenCode(body, Now());
         if (!console) return usage;
-        var status = await Hourly(ProviderKind.OpenCode, credential, "plan", () => api.GetAsync(
-            "https://opencode.ai/console/api/go/status", token, new() { ["x-org-id"] = org! }, ct), ct, accountId: accountId);
+        var status = await planTask!;
         return usage with { Plan = UsageMappers.OpenCodePlan(status) };
     }
 
@@ -414,41 +429,205 @@ public sealed class UsageService(Api api, Func<DateTimeOffset>? clock = null)
         var token = credential.AccessToken;
         // Cloud Code gates Gemini quota buckets on the hub identity; the bare client identity returns only 3P quotas.
         var headers = new Dictionary<string, string> { ["User-Agent"] = "antigravity/hub/2.24.0 (aidev_client; os_type=windows; arch=amd64)" };
-        var bases = new[] { "https://cloudcode-pa.googleapis.com", "https://daily-cloudcode-pa.googleapis.com" };
-        var quotaBases = new[] { "https://daily-cloudcode-pa.googleapis.com", "https://cloudcode-pa.googleapis.com" };
-        var assist = await Hourly(ProviderKind.Antigravity, credential, "plan", async () =>
+        var assist = await Hourly(ProviderKind.Antigravity, credential, "plan",
+            () => LoadAntigravityAssistAsync(token, headers, ct), ct, accountId: accountId);
+        object body = (assist as JsonObject)?["cloudaicompanionProject"].Text() is { Length: > 0 } project ? new { project } : new { };
+        var bodies = await FetchAntigravityQuotaSummariesAsync(token, body, headers, ct);
+        return UsageMappers.Antigravity(bodies, assist);
+    }
+
+    private async Task<JsonNode> LoadAntigravityAssistAsync(string token, Dictionary<string, string> headers, CancellationToken ct)
+    {
+        const string primaryHost = "https://cloudcode-pa.googleapis.com";
+        const string backupHost = "https://daily-cloudcode-pa.googleapis.com";
+        var payload = new { metadata = new { ideType = "ANTIGRAVITY", platform = "PLATFORM_UNSPECIFIED", pluginType = "GEMINI" } };
+
+        using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        Task<JsonNode> Send(string host) => api.SendAsync(HttpMethod.Post, host + "/v1internal:loadCodeAssist", token, payload, headers, attemptCts.Token);
+
+        var primaryTask = Send(primaryHost);
+        Task<JsonNode>? backupTask = null;
+        Exception? failure = null;
+
+        if (!primaryTask.IsCompleted)
         {
-            Exception? failure = null;
-            foreach (var host in bases)
+            using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(attemptCts.Token);
+            var delayTask = Task.Delay(antigravityHedgeDelay, delayCts.Token);
+            var winner = await Task.WhenAny(primaryTask, delayTask);
+            if (ReferenceEquals(winner, primaryTask))
             {
-                try
-                {
-                    return await api.SendAsync(HttpMethod.Post, host + "/v1internal:loadCodeAssist", token,
-                        new { metadata = new { ideType = "ANTIGRAVITY", platform = "PLATFORM_UNSPECIFIED", pluginType = "GEMINI" } }, headers, ct);
-                }
-                catch (ProviderException ex) when (ex.StatusCode is not 401 and not 403) { failure = ex; }
-                catch (HttpRequestException ex) { failure = ex; }
-                catch (TaskCanceledException ex) when (!ct.IsCancellationRequested) { failure = ex; }
+                delayCts.Cancel();
+                Observe(delayTask);
             }
-            throw failure ?? Json.Invalid();
-        }, ct, accountId: accountId);
-        var bodies = new List<JsonNode>();
+            else
+            {
+                ct.ThrowIfCancellationRequested();
+                backupTask = Send(backupHost);
+            }
+        }
+
+        if (backupTask is null)
+        {
+            try { return await primaryTask; }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (ProviderException ex) when (ex.StatusCode is 401 or 403) { throw; }
+            catch (Exception ex) when (IsRetryableAntigravityError(ex, ct)) { failure = ex; }
+
+            backupTask = Send(backupHost);
+            try { return await backupTask; }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (ProviderException ex) when (ex.StatusCode is 401 or 403) { throw; }
+            catch (Exception ex) when (IsRetryableAntigravityError(ex, ct)) { throw ex ?? failure ?? Json.Invalid(); }
+        }
+
+        var first = await Task.WhenAny(primaryTask, backupTask);
+        var other = ReferenceEquals(first, primaryTask) ? backupTask : primaryTask;
+        try
+        {
+            var result = await first;
+            attemptCts.Cancel();
+            Observe(other);
+            return result;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            attemptCts.Cancel();
+            Observe(other);
+            throw;
+        }
+        catch (ProviderException ex) when (ex.StatusCode is 401 or 403)
+        {
+            attemptCts.Cancel();
+            Observe(other);
+            throw;
+        }
+        catch (Exception ex) when (IsRetryableAntigravityError(ex, ct))
+        {
+            failure = ex;
+        }
+
+        try { return await other; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (ProviderException ex) when (ex.StatusCode is 401 or 403) { throw; }
+        catch (Exception ex) when (IsRetryableAntigravityError(ex, ct)) { throw ex ?? failure ?? Json.Invalid(); }
+    }
+
+    private async Task<List<JsonNode>> FetchAntigravityQuotaSummariesAsync(string token, object body, Dictionary<string, string> headers, CancellationToken ct)
+    {
+        const string dailyHost = "https://daily-cloudcode-pa.googleapis.com";
+        const string cloudHost = "https://cloudcode-pa.googleapis.com";
+
+        using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        Task<JsonNode> Send(string host) => api.SendAsync(HttpMethod.Post, host + "/v1internal:retrieveUserQuotaSummary", token, body, headers, attemptCts.Token);
+
+        var dailyTask = Send(dailyHost);
+        Task<JsonNode>? cloudTask = null;
+
+        if (!dailyTask.IsCompleted)
+        {
+            using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(attemptCts.Token);
+            var delayTask = Task.Delay(antigravityHedgeDelay, delayCts.Token);
+            var winner = await Task.WhenAny(dailyTask, delayTask);
+            if (ReferenceEquals(winner, dailyTask))
+            {
+                delayCts.Cancel();
+                Observe(delayTask);
+            }
+            else
+            {
+                ct.ThrowIfCancellationRequested();
+                cloudTask = Send(cloudHost);
+            }
+        }
+
+        JsonNode? dailyResult = null;
+        JsonNode? cloudResult = null;
         Exception? error = null;
-        foreach (var host in quotaBases)
+
+        if (cloudTask is null)
         {
             try
             {
-                object body = (assist as JsonObject)?["cloudaicompanionProject"].Text() is { Length: > 0 } project ? new { project } : new { };
-                var summary = await api.SendAsync(HttpMethod.Post, host + "/v1internal:retrieveUserQuotaSummary", token, body, headers, ct);
-                bodies.Add(summary);
-                if (UsageMappers.CompleteAntigravity(summary)) break;
+                dailyResult = await dailyTask;
+                if (UsageMappers.CompleteAntigravity(dailyResult))
+                    return [dailyResult];
             }
-            catch (Exception ex) when (!ct.IsCancellationRequested && ex is ProviderException or HttpRequestException or TaskCanceledException)
-            { if (error is not ProviderException { StatusCode: 401 or 403 }) error = ex; }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (ProviderException ex) when (ex.StatusCode is 401 or 403) { throw; }
+            catch (Exception ex) when (IsRetryableAntigravityError(ex, ct)) { error = ex; }
+
+            cloudTask = Send(cloudHost);
+            try { cloudResult = await cloudTask; }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (ProviderException ex) when (ex.StatusCode is 401 or 403)
+            {
+                if (dailyResult is null) throw;
+            }
+            catch (Exception ex) when (IsRetryableAntigravityError(ex, ct))
+            {
+                error ??= ex;
+            }
         }
+        else
+        {
+            var first = await Task.WhenAny(dailyTask, cloudTask);
+            var firstIsDaily = ReferenceEquals(first, dailyTask);
+            var other = firstIsDaily ? cloudTask : dailyTask;
+            try
+            {
+                var firstResult = await first;
+                if (UsageMappers.CompleteAntigravity(firstResult))
+                {
+                    attemptCts.Cancel();
+                    Observe(other);
+                    return [firstResult];
+                }
+                if (firstIsDaily) dailyResult = firstResult;
+                else cloudResult = firstResult;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                attemptCts.Cancel();
+                Observe(other);
+                throw;
+            }
+            catch (ProviderException ex) when (ex.StatusCode is 401 or 403)
+            {
+                attemptCts.Cancel();
+                Observe(other);
+                throw;
+            }
+            catch (Exception ex) when (IsRetryableAntigravityError(ex, ct))
+            {
+                error = ex;
+            }
+
+            try
+            {
+                var otherResult = await other;
+                if (firstIsDaily) cloudResult = otherResult;
+                else dailyResult = otherResult;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (ProviderException ex) when (ex.StatusCode is 401 or 403)
+            {
+                if (dailyResult is null && cloudResult is null) throw;
+            }
+            catch (Exception ex) when (IsRetryableAntigravityError(ex, ct))
+            {
+                error ??= ex;
+            }
+        }
+
+        var bodies = new List<JsonNode>(2);
+        if (dailyResult is not null) bodies.Add(dailyResult);
+        if (cloudResult is not null) bodies.Add(cloudResult);
         if (bodies.Count == 0) throw error ?? Json.Invalid();
-        return UsageMappers.Antigravity(bodies, assist);
+        return bodies;
     }
+
+    private static bool IsRetryableAntigravityError(Exception ex, CancellationToken ct) =>
+        !ct.IsCancellationRequested && ex is ProviderException or HttpRequestException or TaskCanceledException;
 
     private static string CacheKey(ProviderKind kind, Credential credential, string name, Guid? accountId = null)
     {

@@ -87,11 +87,34 @@ final class WidgetDataStore {
         effectiveRefreshInterval.map { $0 * 2 }
     }
 
-    func recordUserInteraction() {
+    @discardableResult
+    func recordUserInteraction() -> Bool {
+        let previousInterval = effectiveRefreshInterval
         let timestamp = now()
         lastInteractionAt = timestamp
         RefreshSetting.saveLastInteractionAt(timestamp, to: defaults)
-        onRefreshScheduleChange?()
+        if effectiveRefreshInterval != previousInterval {
+            onRefreshScheduleChange?()
+            return true
+        }
+        return false
+    }
+
+    func nextRefreshAnchorDate(for interval: TimeInterval) -> Date {
+        let current = now()
+        var earliest: Date?
+        for provider in registry.providers {
+            if let backoff = backoffs[provider.id], backoff.holds(at: current, forced: false) {
+                continue
+            }
+            guard let snapshot = snapshots[provider.id] else { continue }
+            let age = current.timeIntervalSince(snapshot.refreshedAt)
+            guard age >= 0, age < interval else { continue }
+            if earliest == nil || snapshot.refreshedAt < earliest! {
+                earliest = snapshot.refreshedAt
+            }
+        }
+        return earliest ?? lastRefreshAt ?? current
     }
 
     func refreshPowerState() {
@@ -140,7 +163,14 @@ final class WidgetDataStore {
         let start = ProcessInfo.processInfo.systemUptime
         AppLog.notice(.refresh, "batch start (\(providerIDs.count) providers, force=\(force))")
         let outcomes = await refresh(providerIDs: providerIDs, force: force)
-        lastRefreshAt = now()
+        let didAttemptRefresh = outcomes.contains { $0 == .refreshed || $0 == .failed || $0 == .backedOff }
+        if didAttemptRefresh || outcomes.isEmpty {
+            lastRefreshAt = now()
+        } else if let interval = effectiveRefreshInterval {
+            lastRefreshAt = nextRefreshAnchorDate(for: interval)
+        } else {
+            lastRefreshAt = now()
+        }
         let durationMs = durationMilliseconds(since: start)
         let refreshed = outcomes.count { $0 == .refreshed }
         let failed = outcomes.count { $0 == .failed }

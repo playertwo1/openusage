@@ -140,7 +140,7 @@ final class LimitsEnvelopeTests: XCTestCase {
         XCTAssertNil(sessionJSON["label"])
 
         var expired = input
-        expired.generatedAt = fetchedAt.addingTimeInterval(RefreshSetting.interval)
+        expired.generatedAt = fetchedAt.addingTimeInterval(RefreshSetting.defaultInterval)
         let expiredRoot = try json(LimitsEnvelope.encode(expired))
         let expiredProvider = try XCTUnwrap((expiredRoot["providers"] as? [String: Any])?["codex"] as? [String: Any])
         XCTAssertEqual(expiredProvider["stale"] as? Bool, true)
