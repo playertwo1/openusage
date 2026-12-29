@@ -86,6 +86,7 @@ public static class RefreshConcurrencyChecks
         await MultiAccountBarrierAndAffinityChecks(Path.Combine(directory, "multi-barrier"));
         await SecondaryRefreshBarrierCheck(Path.Combine(directory, "secondary-barrier"));
         await SecondaryRefreshTokenRenewalChecks(Path.Combine(directory, "secondary-token-renewal"));
+        await ConcurrentRenewalSingleFlightCheck(Path.Combine(directory, "concurrent-renewal"));
         await TimeoutIsolationCheck(Path.Combine(directory, "timeout-isolation"));
         await SingleAccount401RenewalRetryCheck(Path.Combine(directory, "retry-401"));
         await SecondaryCached401RenewalRetryChecks(Path.Combine(directory, "retry-401-secondary"));
@@ -2131,6 +2132,121 @@ public static class RefreshConcurrencyChecks
                 await coordinator.RefreshSecondaryAsync();
                 Check(cacheWrites == 1, "RefreshSecondaryAsync must write cache when Claude snapshot updates");
                 Check(cacheWriteThreadId != uiThreadId, "RefreshSecondaryAsync must offload cache write off UI SynchronizationContext");
+            });
+        }
+    }
+
+    private static async Task ConcurrentRenewalSingleFlightCheck(string dir)
+    {
+        // Two concurrent refreshes (primary + secondary) on the same Claude account
+        // must call the token endpoint only once and both use the renewed credential.
+        {
+            var subDir = Path.Combine(dir, "single-flight");
+            Directory.CreateDirectory(subDir);
+            var store = new AccountStore(subDir);
+            var now = DateTimeOffset.Parse("2026-12-28T12:00:00Z");
+            var currentNow = now;
+            var account = new Account(Guid.NewGuid(), ProviderKind.Claude, "Claude SingleFlight",
+                new Credential("claude-initial", "claude-refresh-1", now.AddMinutes(10)));
+            store.Add(account);
+
+            var refreshCalls = 0;
+            var primaryBearer = "";
+            var secondaryBearer = "";
+            var releaseRefresh = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var firstRefreshStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var api = new Api(new AsyncHandler(async (req, ct) =>
+            {
+                var host = req.RequestUri!.Host;
+                var path = req.RequestUri.AbsolutePath;
+                var pq = req.RequestUri.PathAndQuery;
+                if (host == "platform.claude.com" && path == "/v1/oauth/token")
+                {
+                    if (Interlocked.Increment(ref refreshCalls) == 1)
+                    {
+                        firstRefreshStarted.TrySetResult();
+                        await releaseRefresh.Task.WaitAsync(ct);
+                    }
+                    return Ok("""{"access_token":"claude-renewed","refresh_token":"claude-refresh-2","expires_in":3600}""");
+                }
+                if (path == "/api/oauth/profile")
+                {
+                    secondaryBearer = req.Headers.Authorization?.Parameter ?? "";
+                    return Ok(ClaudeProfileFixture);
+                }
+                if (pq.Contains("cedar_ember")) return Ok(ClaudeGrantsFixture);
+                primaryBearer = req.Headers.Authorization?.Parameter ?? "";
+                return Ok(ClaudeFixture);
+            }));
+
+            await SingleThreadedContext.RunAsync(async _ =>
+            {
+                var statuses = new ConcurrentDictionary<Guid, AccountStatus>();
+                var coordinator = new AccountRefreshCoordinator(
+                    store, new UsageService(api, () => currentNow), new ProviderLogin(api), statuses, CancellationToken.None,
+                    (_, _) => { }, () => { }, clock: () => currentNow);
+
+                // Prime AccountStatus so RefreshSecondaryAsync runs for this account.
+                await coordinator.RefreshAsync(force: true);
+                Check(refreshCalls == 0, "Initial prime must not trigger token refresh");
+
+                currentNow = now.AddMinutes(7);
+                var primaryTask = coordinator.RefreshAsync(force: true);
+                var secondaryTask = coordinator.RefreshSecondaryAsync();
+                await firstRefreshStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                await Task.Delay(50);
+                releaseRefresh.TrySetResult();
+                await Task.WhenAll(primaryTask, secondaryTask);
+
+                Check(refreshCalls == 1, $"Concurrent primary+secondary renewal must hit token endpoint once, saw {refreshCalls}");
+                Check(primaryBearer == "claude-renewed" && secondaryBearer == "claude-renewed",
+                    $"Both callers must use renewed token (primary={primaryBearer}, secondary={secondaryBearer})");
+                var persisted = store.State.Accounts.Single(a => a.Id == account.Id).Credential;
+                Check(persisted.AccessToken == "claude-renewed" && persisted.RefreshToken == "claude-refresh-2",
+                    "Persisted credential must match the single renewed token pair");
+            });
+        }
+
+        // If the stored credential is replaced concurrently while RefreshAsync is in flight,
+        // RenewAsync must return the newer credential without overwriting it.
+        {
+            var subDir = Path.Combine(dir, "concurrent-reauth");
+            Directory.CreateDirectory(subDir);
+            var store = new AccountStore(subDir);
+            var now = DateTimeOffset.Parse("2026-12-28T12:00:00Z");
+            var account = new Account(Guid.NewGuid(), ProviderKind.Claude, "Claude Reauth Race",
+                new Credential("claude-stale", "claude-refresh-stale", now.AddMinutes(1)));
+            store.Add(account);
+
+            var usageBearer = "";
+            using var api = new Api(new AsyncHandler((req, _) =>
+            {
+                var path = req.RequestUri!.AbsolutePath;
+                var pq = req.RequestUri.PathAndQuery;
+                if (req.RequestUri.Host == "platform.claude.com" && path == "/v1/oauth/token")
+                {
+                    store.UpdateCredential(account.Id, ProviderKind.Claude,
+                        new Credential("claude-reauthed", "claude-refresh-reauthed", now.AddHours(1)));
+                    return Task.FromResult(Ok("""{"access_token":"claude-from-stale-refresh","refresh_token":"claude-refresh-stale-2","expires_in":3600}"""));
+                }
+                if (pq.Contains("cedar_ember")) return Task.FromResult(Ok(ClaudeGrantsFixture));
+                usageBearer = req.Headers.Authorization?.Parameter ?? "";
+                return Task.FromResult(Ok(ClaudeFixture));
+            }));
+
+            await SingleThreadedContext.RunAsync(async _ =>
+            {
+                var statuses = new ConcurrentDictionary<Guid, AccountStatus>();
+                var coordinator = new AccountRefreshCoordinator(
+                    store, new UsageService(api, () => now), new ProviderLogin(api), statuses, CancellationToken.None,
+                    (_, _) => { }, () => { }, clock: () => now);
+                await coordinator.RefreshAsync(force: true);
+
+                var persisted = store.State.Accounts.Single(a => a.Id == account.Id).Credential;
+                Check(persisted.AccessToken == "claude-reauthed" && persisted.RefreshToken == "claude-refresh-reauthed",
+                    "RenewAsync must not overwrite a credential replaced concurrently during refresh");
+                Check(usageBearer == "claude-reauthed",
+                    $"Refresh must use the newer reauthenticated token, saw {usageBearer}");
             });
         }
     }

@@ -9,6 +9,7 @@ internal sealed class AccountRefreshCoordinator
     private readonly ProviderLogin login;
     private readonly ConcurrentDictionary<Guid, AccountStatus> statuses;
     private readonly ConcurrentDictionary<Guid, CancellationTokenSource> activeRequests = new();
+    private readonly ConcurrentDictionary<Guid, SemaphoreSlim> renewLocks = new();
     private readonly CancellationToken lifetimeToken;
     private readonly Action<Account, UsageSnapshot> onNotify;
     private readonly Action onRender;
@@ -342,8 +343,30 @@ internal sealed class AccountRefreshCoordinator
 
     private async Task<Credential> RenewAsync(Account account, CancellationToken ct)
     {
-        var credential = await login.RefreshAsync(account.Kind, account.Credential, ct).ConfigureAwait(false);
-        if (store.State.Accounts.Any(a => a.Id == account.Id)) store.UpdateCredential(account.Id, account.Kind, credential);
-        return credential;
+        var gate = renewLocks.GetOrAdd(account.Id, static _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var current = store.State.Accounts.FirstOrDefault(a => a.Id == account.Id);
+            if (current is null) return account.Credential;
+            if (!CredentialsMatch(current.Credential, account.Credential)) return current.Credential;
+
+            var credential = await login.RefreshAsync(current.Kind, current.Credential, ct).ConfigureAwait(false);
+
+            var latest = store.State.Accounts.FirstOrDefault(a => a.Id == account.Id);
+            if (latest is null) return credential;
+            if (!CredentialsMatch(latest.Credential, current.Credential)) return latest.Credential;
+
+            store.UpdateCredential(account.Id, current.Kind, credential);
+            return credential;
+        }
+        finally
+        {
+            gate.Release();
+        }
     }
+
+    private static bool CredentialsMatch(Credential a, Credential b) =>
+        string.Equals(a.AccessToken, b.AccessToken, StringComparison.Ordinal)
+        && string.Equals(a.RefreshToken, b.RefreshToken, StringComparison.Ordinal);
 }
