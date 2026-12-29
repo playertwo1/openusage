@@ -132,7 +132,7 @@ public static class OpenCodeChecks
                 }
                 statusStarted.TrySetResult();
                 await usageStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
-                return Json(HttpStatusCode.OK, """{"plan":"go"}""");
+                return Json(HttpStatusCode.OK, """{"product":"go"}""");
             }));
             var snapshot = await new UsageService(api).FetchAsync(ProviderKind.OpenCode, Console());
             Check(snapshot.Plan == "Go" && snapshot.Metrics.Count == 3, "OpenCode Console usage and plan status must overlap in flight");
@@ -154,7 +154,7 @@ public static class OpenCodeChecks
                     statusCanceled.TrySetResult();
                     throw;
                 }
-                return Json(HttpStatusCode.OK, """{"plan":"go"}""");
+                return Json(HttpStatusCode.OK, """{"product":"go"}""");
             }));
             try { await new UsageService(api).FetchAsync(ProviderKind.OpenCode, Console()); }
             catch (ProviderException ex) when (ex.StatusCode == 401) { }
