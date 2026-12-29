@@ -61,14 +61,20 @@ private struct ProviderChoiceStep: View {
         }
         .listStyle(.inset)
         .scrollContentBackground(.hidden)
-        .scrollDisabled(true)
         .background(Theme.cardFill, in: .rect(cornerRadius: 10))
-        .frame(height: CGFloat(ProviderKind.allCases.count) * 28 + 20)
+        .frame(
+            minHeight: 200,
+            idealHeight: min(CGFloat(ProviderKind.allCases.count) * 28 + 20, 340),
+            maxHeight: 340
+        )
         .padding(.horizontal, 20)
         .focused($isListFocused)
-        .contextMenu(forSelectionType: ProviderKind.self, menu: { _ in }, primaryAction: { providers in
-            if let provider = providers.first { flow.choose(provider) }
-        })
+        .contextMenu(
+            forSelectionType: ProviderKind.self, menu: { _ in },
+            primaryAction: { providers in
+                if let provider = providers.first { flow.choose(provider) }
+            }
+        )
         .onAppear { isListFocused = true }
         HStack {
             Spacer()
@@ -83,6 +89,10 @@ private struct BrowserSignInStep: View {
     @Bindable var flow: AddAccountFlow
     let provider: ProviderKind
     let cancel: () -> Void
+    @FocusState private var isCodeFieldFocused: Bool
+    @State private var copied = false
+    @State private var copyResetTask: Task<Void, Never>?
+    @Environment(\.reduceAnimations) private var reduceAnimations
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -101,6 +111,10 @@ private struct BrowserSignInStep: View {
         }
         .overlay(alignment: .topTrailing) {
             CloseButton(action: cancel)
+        }
+        .onDisappear {
+            copyResetTask?.cancel()
+            copyResetTask = nil
         }
     }
 
@@ -137,6 +151,7 @@ private struct BrowserSignInStep: View {
         Form {
             Section {
                 TextField("Code", text: $flow.pastedCode, prompt: Text("Paste code"))
+                    .focused($isCodeFieldFocused)
                     .onSubmit { flow.submitCode() }
                     .disabled(flow.isCodeSubmitted)
             } footer: {
@@ -146,13 +161,30 @@ private struct BrowserSignInStep: View {
             }
         }
         .inlineGroupedForm()
+        .onAppear { isCodeFieldFocused = true }
     }
 
-    private var secondaryAction: SheetAction {
+    private var secondaryAction: SheetAction? {
+        if flow.errorMessage != nil { return nil }
         switch flow.prompt {
-        case .browser(let url, _): SheetAction(title: "Copy Link") { copy(url.absoluteString) }
-        case .deviceCode(let userCode, _): SheetAction(title: "Copy Code") { copy(userCode) }
-        case nil: SheetAction(title: "Copy Link", isDisabled: true) {}
+        case .browser(let url, _):
+            return SheetAction(
+                title: copied ? "Copied" : "Copy Link",
+                systemImage: copied ? "checkmark" : nil,
+                tint: copied ? .green : nil
+            ) {
+                copyWithFeedback(url.absoluteString, announcement: "Link copied")
+            }
+        case .deviceCode(let userCode, _):
+            return SheetAction(
+                title: copied ? "Copied" : "Copy Code",
+                systemImage: copied ? "checkmark" : nil,
+                tint: copied ? .green : nil
+            ) {
+                copyWithFeedback(userCode, announcement: "Code copied")
+            }
+        case nil:
+            return SheetAction(title: "Copy Link", isDisabled: true) {}
         }
     }
 
@@ -165,13 +197,39 @@ private struct BrowserSignInStep: View {
         }
         return SheetAction(title: "Open Browser", isDisabled: flow.prompt == nil) { flow.openBrowser() }
     }
+
+    private func copyWithFeedback(_ value: String, announcement: String) {
+        copy(value)
+        withAnimation(reduceAnimations ? nil : Motion.spring) { copied = true }
+        NSAccessibility.post(
+            element: NSApp as Any,
+            notification: .announcementRequested,
+            userInfo: [
+                .announcement: announcement,
+                .priority: NSAccessibilityPriorityLevel.medium.rawValue,
+            ]
+        )
+        copyResetTask?.cancel()
+        copyResetTask = Task {
+            try? await Task.sleep(for: .seconds(1.4))
+            guard !Task.isCancelled else { return }
+            withAnimation(reduceAnimations ? nil : .easeOut(duration: 0.18)) { copied = false }
+        }
+    }
 }
 
 private struct APIKeyStep: View {
+    private enum Field {
+        case apiKey
+        case accountName
+    }
+
     @Bindable var flow: AddAccountFlow
     let provider: ProviderKind
     let keyPage: URL
     let cancel: () -> Void
+    @FocusState private var focusedField: Field?
+    @State private var isKeyRevealed = false
 
     var body: some View {
         SheetHeader(
@@ -182,10 +240,37 @@ private struct APIKeyStep: View {
         )
         Form {
             Section {
-                SecureField("API Key", text: $flow.apiKey, prompt: Text("Required"))
+                HStack(spacing: 6) {
+                    Group {
+                        if isKeyRevealed {
+                            TextField("API Key", text: $flow.apiKey, prompt: Text("Required"))
+                        } else {
+                            SecureField("API Key", text: $flow.apiKey, prompt: Text("Required"))
+                        }
+                    }
+                    .focused($focusedField, equals: .apiKey)
                     .onSubmit { flow.addKey() }
+                    .disabled(flow.isWorking)
+
+                    Button {
+                        let wasFocused = focusedField == .apiKey
+                        isKeyRevealed.toggle()
+                        if wasFocused {
+                            focusedField = .apiKey
+                        }
+                    } label: {
+                        Image(systemName: isKeyRevealed ? "eye.slash" : "eye")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(flow.isWorking)
+                    .accessibilityLabel(isKeyRevealed ? "Hide API Key" : "Reveal API Key")
+                }
                 TextField("Name", text: $flow.accountName, prompt: Text(provider.displayName))
+                    .focused($focusedField, equals: .accountName)
                     .onSubmit { flow.addKey() }
+                    .disabled(flow.isWorking)
             } footer: {
                 if let errorMessage = flow.errorMessage {
                     ErrorText(errorMessage)
@@ -193,11 +278,24 @@ private struct APIKeyStep: View {
             }
         }
         .inlineGroupedForm()
+        .onAppear { focusedField = .apiKey }
         SheetButtons(
             secondary: SheetAction(title: "Cancel", shortcut: .cancelAction, action: cancel),
             primary: SheetAction(title: "Add Account", isDisabled: !flow.canAddKey) { flow.addKey() }
         )
-        .padding(.bottom, 20)
+        .padding(.bottom, flow.isWorking ? 0 : 20)
+        if flow.isWorking {
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("Validating key…")
+                    .foregroundStyle(.secondary)
+            }
+            .font(.callout)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 12)
+            .padding([.horizontal, .bottom], 20)
+        }
     }
 }
 
@@ -233,19 +331,23 @@ private struct SheetHeader: View {
 
 private struct SheetAction {
     let title: String
+    var systemImage: String? = nil
+    var tint: Color? = nil
     var isDisabled = false
     var shortcut: KeyboardShortcut?
     let action: () -> Void
 }
 
 private struct SheetButtons: View {
-    let secondary: SheetAction
+    let secondary: SheetAction?
     let primary: SheetAction
 
     var body: some View {
         HStack {
-            button(secondary, shortcut: secondary.shortcut)
-                .buttonStyle(.bordered)
+            if let secondary {
+                button(secondary, shortcut: secondary.shortcut)
+                    .buttonStyle(.bordered)
+            }
             button(primary, shortcut: primary.shortcut ?? .defaultAction)
                 .buttonStyle(.borderedProminent)
         }
@@ -254,7 +356,15 @@ private struct SheetButtons: View {
 
     private func button(_ action: SheetAction, shortcut: KeyboardShortcut?) -> some View {
         Button(action: action.action) {
-            Text(action.title).frame(maxWidth: .infinity)
+            HStack(spacing: 4) {
+                if let systemImage = action.systemImage {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(action.tint ?? .primary)
+                }
+                Text(action.title)
+            }
+            .frame(maxWidth: .infinity)
         }
         .keyboardShortcut(shortcut)
         .disabled(action.isDisabled)

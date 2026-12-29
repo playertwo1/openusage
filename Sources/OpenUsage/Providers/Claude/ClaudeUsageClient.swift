@@ -6,15 +6,16 @@ extension ClaudeLogin {
             "grant_type": "refresh_token",
             "refresh_token": refreshToken,
             "client_id": clientID,
-            "scope": scopes
+            "scope": scopes,
         ]
-        let response = try await http.send(HTTPRequest(
-            method: "POST",
-            url: tokenURL,
-            headers: ["Content-Type": "application/json"],
-            body: try JSONSerialization.data(withJSONObject: body),
-            timeout: 15
-        ))
+        let response = try await http.send(
+            HTTPRequest(
+                method: "POST",
+                url: tokenURL,
+                headers: ["Content-Type": "application/json"],
+                body: try JSONSerialization.data(withJSONObject: body),
+                timeout: 15
+            ))
         if ProviderError.refusedGrant(response) { throw ProviderError.signInExpired(.claude) }
         guard (200..<300).contains(response.statusCode) else { throw ProviderError.failed(response) }
         return try JSONDecoder().decode(OAuthTokenResponse.self, from: response.body).grant(now: now)
@@ -84,15 +85,16 @@ struct ClaudeUsageClient: Sendable {
         accessToken: String, organizationUUID: String, grantID: String, requestID: String
     ) async throws -> HTTPResponse {
         let body = try JSONSerialization.data(withJSONObject: [
-            "program": "cedar_ember", "grant_id": grantID, "request_id": requestID
+            "program": "cedar_ember", "grant_id": grantID, "request_id": requestID,
         ])
-        return try await httpClient.send(HTTPRequest(
-            method: "POST",
-            url: Self.resetClaimURL(organizationUUID: organizationUUID),
-            headers: Self.claudeCodeHeaders(accessToken),
-            body: body,
-            timeout: 25
-        ))
+        return try await httpClient.send(
+            HTTPRequest(
+                method: "POST",
+                url: Self.resetClaimURL(organizationUUID: organizationUUID),
+                headers: Self.claudeCodeHeaders(accessToken),
+                body: body,
+                timeout: 25
+            ))
     }
 
     static func resetClaimURL(organizationUUID: String) -> URL {
@@ -108,7 +110,7 @@ struct ClaudeUsageClient: Sendable {
             "Accept": "application/json",
             "Content-Type": "application/json",
             "anthropic-beta": "oauth-2025-04-20",
-            "User-Agent": "claude-cli/\(claudeCodeVersion) (external, cli)"
+            "User-Agent": "claude-cli/\(claudeCodeVersion) (external, cli)",
         ]
     }
 
@@ -117,16 +119,17 @@ struct ClaudeUsageClient: Sendable {
 
     func fetchProfile(accessToken: String) async throws -> HTTPResponse {
         do {
-            return try await httpClient.send(HTTPRequest(
-                method: "GET",
-                url: Self.profileURL,
-                headers: [
-                    "Authorization": "Bearer \(accessToken.trimmingCharacters(in: .whitespacesAndNewlines))",
-                    "Accept": "application/json",
-                    "anthropic-beta": "oauth-2025-04-20"
-                ],
-                timeout: 10
-            ))
+            return try await httpClient.send(
+                HTTPRequest(
+                    method: "GET",
+                    url: Self.profileURL,
+                    headers: [
+                        "Authorization": "Bearer \(accessToken.trimmingCharacters(in: .whitespacesAndNewlines))",
+                        "Accept": "application/json",
+                        "anthropic-beta": "oauth-2025-04-20",
+                    ],
+                    timeout: 10
+                ))
         } catch {
             throw ProviderError.connectionFailed
         }

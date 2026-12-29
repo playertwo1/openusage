@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import OpenUsage
 
 /// Anthropic budgets its usage endpoint per account and answers a reset-grants read sent right after a
@@ -19,7 +20,7 @@ final class ClaudeRequestCadenceTests: XCTestCase {
         await store.refreshAll()
         XCTAssertEqual(kinds(http), ["usage"])
 
-        clock.set(Self.start.addingTimeInterval(RefreshSetting.interval / 2))
+        clock.set(Self.start.addingTimeInterval(RefreshSetting.defaultInterval / 2))
         await store.refreshHourlyReads()
         XCTAssertEqual(kinds(http), ["usage", "profile", "grants"])
         let snapshot = try XCTUnwrap(store.snapshots[runtime.provider.id])
@@ -35,12 +36,12 @@ final class ClaudeRequestCadenceTests: XCTestCase {
         for minutes in stride(from: 0, to: 60, by: 5) {
             clock.set(Self.start.addingTimeInterval(TimeInterval(minutes) * 60))
             let snapshot = try await runtime.refresh().get()
-            clock.set(clock.now.addingTimeInterval(RefreshSetting.interval / 2))
+            clock.set(clock.now.addingTimeInterval(RefreshSetting.defaultInterval / 2))
             _ = await runtime.refreshHourlyReads(of: snapshot)
         }
         XCTAssertEqual(kinds(http).filter { $0 != "usage" }, ["profile", "grants"])
 
-        clock.set(Self.start.addingTimeInterval(RefreshSetting.interval / 2 + RefreshSetting.secondaryReadInterval))
+        clock.set(Self.start.addingTimeInterval(RefreshSetting.defaultInterval / 2 + RefreshSetting.secondaryReadInterval))
         _ = await runtime.refreshHourlyReads(of: try await runtime.refresh().get())
         XCTAssertEqual(kinds(http).filter { $0 != "usage" }, ["profile", "grants", "profile", "grants"])
     }
@@ -64,27 +65,32 @@ final class ClaudeRequestCadenceTests: XCTestCase {
 
     func testA429OnTheGrantsReadHoldsEveryRequestToTheLogin() async throws {
         let clock = TestClock(Self.start)
-        let http = Self.anthropic(grants: { HTTPResponse(statusCode: 429, headers: ["retry-after": "3000"], body: Data()) })
+        let http = Self.anthropic(grants: {
+            HTTPResponse(statusCode: 429, headers: ["retry-after": "3000"], body: Data())
+        })
         let runtime = try makeRuntime(http: http, clock: clock)
 
         _ = await runtime.refreshHourlyReads(of: try await runtime.refresh().get())
-        clock.set(Self.start.addingTimeInterval(RefreshSetting.interval))
+        clock.set(Self.start.addingTimeInterval(RefreshSetting.defaultInterval))
         let gated = await runtime.refresh()
 
         XCTAssertEqual(kinds(http), ["usage", "profile", "grants"])
-        XCTAssertEqual(gated.failure?.kind, .rateLimited(retryAfter: 3000 - RefreshSetting.interval))
+        XCTAssertEqual(gated.failure?.kind, .rateLimited(retryAfter: 3000 - RefreshSetting.defaultInterval))
     }
 
     func testTheWindowHoldsAcrossARelaunch() async throws {
         let clock = TestClock(Self.start)
         let defaults = isolatedDefaults()
-        let http = RoutingHTTPClient { _ in HTTPResponse(statusCode: 429, headers: ["retry-after": "1800"], body: Data()) }
+        let http = RoutingHTTPClient { _ in
+            HTTPResponse(statusCode: 429, headers: ["retry-after": "1800"], body: Data())
+        }
         let account = Account(kind: .claude, label: "Work")
         let vault = InMemoryCredentialVault()
         try vault.save(.oauth(OAuthTokens(accessToken: "token-a")), for: account.id)
         func launch() -> WidgetDataStore {
             let runtime = AccountProviderRuntime(
-                account: account, vault: vault, http: http, now: { clock.now }, claudeSessions: ClaudeSessions(defaults: defaults)
+                account: account, vault: vault, http: http, now: { clock.now },
+                claudeSessions: ClaudeSessions(defaults: defaults)
             )
             return WidgetDataStore.forTesting([runtime], defaults: defaults, now: { clock.now })
         }
@@ -113,8 +119,11 @@ final class ClaudeRequestCadenceTests: XCTestCase {
         let runtimes = try ["Work", "Again"].map { label in
             let account = Account(kind: .claude, label: label)
             let vault = InMemoryCredentialVault()
-            try vault.save(.oauth(OAuthTokens(accessToken: "token-\(label)", extras: [OAuthTokens.identityKey: "acct/org"])), for: account.id)
-            return AccountProviderRuntime(account: account, vault: vault, http: http, now: { clock.now }, claudeSessions: sessions)
+            try vault.save(
+                .oauth(OAuthTokens(accessToken: "token-\(label)", extras: [OAuthTokens.identityKey: "acct/org"])),
+                for: account.id)
+            return AccountProviderRuntime(
+                account: account, vault: vault, http: http, now: { clock.now }, claudeSessions: sessions)
         }
         let store = WidgetDataStore.forTesting(runtimes, defaults: isolatedDefaults(), now: { clock.now })
 
@@ -122,7 +131,9 @@ final class ClaudeRequestCadenceTests: XCTestCase {
 
         XCTAssertEqual(http.requests.count, 1)
         for runtime in runtimes {
-            XCTAssertEqual(store.snapshots[runtime.provider.id]?.line(label: "Session"), .percent("Session", 42, resetsAt: Self.farFuture, periodMs: MetricPeriod.sessionMs))
+            XCTAssertEqual(
+                store.snapshots[runtime.provider.id]?.line(label: "Session"),
+                .percent("Session", 42, resetsAt: Self.farFuture, periodMs: MetricPeriod.sessionMs))
         }
     }
 
@@ -152,10 +163,11 @@ final class ClaudeRequestCadenceTests: XCTestCase {
         await store.refreshHourlyReads()
         let pauses = TestSwitch<[Duration]>([])
         let refreshed = expectation(description: "the post-claim refresh")
-        var service = try XCTUnwrap(runtime.resetClaimService {
-            defer { refreshed.fulfill() }
-            return await store.refresh(providerID: runtime.provider.id, force: true)
-        })
+        var service = try XCTUnwrap(
+            runtime.resetClaimService {
+                defer { refreshed.fulfill() }
+                return await store.refresh(providerID: runtime.provider.id, force: true)
+            })
         service.pause = { pauses.value.append($0) }
         let sentBefore = http.requests.count
 
@@ -194,7 +206,7 @@ final class ClaudeRequestCadenceTests: XCTestCase {
         down.value = true
         clock.set(Self.start.addingTimeInterval(RefreshSetting.secondaryReadInterval))
         let failed = await runtime.refreshHourlyReads(of: try await runtime.refresh().get())
-        clock.set(clock.now.addingTimeInterval(RefreshSetting.interval))
+        clock.set(clock.now.addingTimeInterval(RefreshSetting.defaultInterval))
         let next = await runtime.refreshHourlyReads(of: try await runtime.refresh().get())
 
         let shown = try await runtime.refresh().get()
@@ -208,7 +220,9 @@ final class ClaudeRequestCadenceTests: XCTestCase {
     func testEachLoginReadsItsOwnGrants() async throws {
         let clock = TestClock(Self.start)
         let http = RoutingHTTPClient { request in
-            guard request.url.path == "/api/oauth/usage" else { return HTTPResponse(statusCode: 404, headers: [:], body: Data()) }
+            guard request.url.path == "/api/oauth/usage" else {
+                return HTTPResponse(statusCode: 404, headers: [:], body: Data())
+            }
             guard request.isClaudeResetGrantsCheck else { return Self.usage() }
             return Self.grants(resetsLeft: request.headers["Authorization"] == "Bearer token-a" ? 1 : 2)
         }
@@ -217,12 +231,14 @@ final class ClaudeRequestCadenceTests: XCTestCase {
             let account = Account(kind: .claude, label: token)
             let vault = InMemoryCredentialVault()
             try vault.save(.oauth(OAuthTokens(accessToken: token)), for: account.id)
-            return AccountProviderRuntime(account: account, vault: vault, http: http, now: { clock.now }, claudeSessions: sessions)
+            return AccountProviderRuntime(
+                account: account, vault: vault, http: http, now: { clock.now }, claudeSessions: sessions)
         }
 
         var rows: [Double?] = []
         for runtime in runtimes {
-            rows.append(resetsAvailable(await runtime.refreshHourlyReads(of: try await runtime.refresh().get())?.lines ?? []))
+            rows.append(
+                resetsAvailable(await runtime.refreshHourlyReads(of: try await runtime.refresh().get())?.lines ?? []))
         }
 
         XCTAssertEqual(rows, [1, 2])
@@ -252,7 +268,8 @@ final class ClaudeRequestCadenceTests: XCTestCase {
     }
 
     private func resetsAvailable(_ lines: [MetricLine]) -> Double? {
-        guard case .values(_, let values, _) = lines.first(where: { $0.label == ClaudeResetGrantStatus.lineLabel }) else {
+        guard case .values(_, let values, _) = lines.first(where: { $0.label == ClaudeResetGrantStatus.lineLabel })
+        else {
             return nil
         }
         return values.first?.number
@@ -267,7 +284,9 @@ final class ClaudeRequestCadenceTests: XCTestCase {
             case "/api/oauth/usage":
                 return request.isClaudeResetGrantsCheck ? grants() : usage()
             case "/api/oauth/profile":
-                return json(#"{"account":{"uuid":"acct"},"organization":{"uuid":"\#(orgUUID)","organization_type":"claude_max"}}"#)
+                return json(
+                    #"{"account":{"uuid":"acct"},"organization":{"uuid":"\#(orgUUID)","organization_type":"claude_max"}}"#
+                )
             case "/api/organizations/\(orgUUID)/reset_rate_limits":
                 return claim()
             default:
@@ -282,7 +301,9 @@ final class ClaudeRequestCadenceTests: XCTestCase {
 
     private nonisolated static func grants(resetsLeft: Int, endsAt: Date? = nil) -> HTTPResponse {
         let endsAtJSON = endsAt.map { "\"\(OpenUsageISO8601.string(from: $0))\"" } ?? "null"
-        return json(#"{"cedar_ember":{"eligible":true,"grants":[{"id":"g","resets_left":\#(resetsLeft),"ends_at":\#(endsAtJSON)}],"next_grant_id":"g"}}"#)
+        return json(
+            #"{"cedar_ember":{"eligible":true,"grants":[{"id":"g","resets_left":\#(resetsLeft),"ends_at":\#(endsAtJSON)}],"next_grant_id":"g"}}"#
+        )
     }
 
     private nonisolated static func json(_ text: String) -> HTTPResponse {

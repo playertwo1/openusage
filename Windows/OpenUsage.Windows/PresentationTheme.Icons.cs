@@ -57,6 +57,8 @@ public static partial class PresentationTheme
                 "minus" => ("M5,12 L19,12", false),
                 "more" => ("M5,12 L5.01,12 M12,12 L12.01,12 M19,12 L19.01,12", false),
                 "lock" => ("M7,10 L7,7 A5,5 0 0 1 17,7 L17,10 M5,10 L19,10 L19,21 L5,21 Z M12,14 L12,17", false),
+                "eye" => ("M2,12 C4.5,7 8,5 12,5 C16,5 19.5,7 22,12 C19.5,17 16,19 12,19 C8,19 4.5,17 2,12 Z M12,9 A3,3 0 1 0 12,15 A3,3 0 1 0 12,9", false),
+                "eye-off" => ("M3,3 L21,21 M10.6,10.6 A3,3 0 0 0 13.4,13.4 M9.9,5.2 A10.5,10.5 0 0 1 12,5 C16,5 19.5,7 22,12 C21.1,13.9 20,15.4 18.7,16.5 M6.5,6.5 C4.6,7.8 3.1,9.7 2,12 C4.5,17 8,19 12,19 C13.5,19 14.9,18.7 16.2,18.1", false),
                 _ => throw new ArgumentException($"Unknown Icon: {name}", nameof(name))
             };
             var geometry = Geometry.Parse(data);

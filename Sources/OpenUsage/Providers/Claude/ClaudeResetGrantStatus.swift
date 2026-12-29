@@ -17,18 +17,19 @@ struct ClaudeResetGrantStatus: Equatable, Sendable {
         var grants: [Grant] = []
         for entry in object["grants"] as? [Any] ?? [] {
             guard let grant = entry as? [String: Any],
-                  let id = grant["id"] as? String, !id.isEmpty,
-                  let left = ProviderParse.number(grant["resets_left"]), left.isFinite
+                let id = grant["id"] as? String, !id.isEmpty,
+                let left = ProviderParse.number(grant["resets_left"]), left.isFinite
             else {
                 AppLog.warn(LogTag.plugin("claude"), "reset grants block has a malformed grant; ignoring the block")
                 return nil
             }
-            grants.append(Grant(
-                id: id,
-                resetsLeft: max(0, Int(left.rounded(.down))),
-                endsAt: ClaudeUsageMapper.resetDate(grant["ends_at"]),
-                clears: grant["clears"] as? [String] ?? []
-            ))
+            grants.append(
+                Grant(
+                    id: id,
+                    resetsLeft: max(0, Int(left.rounded(.down))),
+                    endsAt: ClaudeUsageMapper.resetDate(grant["ends_at"]),
+                    clears: grant["clears"] as? [String] ?? []
+                ))
         }
         let nextGrantID = (object["next_grant_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         return ClaudeResetGrantStatus(

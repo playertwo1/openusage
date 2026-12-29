@@ -5,16 +5,21 @@ plugins {
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.roborazzi)
+    id("openusage.kotlin.android")
 }
 
-val keystoreProps = Properties().apply {
-    val propsFile = rootProject.file("keystore.properties")
-    if (propsFile.isFile) {
-        propsFile.inputStream().use { load(it) }
+val keystoreProps =
+    Properties().apply {
+        val propsFile = rootProject.file("keystore.properties")
+        if (propsFile.isFile) {
+            propsFile.inputStream().use { load(it) }
+        }
     }
-}
 
-fun signingProp(propKey: String, envKey: String): String? =
+fun signingProp(
+    propKey: String,
+    envKey: String,
+): String? =
     keystoreProps.getProperty(propKey)?.takeIf { it.isNotBlank() }
         ?: System.getenv(envKey)?.takeIf { it.isNotBlank() }
 
@@ -34,10 +39,11 @@ android {
     val releaseStorePassword = signingProp("storePassword", "OPENUSAGE_ANDROID_STORE_PASSWORD")
     val releaseKeyAlias = signingProp("keyAlias", "OPENUSAGE_ANDROID_KEY_ALIAS")
     val releaseKeyPassword = signingProp("keyPassword", "OPENUSAGE_ANDROID_KEY_PASSWORD")
-    val hasReleaseSigning = releaseStoreFile?.isFile == true &&
-        !releaseStorePassword.isNullOrBlank() &&
-        !releaseKeyAlias.isNullOrBlank() &&
-        !releaseKeyPassword.isNullOrBlank()
+    val hasReleaseSigning =
+        releaseStoreFile?.isFile == true &&
+            !releaseStorePassword.isNullOrBlank() &&
+            !releaseKeyAlias.isNullOrBlank() &&
+            !releaseKeyPassword.isNullOrBlank()
 
     signingConfigs {
         if (hasReleaseSigning) {
@@ -69,12 +75,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlin {
-        compilerOptions {
-            jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
-        }
-    }
-
     buildFeatures {
         compose = true
         buildConfig = true
@@ -96,11 +96,6 @@ android {
         }
     }
 
-    lint {
-        abortOnError = true
-        checkReleaseBuilds = false
-    }
-
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -109,7 +104,7 @@ android {
 }
 
 dependencies {
-    implementation("com.openusage.ui:shared-ui")
+    implementation(libs.openusage.shared.ui)
 
     val composeBom = platform(libs.androidx.compose.bom)
     implementation(composeBom)

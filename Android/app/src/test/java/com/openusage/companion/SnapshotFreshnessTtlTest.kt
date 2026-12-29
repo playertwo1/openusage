@@ -28,7 +28,6 @@ import java.time.Instant
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class SnapshotFreshnessTtlTest {
-
     private fun buildSnapshotJson(
         ttlProperty: String? = null,
         observedAt: String = "2026-12-01T12:15:00Z",
@@ -37,31 +36,31 @@ class SnapshotFreshnessTtlTest {
     ): String {
         val ttlLine = if (ttlProperty != null) "\"staleTtlSeconds\": $ttlProperty," else ""
         return """
-        {
-          "schemaVersion": 1,
-          "generatedAt": "2026-12-01T12:40:00Z",
-          $ttlLine
-          "accounts": [
             {
-              "accountId": "acc-1",
-              "provider": "claude",
-              "label": "Conta 1",
-              "limits": [
+              "schemaVersion": 1,
+              "generatedAt": "2026-12-01T12:40:00Z",
+              $ttlLine
+              "accounts": [
                 {
-                  "metricId": "session",
-                  "kind": "session",
-                  "label": "Session",
-                  "usedPercent": $usedPercent,
-                  "observedAt": "$observedAt",
-                  "resetsAt": "2026-12-01T16:00:00Z",
-                  "windowId": "session:20261201T1600Z",
-                  "status": "$status"
+                  "accountId": "acc-1",
+                  "provider": "claude",
+                  "label": "Conta 1",
+                  "limits": [
+                    {
+                      "metricId": "session",
+                      "kind": "session",
+                      "label": "Session",
+                      "usedPercent": $usedPercent,
+                      "observedAt": "$observedAt",
+                      "resetsAt": "2026-12-01T16:00:00Z",
+                      "windowId": "session:20261201T1600Z",
+                      "status": "$status"
+                    }
+                  ]
                 }
               ]
             }
-          ]
-        }
-        """.trimIndent()
+            """.trimIndent()
     }
 
     @Test
@@ -100,16 +99,41 @@ class SnapshotFreshnessTtlTest {
 
     @Test
     fun serializationAndTemporalRetractionPreserveFreshnessTtl() {
-        val thirtyMin = (SnapshotParser.parse(buildSnapshotJson(ttlProperty = "2100")) as SnapshotParseResult.Success).snapshot
-        val reparsedThirty = (SnapshotParser.parse(SnapshotParser.serialize(thirtyMin)) as SnapshotParseResult.Success).snapshot
+        val thirtyMin =
+            (
+                SnapshotParser.parse(
+                    buildSnapshotJson(ttlProperty = "2100"),
+                ) as SnapshotParseResult.Success
+            ).snapshot
+        val reparsedThirty =
+            (
+                SnapshotParser.parse(
+                    SnapshotParser.serialize(thirtyMin),
+                ) as SnapshotParseResult.Success
+            ).snapshot
         assertEquals(thirtyMin, reparsedThirty)
 
-        val manual = (SnapshotParser.parse(buildSnapshotJson(ttlProperty = "null")) as SnapshotParseResult.Success).snapshot
-        val reparsedManual = (SnapshotParser.parse(SnapshotParser.serialize(manual)) as SnapshotParseResult.Success).snapshot
+        val manual =
+            (
+                SnapshotParser.parse(
+                    buildSnapshotJson(ttlProperty = "null"),
+                ) as SnapshotParseResult.Success
+            ).snapshot
+        val reparsedManual =
+            (
+                SnapshotParser.parse(
+                    SnapshotParser.serialize(manual),
+                ) as SnapshotParseResult.Success
+            ).snapshot
         assertEquals(manual, reparsedManual)
         assertNull(reparsedManual.effectiveTtl())
 
-        val omitted = (SnapshotParser.parse(buildSnapshotJson(ttlProperty = null)) as SnapshotParseResult.Success).snapshot
+        val omitted =
+            (
+                SnapshotParser.parse(
+                    buildSnapshotJson(ttlProperty = null),
+                ) as SnapshotParseResult.Success
+            ).snapshot
         val serializedOmitted = SnapshotParser.serialize(omitted)
         assertFalse(serializedOmitted.contains("staleTtlSeconds"))
         assertEquals(omitted, (SnapshotParser.parse(serializedOmitted) as SnapshotParseResult.Success).snapshot)
@@ -122,29 +146,41 @@ class SnapshotFreshnessTtlTest {
     @Test
     fun effectiveStatusHonorsFixedAndNullTtlWhileEnforcingSafetyChecks() {
         val now = Instant.parse("2026-12-01T12:40:00Z")
-        val limit25m = LimitSnapshot(
-            metricId = "session",
-            kind = LimitKind.SESSION,
-            label = "Session",
-            usedPercent = 85.0,
-            observedAt = now.minus(Duration.ofMinutes(25)),
-            resetsAt = now.plus(Duration.ofHours(3)),
-            windowId = "session:20261201T1540Z",
-            status = LimitStatus.CURRENT,
-        )
+        val limit25m =
+            LimitSnapshot(
+                metricId = "session",
+                kind = LimitKind.SESSION,
+                label = "Session",
+                usedPercent = 85.0,
+                observedAt = now.minus(Duration.ofMinutes(25)),
+                resetsAt = now.plus(Duration.ofHours(3)),
+                windowId = "session:20261201T1540Z",
+                status = LimitStatus.CURRENT,
+            )
 
         assertEquals(LimitStatus.STALE, limit25m.effectiveStatus(now, DEFAULT_SNAPSHOT_TTL, connectionOnline = true))
-        assertEquals(LimitStatus.CURRENT, limit25m.effectiveStatus(now, Duration.ofMinutes(35), connectionOnline = true))
+        assertEquals(
+            LimitStatus.CURRENT,
+            limit25m.effectiveStatus(now, Duration.ofMinutes(35), connectionOnline = true),
+        )
 
         val limit2h = limit25m.copy(observedAt = now.minus(Duration.ofHours(2)))
         assertEquals(LimitStatus.CURRENT, limit2h.effectiveStatus(now, ttl = null, connectionOnline = true))
 
         // Null TTL must still enforce offline, host STALE, UNAVAILABLE, and >60s future clock skew.
         assertEquals(LimitStatus.STALE, limit2h.effectiveStatus(now, ttl = null, connectionOnline = false))
-        assertEquals(LimitStatus.STALE, limit2h.copy(status = LimitStatus.STALE).effectiveStatus(now, ttl = null, connectionOnline = true))
+        assertEquals(
+            LimitStatus.STALE,
+            limit2h.copy(status = LimitStatus.STALE).effectiveStatus(now, ttl = null, connectionOnline = true),
+        )
         assertEquals(
             LimitStatus.UNAVAILABLE,
-            limit2h.copy(status = LimitStatus.UNAVAILABLE, usedPercent = null, observedAt = null).effectiveStatus(now, ttl = null, connectionOnline = true),
+            limit2h
+                .copy(
+                    status = LimitStatus.UNAVAILABLE,
+                    usedPercent = null,
+                    observedAt = null,
+                ).effectiveStatus(now, ttl = null, connectionOnline = true),
         )
         assertEquals(
             LimitStatus.STALE,
@@ -160,17 +196,21 @@ class SnapshotFreshnessTtlTest {
         val favorites = listOf(FavoriteMetricRef("acc-1", "session"))
 
         // 25-minute reading under 35-minute TTL -> CURRENT, emits REM_20 alert, widget not stale
-        val snap35m = (SnapshotParser.parse(
-            buildSnapshotJson(ttlProperty = "2100", observedAt = "2026-12-01T12:15:00Z", usedPercent = 85.0),
-        ) as SnapshotParseResult.Success).snapshot
-        val alert35m = AlertEvaluator.evaluatePure(
-            host = host,
-            snapshot = snap35m,
-            prefs = prefs,
-            now = now,
-            connectionOnline = true,
-            existingStates = emptyMap(),
-        )
+        val snap35m =
+            (
+                SnapshotParser.parse(
+                    buildSnapshotJson(ttlProperty = "2100", observedAt = "2026-12-01T12:15:00Z", usedPercent = 85.0),
+                ) as SnapshotParseResult.Success
+            ).snapshot
+        val alert35m =
+            AlertEvaluator.evaluatePure(
+                host = host,
+                snapshot = snap35m,
+                prefs = prefs,
+                now = now,
+                connectionOnline = true,
+                existingStates = emptyMap(),
+            )
         assertEquals(1, alert35m.emitted.size)
         assertEquals(AlertBand.REM_20, alert35m.emitted.single().band)
         val widget35m = CompanionWidgetStateMapper.buildEntries(snap35m, favorites, now)
@@ -178,17 +218,21 @@ class SnapshotFreshnessTtlTest {
         assertFalse(widget35m.single().isStale)
 
         // 2-hour reading under null manual TTL -> CURRENT, emits REM_20 alert, widget not stale
-        val snapManual = (SnapshotParser.parse(
-            buildSnapshotJson(ttlProperty = "null", observedAt = "2026-12-01T10:40:00Z", usedPercent = 85.0),
-        ) as SnapshotParseResult.Success).snapshot
-        val alertManual = AlertEvaluator.evaluatePure(
-            host = host,
-            snapshot = snapManual,
-            prefs = prefs,
-            now = now,
-            connectionOnline = true,
-            existingStates = emptyMap(),
-        )
+        val snapManual =
+            (
+                SnapshotParser.parse(
+                    buildSnapshotJson(ttlProperty = "null", observedAt = "2026-12-01T10:40:00Z", usedPercent = 85.0),
+                ) as SnapshotParseResult.Success
+            ).snapshot
+        val alertManual =
+            AlertEvaluator.evaluatePure(
+                host = host,
+                snapshot = snapManual,
+                prefs = prefs,
+                now = now,
+                connectionOnline = true,
+                existingStates = emptyMap(),
+            )
         assertEquals(1, alertManual.emitted.size)
         assertEquals(AlertBand.REM_20, alertManual.emitted.single().band)
         val widgetManual = CompanionWidgetStateMapper.buildEntries(snapManual, favorites, now)
@@ -196,17 +240,21 @@ class SnapshotFreshnessTtlTest {
         assertFalse(widgetManual.single().isStale)
 
         // 25-minute reading with omitted TTL (default 20m) -> STALE, no alert, widget stale
-        val snapDefault = (SnapshotParser.parse(
-            buildSnapshotJson(ttlProperty = null, observedAt = "2026-12-01T12:15:00Z", usedPercent = 85.0),
-        ) as SnapshotParseResult.Success).snapshot
-        val alertDefault = AlertEvaluator.evaluatePure(
-            host = host,
-            snapshot = snapDefault,
-            prefs = prefs,
-            now = now,
-            connectionOnline = true,
-            existingStates = emptyMap(),
-        )
+        val snapDefault =
+            (
+                SnapshotParser.parse(
+                    buildSnapshotJson(ttlProperty = null, observedAt = "2026-12-01T12:15:00Z", usedPercent = 85.0),
+                ) as SnapshotParseResult.Success
+            ).snapshot
+        val alertDefault =
+            AlertEvaluator.evaluatePure(
+                host = host,
+                snapshot = snapDefault,
+                prefs = prefs,
+                now = now,
+                connectionOnline = true,
+                existingStates = emptyMap(),
+            )
         assertTrue(alertDefault.emitted.isEmpty())
         val widgetDefault = CompanionWidgetStateMapper.buildEntries(snapDefault, favorites, now)
         assertTrue(widgetDefault.single().isStale)

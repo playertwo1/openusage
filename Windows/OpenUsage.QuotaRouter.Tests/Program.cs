@@ -1018,5 +1018,95 @@ await Test("BridgeClient.GetSnapshotWithFallbackAsync: reutiliza uma instância 
     }
 });
 
+await Test("BridgeSnapshotFetcher: outage duplo reseta preferLan imediatamente e Dispose libera apenas cliente próprio", async () =>
+{
+    var cfg = new RouterConfig
+    {
+        BridgeUrl = "http://127.0.0.1:18736",
+        HostId = "host-failover",
+        LanPort = 18737,
+        LanFallback = true
+    };
+    var order = new List<string>();
+    var httpDown = true;
+    var lanDown = false;
+    using var fetcher = new BridgeSnapshotFetcher(
+        cfg,
+        (_, _) =>
+        {
+            order.Add("http");
+            if (httpDown) throw new RouterException("bridge_unavailable", "http down");
+            return Task.FromResult(fixtureSnapshot);
+        },
+        (_, _) =>
+        {
+            order.Add("lan");
+            if (lanDown) throw new RouterException("bridge_unavailable", "lan down");
+            return Task.FromResult(fixtureSnapshot);
+        });
+
+    // 1. HTTP fails -> falls back to LAN and prefers LAN.
+    _ = await fetcher.FetchAsync("tok");
+    Check(order.SequenceEqual(["http", "lan"]), $"esperado [http, lan], veio [{string.Join(", ", order)}]");
+
+    // 2. Both LAN and HTTP fail during an outage -> preferLan must reset to false immediately.
+    order.Clear();
+    lanDown = true;
+    var threw = false;
+    try { await fetcher.FetchAsync("tok"); }
+    catch (RouterException ex) when (ex.Code == "bridge_unavailable") { threw = true; }
+    Check(threw && order.SequenceEqual(["lan", "http"]), $"outage duplo deveria tentar [lan, http], veio [{string.Join(", ", order)}]");
+
+    // 3. When HTTP recovers, next call must probe HTTP first instead of dead LAN.
+    order.Clear();
+    httpDown = false;
+    _ = await fetcher.FetchAsync("tok");
+    Check(order.SequenceEqual(["http"]), $"após outage duplo deve voltar direto para HTTP, veio [{string.Join(", ", order)}]");
+
+    // 4. Owned BridgeSnapshotFetcher(config) throws ObjectDisposedException after Dispose.
+    var owned = new BridgeSnapshotFetcher(cfg);
+    owned.Dispose();
+    var disposedThrown = false;
+    try { await owned.FetchAsync("tok"); }
+    catch (ObjectDisposedException) { disposedThrown = true; }
+    Check(disposedThrown, "BridgeSnapshotFetcher descartado deve lançar ObjectDisposedException");
+
+    // 5. Borrowed BridgeClient must stay usable after BridgeSnapshotFetcher(config, client).Dispose().
+    var httpPort = FreePort();
+    var borrowedListener = new TcpListener(IPAddress.Loopback, httpPort);
+    borrowedListener.Start();
+    using var borrowedCts = new CancellationTokenSource();
+    var borrowedTask = Task.Run(async () =>
+    {
+        try
+        {
+            using var tcp = await borrowedListener.AcceptTcpClientAsync(borrowedCts.Token);
+            using var s = tcp.GetStream();
+            var buf = new byte[1024];
+            _ = await s.ReadAsync(buf, borrowedCts.Token);
+            var body = fixtureSnapshot;
+            var raw = $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {Encoding.UTF8.GetByteCount(body)}\r\nConnection: close\r\n\r\n{body}";
+            await s.WriteAsync(Encoding.UTF8.GetBytes(raw), borrowedCts.Token);
+        }
+        catch { }
+    });
+    try
+    {
+        var borrowedCfg = new RouterConfig { BridgeUrl = $"http://127.0.0.1:{httpPort}", LanFallback = false };
+        using var borrowedClient = new BridgeClient(BridgeClient.RequireLoopback(borrowedCfg.BridgeUrl), TimeSpan.FromSeconds(2));
+        using (var borrowedFetcher = new BridgeSnapshotFetcher(borrowedCfg, borrowedClient))
+        {
+        }
+        var json = await borrowedClient.GetSnapshotJsonAsync("tok");
+        Check(Snapshot.Parse(json).Accounts.Count > 0, "BridgeClient emprestado deve continuar utilizável após Dispose do fetcher");
+    }
+    finally
+    {
+        borrowedCts.Cancel();
+        borrowedListener.Stop();
+        await borrowedTask.WaitAsync(TimeSpan.FromSeconds(3)).ContinueWith(_ => { });
+    }
+});
+
 Console.WriteLine($"\n{passed} passaram, {failures.Count} falharam.");
 return failures.Count == 0 ? 0 : 1;

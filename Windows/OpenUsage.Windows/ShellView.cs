@@ -9,6 +9,14 @@ using WpfHorizontalAlignment = System.Windows.HorizontalAlignment;
 
 namespace OpenUsage.Windows;
 
+public enum SettingsTab
+{
+    General,
+    Display,
+    Companion,
+    Updates
+}
+
 public sealed partial class ShellView : WpfUserControl
 {
     public DashboardView Dashboard { get; } = new();
@@ -52,20 +60,27 @@ public sealed partial class ShellView : WpfUserControl
     private readonly StackPanel quickControls = new() { Orientation = WpfOrientation.Horizontal };
     private Grid? overviewPage;
     private IReadOnlyDictionary<Guid, AccountStatus> statuses = new Dictionary<Guid, AccountStatus>();
+    private TimeSpan? lastEffectiveInterval;
     private string currentPage = "Overview";
+    private SettingsTab currentSettingsTab = SettingsTab.General;
+    private ScrollViewer? settingsScroll;
     private string? appearance;
     private string? localizedChromeSignature;
     private bool pendingLayoutFit;
     private Action? syncSettingsDisplayState;
+    private Action? unloadSettingsPage;
+
+    internal SettingsTab CurrentSettingsTab => currentSettingsTab;
 
     public double MeasureContentHeight(double width)
     {
         var scale = store.State.Display.TextSize / 100d;
         width /= scale;
         double content;
-        if (currentPage == "Settings" && pageHost.Content is ScrollViewer { Content: FrameworkElement settings })
+        if (currentPage == "Settings" && pageHost.Content is FrameworkElement settingsHost)
         {
-            settings.Measure(new System.Windows.Size(width, double.PositiveInfinity)); content = settings.DesiredSize.Height;
+            settingsHost.Measure(new System.Windows.Size(width, double.PositiveInfinity));
+            content = settingsHost.DesiredSize.Height;
         }
         else content = (currentPage == "Accounts" ? Accounts : Dashboard).MeasureContentHeight(width) + (currentPage == "Overview" ? 46 : 0);
         double bannerHeight = 0;
@@ -141,26 +156,36 @@ public sealed partial class ShellView : WpfUserControl
         Accounts.InvalidateSignature();
     }
 
-    public void Render(IReadOnlyDictionary<Guid, AccountStatus> statuses, bool refreshing, string statusText)
+    public void Render(IReadOnlyDictionary<Guid, AccountStatus> statuses, bool refreshing, string statusText, TimeSpan? effectiveInterval = null)
     {
         RenderCount++;
         var layoutChanged = ApplyAppearance() || pendingLayoutFit;
         pendingLayoutFit = false;
         ApplyLocalizedChrome();
         this.statuses = statuses;
+        lastEffectiveInterval = effectiveInterval;
         refreshButton.IsEnabled = !refreshing;
         footerStatus.Text = refreshing ? AppStrings.Get("Footer.Refreshing", store.State.Display) : statusText;
         var viewChanged = false;
-        if (currentPage == "Overview") viewChanged = Dashboard.Render(store, statuses);
-        else if (currentPage == "Accounts") viewChanged = Accounts.Render(store, statuses);
+        if (currentPage == "Overview") viewChanged = Dashboard.Render(store, statuses, lastEffectiveInterval);
+        else if (currentPage == "Accounts") viewChanged = Accounts.Render(store, statuses, lastEffectiveInterval);
         UpdateQuickSelection();
         if (viewChanged || layoutChanged) ContentChanged?.Invoke();
     }
 
-    public void Navigate(string page)
+    public void Navigate(string page) => Navigate(page, settingsTab: null);
+
+    public void Navigate(string page, SettingsTab? settingsTab)
     {
         if (!navigation.ContainsKey(page)) throw new ArgumentOutOfRangeException(nameof(page));
-        var preserveSettingsScroll = page == "Settings" && currentPage == "Settings";
+        var wasOnSettings = currentPage == "Settings";
+        var previousTab = currentSettingsTab;
+        if (page == "Settings")
+        {
+            if (settingsTab is { } targetTab) currentSettingsTab = targetTab;
+            else if (!wasOnSettings) currentSettingsTab = SettingsTab.General;
+        }
+        var preserveSettingsScroll = page == "Settings" && wasOnSettings && previousTab == currentSettingsTab;
         currentPage = page;
         foreach (var (name, button) in navigation)
         {
@@ -170,13 +195,17 @@ public sealed partial class ShellView : WpfUserControl
         if (page == "Settings") SetSettingsPage(preserveScroll: preserveSettingsScroll);
         else if (page == "Accounts")
         {
+            unloadSettingsPage?.Invoke();
+            settingsScroll = null;
             syncSettingsDisplayState = null;
             syncSettingsUpdateState = null;
             pageHost.Content = Accounts;
-            Accounts.Render(store, statuses);
+            Accounts.Render(store, statuses, lastEffectiveInterval);
         }
         else
         {
+            unloadSettingsPage?.Invoke();
+            settingsScroll = null;
             syncSettingsDisplayState = null;
             syncSettingsUpdateState = null;
             if (overviewPage is null)
@@ -188,7 +217,7 @@ public sealed partial class ShellView : WpfUserControl
                 Grid.SetRow(Dashboard, 1); overviewPage.Children.Add(Dashboard);
             }
             pageHost.Content = overviewPage;
-            Dashboard.Render(store, statuses);
+            Dashboard.Render(store, statuses, lastEffectiveInterval);
         }
         pendingLayoutFit = false;
         ContentChanged?.Invoke();
@@ -254,7 +283,8 @@ public sealed partial class ShellView : WpfUserControl
 
     private void SetSettingsPage(bool preserveScroll)
     {
-        var offset = preserveScroll && pageHost.Content is ScrollViewer currentScroll ? currentScroll.VerticalOffset : 0;
+        var offset = preserveScroll && settingsScroll is not null ? settingsScroll.VerticalOffset : 0;
+        unloadSettingsPage?.Invoke();
         pageHost.Content = SettingsPage(offset);
     }
 
@@ -303,8 +333,8 @@ public sealed partial class ShellView : WpfUserControl
             else
             {
                 var changed = currentPage == "Overview"
-                    ? Dashboard.Render(store, statuses)
-                    : currentPage == "Accounts" && Accounts.Render(store, statuses);
+                    ? Dashboard.Render(store, statuses, lastEffectiveInterval)
+                    : currentPage == "Accounts" && Accounts.Render(store, statuses, lastEffectiveInterval);
                 if (changed || pendingLayoutFit)
                 {
                     pendingLayoutFit = false;

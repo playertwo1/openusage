@@ -31,8 +31,10 @@ class MainActivity : ComponentActivity() {
     private val hostValidator by lazy { CompanionApiClient() }
 
     private fun handleIntent(intent: Intent?) {
-        val accountId = intent?.getStringExtra(CompanionNotificationHelper.EXTRA_ACCOUNT_ID)
-            ?.takeIf { it.isNotBlank() }
+        val accountId =
+            intent
+                ?.getStringExtra(CompanionNotificationHelper.EXTRA_ACCOUNT_ID)
+                ?.takeIf { it.isNotBlank() }
         val destination = ExternalDestination.fromWire(intent?.getStringExtra(EXTRA_DESTINATION))
         val rawUri = intent?.dataString
         val pairing = rawUri?.let { PairingQrParser.parse(it, hostValidator::validateHostUrl) }
@@ -40,6 +42,13 @@ class MainActivity : ComponentActivity() {
             pairing != null -> {
                 requestedDestination = ExternalDestination.PAIRING
                 requestedPairing = pairing
+                requestedAccountId = null
+                externalNavigationToken += 1L
+            }
+            destination == ExternalDestination.COTAS ||
+                rawUri.equals("openusage://widget/home", ignoreCase = true) -> {
+                requestedDestination = ExternalDestination.COTAS
+                requestedPairing = null
                 requestedAccountId = null
                 externalNavigationToken += 1L
             }
@@ -75,9 +84,10 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             CompanionTheme {
-                val viewModel: CompanionViewModel = viewModel(
-                    factory = CompanionViewModel.factory(applicationContext),
-                )
+                val viewModel: CompanionViewModel =
+                    viewModel(
+                        factory = CompanionViewModel.factory(applicationContext),
+                    )
                 attachedViewModel = viewModel
                 CompanionRouteRoot(
                     viewModel = viewModel,
@@ -108,6 +118,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_DESTINATION = "com.openusage.companion.EXTRA_DESTINATION"
+        const val DESTINATION_COTAS = "cotas"
         const val DESTINATION_PAIRING = "pairing"
         const val DESTINATION_FAVORITES = "favorites"
         const val DESTINATION_ACCOUNT_DETAIL = "account_detail"

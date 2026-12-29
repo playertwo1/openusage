@@ -50,22 +50,22 @@ public sealed partial class DashboardView : C.UserControl
         Content = scroll;
         SetResourceReference(BackgroundProperty, "Background");
     }
-    public bool Render(AccountStore store, IReadOnlyDictionary<Guid, AccountStatus> statuses)
-        => Render(store, statuses, DateTimeOffset.UtcNow);
+    public bool Render(AccountStore store, IReadOnlyDictionary<Guid, AccountStatus> statuses, TimeSpan? effectiveInterval = null)
+        => Render(store, statuses, DateTimeOffset.UtcNow, effectiveInterval);
 
-    internal bool Render(AccountStore store, IReadOnlyDictionary<Guid, AccountStatus> statuses, DateTimeOffset now)
+    internal bool Render(AccountStore store, IReadOnlyDictionary<Guid, AccountStatus> statuses, DateTimeOffset now, TimeSpan? effectiveInterval = null)
     {
         RenderCount++;
         this.store = store; display = store.State.Display;
         if (!manage) EnsureExpansionInitialized(statuses);
-        var signature = BuildRenderSignature(statuses, now, out var overviewPaces, out var managePaces);
+        var signature = BuildRenderSignature(statuses, now, effectiveInterval, out var overviewPaces, out var managePaces);
         if (renderSignature == signature) return false;
         renderSignature = signature;
         RebuildCount++;
         var offset = scroll.VerticalOffset;
         groups.Children.Clear();
-        if (!manage) { RenderList(statuses, now, overviewPaces); scroll.ScrollToVerticalOffset(offset); return true; }
-        RenderManage(statuses, now, managePaces);
+        if (!manage) { RenderList(statuses, now, overviewPaces, effectiveInterval); scroll.ScrollToVerticalOffset(offset); return true; }
+        RenderManage(statuses, now, managePaces, effectiveInterval);
         scroll.ScrollToVerticalOffset(offset);
         return true;
     }
@@ -73,6 +73,7 @@ public sealed partial class DashboardView : C.UserControl
     private string BuildRenderSignature(
         IReadOnlyDictionary<Guid, AccountStatus> statuses,
         DateTimeOffset now,
+        TimeSpan? effectiveInterval,
         out Dictionary<Guid, WeeklyPace?> overviewPaces,
         out Dictionary<(Guid AccountId, string MetricLabel), WeeklyPace?> managePaces)
     {
@@ -97,7 +98,8 @@ public sealed partial class DashboardView : C.UserControl
           .Append(display.ExcludeWeekends ? '1' : '0').Append(field)
           .Append(display.WorkStartHour).Append(field)
           .Append(display.WorkEndHour).Append(field)
-          .Append((int)display.RefreshInterval);
+          .Append((int)display.RefreshInterval).Append(field)
+          .Append(effectiveInterval?.Ticks ?? -1);
         if (!manage) sb.Append(field).Append(expanded?.ToString("N") ?? "");
 
         foreach (var account in store.State.Accounts)
@@ -116,7 +118,7 @@ public sealed partial class DashboardView : C.UserControl
             if (status?.FetchedAt is DateTimeOffset fetched)
             {
                 sb.Append(fetched.ToLocalTime().ToString("HH:mm", culture)).Append(field)
-                  .Append(display.IsStale(fetched, now) ? '1' : '0');
+                  .Append(display.IsStale(fetched, now, effectiveInterval) ? '1' : '0');
             }
             sb.Append(field);
 
@@ -139,7 +141,8 @@ public sealed partial class DashboardView : C.UserControl
                     {
                         var pace = WeeklyPace.From(metric, store.State.History.GetValueOrDefault(account.Id) ?? [], now, display);
                         managePaces[(account.Id, metric.Label)] = pace;
-                        sb.Append('|').Append(pace?.RunsOut == true ? '1' : '0');
+                        sb.Append('|').Append(pace?.RunsOut == true ? '1' : '0')
+                          .Append('|').Append(pace is not null ? ((int)Math.Round(pace.Expected)).ToString(CultureInfo.InvariantCulture) : "");
                     }
                 }
 
@@ -150,7 +153,8 @@ public sealed partial class DashboardView : C.UserControl
                     overviewPaces[account.Id] = pace;
                     if (pace is not null)
                     {
-                        sb.Append(field).Append('P').Append(pace.RunsOut ? '1' : '0');
+                        sb.Append(field).Append('P').Append(pace.RunsOut ? '1' : '0')
+                          .Append('|').Append(((int)Math.Round(pace.Expected)).ToString(CultureInfo.InvariantCulture));
                         if (expanded == account.Id)
                         {
                             sb.Append('|').Append(pace.Start.UtcTicks)
@@ -188,9 +192,6 @@ public sealed partial class DashboardView : C.UserControl
         }));
         button.SetResourceReference(ForegroundProperty, pinned ? "Accent" : "Muted"); return button;
     }
-    private static string ReauthActionLabel(Account account, DisplayPreferences display)
-        => AppStrings.Get(account.Kind.UsesApiKey(account.Credential) ? "Dashboard.Menu.UpdateApiKey" : "Dashboard.Menu.SignInAgain", display);
-
     private C.ContextMenu AccountMenu(Account account)
     {
         var menu = Menu();
@@ -199,7 +200,7 @@ public sealed partial class DashboardView : C.UserControl
         Item(menu, AppStrings.Get("Dashboard.Menu.MoveAccountDown", display), () => Save(() => store.MoveAccount(account.Id, 1)));
         var enabled = store.IsEnabled(account.Id);
         Item(menu, AppStrings.Get(enabled ? "Dashboard.Menu.PauseAccount" : "Dashboard.Menu.ResumeAccount", display), () => Save(() => { store.SetEnabled(account.Id, !enabled); AccountEnabledChanged?.Invoke(account, !enabled); }));
-        Item(menu, ReauthActionLabel(account, display), () => SignInAgainRequested?.Invoke(account));
+        Item(menu, AmbientProjection.ReauthActionLabel(account, display), () => SignInAgainRequested?.Invoke(account));
         if (account.Kind is ProviderKind.Claude or ProviderKind.Codex)
             Item(menu, AppStrings.Get("Resets.Title", display), () => ResetsRequested?.Invoke(account));
         menu.Items.Add(new C.Separator());
@@ -210,7 +211,7 @@ public sealed partial class DashboardView : C.UserControl
     private W.UIElement ErrorNotice(Account account, string error, bool needsReauth, W.Thickness margin)
     {
         var actionLabel = needsReauth
-            ? ReauthActionLabel(account, display)
+            ? AmbientProjection.ReauthActionLabel(account, display)
             : AppStrings.Get("Dashboard.RetryAction", display);
         var a11yName = needsReauth
             ? AppStrings.Format("Dashboard.ReauthActionA11y", display, actionLabel, account.Label)

@@ -39,8 +39,6 @@ enum RefreshSetting {
     static let defaultMode = RefreshMode.adaptive
     static let defaultInterval: TimeInterval = 5 * 60
 
-    static let interval: TimeInterval = defaultInterval
-
     static let failureBackoffBase = defaultInterval
     static let failureBackoffCap: TimeInterval = 60 * 60
 

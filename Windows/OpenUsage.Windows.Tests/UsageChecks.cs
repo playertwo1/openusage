@@ -246,6 +246,7 @@ public static class UsageChecks
         await SecondaryAndGrants401NoCachePoisoningChecks();
         await ClaudeForgetAccountWithIdentityChecks();
         await ClaudeForgetAccountChecks();
+        await AntigravityHedgeChecks();
     }
 
     private static async Task SecondaryCacheStabilityChecks()
@@ -889,6 +890,108 @@ public static class UsageChecks
         await inFlightGrantsCanceled.Task.WaitAsync(TimeSpan.FromSeconds(5));
         try { await inFlightFetch; }
         catch (OperationCanceledException) { }
+    }
+
+    private static async Task AntigravityHedgeChecks()
+    {
+        const string assistJson = """{"cloudaicompanionProject":"proj-1","currentTier":{"name":"Pro"}}""";
+        const string geminiOnly = """{"groups":[{"displayName":"Gemini","buckets":[{"bucketId":"gemini-5h","remainingFraction":0.8},{"bucketId":"gemini-weekly","remainingFraction":0.6}]}]}""";
+        const string thirdPartyOnly = """{"groups":[{"displayName":"Claude","buckets":[{"bucketId":"3p-5h","remainingFraction":0.7},{"bucketId":"3p-weekly","remainingFraction":0.4}]}]}""";
+
+        // 1. Slow daily quota triggers hedged cloud request and cancels slow daily once cloud returns complete summary.
+        {
+            var dailyCanceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var cloudCalled = 0;
+            using var api = new Api(new AsyncHandler(async (request, ct) =>
+            {
+                var uri = request.RequestUri!.AbsoluteUri;
+                if (uri.EndsWith(":loadCodeAssist", StringComparison.Ordinal))
+                    return new(HttpStatusCode.OK) { Content = new StringContent(assistJson) };
+                if (uri.Contains("daily-cloudcode-pa", StringComparison.Ordinal))
+                {
+                    try { await Task.Delay(TimeSpan.FromSeconds(10), ct); }
+                    catch (OperationCanceledException)
+                    {
+                        dailyCanceled.TrySetResult();
+                        throw;
+                    }
+                    return new(HttpStatusCode.OK) { Content = new StringContent(AntigravityFixture) };
+                }
+                Interlocked.Increment(ref cloudCalled);
+                return new(HttpStatusCode.OK) { Content = new StringContent(AntigravityFixture) };
+            }));
+            var svc = new UsageService(api, hedgeDelay: TimeSpan.FromMilliseconds(30));
+            var snap = await svc.FetchAsync(ProviderKind.Antigravity, new Credential("ag-hedge-1"));
+            await dailyCanceled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Check(cloudCalled == 1 && Row(snap, "Gemini 5h").Value == 20 && Row(snap, "Claude 5h").Value == 30,
+                "Hedged cloud winner must complete promptly and cancel slow daily sibling");
+        }
+
+        // 2. Fast complete daily response must never call cloud backup.
+        {
+            var cloudCalled = 0;
+            using var api = new Api(new Handler(request =>
+            {
+                var uri = request.RequestUri!.AbsoluteUri;
+                if (uri.EndsWith(":loadCodeAssist", StringComparison.Ordinal))
+                    return new(HttpStatusCode.OK) { Content = new StringContent(assistJson) };
+                if (uri.Contains("cloudcode-pa", StringComparison.Ordinal) && !uri.Contains("daily-", StringComparison.Ordinal))
+                    Interlocked.Increment(ref cloudCalled);
+                return new(HttpStatusCode.OK) { Content = new StringContent(AntigravityFixture) };
+            }));
+            var svc = new UsageService(api, hedgeDelay: TimeSpan.FromMilliseconds(200));
+            var snap = await svc.FetchAsync(ProviderKind.Antigravity, new Credential("ag-fast-1"));
+            Check(cloudCalled == 0 && Row(snap, "Gemini 5h").Value == 20,
+                "Fast complete daily response must skip cloud backup");
+        }
+
+        // 3. Hedged partial responses merge in deterministic [daily, cloud] order even when cloud answers first.
+        {
+            using var api = new Api(new AsyncHandler(async (request, ct) =>
+            {
+                var uri = request.RequestUri!.AbsoluteUri;
+                if (uri.EndsWith(":loadCodeAssist", StringComparison.Ordinal))
+                    return new(HttpStatusCode.OK) { Content = new StringContent(assistJson) };
+                if (uri.Contains("daily-cloudcode-pa", StringComparison.Ordinal))
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(80), ct);
+                    return new(HttpStatusCode.OK) { Content = new StringContent(geminiOnly) };
+                }
+                return new(HttpStatusCode.OK) { Content = new StringContent(thirdPartyOnly) };
+            }));
+            var svc = new UsageService(api, hedgeDelay: TimeSpan.FromMilliseconds(20));
+            var snap = await svc.FetchAsync(ProviderKind.Antigravity, new Credential("ag-merge-1"));
+            Check(Row(snap, "Gemini 5h").Value == 20 && Row(snap, "Claude 5h").Value == 30,
+                "Hedged partial daily + cloud responses must merge deterministically");
+        }
+
+        // 4. 401 on quota propagates immediately without waiting for slow sibling.
+        {
+            var slowCanceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var api = new Api(new AsyncHandler(async (request, ct) =>
+            {
+                var uri = request.RequestUri!.AbsoluteUri;
+                if (uri.EndsWith(":loadCodeAssist", StringComparison.Ordinal))
+                    return new(HttpStatusCode.OK) { Content = new StringContent(assistJson) };
+                if (uri.Contains("daily-cloudcode-pa", StringComparison.Ordinal))
+                {
+                    try { await Task.Delay(TimeSpan.FromSeconds(10), ct); }
+                    catch (OperationCanceledException)
+                    {
+                        slowCanceled.TrySetResult();
+                        throw;
+                    }
+                    return new(HttpStatusCode.OK) { Content = new StringContent(AntigravityFixture) };
+                }
+                return new(HttpStatusCode.Unauthorized);
+            }));
+            var svc = new UsageService(api, hedgeDelay: TimeSpan.FromMilliseconds(20));
+            ProviderException? authErr = null;
+            try { await svc.FetchAsync(ProviderKind.Antigravity, new Credential("ag-401-1")); }
+            catch (ProviderException ex) { authErr = ex; }
+            await slowCanceled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Check(authErr is { StatusCode: 401 }, "401 on hedged sibling must propagate immediately and cancel in-flight peer");
+        }
     }
 
     private sealed class Handler(Func<HttpRequestMessage, HttpResponseMessage> reply) : HttpMessageHandler

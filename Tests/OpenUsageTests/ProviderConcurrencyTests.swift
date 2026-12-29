@@ -1,25 +1,28 @@
 import Foundation
 import XCTest
+
 @testable import OpenUsage
 
 @MainActor
 final class ProviderConcurrencyTests: XCTestCase {
-    private static let cursorToken = "e30." + Data(#"{"sub":"auth0|user_fake"}"#.utf8).base64EncodedString()
+    private static let cursorToken =
+        "e30."
+        + Data(#"{"sub":"auth0|user_fake"}"#.utf8).base64EncodedString()
         .replacingOccurrences(of: "=", with: "") + ".sig"
 
     nonisolated private static let teamUsageJSON = #"""
-    {"enabled":true,
-     "planUsage":{"limit":2000,"remaining":1500,"totalPercentUsed":25},
-     "spendLimitUsage":{"limitType":"team","pooledLimit":5000,"pooledRemaining":4000}}
-    """#
+        {"enabled":true,
+         "planUsage":{"limit":2000,"remaining":1500,"totalPercentUsed":25},
+         "spendLimitUsage":{"limitType":"team","pooledLimit":5000,"pooledRemaining":4000}}
+        """#
 
     nonisolated private static let grokBotJSON = #"""
-    {"hasNonZeroIncludedLimit":true,"usagePercent":12}
-    """#
+        {"hasNonZeroIncludedLimit":true,"usagePercent":12}
+        """#
 
     nonisolated private static let summaryJSON = #"""
-    {"membershipType":"team","billingCycleStart":"2026-10-01T00:00:00Z","billingCycleEnd":"2026-11-01T00:00:00Z"}
-    """#
+        {"membershipType":"team","billingCycleStart":"2026-10-01T00:00:00Z","billingCycleEnd":"2026-11-01T00:00:00Z"}
+        """#
 
     func testCursorSecondaryCallsAreInFlightSimultaneously() async throws {
         let barrier = AsyncBarrier(expected: 4)
@@ -50,12 +53,14 @@ final class ProviderConcurrencyTests: XCTestCase {
         let snapshot = try await runtime.refresh().get()
 
         let arrived = await barrier.arrivedKeys()
-        XCTAssertEqual(arrived, [
-            CursorUsageClient.stripeURL.path,
-            CursorUsageClient.creditsURL.path,
-            CursorUsageClient.usageSummaryURL.path,
-            CursorUsageClient.grokBotUsageURL.path
-        ])
+        XCTAssertEqual(
+            arrived,
+            [
+                CursorUsageClient.stripeURL.path,
+                CursorUsageClient.creditsURL.path,
+                CursorUsageClient.usageSummaryURL.path,
+                CursorUsageClient.grokBotUsageURL.path,
+            ])
         XCTAssertEqual(snapshot.plan, "Team")
         XCTAssertNotNil(snapshot.line(label: "Credits"))
         XCTAssertNotNil(snapshot.line(label: "Grok Bot usage"))
@@ -65,7 +70,8 @@ final class ProviderConcurrencyTests: XCTestCase {
         let barrier = AsyncBarrier(expected: 2)
         let http = RoutingHTTPClient { request in
             await barrier.arrive(request.url.absoluteString)
-            let body = request.url.absoluteString == OpenRouterUsageClient.creditsURL
+            let body =
+                request.url.absoluteString == OpenRouterUsageClient.creditsURL
                 ? #"{"data":{"total_credits":100,"total_usage":20}}"#
                 : #"{"data":{"usage_daily":1,"usage_weekly":2,"usage_monthly":3,"is_free_tier":false}}"#
             return Self.ok(body)
@@ -135,13 +141,15 @@ final class ProviderConcurrencyTests: XCTestCase {
         _ = try await runtime.refresh().get()
         let elapsed = ContinuousClock.now - start
 
-        XCTAssertLessThan(elapsed, .milliseconds(300), "4x100ms secondary calls should overlap rather than sum to >=400ms")
+        XCTAssertLessThan(
+            elapsed, .milliseconds(300), "4x100ms secondary calls should overlap rather than sum to >=400ms")
     }
 
     func testOpenRouterRefreshTimeScalesWithSlowestConcurrentRequest() async throws {
         let http = RoutingHTTPClient { request in
             try await Task.sleep(for: .milliseconds(150))
-            let body = request.url.absoluteString == OpenRouterUsageClient.creditsURL
+            let body =
+                request.url.absoluteString == OpenRouterUsageClient.creditsURL
                 ? #"{"data":{"total_credits":100,"total_usage":20}}"#
                 : #"{"data":{"usage_daily":1,"usage_weekly":2,"usage_monthly":3,"is_free_tier":false}}"#
             return Self.ok(body)
@@ -158,11 +166,13 @@ final class ProviderConcurrencyTests: XCTestCase {
     private func makeCursorRuntime(http: RoutingHTTPClient) throws -> AccountProviderRuntime {
         let account = Account(kind: .cursor, label: "Work")
         let vault = InMemoryCredentialVault()
-        try vault.save(.oauth(OAuthTokens(
-            accessToken: Self.cursorToken,
-            refreshToken: "refresh",
-            expiresAt: Date().addingTimeInterval(30 * 86_400)
-        )), for: account.id)
+        try vault.save(
+            .oauth(
+                OAuthTokens(
+                    accessToken: Self.cursorToken,
+                    refreshToken: "refresh",
+                    expiresAt: Date().addingTimeInterval(30 * 86_400)
+                )), for: account.id)
         return AccountProviderRuntime(account: account, vault: vault, http: http)
     }
 

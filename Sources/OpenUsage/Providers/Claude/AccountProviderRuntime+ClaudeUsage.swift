@@ -44,7 +44,7 @@ extension AccountProviderRuntime {
         let profileDue = session.planRead.isDue(at: now())
         let grantsDue = session.resetGrants.isOlder(than: RefreshSetting.secondaryReadInterval, at: now())
         guard profileDue || grantsDue, session.wait(at: now()) == nil,
-              let tokens = try? await freshTokens(credential, grant: ClaudeLogin.refresh)
+            let tokens = try? await freshTokens(credential, grant: ClaudeLogin.refresh)
         else { return nil }
         if profileDue { try? await readClaudeProfile(session, tokens: tokens) }
         if grantsDue { await readClaudeResetGrants(session, accessToken: tokens.accessToken) }
@@ -58,7 +58,9 @@ extension AccountProviderRuntime {
     func readClaudeProfile(_ session: ClaudeSession, tokens: OAuthTokens) async throws {
         do {
             let client = ClaudeUsageClient(httpClient: http)
-            let response = try await session.send(at: now()) { try await client.fetchProfile(accessToken: tokens.accessToken) }
+            let response = try await session.send(at: now()) {
+                try await client.fetchProfile(accessToken: tokens.accessToken)
+            }
             if ProviderError.isAuthFailure(response) { throw ProviderError.signInExpired(.claude) }
             let profile = try ClaudeUsageClient.decodeProfile(response)
             if tokens.extras[OAuthTokens.identityKey] == nil {
@@ -70,7 +72,8 @@ extension AccountProviderRuntime {
             if let uuid = profile.organization?.uuid, UUID(uuidString: uuid) != nil { session.organizationUUID = uuid }
             session.planRead.record(ClaudeUsageMapper.formatLivePlan(profile: profile), at: now())
         } catch {
-            AppLog.warn(LogTag.plugin("claude"), "plan lookup failed; retrying in an hour: \(error.localizedDescription)")
+            AppLog.warn(
+                LogTag.plugin("claude"), "plan lookup failed; retrying in an hour: \(error.localizedDescription)")
             session.planRead.record(nil, at: now())
             throw error
         }

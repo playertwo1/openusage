@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import OpenUsage
 
 @MainActor
@@ -43,7 +44,8 @@ final class TelemetryRecorderTests: XCTestCase {
             let sink = FakeSink()
             let defaults = isolatedDefaults()
             var clock = day(25)
-            let recorder = TelemetryRecorder(sink: sink, defaults: defaults, snapshot: { self.snapshot }, now: { clock })
+            let recorder = TelemetryRecorder(
+                sink: sink, defaults: defaults, snapshot: { self.snapshot }, now: { clock })
 
             if !analyticsEnabled {
                 recorder.setEnabled(false)
@@ -114,7 +116,8 @@ final class TelemetryRecorderTests: XCTestCase {
         let defaults = isolatedDefaults()
         defaults.set(false, forKey: "enabled")
         let sink = FakeSink()
-        let recorder = TelemetryRecorder(sink: sink, defaults: defaults, snapshot: { self.snapshot }, now: { self.day(25) })
+        let recorder = TelemetryRecorder(
+            sink: sink, defaults: defaults, snapshot: { self.snapshot }, now: { self.day(25) })
         XCTAssertFalse(recorder.isEnabled, "stored analytics-off must survive a new recorder")
         recorder.tick()
         XCTAssertEqual(sink.events(named: "app_daily_active").count, 1)
@@ -123,7 +126,8 @@ final class TelemetryRecorderTests: XCTestCase {
     }
 
     func testKindScopedKeysNameProvidersNotAccounts() {
-        let descriptor = WidgetDescriptor.percent(key: "session", provider: Provider(id: "claude@1a2b3c4d", kind: .claude), title: "Session")
+        let descriptor = WidgetDescriptor.percent(
+            key: "session", provider: Provider(id: "claude@1a2b3c4d", kind: .claude), title: "Session")
         XCTAssertEqual(descriptor.kindScopedKey, "claude.session")
     }
 
@@ -137,7 +141,10 @@ final class TelemetryRecorderTests: XCTestCase {
 
     private func day(_ d: Int) -> Date {
         var c = DateComponents()
-        c.year = 2026; c.month = 6; c.day = d; c.hour = 12
+        c.year = 2026
+        c.month = 6
+        c.day = d
+        c.hour = 12
         return Calendar.current.date(from: c)!
     }
 

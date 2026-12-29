@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import OpenUsage
 
 @MainActor
@@ -7,12 +8,16 @@ final class AddAccountFlowTests: XCTestCase {
     func testFailedSignInCanBeRetriedAndAddsTheAccount() async throws {
         let store = makeStore()
         var attempts = 0
-        let flow = AddAccountFlow(store: store, openURL: { _ in }) { _ in
-            attempts += 1
-            return attempts == 1
-                ? StubLogin { _ in throw LoginError.invalidCode }
-                : StubLogin { _ in ("claude@example.com", .oauth(OAuthTokens(accessToken: "access"))) }
-        }
+        let flow = AddAccountFlow(
+            store: store,
+            openURL: { _ in },
+            login: { _ in
+                attempts += 1
+                return attempts == 1
+                    ? StubLogin { _ in throw LoginError.invalidCode }
+                    : StubLogin { _ in ("claude@example.com", .oauth(OAuthTokens(accessToken: "access"))) }
+            }
+        )
         flow.choose(.claude)
         try await waitUntil { flow.errorMessage != nil }
         XCTAssertEqual(flow.errorMessage, LoginError.invalidCode.localizedDescription)
@@ -28,13 +33,17 @@ final class AddAccountFlowTests: XCTestCase {
     func testPastedCodeReachesTheWaitingSignIn() async throws {
         let store = makeStore()
         let url = try XCTUnwrap(URL(string: "https://example.com/authorize"))
-        let flow = AddAccountFlow(store: store, openURL: { _ in }) { _ in
-            StubLogin(prompt: .browser(url, acceptsPastedCode: true)) { input in
-                var iterator = input.makeAsyncIterator()
-                let code = await iterator.next() ?? ""
-                return ("code:\(code)", .oauth(OAuthTokens(accessToken: "access")))
+        let flow = AddAccountFlow(
+            store: store,
+            openURL: { _ in },
+            login: { _ in
+                StubLogin(prompt: .browser(url, acceptsPastedCode: true)) { input in
+                    var iterator = input.makeAsyncIterator()
+                    let code = await iterator.next() ?? ""
+                    return ("code:\(code)", .oauth(OAuthTokens(accessToken: "access")))
+                }
             }
-        }
+        )
         flow.choose(.claude)
         try await waitUntil { flow.prompt != nil }
         XCTAssertFalse(flow.canSubmitCode)
@@ -66,13 +75,17 @@ final class AddAccountFlowTests: XCTestCase {
         let store = makeStore()
         let url = try XCTUnwrap(URL(string: "https://example.com/authorize"))
         var started: [ProviderKind] = []
-        let flow = AddAccountFlow(store: store, openURL: { _ in }) { kind in
-            started.append(kind)
-            return StubLogin(prompt: .browser(url, acceptsPastedCode: false)) { _ in
-                try await Task.sleep(for: .seconds(30))
-                return ("late", .oauth(OAuthTokens(accessToken: "access")))
+        let flow = AddAccountFlow(
+            store: store,
+            openURL: { _ in },
+            login: { kind in
+                started.append(kind)
+                return StubLogin(prompt: .browser(url, acceptsPastedCode: false)) { _ in
+                    try await Task.sleep(for: .seconds(30))
+                    return ("late", .oauth(OAuthTokens(accessToken: "access")))
+                }
             }
-        }
+        )
         XCTAssertNil(flow.selection, "The list opens with nothing chosen")
 
         flow.choose(.zai)
@@ -92,12 +105,16 @@ final class AddAccountFlowTests: XCTestCase {
     func testCancelStopsTheSignInWithoutAddingAnAccount() async throws {
         let store = makeStore()
         let url = try XCTUnwrap(URL(string: "https://example.com/device"))
-        let flow = AddAccountFlow(store: store, openURL: { _ in }) { _ in
-            StubLogin(prompt: .deviceCode(userCode: "ABCD-EFGH", verificationURL: url)) { _ in
-                try await Task.sleep(for: .seconds(30))
-                return ("late", .oauth(OAuthTokens(accessToken: "access")))
+        let flow = AddAccountFlow(
+            store: store,
+            openURL: { _ in },
+            login: { _ in
+                StubLogin(prompt: .deviceCode(userCode: "ABCD-EFGH", verificationURL: url)) { _ in
+                    try await Task.sleep(for: .seconds(30))
+                    return ("late", .oauth(OAuthTokens(accessToken: "access")))
+                }
             }
-        }
+        )
         flow.choose(.copilot)
         try await waitUntil { flow.prompt != nil }
 
@@ -112,17 +129,21 @@ final class AddAccountFlowTests: XCTestCase {
         let store = makeStore()
         let url = try XCTUnwrap(URL(string: "https://example.com/authorize"))
         let cancelled = CancellationFlag()
-        let flow = AddAccountFlow(store: store, openURL: { _ in }) { _ in
-            StubLogin(prompt: .browser(url, acceptsPastedCode: true)) { _ in
-                do {
-                    try await Task.sleep(for: .seconds(30))
-                } catch {
-                    await cancelled.set()
-                    throw error
+        let flow = AddAccountFlow(
+            store: store,
+            openURL: { _ in },
+            login: { _ in
+                StubLogin(prompt: .browser(url, acceptsPastedCode: true)) { _ in
+                    do {
+                        try await Task.sleep(for: .seconds(30))
+                    } catch {
+                        await cancelled.set()
+                        throw error
+                    }
+                    return ("late", .oauth(OAuthTokens(accessToken: "access")))
                 }
-                return ("late", .oauth(OAuthTokens(accessToken: "access")))
             }
-        }
+        )
         flow.choose(.codex)
         try await waitUntil { flow.prompt != nil }
         flow.pastedCode = "half-typed"
@@ -149,14 +170,24 @@ final class AddAccountFlowTests: XCTestCase {
         let url = try XCTUnwrap(URL(string: "https://example.com/authorize"))
         var opened: [URL] = []
         var attempts = 0
-        let flow = AddAccountFlow(store: store, openURL: { opened.append($0) }) { _ in
-            attempts += 1
-            switch attempts {
-            case 1: return StubLogin(prompt: .browser(url, acceptsPastedCode: false)) { _ in throw LoginError.invalidCode }
-            case 2: return StubLogin { _ in throw LoginError.invalidCode }
-            default: return StubLogin(prompt: .browser(url, acceptsPastedCode: false)) { _ in ("rob", .oauth(OAuthTokens(accessToken: "access"))) }
+        let flow = AddAccountFlow(
+            store: store,
+            openURL: { opened.append($0) },
+            login: { _ in
+                attempts += 1
+                switch attempts {
+                case 1:
+                    return StubLogin(prompt: .browser(url, acceptsPastedCode: false)) { _ in
+                        throw LoginError.invalidCode
+                    }
+                case 2: return StubLogin { _ in throw LoginError.invalidCode }
+                default:
+                    return StubLogin(prompt: .browser(url, acceptsPastedCode: false)) { _ in
+                        ("rob", .oauth(OAuthTokens(accessToken: "access")))
+                    }
+                }
             }
-        }
+        )
         flow.choose(.claude)
         try await waitUntil { flow.errorMessage != nil }
         XCTAssertEqual(opened, [url], "the browser opens when the sign-in asks for it")
@@ -174,12 +205,16 @@ final class AddAccountFlowTests: XCTestCase {
         let store = makeStore()
         let url = try XCTUnwrap(URL(string: "https://example.com/device"))
         var opened: [URL] = []
-        let flow = AddAccountFlow(store: store, openURL: { opened.append($0) }) { _ in
-            StubLogin(prompt: .deviceCode(userCode: "ABCD-EFGH", verificationURL: url)) { _ in
-                try await Task.sleep(for: .seconds(30))
-                return ("late", .oauth(OAuthTokens(accessToken: "access")))
+        let flow = AddAccountFlow(
+            store: store,
+            openURL: { opened.append($0) },
+            login: { _ in
+                StubLogin(prompt: .deviceCode(userCode: "ABCD-EFGH", verificationURL: url)) { _ in
+                    try await Task.sleep(for: .seconds(30))
+                    return ("late", .oauth(OAuthTokens(accessToken: "access")))
+                }
             }
-        }
+        )
         flow.choose(.copilot)
         try await waitUntil { flow.prompt != nil }
         XCTAssertTrue(opened.isEmpty, "a device code has to be read before its page opens")
@@ -211,12 +246,17 @@ private struct StubLogin: ProviderLogin {
     var prompt: LoginPrompt?
     let finish: @Sendable (AsyncStream<String>) async throws -> (label: String, credential: AccountCredential)
 
-    init(prompt: LoginPrompt? = nil, finish: @escaping @Sendable (AsyncStream<String>) async throws -> (label: String, credential: AccountCredential)) {
+    init(
+        prompt: LoginPrompt? = nil,
+        finish: @escaping @Sendable (AsyncStream<String>) async throws -> (label: String, credential: AccountCredential)
+    ) {
         self.prompt = prompt
         self.finish = finish
     }
 
-    func login(prompt show: @Sendable (LoginPrompt) async -> Void, pastedCode: AsyncStream<String>) async throws -> (label: String, credential: AccountCredential) {
+    func login(prompt show: @Sendable (LoginPrompt) async -> Void, pastedCode: AsyncStream<String>) async throws -> (
+        label: String, credential: AccountCredential
+    ) {
         if let prompt { await show(prompt) }
         return try await finish(pastedCode)
     }

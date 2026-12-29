@@ -194,6 +194,7 @@ struct RateLimitResetsDetail: View {
     private let nodeHeight: CGFloat = 30
     private let confirmCardPadding: CGFloat = 10
 
+    @ViewBuilder
     private func row(_ entry: Entry) -> some View {
         let canClaim = claim != nil && !claimInProgress
         HStack(spacing: 8) {
@@ -214,8 +215,7 @@ struct RateLimitResetsDetail: View {
             return .handled
         }
         .onHover { inside in
-            if inside { hovered = entry.key }
-            else if hovered == entry.key { hovered = nil }
+            if inside { hovered = entry.key } else if hovered == entry.key { hovered = nil }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(entry.accessibilityLabel)
@@ -262,13 +262,17 @@ struct RateLimitResetsDetail: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
-                Button { runClaim(entry) } label: {
+                Button {
+                    runClaim(entry)
+                } label: {
                     Text("Reset").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
                 .focused($focused, equals: .confirmReset(entry.key))
-                Button { cancelConfirm() } label: {
+                Button {
+                    cancelConfirm()
+                } label: {
                     Text("Cancel").frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)

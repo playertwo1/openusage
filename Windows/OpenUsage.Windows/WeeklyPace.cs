@@ -6,6 +6,11 @@ public sealed record PaceDay(DateTimeOffset Start, double? Used);
 public sealed record WeeklyPace(DateTimeOffset Start, double Used, double ElapsedHours, double Expected, double Delta, double Projection, double? RunOutHours, double PerDayLeft, IReadOnlyList<PaceDay> Days, IReadOnlyList<(double Day, double Percent)> Points)
 {
     public const double WindowHours = 168;
+    public bool IsWorkScheduleActive { get; init; }
+    public bool IsPendingWorkdayRate { get; init; }
+    public IReadOnlyList<(double Day, double Percent)> ExpectedCurve { get; init; } = [(0, 0), (7, 100)];
+    public IReadOnlyList<(double Day, double Percent)> ProjectionCurve { get; init; } = [];
+    public IReadOnlyList<(double StartDay, double EndDay)> InactiveBands { get; init; } = [];
     public bool RunsOut => RunOutHours is not null;
     public string Trend => Math.Abs(Delta) <= 5 ? "on pace" : Delta > 0 ? $"+{Delta:0}%" : $"{Delta:0}%";
 
@@ -13,7 +18,19 @@ public sealed record WeeklyPace(DateTimeOffset Start, double Used, double Elapse
         => RunOutHours is double hours ? Start.AddHours(hours).ToLocalTime().ToString("ddd", AppStrings.CultureFor(display)) : string.Empty;
 
     public string FormatVerdict(DisplayPreferences? display = null)
-        => RunsOut ? AppStrings.Format("Pace.RunsOut", display, RunOutDay(display)) : AppStrings.Get("Pace.LastsWeek", display);
+        => IsPendingWorkdayRate
+            ? AppStrings.Get("Pace.PendingWorkHours", display)
+            : RunsOut ? AppStrings.Format("Pace.RunsOut", display, RunOutDay(display)) : AppStrings.Get("Pace.LastsWeek", display);
+
+    public static string? FormatWorkScheduleBadge(DisplayPreferences? display)
+    {
+        if (!HasValidWorkSchedule(display)) return null;
+        var culture = AppStrings.CultureFor(display);
+        var days = AppStrings.Get(display!.ExcludeWeekends ? "Pace.Schedule.Weekdays" : "Pace.Schedule.Daily", display);
+        var startHour = $"{display.WorkStartHour.ToString("00", culture)}:00";
+        var endHour = $"{display.WorkEndHour.ToString("00", culture)}:00";
+        return AppStrings.Format("Pace.Schedule.Badge", display, days, startHour, endHour);
+    }
 
     public static WeeklyPace? From(Metric weekly, IReadOnlyList<WeekSample> samples, DateTimeOffset now, DisplayPreferences? display = null)
         => From(weekly, samples, now, display, TimeZoneInfo.Local);
@@ -28,6 +45,11 @@ public sealed record WeeklyPace(DateTimeOffset Start, double Used, double Elapse
         double projection;
         double? runOut;
         double perDayLeft;
+        var isWorkScheduleActive = false;
+        var isPendingWorkdayRate = false;
+        IReadOnlyList<(double Day, double Percent)> expectedCurve;
+        IReadOnlyList<(double Day, double Percent)> projectionCurve;
+        IReadOnlyList<(double StartDay, double EndDay)> inactiveBands;
 
         if (HasValidWorkSchedule(display))
         {
@@ -35,10 +57,12 @@ public sealed record WeeklyPace(DateTimeOffset Start, double Used, double Elapse
             var totalActiveHours = SumHours(intervals);
             if (totalActiveHours > 0)
             {
+                isWorkScheduleActive = true;
                 var clampedNow = now < start ? start : now > reset ? reset : now;
                 var elapsedActiveHours = SumOverlapHours(intervals, start, clampedNow);
                 var remainingActiveHours = SumOverlapHours(intervals, clampedNow, reset);
                 expected = elapsedActiveHours / totalActiveHours * 100;
+                isPendingWorkdayRate = elapsedActiveHours < 1 && used > 0;
                 var rate = elapsedActiveHours >= 1 ? used / elapsedActiveHours : 0;
                 projection = elapsedActiveHours >= 1 ? rate * totalActiveHours : used;
                 runOut = projection > 100 && rate > 0
@@ -47,15 +71,26 @@ public sealed record WeeklyPace(DateTimeOffset Start, double Used, double Elapse
                 var hoursPerWorkDay = Math.Max(1, display!.WorkEndHour - display.WorkStartHour);
                 var remainingActiveDays = Math.Max(remainingActiveHours / hoursPerWorkDay, 1d / hoursPerWorkDay);
                 perDayLeft = Math.Max(0, 100 - used) / remainingActiveDays;
+                expectedCurve = BuildExpectedCurve(start, intervals, totalActiveHours);
+                inactiveBands = BuildInactiveBands(start, reset, intervals);
+                projectionCurve = isPendingWorkdayRate
+                    ? []
+                    : BuildProjectionCurve(start, clampedNow, elapsed, used, rate, intervals);
             }
             else
             {
                 (expected, projection, runOut, perDayLeft) = ComputeCalendarPace(used, elapsed, left);
+                expectedCurve = [(0, 0), (7, 100)];
+                inactiveBands = [];
+                projectionCurve = BuildCalendarProjectionCurve(elapsed, used, projection, runOut);
             }
         }
         else
         {
             (expected, projection, runOut, perDayLeft) = ComputeCalendarPace(used, elapsed, left);
+            expectedCurve = [(0, 0), (7, 100)];
+            inactiveBands = [];
+            projectionCurve = BuildCalendarProjectionCurve(elapsed, used, projection, runOut);
         }
 
         var week = samples.Where(s => s.At >= start && s.At <= now).OrderBy(s => s.At).ToArray();
@@ -70,7 +105,111 @@ public sealed record WeeklyPace(DateTimeOffset Start, double Used, double Elapse
         var points = new List<(double, double)> { (0, 0) };
         points.AddRange(week.Select(s => ((s.At - start).TotalDays, s.Percent)));
         points.Add((elapsed / 24, used));
-        return new WeeklyPace(start, used, elapsed, expected, used - expected, projection, runOut, perDayLeft, days, points);
+        return new WeeklyPace(start, used, elapsed, expected, used - expected, projection, runOut, perDayLeft, days, points)
+        {
+            IsWorkScheduleActive = isWorkScheduleActive,
+            IsPendingWorkdayRate = isPendingWorkdayRate,
+            ExpectedCurve = expectedCurve,
+            ProjectionCurve = projectionCurve,
+            InactiveBands = inactiveBands
+        };
+    }
+
+    private static IReadOnlyList<(double Day, double Percent)> BuildCalendarProjectionCurve(
+        double elapsed,
+        double used,
+        double projection,
+        double? runOut)
+    {
+        var endDay = runOut is double hours ? hours / 24 : 7;
+        var endPercent = runOut is null ? Math.Clamp(projection, 0, 100) : 100;
+        return [(elapsed / 24, Math.Clamp(used, 0, 100)), (endDay, endPercent)];
+    }
+
+    private static IReadOnlyList<(double Day, double Percent)> BuildExpectedCurve(
+        DateTimeOffset start,
+        IReadOnlyList<(DateTimeOffset From, DateTimeOffset To)> intervals,
+        double totalActiveHours)
+    {
+        var curve = new List<(double Day, double Percent)>(intervals.Count * 2 + 2) { (0, 0) };
+        double cumActive = 0;
+        foreach (var (from, to) in intervals)
+        {
+            var startDay = Math.Clamp((from - start).TotalDays, 0, 7);
+            var endDay = Math.Clamp((to - start).TotalDays, 0, 7);
+            var startPct = cumActive / totalActiveHours * 100;
+            if (startDay > curve[^1].Day + 1e-6)
+                curve.Add((startDay, startPct));
+            cumActive += (to - from).TotalHours;
+            var endPct = Math.Clamp(cumActive / totalActiveHours * 100, 0, 100);
+            curve.Add((endDay, endPct));
+        }
+        if (curve[^1].Day < 7 - 1e-6)
+            curve.Add((7, 100));
+        return curve;
+    }
+
+    private static IReadOnlyList<(double StartDay, double EndDay)> BuildInactiveBands(
+        DateTimeOffset start,
+        DateTimeOffset reset,
+        IReadOnlyList<(DateTimeOffset From, DateTimeOffset To)> intervals)
+    {
+        var bands = new List<(double StartDay, double EndDay)>(intervals.Count + 1);
+        var cursor = start;
+        foreach (var (from, to) in intervals)
+        {
+            if (from > cursor)
+                bands.Add((Math.Clamp((cursor - start).TotalDays, 0, 7), Math.Clamp((from - start).TotalDays, 0, 7)));
+            if (to > cursor)
+                cursor = to;
+        }
+        if (cursor < reset)
+            bands.Add((Math.Clamp((cursor - start).TotalDays, 0, 7), 7));
+        return bands;
+    }
+
+    private static IReadOnlyList<(double Day, double Percent)> BuildProjectionCurve(
+        DateTimeOffset start,
+        DateTimeOffset clampedNow,
+        double elapsed,
+        double used,
+        double rate,
+        IReadOnlyList<(DateTimeOffset From, DateTimeOffset To)> intervals)
+    {
+        var clampedUsed = Math.Clamp(used, 0, 100);
+        var nowDay = Math.Clamp(elapsed / 24, 0, 7);
+        var curve = new List<(double Day, double Percent)>(intervals.Count * 2 + 2) { (nowDay, clampedUsed) };
+        if (clampedUsed >= 100 || nowDay >= 7 - 1e-6)
+            return curve;
+
+        var curPercent = clampedUsed;
+        var hitCap = false;
+        foreach (var (from, to) in intervals)
+        {
+            if (to <= clampedNow) continue;
+            var segStart = from > clampedNow ? from : clampedNow;
+            var segStartDay = Math.Clamp((segStart - start).TotalDays, 0, 7);
+            var segEndDay = Math.Clamp((to - start).TotalDays, 0, 7);
+            if (segStartDay > curve[^1].Day + 1e-6)
+                curve.Add((segStartDay, Math.Clamp(curPercent, 0, 100)));
+
+            var segHours = (to - segStart).TotalHours;
+            var deltaPct = rate * segHours;
+            if (rate > 0 && curPercent + deltaPct >= 100)
+            {
+                var hoursTo100 = (100 - curPercent) / rate;
+                var hitDay = Math.Clamp((segStart.AddHours(hoursTo100) - start).TotalDays, 0, 7);
+                curve.Add((hitDay, 100));
+                hitCap = true;
+                break;
+            }
+            curPercent += deltaPct;
+            curve.Add((segEndDay, Math.Clamp(curPercent, 0, 100)));
+        }
+
+        if (!hitCap && curve[^1].Day < 7 - 1e-6)
+            curve.Add((7, Math.Clamp(curPercent, 0, 100)));
+        return curve;
     }
 
     private static bool HasValidWorkSchedule(DisplayPreferences? display)

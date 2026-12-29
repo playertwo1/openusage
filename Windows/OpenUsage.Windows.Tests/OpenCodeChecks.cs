@@ -27,6 +27,12 @@ public static class OpenCodeChecks
         }
     }
 
+    private sealed class AsyncHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> reply) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            reply(request, cancellationToken);
+    }
+
     private static HttpResponseMessage Json(HttpStatusCode status, string body) =>
         new(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
 
@@ -110,6 +116,49 @@ public static class OpenCodeChecks
             try { await new UsageService(api).FetchAsync(ProviderKind.OpenCode, Console()); }
             catch (ProviderException error) { expired = error; }
             Check(expired is { RequiresReauth: true }, "A rejected Console token must require reauth");
+        }
+
+        // Console usage and plan status overlap in flight, and a failing usage call cancels an in-flight status call.
+        {
+            var usageStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var statusStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var api = new Api(new AsyncHandler(async (request, ct) =>
+            {
+                if (request.RequestUri!.AbsoluteUri == UsageUrl)
+                {
+                    usageStarted.TrySetResult();
+                    await statusStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+                    return Json(HttpStatusCode.OK, UsageFixture);
+                }
+                statusStarted.TrySetResult();
+                await usageStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+                return Json(HttpStatusCode.OK, """{"product":"go"}""");
+            }));
+            var snapshot = await new UsageService(api).FetchAsync(ProviderKind.OpenCode, Console());
+            Check(snapshot.Plan == "Go" && snapshot.Metrics.Count == 3, "OpenCode Console usage and plan status must overlap in flight");
+        }
+        {
+            var statusStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var statusCanceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var api = new Api(new AsyncHandler(async (request, ct) =>
+            {
+                if (request.RequestUri!.AbsoluteUri == UsageUrl)
+                {
+                    await statusStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+                    return Json(HttpStatusCode.Unauthorized, "{}");
+                }
+                statusStarted.TrySetResult();
+                try { await Task.Delay(TimeSpan.FromSeconds(10), ct); }
+                catch (OperationCanceledException)
+                {
+                    statusCanceled.TrySetResult();
+                    throw;
+                }
+                return Json(HttpStatusCode.OK, """{"product":"go"}""");
+            }));
+            try { await new UsageService(api).FetchAsync(ProviderKind.OpenCode, Console()); }
+            catch (ProviderException ex) when (ex.StatusCode == 401) { }
+            await statusCanceled.Task.WaitAsync(TimeSpan.FromSeconds(5));
         }
 
         // Replacing a key in place keeps the account's id, name and position, and leaves neighbours alone.

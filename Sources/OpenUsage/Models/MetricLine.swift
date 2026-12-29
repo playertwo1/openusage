@@ -32,8 +32,8 @@ enum MetricLine: Hashable, Sendable, Codable {
     var label: String {
         switch self {
         case .progress(let label, _, _, _, _, _),
-             .values(let label, _, _),
-             .badge(let label, _):
+            .values(let label, _, _),
+            .badge(let label, _):
             return label
         }
     }

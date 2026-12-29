@@ -9,6 +9,7 @@ namespace OpenUsage.Windows;
 public sealed class MiniWidgetForm : Form
 {
     private readonly AccountStore store;
+    private readonly Func<TimeSpan?>? effectiveRefreshInterval;
     private readonly MiniWidgetView view = new();
     private readonly FlyoutForm flyout;
     private readonly AlertForm alert = new();
@@ -32,6 +33,8 @@ public sealed class MiniWidgetForm : Form
     internal bool IsAlertVisible => alert.Visible;
     internal bool IsFlyoutVisible => flyout.Visible;
     internal bool IsFlyoutKeyboardFocused => flyout.HasKeyboardFocus;
+    internal bool IsLeaveTimerEnabled => leave.Enabled;
+    internal bool IsHoverTimerEnabled => hover.Enabled;
     internal Rectangle FlyoutBounds => flyout.Bounds;
     internal MiniFlyoutView FlyoutView => flyout.View;
     internal int WidgetCreateParamsExStyle => CreateParams.ExStyle;
@@ -51,10 +54,11 @@ public sealed class MiniWidgetForm : Form
     public event Action<IReadOnlySet<Guid>>? RefreshAccountsRequested;
     public event Action? ManageRequested;
 
-    public MiniWidgetForm(AccountStore store)
+    public MiniWidgetForm(AccountStore store, Func<TimeSpan?>? effectiveRefreshInterval = null)
     {
         this.store = store;
-        status = AppStrings.RefreshStatusText(store.State.Display);
+        this.effectiveRefreshInterval = effectiveRefreshInterval;
+        status = AppStrings.RefreshStatusText(store.State.Display, effectiveRefreshInterval?.Invoke());
         FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; AutoScaleMode = AutoScaleMode.Dpi;
         BackColor = Color.FromArgb(0, 0, 0);
         Controls.Add(new ElementHost { Dock = DockStyle.Fill, Child = view, BackColor = BackColor });
@@ -68,7 +72,7 @@ public sealed class MiniWidgetForm : Form
         flyout.RefreshRequested += () => RefreshRequested?.Invoke();
         flyout.CloseRequested += CloseFlyoutFromKeyboard;
         flyout.ContentChanged += () => { if (flyout.Visible) PositionFlyout(); };
-        flyout.VisibleChanged += (_, _) => { if (flyout.Visible) leave.Start(); else leave.Stop(); };
+        flyout.VisibleChanged += (_, _) => { if (flyout.Visible && !flyout.HasKeyboardFocus) leave.Start(); else leave.Stop(); };
         view.PressStarted += BeginDrag;
         view.CollapseRequested += ToggleCollapsed;
         view.FlyoutRequested += () => ShowFlyout(focus: true);
@@ -78,8 +82,8 @@ public sealed class MiniWidgetForm : Form
             flyout.Hide();
             return true;
         };
-        view.HoverStarted += () => { if (!flyout.Visible && DateTime.UtcNow >= suppressHoverUntil) { hover.Stop(); hover.Start(); } };
-        hover.Tick += (_, _) => { hover.Stop(); if (Bounds.Contains(Cursor.Position)) ShowFlyout(); };
+        view.HoverStarted += () => { if (Visible && !IsDisposed && !flyout.Visible && DateTime.UtcNow >= suppressHoverUntil) { hover.Stop(); hover.Start(); } };
+        hover.Tick += (_, _) => { hover.Stop(); if (Visible && !IsDisposed && Bounds.Contains(Cursor.Position)) ShowFlyout(); };
         leave.Tick += (_, _) => OnLeaveTick();
         menuSignature = MenuSignature(store.State.Display);
         view.ContextMenu = BuildMenu();
@@ -92,7 +96,7 @@ public sealed class MiniWidgetForm : Form
     private void OnLeaveTick()
     {
         if (!flyout.Visible) { leave.Stop(); return; }
-        if (flyout.HasKeyboardFocus) return;
+        if (flyout.HasKeyboardFocus) { leave.Stop(); return; }
         if (!Bounds.Contains(Cursor.Position) && !flyout.Bounds.Contains(Cursor.Position))
         {
             flyout.Hide();
@@ -126,15 +130,22 @@ public sealed class MiniWidgetForm : Form
 
     internal void Render(IReadOnlyDictionary<Guid, AccountStatus> statuses, string statusText, DateTimeOffset now)
     {
-        var display = store.State.Display;
-        var opacity = display.SoftTransparency && !System.Windows.SystemParameters.HighContrast ? .90 : 1;
-        if (Opacity != opacity) Opacity = opacity;
-        rows = AmbientProjection.BuildRows(store, statuses, now);
-        updated = rows
+        var builtRows = AmbientProjection.BuildRows(store, statuses, now, effectiveRefreshInterval?.Invoke());
+        var newestFetchedAt = builtRows
             .Select(r => r.FetchedAt)
             .Where(t => t.HasValue)
             .DefaultIfEmpty(null)
             .Max();
+        Render(builtRows, statusText, newestFetchedAt);
+    }
+
+    internal void Render(IReadOnlyList<MiniRow> prebuiltRows, string statusText, DateTimeOffset? newestFetchedAt)
+    {
+        var display = store.State.Display;
+        var opacity = display.SoftTransparency && !System.Windows.SystemParameters.HighContrast ? .90 : 1;
+        if (Opacity != opacity) Opacity = opacity;
+        rows = prebuiltRows;
+        updated = newestFetchedAt;
         status = statusText;
         var screen = SavedScreen();
         var dockedEdges = display.MiniCollapsed && screen is not null
@@ -383,11 +394,16 @@ public sealed class MiniWidgetForm : Form
     {
         base.WndProc(ref m);
         if (m.Msg != 0x0216 || m.LParam == IntPtr.Zero) return; // WM_MOVING
-        var edges = new int[4];
-        System.Runtime.InteropServices.Marshal.Copy(m.LParam, edges, 0, 4);
-        var bounds = Rectangle.FromLTRB(edges[0], edges[1], edges[2], edges[3]);
+        var left = System.Runtime.InteropServices.Marshal.ReadInt32(m.LParam, 0);
+        var top = System.Runtime.InteropServices.Marshal.ReadInt32(m.LParam, 4);
+        var right = System.Runtime.InteropServices.Marshal.ReadInt32(m.LParam, 8);
+        var bottom = System.Runtime.InteropServices.Marshal.ReadInt32(m.LParam, 12);
+        var bounds = Rectangle.FromLTRB(left, top, right, bottom);
         var snapped = SnapBounds(bounds, Screen.FromRectangle(bounds).WorkingArea, DeviceDpi / 96d, store.State.Display.MiniCollapsed);
-        System.Runtime.InteropServices.Marshal.Copy(new[] { snapped.Left, snapped.Top, snapped.Right, snapped.Bottom }, 0, m.LParam, 4);
+        System.Runtime.InteropServices.Marshal.WriteInt32(m.LParam, 0, snapped.Left);
+        System.Runtime.InteropServices.Marshal.WriteInt32(m.LParam, 4, snapped.Top);
+        System.Runtime.InteropServices.Marshal.WriteInt32(m.LParam, 8, snapped.Right);
+        System.Runtime.InteropServices.Marshal.WriteInt32(m.LParam, 12, snapped.Bottom);
         m.Result = (IntPtr)1;
     }
 
@@ -424,9 +440,10 @@ public sealed class MiniWidgetForm : Form
         alert.Hide();
         var now = DateTimeOffset.UtcNow;
         var display = store.State.Display;
+        var effectiveInterval = effectiveRefreshInterval?.Invoke();
         var currentRows = rows.Select(r =>
             r.FetchedAt is DateTimeOffset fetched
-                ? r with { IsStale = r.IsStale || display.IsStale(fetched, now) }
+                ? r with { IsStale = r.IsStale || display.IsStale(fetched, now, effectiveInterval) }
                 : r).ToList();
         var area = WidgetWorkingArea();
         flyout.Render(currentRows, updated, status, area);
@@ -435,13 +452,15 @@ public sealed class MiniWidgetForm : Form
         {
             flyout.Show();
             flyout.FocusContent();
+            leave.Stop();
         }
         else
         {
             flyout.ClearKeyboardFocus();
-            flyout.Show();
+            if (!flyout.Visible) flyout.Show();
+            if (flyout.ContainsFocus) flyout.ClearKeyboardFocus();
+            leave.Start();
         }
-        leave.Start();
     }
 
     // A low-usage or quota-reset alert that grows out of the widget, in the widget's own look. Gives way to the hover flyout.
@@ -488,6 +507,9 @@ public sealed class MiniWidgetForm : Form
         base.OnVisibleChanged(e);
         if (!Visible)
         {
+            hover.Stop();
+            leave.Stop();
+            flyout.Hide();
             ClearAlertQueue();
             alert.Hide();
         }
@@ -603,7 +625,13 @@ public sealed class MiniWidgetForm : Form
             host.Focus();
             content.FocusFirst();
         }
-        public void ClearKeyboardFocus() => keyboardFocusActive = false;
+        public void ClearKeyboardFocus()
+        {
+            keyboardFocusActive = false;
+            ActiveControl = null;
+            System.Windows.Input.Keyboard.ClearFocus();
+            _ = WindowsIntegration.SetFocus(IntPtr.Zero);
+        }
         public void HandleDeactivate()
         {
             var wasFocused = HasKeyboardFocus;

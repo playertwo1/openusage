@@ -1,7 +1,6 @@
 package com.openusage.companion
 
 import android.Manifest
-import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.ResolveInfo
 import android.provider.Settings
@@ -57,58 +56,78 @@ import java.io.File
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w412dp-h915dp-xxhdpi")
 class PermissionRecoveryTest {
-
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     private class FakeVault : SecretVault {
         private var token: String? = null
         private var btToken: String? = null
-        override fun saveToken(token: String) { this.token = token }
+
+        override fun saveToken(token: String) {
+            this.token = token
+        }
+
         override fun readToken(): String? = token
-        override fun saveBluetoothToken(token: String) { btToken = token }
+
+        override fun saveBluetoothToken(token: String) {
+            btToken = token
+        }
+
         override fun readBluetoothToken(): String? = btToken
-        override fun clearBluetoothToken() { btToken = null }
-        override fun clear() { token = null; btToken = null }
+
+        override fun clearBluetoothToken() {
+            btToken = null
+        }
+
+        override fun clear() {
+            token = null
+            btToken = null
+        }
     }
 
     private fun fakeRegistryOwner(
         onSinglePermission: ((String) -> Boolean)? = null,
         onMultiplePermissions: ((Array<String>) -> Map<String, Boolean>)? = null,
-    ): ActivityResultRegistryOwner = object : ActivityResultRegistryOwner {
-        override val activityResultRegistry: ActivityResultRegistry = object : ActivityResultRegistry() {
-            override fun <I, O> onLaunch(
-                requestCode: Int,
-                contract: ActivityResultContract<I, O>,
-                input: I,
-                options: ActivityOptionsCompat?,
-            ) {
-                when (input) {
-                    is String -> {
-                        val granted = onSinglePermission?.invoke(input) ?: false
-                        dispatchResult(requestCode, granted)
-                    }
-                    is Array<*> -> {
-                        @Suppress("UNCHECKED_CAST")
-                        val perms = input as Array<String>
-                        val grants = onMultiplePermissions?.invoke(perms)
-                            ?: perms.associateWith { false }
-                        dispatchResult(requestCode, grants)
+    ): ActivityResultRegistryOwner =
+        object : ActivityResultRegistryOwner {
+            override val activityResultRegistry: ActivityResultRegistry =
+                object : ActivityResultRegistry() {
+                    override fun <I, O> onLaunch(
+                        requestCode: Int,
+                        contract: ActivityResultContract<I, O>,
+                        input: I,
+                        options: ActivityOptionsCompat?,
+                    ) {
+                        when (input) {
+                            is String -> {
+                                val granted = onSinglePermission?.invoke(input) ?: false
+                                dispatchResult(requestCode, granted)
+                            }
+                            is Array<*> -> {
+                                @Suppress("UNCHECKED_CAST")
+                                val perms = input as Array<String>
+                                val grants =
+                                    onMultiplePermissions?.invoke(perms)
+                                        ?: perms.associateWith { false }
+                                dispatchResult(requestCode, grants)
+                            }
+                        }
                     }
                 }
-            }
         }
-    }
 
     private fun registerNotificationSettingsActivity() {
         val pm = Shadows.shadowOf(composeRule.activity.packageManager)
         val intent = buildAppNotificationSettingsIntent(composeRule.activity.packageName)
-        val resolveInfo = ResolveInfo().apply {
-            activityInfo = ActivityInfo().apply {
-                packageName = "com.android.settings"
-                name = "com.android.settings.NotificationSettings"
+        val resolveInfo =
+            ResolveInfo().apply {
+                activityInfo =
+                    ActivityInfo().apply {
+                        packageName = "com.android.settings"
+                        name = "com.android.settings.NotificationSettings"
+                    }
             }
-        }
+        @Suppress("DEPRECATION")
         pm.addResolveInfoForIntent(intent, resolveInfo)
     }
 
@@ -166,19 +185,22 @@ class PermissionRecoveryTest {
         assertEquals(
             PermissionStatus.PermanentlyDenied,
             classifyPermissionsResult(
-                requiredPermissions = listOf(
-                    Manifest.permission.BLUETOOTH_SCAN,
-                    Manifest.permission.BLUETOOTH_CONNECT,
-                ),
-                grants = mapOf(
-                    Manifest.permission.BLUETOOTH_SCAN to true,
-                    Manifest.permission.BLUETOOTH_CONNECT to false,
-                ),
+                requiredPermissions =
+                    listOf(
+                        Manifest.permission.BLUETOOTH_SCAN,
+                        Manifest.permission.BLUETOOTH_CONNECT,
+                    ),
+                grants =
+                    mapOf(
+                        Manifest.permission.BLUETOOTH_SCAN to true,
+                        Manifest.permission.BLUETOOTH_CONNECT to false,
+                    ),
                 isPermissionGranted = { it == Manifest.permission.BLUETOOTH_SCAN },
-                rationaleBeforeByPermission = mapOf(
-                    Manifest.permission.BLUETOOTH_SCAN to false,
-                    Manifest.permission.BLUETOOTH_CONNECT to true,
-                ),
+                rationaleBeforeByPermission =
+                    mapOf(
+                        Manifest.permission.BLUETOOTH_SCAN to false,
+                        Manifest.permission.BLUETOOTH_CONNECT to true,
+                    ),
                 shouldShowRationaleAfter = { perm ->
                     perm != Manifest.permission.BLUETOOTH_CONNECT
                 },
@@ -228,17 +250,18 @@ class PermissionRecoveryTest {
 
         val dbFile = File.createTempFile("perm-recovery-live-", ".db")
         val store = CompanionSqliteStore(composeRule.activity, dbName = dbFile.absolutePath)
-        val repo = LiveCompanionRepository(
-            appContext = composeRule.activity,
-            sqliteStore = store,
-            vault = FakeVault(),
-            api = CompanionApiClient(),
-            fixtureReader = { "{}" },
-            scheduleWork = {},
-            cancelWork = {},
-            notifyAlerts = {},
-            updateWidgets = {},
-        )
+        val repo =
+            LiveCompanionRepository(
+                appContext = composeRule.activity,
+                sqliteStore = store,
+                vault = FakeVault(),
+                api = CompanionApiClient(),
+                fixtureReader = { "{}" },
+                scheduleWork = {},
+                cancelWork = {},
+                notifyAlerts = {},
+                updateWidgets = {},
+            )
         try {
             assertFalse(repo.state.value.demoMode)
             assertTrue(repo.state.value.alertPrefs.notificationsPermissionGranted)
@@ -279,17 +302,18 @@ class PermissionRecoveryTest {
         pm.setShouldShowRequestPermissionRationale(Manifest.permission.CAMERA, false)
 
         var cameraAttempts = 0
-        val registryOwner = fakeRegistryOwner(
-            onSinglePermission = { perm ->
-                cameraAttempts += 1
-                if (cameraAttempts == 1) {
-                    pm.setShouldShowRequestPermissionRationale(perm, true)
-                } else {
-                    pm.setShouldShowRequestPermissionRationale(perm, false)
-                }
-                false
-            },
-        )
+        val registryOwner =
+            fakeRegistryOwner(
+                onSinglePermission = { perm ->
+                    cameraAttempts += 1
+                    if (cameraAttempts == 1) {
+                        pm.setShouldShowRequestPermissionRationale(perm, true)
+                    } else {
+                        pm.setShouldShowRequestPermissionRationale(perm, false)
+                    }
+                    false
+                },
+            )
 
         val repo = SimulatedCompanionRepository.fromContext(composeRule.activity)
         val liveState = repo.state.value.copy(demoMode = false)
@@ -318,9 +342,11 @@ class PermissionRecoveryTest {
 
         // Second denial: permanently denied, shows explanation + "Abrir ajustes" button.
         composeRule.onNodeWithTag("btn-scan-qr").performClick()
-        composeRule.onNodeWithText("O Android bloqueou novos pedidos de câmera", substring = true)
+        composeRule
+            .onNodeWithText("O Android bloqueou novos pedidos de câmera", substring = true)
             .assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-camera-open-settings")
+        composeRule
+            .onNodeWithTag("btn-camera-open-settings")
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
             .performClick()
@@ -352,20 +378,21 @@ class PermissionRecoveryTest {
         pm.setShouldShowRequestPermissionRationale(Manifest.permission.BLUETOOTH_CONNECT, false)
 
         var btAttempts = 0
-        val registryOwner = fakeRegistryOwner(
-            onMultiplePermissions = { perms ->
-                btAttempts += 1
-                if (btAttempts == 1) {
-                    perms.forEach { pm.setShouldShowRequestPermissionRationale(it, true) }
-                } else {
-                    perms.forEach { pm.setShouldShowRequestPermissionRationale(it, false) }
-                }
-                mapOf(
-                    Manifest.permission.BLUETOOTH_SCAN to (btAttempts >= 2),
-                    Manifest.permission.BLUETOOTH_CONNECT to false,
-                )
-            },
-        )
+        val registryOwner =
+            fakeRegistryOwner(
+                onMultiplePermissions = { perms ->
+                    btAttempts += 1
+                    if (btAttempts == 1) {
+                        perms.forEach { pm.setShouldShowRequestPermissionRationale(it, true) }
+                    } else {
+                        perms.forEach { pm.setShouldShowRequestPermissionRationale(it, false) }
+                    }
+                    mapOf(
+                        Manifest.permission.BLUETOOTH_SCAN to (btAttempts >= 2),
+                        Manifest.permission.BLUETOOTH_CONNECT to false,
+                    )
+                },
+            )
 
         val repo = SimulatedCompanionRepository.fromContext(composeRule.activity)
         val liveState = repo.state.value.copy(demoMode = false)
@@ -391,10 +418,12 @@ class PermissionRecoveryTest {
 
         // Second denial: permanently denied, keeps Tailscale fallback and shows "Abrir ajustes".
         composeRule.onNodeWithTag("btn-scan-bluetooth").performClick()
-        composeRule.onNodeWithText("O Android bloqueou novos pedidos de dispositivos próximos", substring = true)
+        composeRule
+            .onNodeWithText("O Android bloqueou novos pedidos de dispositivos próximos", substring = true)
             .assertIsDisplayed()
         composeRule.onNodeWithText("Tailscale continua funcionando", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-bluetooth-open-settings")
+        composeRule
+            .onNodeWithTag("btn-bluetooth-open-settings")
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
             .performClick()
@@ -429,23 +458,27 @@ class PermissionRecoveryTest {
         pm.setShouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS, false)
 
         var notifAttempts = 0
-        val registryOwner = fakeRegistryOwner(
-            onSinglePermission = { perm ->
-                notifAttempts += 1
-                if (notifAttempts == 1) {
-                    pm.setShouldShowRequestPermissionRationale(perm, true)
-                } else {
-                    pm.setShouldShowRequestPermissionRationale(perm, false)
-                }
-                false
-            },
-        )
+        val registryOwner =
+            fakeRegistryOwner(
+                onSinglePermission = { perm ->
+                    notifAttempts += 1
+                    if (notifAttempts == 1) {
+                        pm.setShouldShowRequestPermissionRationale(perm, true)
+                    } else {
+                        pm.setShouldShowRequestPermissionRationale(perm, false)
+                    }
+                    false
+                },
+            )
 
         val repo = SimulatedCompanionRepository.fromContext(composeRule.activity)
-        val liveDeniedState = repo.state.value.copy(
-            demoMode = false,
-            alertPrefs = repo.state.value.alertPrefs.copy(notificationsPermissionGranted = false),
-        )
+        val liveDeniedState =
+            repo.state.value.copy(
+                demoMode = false,
+                alertPrefs =
+                    repo.state.value.alertPrefs
+                        .copy(notificationsPermissionGranted = false),
+            )
         val events = mutableListOf<CompanionEvent>()
 
         composeRule.setContent {
@@ -463,7 +496,8 @@ class PermissionRecoveryTest {
 
         composeRule.onNodeWithTag("card-alert-permission").assertIsDisplayed()
         composeRule.onNodeWithText("Notificações bloqueadas").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-alert-permission-action")
+        composeRule
+            .onNodeWithTag("btn-alert-permission-action")
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
             .assertTextEquals("Permitir notificações")
@@ -474,7 +508,8 @@ class PermissionRecoveryTest {
 
         // Second denial: permanently denied, button switches to "Abrir ajustes".
         composeRule.onNodeWithTag("btn-alert-permission-action").performClick()
-        composeRule.onNodeWithTag("btn-alert-permission-action")
+        composeRule
+            .onNodeWithTag("btn-alert-permission-action")
             .assertTextEquals("Abrir ajustes")
             .performClick()
 
@@ -498,10 +533,13 @@ class PermissionRecoveryTest {
     fun alertsScreenLiveModeGrantedOpensNotificationSettingsWithoutMutatingState() {
         registerNotificationSettingsActivity()
         val repo = SimulatedCompanionRepository.fromContext(composeRule.activity)
-        val liveGrantedState = repo.state.value.copy(
-            demoMode = false,
-            alertPrefs = repo.state.value.alertPrefs.copy(notificationsPermissionGranted = true),
-        )
+        val liveGrantedState =
+            repo.state.value.copy(
+                demoMode = false,
+                alertPrefs =
+                    repo.state.value.alertPrefs
+                        .copy(notificationsPermissionGranted = true),
+            )
         val events = mutableListOf<CompanionEvent>()
 
         composeRule.setContent {
@@ -516,7 +554,8 @@ class PermissionRecoveryTest {
         }
 
         composeRule.onNodeWithText("Notificações permitidas").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-alert-permission-action")
+        composeRule
+            .onNodeWithTag("btn-alert-permission-action")
             .assertTextEquals("Abrir ajustes")
             .performClick()
 
@@ -549,13 +588,15 @@ class PermissionRecoveryTest {
         assertTrue(vm.uiState.value.demoMode)
         assertTrue(vm.uiState.value.alertPrefs.notificationsPermissionGranted)
         composeRule.onNodeWithText("Notificações permitidas (simulado)").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-alert-permission-action")
+        composeRule
+            .onNodeWithTag("btn-alert-permission-action")
             .assertTextEquals("Simular bloqueio")
             .performClick()
 
         assertFalse(vm.uiState.value.alertPrefs.notificationsPermissionGranted)
         composeRule.onNodeWithText("Notificações bloqueadas (simulado)").assertIsDisplayed()
-        composeRule.onNodeWithTag("btn-alert-permission-action")
+        composeRule
+            .onNodeWithTag("btn-alert-permission-action")
             .assertTextEquals("Simular permissão")
             .performClick()
 

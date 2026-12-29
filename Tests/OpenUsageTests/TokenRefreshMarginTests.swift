@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import OpenUsage
 
 @MainActor
@@ -34,20 +35,25 @@ final class TokenRefreshMarginTests: XCTestCase {
     private func refreshClaude(expiringIn seconds: TimeInterval) async throws -> (RoutingHTTPClient, OAuthTokens) {
         let account = Account(kind: .claude, label: "Claude")
         let vault = InMemoryCredentialVault()
-        try vault.save(.oauth(OAuthTokens(
-            accessToken: "old-access", refreshToken: "refresh", expiresAt: now.addingTimeInterval(seconds)
-        )), for: account.id)
+        try vault.save(
+            .oauth(
+                OAuthTokens(
+                    accessToken: "old-access", refreshToken: "refresh", expiresAt: now.addingTimeInterval(seconds)
+                )), for: account.id)
         let http = RoutingHTTPClient { request in
             switch request.url.path {
             case "/v1/oauth/token":
-                HTTPResponse(statusCode: 200, headers: [:], body: Data(#"{"access_token":"new-access","expires_in":28800}"#.utf8))
+                HTTPResponse(
+                    statusCode: 200, headers: [:], body: Data(#"{"access_token":"new-access","expires_in":28800}"#.utf8)
+                )
             case "/api/oauth/usage":
                 HTTPResponse(statusCode: 200, headers: [:], body: Data(#"{"five_hour":{"utilization":12}}"#.utf8))
             default:
                 HTTPResponse(statusCode: 404, headers: [:], body: Data())
             }
         }
-        _ = try await AccountProviderRuntime(account: account, vault: vault, http: http, now: { [now] in now }).refresh().get()
+        _ = try await AccountProviderRuntime(account: account, vault: vault, http: http, now: { [now] in now })
+            .refresh().get()
         guard case .oauth(let saved)? = try vault.load(account.id) else { throw XCTSkip("no credential") }
         return (http, saved)
     }
@@ -55,12 +61,16 @@ final class TokenRefreshMarginTests: XCTestCase {
     private func refreshCodex(expiringIn seconds: TimeInterval) async throws -> RoutingHTTPClient {
         let account = Account(kind: .codex, label: "Codex")
         let vault = InMemoryCredentialVault()
-        try vault.save(.oauth(OAuthTokens(
-            accessToken: "old-access", refreshToken: "refresh", expiresAt: now.addingTimeInterval(seconds)
-        )), for: account.id)
+        try vault.save(
+            .oauth(
+                OAuthTokens(
+                    accessToken: "old-access", refreshToken: "refresh", expiresAt: now.addingTimeInterval(seconds)
+                )), for: account.id)
         let http = RoutingHTTPClient { request in
             if request.url == CodexLogin.tokenURL {
-                return HTTPResponse(statusCode: 200, headers: [:], body: Data(#"{"access_token":"new-access","refresh_token":"next"}"#.utf8))
+                return HTTPResponse(
+                    statusCode: 200, headers: [:],
+                    body: Data(#"{"access_token":"new-access","refresh_token":"next"}"#.utf8))
             }
             return HTTPResponse(statusCode: 200, headers: [:], body: Data(#"{"rate_limit":{}}"#.utf8))
         }

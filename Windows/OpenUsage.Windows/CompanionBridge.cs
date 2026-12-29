@@ -211,11 +211,15 @@ public static partial class CompanionSnapshotProjector
 public sealed class CompanionBridgeServer : IDisposable
 {
     private const int MaxRequestBytes = 16 * 1024;
+    private const int MaxRequestsPerConnection = 100;
+    private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan KeepAliveIdleTimeout = TimeSpan.FromSeconds(30);
 
     private readonly AccountStore store;
     private readonly CompanionPairingSession pairing;
     private readonly CompanionSnapshotGate snapshotGate;
     private readonly object gate = new();
+    private readonly HashSet<TcpClient> activeClients = [];
 
     private TcpListener? listener;
     private CancellationTokenSource? serverCts;
@@ -296,6 +300,11 @@ public sealed class CompanionBridgeServer : IDisposable
     {
         try { serverCts?.Cancel(); } catch { }
         try { listener?.Stop(); } catch { }
+        foreach (var activeClient in activeClients)
+        {
+            try { activeClient.Close(); } catch { }
+        }
+        activeClients.Clear();
         serverCts?.Dispose();
         serverCts = null;
         listener = null;
@@ -305,47 +314,90 @@ public sealed class CompanionBridgeServer : IDisposable
 
     private async Task HandleClientAsync(TcpClient client, CancellationToken ct)
     {
-        using (client)
+        lock (gate)
         {
-            try
+            if (ct.IsCancellationRequested || listener is null)
             {
-                client.ReceiveTimeout = 5000;
-                client.SendTimeout = 5000;
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                timeout.CancelAfter(TimeSpan.FromSeconds(5));
-                using var stream = client.GetStream();
-                var raw = await ReadHttpRequestAsync(stream, timeout.Token);
-                if (raw is null) { await WriteResponseAsync(stream, 400, """{"error":"bad_request"}""", timeout.Token); return; }
-
-                var (method, path, headers, body) = raw.Value;
-                if (path == "/companion/v1/pair")
-                {
-                    if (!string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase))
-                    {
-                        await WriteResponseAsync(stream, 405, """{"error":"method_not_allowed"}""", timeout.Token);
-                        return;
-                    }
-                    var (statusCode, json) = HandlePair(body);
-                    await WriteResponseAsync(stream, statusCode, json, timeout.Token);
-                    return;
-                }
-
-                if (path == "/companion/v1/snapshot")
-                {
-                    if (!string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase))
-                    {
-                        await WriteResponseAsync(stream, 405, """{"error":"method_not_allowed"}""", timeout.Token);
-                        return;
-                    }
-                    var (statusCode, json) = HandleSnapshot(headers);
-                    await WriteResponseAsync(stream, statusCode, json, timeout.Token);
-                    return;
-                }
-
-                await WriteResponseAsync(stream, 404, """{"error":"not_found"}""", timeout.Token);
+                try { client.Close(); } catch { }
+                return;
             }
-            catch (Exception ex) when (ex is IOException or ObjectDisposedException or OperationCanceledException or SocketException) { }
-            catch (Exception ex) { AppLog.Error("CompanionBridgeRequest", ex); }
+            activeClients.Add(client);
+        }
+        try
+        {
+            using (client)
+            {
+                try
+                {
+                    client.ReceiveTimeout = (int)KeepAliveIdleTimeout.TotalMilliseconds;
+                    client.SendTimeout = (int)RequestTimeout.TotalMilliseconds;
+                    using var stream = client.GetStream();
+                    var buffer = new byte[MaxRequestBytes];
+                    var buffered = 0;
+
+                    for (var requestCount = 0; requestCount < MaxRequestsPerConnection && !ct.IsCancellationRequested; requestCount++)
+                    {
+                        var idleTimeout = requestCount == 0 ? RequestTimeout : KeepAliveIdleTimeout;
+                        var readResult = await ReadHttpRequestAsync(stream, buffer, buffered, idleTimeout, RequestTimeout, ct);
+                        if (readResult.Kind == HttpReadKind.CleanEof) return;
+                        if (readResult.Kind == HttpReadKind.BadRequest)
+                        {
+                            using var writeTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                            writeTimeout.CancelAfter(RequestTimeout);
+                            await WriteResponseAsync(stream, 400, """{"error":"bad_request"}""", keepAlive: false, writeTimeout.Token);
+                            return;
+                        }
+
+                        buffered = readResult.RemainingBytes;
+                        var (method, path, version, headers, body) = (readResult.Method, readResult.Path, readResult.Version, readResult.Headers, readResult.Body);
+                        var keepAlive = ShouldKeepAlive(version, headers)
+                            && !ct.IsCancellationRequested
+                            && requestCount + 1 < MaxRequestsPerConnection
+                            && store.State.Companion.Enabled
+                            && !(path == "/companion/v1/pair" && string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase));
+
+                        using var responseTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                        responseTimeout.CancelAfter(RequestTimeout);
+
+                        if (path == "/companion/v1/pair")
+                        {
+                            if (!string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase))
+                            {
+                                await WriteResponseAsync(stream, 405, """{"error":"method_not_allowed"}""", keepAlive, responseTimeout.Token);
+                            }
+                            else
+                            {
+                                var (statusCode, json) = HandlePair(body);
+                                await WriteResponseAsync(stream, statusCode, json, keepAlive, responseTimeout.Token);
+                            }
+                        }
+                        else if (path == "/companion/v1/snapshot")
+                        {
+                            if (!string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase))
+                            {
+                                await WriteResponseAsync(stream, 405, """{"error":"method_not_allowed"}""", keepAlive, responseTimeout.Token);
+                            }
+                            else
+                            {
+                                var (statusCode, json) = HandleSnapshot(headers);
+                                await WriteResponseAsync(stream, statusCode, json, keepAlive, responseTimeout.Token);
+                            }
+                        }
+                        else
+                        {
+                            await WriteResponseAsync(stream, 404, """{"error":"not_found"}""", keepAlive, responseTimeout.Token);
+                        }
+
+                        if (!keepAlive) return;
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or ObjectDisposedException or OperationCanceledException or SocketException) { }
+                catch (Exception ex) { AppLog.Error("CompanionBridgeRequest", ex); }
+            }
+        }
+        finally
+        {
+            lock (gate) activeClients.Remove(client);
         }
     }
 
@@ -422,29 +474,80 @@ public sealed class CompanionBridgeServer : IDisposable
         return authorized;
     }
 
-    private static async Task<(string Method, string Path, Dictionary<string, string> Headers, string Body)?> ReadHttpRequestAsync(NetworkStream stream, CancellationToken ct)
+    private enum HttpReadKind { Ok, CleanEof, BadRequest }
+
+    private readonly record struct HttpReadResult(
+        HttpReadKind Kind,
+        string Method = "",
+        string Path = "",
+        string Version = "HTTP/1.1",
+        Dictionary<string, string>? Headers = null,
+        string Body = "",
+        int RemainingBytes = 0)
     {
-        var buffer = new byte[MaxRequestBytes];
-        var total = 0;
-        var headerEnd = -1;
-        while (total < buffer.Length)
+        public Dictionary<string, string> Headers { get; } = Headers ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static bool ShouldKeepAlive(string version, Dictionary<string, string> headers)
+    {
+        var hasClose = false;
+        var hasKeepAlive = false;
+        if (headers.TryGetValue("connection", out var conn))
         {
-            var read = await stream.ReadAsync(buffer.AsMemory(total, buffer.Length - total), ct);
+            foreach (var rawToken in conn.Split(',', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var token = rawToken.Trim();
+                if (string.Equals(token, "close", StringComparison.OrdinalIgnoreCase)) hasClose = true;
+                else if (string.Equals(token, "keep-alive", StringComparison.OrdinalIgnoreCase)) hasKeepAlive = true;
+            }
+        }
+        if (hasClose) return false;
+        if (string.Equals(version, "HTTP/1.0", StringComparison.OrdinalIgnoreCase)) return hasKeepAlive;
+        return true;
+    }
+
+    private static async Task<HttpReadResult> ReadHttpRequestAsync(
+        NetworkStream stream,
+        byte[] buffer,
+        int buffered,
+        TimeSpan firstByteTimeout,
+        TimeSpan requestTimeout,
+        CancellationToken ct)
+    {
+        var total = buffered;
+        var headerEnd = total >= 4 ? FindHeaderEnd(buffer, total) : -1;
+
+        if (total == 0)
+        {
+            using var idleCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            idleCts.CancelAfter(firstByteTimeout);
+            var read = await stream.ReadAsync(buffer.AsMemory(0, buffer.Length), idleCts.Token);
+            if (read == 0) return new HttpReadResult(HttpReadKind.CleanEof);
+            total = read;
+            headerEnd = FindHeaderEnd(buffer, total);
+        }
+
+        using var reqCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        reqCts.CancelAfter(requestTimeout);
+
+        while (headerEnd < 0 && total < buffer.Length)
+        {
+            var read = await stream.ReadAsync(buffer.AsMemory(total, buffer.Length - total), reqCts.Token);
             if (read == 0) break;
             total += read;
             headerEnd = FindHeaderEnd(buffer, total);
-            if (headerEnd >= 0) break;
         }
-        if (headerEnd < 0) return null;
+        if (headerEnd < 0) return new HttpReadResult(HttpReadKind.BadRequest);
 
         var headerText = Encoding.ASCII.GetString(buffer, 0, headerEnd);
         var lines = headerText.Split("\r\n");
-        if (lines.Length == 0) return null;
+        if (lines.Length == 0) return new HttpReadResult(HttpReadKind.BadRequest);
         var requestLine = lines[0].Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
-        if (requestLine.Length < 2) return null;
+        if (requestLine.Length < 2) return new HttpReadResult(HttpReadKind.BadRequest);
 
         var method = requestLine[0];
         var target = requestLine[1];
+        var version = requestLine.Length >= 3 ? requestLine[2] : "HTTP/1.1";
         var queryIndex = target.IndexOf('?');
         var path = queryIndex >= 0 ? target[..queryIndex] : target;
 
@@ -453,28 +556,38 @@ public sealed class CompanionBridgeServer : IDisposable
         {
             var colon = lines[i].IndexOf(':');
             if (colon <= 0) continue;
-            headers[lines[i][..colon].Trim().ToLowerInvariant()] = lines[i][(colon + 1)..].Trim();
+            var name = lines[i][..colon].Trim().ToLowerInvariant();
+            var value = lines[i][(colon + 1)..].Trim();
+            // Ambiguous framing on a persistent connection would desync the next request.
+            if (name == "transfer-encoding" || (name == "content-length" && headers.ContainsKey(name)))
+                return new HttpReadResult(HttpReadKind.BadRequest);
+            headers[name] = name == "connection" && headers.TryGetValue(name, out var previous)
+                ? $"{previous}, {value}"
+                : value;
         }
 
         var contentLength = 0;
         if (headers.TryGetValue("content-length", out var lenText))
         {
             if (!int.TryParse(lenText, NumberStyles.None, CultureInfo.InvariantCulture, out contentLength)
-                || contentLength < 0 || headerEnd + 4 + contentLength > MaxRequestBytes)
-                return null;
+                || contentLength < 0 || contentLength > MaxRequestBytes - (headerEnd + 4))
+                return new HttpReadResult(HttpReadKind.BadRequest);
         }
 
         var bodyStart = headerEnd + 4;
         var have = total - bodyStart;
         while (have < contentLength)
         {
-            var read = await stream.ReadAsync(buffer.AsMemory(total, MaxRequestBytes - total), ct);
-            if (read == 0) return null;
+            var read = await stream.ReadAsync(buffer.AsMemory(total, MaxRequestBytes - total), reqCts.Token);
+            if (read == 0) return new HttpReadResult(HttpReadKind.BadRequest);
             total += read;
             have = total - bodyStart;
         }
         var body = contentLength > 0 ? Encoding.UTF8.GetString(buffer, bodyStart, contentLength) : "";
-        return (method, path, headers, body);
+        var consumed = bodyStart + contentLength;
+        var remaining = total - consumed;
+        if (remaining > 0) Buffer.BlockCopy(buffer, consumed, buffer, 0, remaining);
+        return new HttpReadResult(HttpReadKind.Ok, method, path, version, headers, body, remaining);
     }
 
     private static int FindHeaderEnd(byte[] buffer, int length)
@@ -485,7 +598,7 @@ public sealed class CompanionBridgeServer : IDisposable
         return -1;
     }
 
-    private static async Task WriteResponseAsync(NetworkStream stream, int statusCode, string json, CancellationToken ct)
+    private static async Task WriteResponseAsync(NetworkStream stream, int statusCode, string json, bool keepAlive, CancellationToken ct)
     {
         var reason = statusCode switch
         {
@@ -500,12 +613,15 @@ public sealed class CompanionBridgeServer : IDisposable
             _ => "Error"
         };
         var bodyBytes = Encoding.UTF8.GetBytes(json);
+        var connectionHeader = keepAlive
+            ? $"Connection: keep-alive\r\nKeep-Alive: timeout={(int)KeepAliveIdleTimeout.TotalSeconds}, max={MaxRequestsPerConnection}\r\n\r\n"
+            : "Connection: close\r\n\r\n";
         var head = Encoding.ASCII.GetBytes(
             $"HTTP/1.1 {statusCode} {reason}\r\n" +
             "Content-Type: application/json; charset=utf-8\r\n" +
             $"Content-Length: {bodyBytes.Length}\r\n" +
             "Cache-Control: no-store\r\n" +
-            "Connection: close\r\n\r\n");
+            connectionHeader);
         await stream.WriteAsync(head, ct);
         await stream.WriteAsync(bodyBytes, ct);
         await stream.FlushAsync(ct);

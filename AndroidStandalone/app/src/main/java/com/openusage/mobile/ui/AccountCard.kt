@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -70,42 +72,58 @@ fun AccountCard(
     val metrics = account.lastSnapshot?.metrics.orEmpty()
     val percentMetrics = metrics.filter { it.percent != null }
     val sessionMetric = percentMetrics.firstOrNull { !WeeklyRenewals.isWeekly(it.label) }
-    val weeklyMetric = percentMetrics.firstOrNull { it.label == "Weekly" }
-        ?: percentMetrics.firstOrNull { WeeklyRenewals.isWeekly(it.label) }
-    val subtitle = when {
-        account.lastError != null -> null
-        metrics.isEmpty() -> "Nenhuma cota reportada"
-        percentMetrics.isEmpty() -> "Sem percentual"
-        else -> null
-    }
+    val weeklyMetric =
+        percentMetrics.firstOrNull { it.label == "Weekly" }
+            ?: percentMetrics.firstOrNull { WeeklyRenewals.isWeekly(it.label) }
+    val subtitle =
+        when {
+            account.lastError != null -> null
+            metrics.isEmpty() -> "Nenhuma cota reportada"
+            percentMetrics.isEmpty() -> "Sem percentual"
+            else -> null
+        }
     val errorColor = if (account.needsReauth) MaterialTheme.colorScheme.error else CompanionTokens.WarningAccent
     val hasCollapsedError = !expanded && (account.lastError != null || account.needsReauth)
     val hasQuotaLines = sessionMetric != null || weeklyMetric != null
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = 64.dp)
-                .clickable(role = Role.Button) { expanded = !expanded }
-                .semantics { stateDescription = if (expanded) "Expandido" else "Recolhido" }
-                .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 12.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 64.dp)
+                    .clickable(role = Role.Button) { expanded = !expanded }
+                    .semantics { stateDescription = if (expanded) "Expandido" else "Recolhido" }
+                    .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(end = 8.dp)) {
                     Text(account.label, style = MaterialTheme.typography.bodyLarge, color = CompanionTokens.TextPrimary)
-                    subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = CompanionTokens.TextSecondary) }
+                    subtitle?.let {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CompanionTokens.TextSecondary,
+                        )
+                    }
                 }
+                Icon(
+                    imageVector = if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = CompanionTokens.TextSecondary,
+                    modifier = Modifier.size(20.dp),
+                )
                 if (isRefreshing) {
                     Box(
                         modifier = Modifier.size(CompanionTokens.MinTouchTarget),
                         contentAlignment = Alignment.Center,
                     ) {
                         CircularProgressIndicator(
-                            modifier = Modifier
-                                .size(24.dp)
-                                .semantics { contentDescription = "Atualizando conta" },
+                            modifier =
+                                Modifier
+                                    .size(24.dp)
+                                    .semantics { contentDescription = "Atualizando conta" },
                             strokeWidth = 2.dp,
                         )
                     }
@@ -120,27 +138,16 @@ fun AccountCard(
                 }
             }
             if (hasCollapsedError) {
-                account.lastError?.let { error ->
-                    Text(
-                        text = error,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = errorColor,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth().padding(end = 12.dp),
-                    )
-                }
-                if (account.needsReauth) {
-                    ReauthButton(
-                        onClick = onReauthenticate,
-                        modifier = Modifier.fillMaxWidth().padding(end = 12.dp, top = 4.dp),
-                    )
-                } else if (!isRefreshing) {
-                    RetryButton(
-                        onClick = onRefresh,
-                        modifier = Modifier.fillMaxWidth().padding(end = 12.dp, top = 4.dp),
-                    )
-                }
+                ErrorActionBlock(
+                    lastError = account.lastError,
+                    needsReauth = account.needsReauth,
+                    isRefreshing = isRefreshing,
+                    errorColor = errorColor,
+                    onRefresh = onRefresh,
+                    onReauthenticate = onReauthenticate,
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth().padding(end = 12.dp),
+                )
                 if (hasQuotaLines) {
                     HorizontalDivider(
                         modifier = Modifier.fillMaxWidth().padding(end = 12.dp, top = 4.dp, bottom = 2.dp),
@@ -149,9 +156,9 @@ fun AccountCard(
                     )
                 }
             }
-            sessionMetric?.let { QuotaLine("5h", it, providerVisual.accentColor) }
-            weeklyMetric?.let { QuotaLine("Semanal", it, providerVisual.accentColor) }
             if (!expanded) {
+                sessionMetric?.let { QuotaLine("5h", it, now, providerVisual.accentColor) }
+                weeklyMetric?.let { QuotaLine("Semanal", it, now, providerVisual.accentColor) }
                 Text(
                     text = updatedText(account.lastUpdatedMillis, now),
                     style = MaterialTheme.typography.labelSmall,
@@ -164,11 +171,19 @@ fun AccountCard(
         if (expanded) {
             Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) {
                 account.lastSnapshot?.plan?.takeIf(String::isNotBlank)?.let { plan ->
-                    Text("Plano · $plan", style = MaterialTheme.typography.bodySmall, color = CompanionTokens.TextSecondary)
+                    Text(
+                        "Plano · $plan",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CompanionTokens.TextSecondary,
+                    )
                     if (metrics.isNotEmpty()) Spacer(Modifier.height(12.dp))
                 }
                 if (metrics.isEmpty()) {
-                    Text("Indisponível · Nenhuma cota reportada para esta conta.", style = MaterialTheme.typography.bodyMedium, color = CompanionTokens.TextSecondary)
+                    Text(
+                        "Indisponível · Nenhuma cota reportada para esta conta.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = CompanionTokens.TextSecondary,
+                    )
                 } else {
                     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         metrics.forEach { MetricDetail(it, now, providerVisual.accentColor) }
@@ -177,20 +192,62 @@ fun AccountCard(
                         WeeklyUsageChart(account, it, now, providerVisual.accentColor)
                     }
                 }
-                account.lastError?.let {
+                if (account.lastError != null || account.needsReauth) {
                     Spacer(Modifier.height(10.dp))
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = errorColor)
-                }
-                if (account.needsReauth) {
-                    Spacer(Modifier.height(10.dp))
-                    ReauthButton(
-                        onClick = onReauthenticate,
+                    ErrorActionBlock(
+                        lastError = account.lastError,
+                        needsReauth = account.needsReauth,
+                        isRefreshing = isRefreshing,
+                        errorColor = errorColor,
+                        onRefresh = onRefresh,
+                        onReauthenticate = onReauthenticate,
+                        maxLines = Int.MAX_VALUE,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
                 Spacer(Modifier.height(12.dp))
-                Text(updatedText(account.lastUpdatedMillis, now), style = MaterialTheme.typography.labelSmall, color = CompanionTokens.TextSecondary)
+                Text(
+                    updatedText(account.lastUpdatedMillis, now),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CompanionTokens.TextSecondary,
+                )
             }
+        }
+    }
+}
+
+@Composable
+private fun ErrorActionBlock(
+    lastError: String?,
+    needsReauth: Boolean,
+    isRefreshing: Boolean,
+    errorColor: androidx.compose.ui.graphics.Color,
+    onRefresh: () -> Unit,
+    onReauthenticate: () -> Unit,
+    maxLines: Int,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        lastError?.let { error ->
+            Text(
+                text = error,
+                style = MaterialTheme.typography.bodySmall,
+                color = errorColor,
+                maxLines = maxLines,
+                overflow = if (maxLines < Int.MAX_VALUE) TextOverflow.Ellipsis else TextOverflow.Clip,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (needsReauth) {
+            ReauthButton(
+                onClick = onReauthenticate,
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            )
+        } else if (!isRefreshing) {
+            RetryButton(
+                onClick = onRefresh,
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            )
         }
     }
 }
@@ -204,10 +261,11 @@ private fun RetryButton(
         onClick = onClick,
         modifier = modifier.defaultMinSize(minHeight = CompanionTokens.MinTouchTarget),
         shape = CircleShape,
-        colors = ButtonDefaults.filledTonalButtonColors(
-            containerColor = CompanionTokens.ActionAccent.copy(alpha = 0.16f),
-            contentColor = CompanionTokens.ActionAccent,
-        ),
+        colors =
+            ButtonDefaults.filledTonalButtonColors(
+                containerColor = CompanionTokens.ActionAccent.copy(alpha = 0.16f),
+                contentColor = CompanionTokens.ActionAccent,
+            ),
     ) {
         Text(
             text = "Tentar novamente",
@@ -225,10 +283,11 @@ private fun ReauthButton(
         onClick = onClick,
         modifier = modifier.defaultMinSize(minHeight = CompanionTokens.MinTouchTarget),
         shape = CircleShape,
-        colors = ButtonDefaults.filledTonalButtonColors(
-            containerColor = CompanionTokens.ActionAccent.copy(alpha = 0.16f),
-            contentColor = CompanionTokens.ActionAccent,
-        ),
+        colors =
+            ButtonDefaults.filledTonalButtonColors(
+                containerColor = CompanionTokens.ActionAccent.copy(alpha = 0.16f),
+                contentColor = CompanionTokens.ActionAccent,
+            ),
     ) {
         Text(
             text = "Entrar de novo",
@@ -241,9 +300,20 @@ private fun isWeeklyMetric(metric: Metric): Boolean = metric.percent != null && 
 
 /** One quota window on the collapsed row: short label, ten dots and the used percentage. */
 @Composable
-private fun QuotaLine(label: String, metric: Metric, accentColor: androidx.compose.ui.graphics.Color) {
+private fun QuotaLine(
+    label: String,
+    metric: Metric,
+    now: Long,
+    accentColor: androidx.compose.ui.graphics.Color,
+) {
     val used = metric.percent ?: return
-    val warning = used >= 80
+    val expected = expectedPacePercent(metric, now)
+    val valueColor =
+        when {
+            used >= 90 -> MaterialTheme.colorScheme.error
+            used >= 80 -> CompanionTokens.WarningAccent
+            else -> CompanionTokens.TextPrimary
+        }
     val fontScale = LocalDensity.current.fontScale
     BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(end = 12.dp)) {
         val useStackedLayout = maxWidth < 340.dp || fontScale >= 1.3f
@@ -265,9 +335,9 @@ private fun QuotaLine(label: String, metric: Metric, accentColor: androidx.compo
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            formatPercentExact(used),
+                            formatPercent(used),
                             style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
-                            color = if (warning) CompanionTokens.WarningAccent else CompanionTokens.TextPrimary,
+                            color = valueColor,
                         )
                         Text(
                             " usado",
@@ -276,20 +346,25 @@ private fun QuotaLine(label: String, metric: Metric, accentColor: androidx.compo
                         )
                     }
                 }
-                QuotaDotsIndicator(used, false, accentColor)
+                QuotaDotsIndicator(used, false, accentColor, expectedPercent = expected)
             }
         } else {
             Row(
                 Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(label, style = MaterialTheme.typography.labelMedium, color = CompanionTokens.TextSecondary, modifier = Modifier.width(64.dp))
-                QuotaDotsIndicator(used, false, accentColor)
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = CompanionTokens.TextSecondary,
+                    modifier = Modifier.width(64.dp),
+                )
+                QuotaDotsIndicator(used, false, accentColor, expectedPercent = expected)
                 Spacer(Modifier.weight(1f))
                 Text(
-                    formatPercentExact(used),
+                    formatPercent(used),
                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
-                    color = if (warning) CompanionTokens.WarningAccent else CompanionTokens.TextPrimary,
+                    color = valueColor,
                 )
                 Text(
                     " usado",
@@ -312,38 +387,74 @@ private fun OptionsMenu(
     Box {
         IconButton(onClick = { onMenuChange(true) }) { Icon(Icons.Filled.MoreVert, "Opções da conta") }
         DropdownMenu(expanded = menu, onDismissRequest = { onMenuChange(false) }) {
-            DropdownMenuItem(text = { Text("Atualizar") }, onClick = { onMenuChange(false); onRefresh() })
-            DropdownMenuItem(text = { Text("Entrar de novo") }, onClick = { onMenuChange(false); onReauthenticate() })
-            DropdownMenuItem(text = { Text("Remover conta") }, onClick = { onMenuChange(false); onRemove() })
+            DropdownMenuItem(text = { Text("Atualizar") }, onClick = {
+                onMenuChange(false)
+                onRefresh()
+            })
+            DropdownMenuItem(text = { Text("Entrar de novo") }, onClick = {
+                onMenuChange(false)
+                onReauthenticate()
+            })
+            DropdownMenuItem(text = { Text("Remover conta") }, onClick = {
+                onMenuChange(false)
+                onRemove()
+            })
         }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun MetricDetail(metric: Metric, now: Long, accentColor: androidx.compose.ui.graphics.Color) {
+private fun MetricDetail(
+    metric: Metric,
+    now: Long,
+    accentColor: androidx.compose.ui.graphics.Color,
+) {
     val percent = metric.percent
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(metricLabel(metric.label), style = MaterialTheme.typography.bodyLarge, color = CompanionTokens.TextPrimary)
-            Text(metricValue(metric), style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold), color = CompanionTokens.TextPrimary)
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                metricLabel(metric.label),
+                style = MaterialTheme.typography.bodyLarge,
+                color = CompanionTokens.TextPrimary,
+            )
+            Text(
+                metricValue(metric),
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
+                color = CompanionTokens.TextPrimary,
+            )
         }
         percent?.let {
             LinearProgressIndicator(
                 progress = { (it / 100).toFloat() },
                 modifier = Modifier.fillMaxWidth(),
-                color = when { it >= 90 -> MaterialTheme.colorScheme.error; it >= 70 -> CompanionTokens.WarningAccent; else -> accentColor },
+                color =
+                    when {
+                        it >= 90 -> MaterialTheme.colorScheme.error
+                        it >= 80 -> CompanionTokens.WarningAccent
+                        else -> accentColor
+                    },
                 drawStopIndicator = {},
             )
         }
-        Text(resetText(metric.resetsAtMillis, now) ?: "Sem previsão de renovação", style = MaterialTheme.typography.bodySmall, color = CompanionTokens.TextSecondary)
+        Text(
+            resetText(metric.resetsAtMillis, now) ?: "Sem previsão de renovação",
+            style = MaterialTheme.typography.bodySmall,
+            color = CompanionTokens.TextSecondary,
+        )
     }
 }
 
-private fun formatPercentExact(value: Double): String = "${java.text.NumberFormat.getNumberInstance(java.util.Locale.forLanguageTag("pt-BR")).format(value)}%"
-
 @Composable
-fun RemoveDialog(account: Account, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+fun RemoveDialog(
+    account: Account,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Remover conta?") },

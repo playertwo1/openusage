@@ -46,15 +46,19 @@ enum DashboardMenus {
                 DashboardMenuItem(title: "Edit Account…", command: .editAccount(account.id)),
             ],
             [DashboardMenuItem(title: "Share Screenshot", command: .shareScreenshot([account.id]))],
-            hasHiddenMetrics ? [DashboardMenuItem(title: "Show Hidden Metrics", command: .showHiddenMetrics(account.id))] : [],
+            hasHiddenMetrics
+                ? [DashboardMenuItem(title: "Show Hidden Metrics", command: .showHiddenMetrics(account.id))] : [],
         ].filter { !$0.isEmpty }
     }
 
     static func metric(_ descriptor: WidgetDescriptor, isStarred: Bool) -> Sections {
-        [[
-            DashboardMenuItem(title: isStarred ? "Unstar" : "Star for Menu Bar", command: .toggleStar(descriptor.id)),
-            DashboardMenuItem(title: "Hide", command: .hide(descriptor.id)),
-        ]]
+        [
+            [
+                DashboardMenuItem(
+                    title: isStarred ? "Unstar" : "Star for Menu Bar", command: .toggleStar(descriptor.id)),
+                DashboardMenuItem(title: "Hide", command: .hide(descriptor.id)),
+            ]
+        ]
     }
 }
 

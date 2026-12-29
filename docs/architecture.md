@@ -64,7 +64,8 @@ and their order; `WidgetDataStore` turns snapshots into `WidgetData` for the vie
 ## Refresh loop
 
 `AppContainer.startRefreshing` runs `WidgetDataStore.refreshAll`, then `QuotaNotificationEvaluator.evaluate` over the shown metrics, then
-`TelemetryRecorder.tick`, at launch and then every `RefreshSetting.interval` (5 minutes), with
+`TelemetryRecorder.tick`, at launch and then on the cadence returned by `WidgetDataStore.effectiveRefreshInterval`
+(computed via `RefreshSetting.effectiveInterval`, with a 5-minute `RefreshSetting.defaultInterval` fallback), with
 `WidgetDataStore.refreshHourlyReads` halfway between passes for the reads a provider must not get in
 the same burst as usage (`ProviderRuntime.refreshHourlyReads`; Claude's plan and reset grants). Every cadence
 and wait is a named constant in `RefreshSetting`. ⌘R runs `refreshAll(force: true)`, which skips the

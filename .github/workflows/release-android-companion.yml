@@ -27,6 +27,7 @@ jobs:
   build:
     name: Build Android Companion Release
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
     outputs:
@@ -35,12 +36,17 @@ jobs:
       prerelease: ${{ steps.meta.outputs.prerelease }}
       dry_run: ${{ steps.meta.outputs.dry_run }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Validate release tag and version
         id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           version=$(grep -E 'versionName\s*=\s*"[^"]+"' Android/app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
@@ -49,19 +55,30 @@ jobs:
             exit 1
           fi
 
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            dry_run="${{ inputs.dry_run }}"
-            tag="${{ inputs.tag }}"
+          VERSION_REGEX='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$'
+          TAG_REGEX='^android-companion-v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$'
+          if [[ "$version" == *$'\n'* || "$version" == *$'\r'* || ! "$version" =~ $VERSION_REGEX ]]; then
+            echo "ERROR: Invalid versionName '$version' in Android/app/build.gradle.kts. Expected SemVer (MAJOR.MINOR.PATCH[-PRERELEASE])." >&2
+            exit 1
+          fi
+
+          if [ "${EVENT_NAME:-}" = "workflow_dispatch" ]; then
+            if [ "${INPUT_DRY_RUN:-}" = "true" ]; then
+              dry_run="true"
+            else
+              dry_run="false"
+            fi
+            tag="${INPUT_TAG:-}"
             if [ -z "$tag" ]; then
               tag="android-companion-v${version}"
             fi
           else
             dry_run="false"
-            tag="${{ github.ref_name }}"
+            tag="${REF_NAME:-}"
           fi
 
-          if [[ "$tag" != android-companion-v* ]]; then
-            echo "ERROR: Invalid Android Companion release tag '$tag'. Expected prefix 'android-companion-v'." >&2
+          if [[ "$tag" == *$'\n'* || "$tag" == *$'\r'* || ! "$tag" =~ $TAG_REGEX ]]; then
+            echo "ERROR: Invalid Android Companion release tag '$tag'. Expected android-companion-vMAJOR.MINOR.PATCH or android-companion-vMAJOR.MINOR.PATCH-PRERELEASE." >&2
             exit 1
           fi
           tag_version="${tag#android-companion-v}"
@@ -82,15 +99,15 @@ jobs:
             echo "dry_run=$dry_run"
           } >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
           distribution: temurin
           java-version: '17'
 
-      - uses: gradle/actions/setup-gradle@v5
+      - uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
 
       - name: Cache Robolectric Maven artifacts
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.m2/repository
           key: ${{ runner.os }}-robolectric-m2-${{ hashFiles('Android/gradle/libs.versions.toml', 'Android/app/build.gradle.kts') }}
@@ -109,6 +126,7 @@ jobs:
           if [ -n "$KEYSTORE_B64" ] && [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
             keystore_path="$RUNNER_TEMP/companion-release.jks"
             printf '%s' "$KEYSTORE_B64" | base64 -d > "$keystore_path"
+            chmod 600 "$keystore_path"
             echo "OPENUSAGE_ANDROID_STORE_FILE=$keystore_path" >> "$GITHUB_ENV"
           elif [ "$DRY_RUN" != "true" ]; then
             echo "ERROR: Missing Android Companion signing secrets (OPENUSAGE_ANDROID_KEYSTORE_BASE64 / STORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD)." >&2
@@ -121,7 +139,11 @@ jobs:
           OPENUSAGE_ANDROID_STORE_PASSWORD: ${{ secrets.OPENUSAGE_ANDROID_STORE_PASSWORD }}
           OPENUSAGE_ANDROID_KEY_ALIAS: ${{ secrets.OPENUSAGE_ANDROID_KEY_ALIAS }}
           OPENUSAGE_ANDROID_KEY_PASSWORD: ${{ secrets.OPENUSAGE_ANDROID_KEY_PASSWORD }}
-        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :AndroidSharedUI:lintDebug :app:assembleRelease
+        run: ./gradlew --no-daemon :app:spotlessCheck :AndroidSharedUI:spotlessCheck :app:detekt :AndroidSharedUI:detekt :app:testDebugUnitTest :app:lintDebug :AndroidSharedUI:lintDebug :app:lintRelease :AndroidSharedUI:lintRelease :app:assembleRelease
+
+      - name: Remove temporary release keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/companion-release.jks"
 
       - name: Package release assets and SHA256SUMS.txt
         env:
@@ -143,7 +165,7 @@ jobs:
           (cd release-stage && sha256sum "openusage-companion-v${VERSION}.apk" > SHA256SUMS.txt)
 
       - name: Upload release assets
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: release-android-companion-assets
           path: release-stage/*

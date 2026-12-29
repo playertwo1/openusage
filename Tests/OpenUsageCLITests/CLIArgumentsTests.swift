@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import OpenUsageCLI
 
 final class CLIArgumentsTests: XCTestCase {

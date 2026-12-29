@@ -83,9 +83,12 @@ final class AppContainer {
         }
     }
 
+    private var didRunHourlyForPass = false
+
     func recordUserInteraction(triggerRefreshIfStale: Bool = false) {
-        dataStore.recordUserInteraction()
-        if triggerRefreshIfStale,
+        let wokeForScheduleChange = dataStore.recordUserInteraction()
+        if !wokeForScheduleChange,
+            triggerRefreshIfStale,
             dataStore.refreshMode == .adaptive,
             dataStore.refreshingProviderIDs.isEmpty,
             dataStore.hasStaleProviderForActiveOpen()
@@ -97,6 +100,7 @@ final class AppContainer {
     func refreshNow() async {
         dataStore.recordUserInteraction()
         await dataStore.refreshAll(force: true)
+        didRunHourlyForPass = false
         wakeRefreshLoop()
     }
 
@@ -111,14 +115,14 @@ final class AppContainer {
         guard refreshTask == nil else { return }
         refreshTask = Task {
             await runRefreshPass()
-            var didRunHourlyForPass = false
+            didRunHourlyForPass = false
             while !Task.isCancelled {
                 guard let interval = dataStore.effectiveRefreshInterval else {
                     dataStore.nextRefreshAt = nil
                     _ = await sleepIndefinitelyUntilWoken()
                     continue
                 }
-                let base = dataStore.lastRefreshAt ?? Date()
+                let base = dataStore.nextRefreshAnchorDate(for: interval)
                 let nextRefreshDate = base.addingTimeInterval(interval)
                 dataStore.nextRefreshAt = nextRefreshDate
                 let remaining = nextRefreshDate.timeIntervalSinceNow

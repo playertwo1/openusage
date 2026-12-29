@@ -32,7 +32,7 @@ final class PostHogTelemetrySink: TelemetrySink {
 
         PostHogSDK.shared.register([
             "app_version": AppInfo.version,
-            "os_version": ProcessInfo.processInfo.operatingSystemVersionString
+            "os_version": ProcessInfo.processInfo.operatingSystemVersionString,
         ])
         AppLog.info(.config, "telemetry initialized")
     }

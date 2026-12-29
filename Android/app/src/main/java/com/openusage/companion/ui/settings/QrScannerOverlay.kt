@@ -100,35 +100,39 @@ internal fun QrScannerOverlayContent(
     val currentOnQrDecoded by rememberUpdatedState(onQrDecoded)
     val handled = remember { AtomicBoolean(false) }
     var cameraError by remember { mutableStateOf<String?>(null) }
-    val previewView = remember {
-        PreviewView(context).apply {
-            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+    val previewView =
+        remember {
+            PreviewView(context).apply {
+                implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            }
         }
-    }
 
     BackHandler(onBack = onClose)
 
     DisposableEffect(lifecycleOwner) {
         cameraError = null
         val executor = Executors.newSingleThreadExecutor()
-        val guard = QrScannerLifecycleGuard(
-            handled = handled,
-            shutdownExecutor = { executor.shutdown() },
-        )
+        val guard =
+            QrScannerLifecycleGuard(
+                handled = handled,
+                shutdownExecutor = { executor.shutdown() },
+            )
         val scratchBuffer = LuminanceScratchBuffer()
         val reader = QRCodeReader()
-        val hints = mapOf(
-            DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
-            DecodeHintType.TRY_HARDER to true,
-        )
+        val hints =
+            mapOf(
+                DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE),
+                DecodeHintType.TRY_HARDER to true,
+            )
 
-        val providerFuture = runCatching {
-            cameraProviderFutureFactory(context)
-        }.onFailure {
-            if (!guard.isDisposed) {
-                cameraError = CAMERA_INIT_ERROR_MESSAGE
-            }
-        }.getOrNull()
+        val providerFuture =
+            runCatching {
+                cameraProviderFutureFactory(context)
+            }.onFailure {
+                if (!guard.isDisposed) {
+                    cameraError = CAMERA_INIT_ERROR_MESSAGE
+                }
+            }.getOrNull()
 
         providerFuture?.addListener(
             {
@@ -142,8 +146,9 @@ internal fun QrScannerOverlayContent(
                             ImageAnalysis.Analyzer { image ->
                                 try {
                                     if (!guard.shouldAnalyzeFrame()) return@Analyzer
-                                    val text = decodeQrFromImage(image, reader, hints, scratchBuffer)
-                                        ?: return@Analyzer
+                                    val text =
+                                        decodeQrFromImage(image, reader, hints, scratchBuffer)
+                                            ?: return@Analyzer
                                     ContextCompat.getMainExecutor(context).execute {
                                         guard.dispatchDecodedQr(text, currentOnQrDecoded)
                                     }
@@ -168,10 +173,11 @@ internal fun QrScannerOverlayContent(
     }
 
     Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(Color.Black)
-            .testTag("qr-scanner-overlay"),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .testTag("qr-scanner-overlay"),
     ) {
         AndroidView(
             factory = { previewView },
@@ -179,22 +185,24 @@ internal fun QrScannerOverlayContent(
         )
 
         Box(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .size(230.dp)
-                .border(
-                    BorderStroke(2.dp, CompanionTokens.ActionAccent),
-                    RoundedCornerShape(20.dp),
-                ),
+            modifier =
+                Modifier
+                    .align(Alignment.Center)
+                    .size(230.dp)
+                    .border(
+                        BorderStroke(2.dp, CompanionTokens.ActionAccent),
+                        RoundedCornerShape(20.dp),
+                    ),
         )
 
         Column(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .background(Color.Black.copy(alpha = 0.78f))
-                .safeDrawingPadding()
-                .padding(horizontal = 24.dp, vertical = 20.dp),
+            modifier =
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = 0.78f))
+                    .safeDrawingPadding()
+                    .padding(horizontal = 24.dp, vertical = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -216,14 +224,16 @@ internal fun QrScannerOverlayContent(
             }
             Button(
                 onClick = onClose,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = CompanionTokens.SurfaceGrouped,
-                    contentColor = CompanionTokens.TextPrimary,
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
-                    .testTag("btn-close-qr-scanner"),
+                colors =
+                    ButtonDefaults.buttonColors(
+                        containerColor = CompanionTokens.SurfaceGrouped,
+                        contentColor = CompanionTokens.TextPrimary,
+                    ),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                        .testTag("btn-close-qr-scanner"),
             ) {
                 Text("Cancelar")
             }
@@ -239,21 +249,25 @@ private fun bindDefaultBackCamera(
     analyzer: ImageAnalysis.Analyzer,
 ): BoundCameraSession {
     val provider = providerFuture.get()
-    val preview = Preview.Builder().build().also {
-        it.surfaceProvider = previewView.surfaceProvider
-    }
-    val resolution = ResolutionSelector.Builder()
-        .setResolutionStrategy(
-            ResolutionStrategy(
-                Size(1280, 720),
-                ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
-            ),
-        )
-        .build()
-    val analysis = ImageAnalysis.Builder()
-        .setResolutionSelector(resolution)
-        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-        .build()
+    val preview =
+        Preview.Builder().build().also {
+            it.surfaceProvider = previewView.surfaceProvider
+        }
+    val resolution =
+        ResolutionSelector
+            .Builder()
+            .setResolutionStrategy(
+                ResolutionStrategy(
+                    Size(1280, 720),
+                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
+                ),
+            ).build()
+    val analysis =
+        ImageAnalysis
+            .Builder()
+            .setResolutionSelector(resolution)
+            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+            .build()
     analysis.setAnalyzer(analyzerExecutor, analyzer)
     try {
         provider.unbindAll()
@@ -371,12 +385,13 @@ private fun decodeQrFromImage(
     val height = image.height
     if (width <= 0 || height <= 0) return null
 
-    val yBytes = scratchBuffer.copyFrom(
-        buffer = plane.buffer,
-        width = width,
-        height = height,
-        rowStride = plane.rowStride,
-    )
+    val yBytes =
+        scratchBuffer.copyFrom(
+            buffer = plane.buffer,
+            width = width,
+            height = height,
+            rowStride = plane.rowStride,
+        )
     if (yBytes.size < width * height) return null
 
     val source = PlanarYUVLuminanceSource(yBytes, width, height, 0, 0, width, height, false)

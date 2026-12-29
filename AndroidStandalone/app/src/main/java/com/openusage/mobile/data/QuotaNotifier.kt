@@ -23,7 +23,9 @@ import com.openusage.mobile.ui.resetText
 
 sealed interface TestNotificationResult {
     data object Sent : TestNotificationResult
+
     data object Blocked : TestNotificationResult
+
     data object SecurityFailure : TestNotificationResult
 }
 
@@ -34,23 +36,29 @@ class QuotaNotifier(
     private val dispatchNotification: ((Int, android.app.Notification) -> Unit)? = null,
 ) {
     init {
-        val channel = NotificationChannel(CHANNEL, "Alertas de cota", NotificationManager.IMPORTANCE_DEFAULT).apply {
-            description = "Avisa sobre cotas restantes e renovações semanais."
-            lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
-        }
+        val channel =
+            NotificationChannel(CHANNEL, "Alertas de cota", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "Avisa sobre cotas restantes e renovações semanais."
+                lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
+            }
         context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
     /** True when Android lets the app post: permission granted (Android 13+) and notifications not turned off. */
     fun systemAllows(): Boolean {
-        val granted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        val granted =
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
         val manager = context.getSystemService(NotificationManager::class.java)
         val channelOn = manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
         return granted && NotificationManagerCompat.from(context).areNotificationsEnabled() && channelOn
     }
 
-    fun post(account: Account, alerts: List<QuotaAlert>) {
+    fun post(
+        account: Account,
+        alerts: List<QuotaAlert>,
+    ) {
         val prefs = settings.current
         if (!prefs.enabled) return
         val now = System.currentTimeMillis()
@@ -58,14 +66,19 @@ class QuotaNotifier(
             .filter { it.threshold in prefs.thresholds }
             .filter { if (WeeklyRenewals.isWeekly(it.metric.label)) prefs.weekly else prefs.fiveHour }
             .forEach { alert ->
-                val title = "${account.provider.displayName} · ${metricLabel(alert.metric.label)}: restam ${alert.threshold}%"
+                val title = "${account.provider.displayName} · ${metricLabel(
+                    alert.metric.label,
+                )}: restam ${alert.threshold}%"
                 val reset = resetText(alert.metric.resetsAtMillis, now)
                 val body = listOfNotNull(account.label, reset?.replaceFirstChar { it.uppercase() }).joinToString(" · ")
                 notify((account.id + alert.metric.label + alert.threshold).hashCode(), title, body, "Alerta de cota")
             }
     }
 
-    fun postWeeklyRenewals(account: Account, reminders: List<WeeklyRenewalReminder>) {
+    fun postWeeklyRenewals(
+        account: Account,
+        reminders: List<WeeklyRenewalReminder>,
+    ) {
         val prefs = settings.current
         if (!prefs.enabled) return
         reminders
@@ -75,8 +88,11 @@ class QuotaNotifier(
                 val title = "${account.provider.displayName} · renovação semanal em $lead"
                 val body = listOf(account.label, metricLabel(reminder.metric.label)).joinToString(" · ")
                 notify(
-                    (account.id + reminder.metric.label + reminder.resetsAtMillis + reminder.hoursBeforeReset).hashCode(),
-                    title, body, "Lembrete de renovação semanal",
+                    (account.id + reminder.metric.label + reminder.resetsAtMillis + reminder.hoursBeforeReset)
+                        .hashCode(),
+                    title,
+                    body,
+                    "Lembrete de renovação semanal",
                 )
             }
     }
@@ -85,28 +101,49 @@ class QuotaNotifier(
     fun postTest(): Boolean = postTestResult() == TestNotificationResult.Sent
 
     /** Posts a test notification and returns a typed outcome for inline Settings feedback. */
-    fun postTestResult(): TestNotificationResult =
-        notifyResult(TEST_ID, "OpenUsage", "As notificações estão funcionando.", "OpenUsage")
+    fun postTestResult(): TestNotificationResult = notifyResult(TEST_ID, "OpenUsage", "As notificações estão funcionando.", "OpenUsage")
 
-    private fun notify(id: Int, title: String, body: String, publicTitle: String): Boolean =
-        notifyResult(id, title, body, publicTitle) == TestNotificationResult.Sent
+    private fun notify(
+        id: Int,
+        title: String,
+        body: String,
+        publicTitle: String,
+    ): Boolean = notifyResult(id, title, body, publicTitle) == TestNotificationResult.Sent
 
-    private fun notifyResult(id: Int, title: String, body: String, publicTitle: String): TestNotificationResult {
+    private fun notifyResult(
+        id: Int,
+        title: String,
+        body: String,
+        publicTitle: String,
+    ): TestNotificationResult {
         if (!systemAllows()) return TestNotificationResult.Blocked
-        val open = PendingIntent.getActivity(
-            context, 0,
-            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val notification = NotificationCompat.Builder(context, CHANNEL)
-            .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setContentIntent(open)
-            .setAutoCancel(true)
-            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-            .setPublicVersion(NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_notification).setContentTitle(publicTitle).build())
-            .build()
+        val open =
+            PendingIntent.getActivity(
+                context,
+                0,
+                Intent(context, MainActivity::class.java).addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP,
+                ),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+        val notification =
+            NotificationCompat
+                .Builder(context, CHANNEL)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(
+                    NotificationCompat
+                        .Builder(
+                            context,
+                            CHANNEL,
+                        ).setSmallIcon(R.drawable.ic_notification)
+                        .setContentTitle(publicTitle)
+                        .build(),
+                ).build()
         return try {
             if (dispatchNotification != null) {
                 dispatchNotification.invoke(id, notification)

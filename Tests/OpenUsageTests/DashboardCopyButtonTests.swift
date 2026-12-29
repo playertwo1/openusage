@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import XCTest
+
 @testable import OpenUsage
 
 @MainActor
@@ -14,15 +15,21 @@ final class DashboardCopyButtonTests: QuietWindowTestCase {
     private let lines: [DashboardLine] = ["Session", "Weekly"].map { title in
         var data = WidgetData(title: title, kind: .percent, used: 30, limit: 100)
         data.resetsAt = Date().addingTimeInterval(3 * 3600)
-        return DashboardLine(descriptor: WidgetDescriptor(provider: Provider(id: "claude", kind: .claude), key: title, metricLabel: title, sample: data), data: data)
+        return DashboardLine(
+            descriptor: WidgetDescriptor(
+                provider: Provider(id: "claude", kind: .claude), key: title, metricLabel: title, sample: data),
+            data: data)
     }
 
     private let headerMid = DashboardGrid.headerHeight / 2
-    private let nameX = DashboardGrid.cardPadding + DashboardGrid.inset + DashboardGrid.iconSize + DashboardGrid.columnGap + 10
-    private let slot = (DashboardGrid.cardWidth - DashboardGrid.cardPadding - DashboardGrid.inset - 16)..<(DashboardGrid.cardWidth - DashboardGrid.cardPadding - DashboardGrid.inset)
+    private let nameX =
+        DashboardGrid.cardPadding + DashboardGrid.inset + DashboardGrid.iconSize + DashboardGrid.columnGap + 10
+    private static let slotEnd = DashboardGrid.cardWidth - DashboardGrid.cardPadding - DashboardGrid.inset
+    private let slot = (slotEnd - 16)..<slotEnd
 
     private func family() -> DashboardFamily {
-        DashboardFamily(id: "claude", provider: provider, accounts: [DashboardAccount(provider: provider, lines: lines)])
+        DashboardFamily(
+            id: "claude", provider: provider, accounts: [DashboardAccount(provider: provider, lines: lines)])
     }
 
     private func inkInSlot(_ host: NSView) -> Int {
@@ -32,8 +39,14 @@ final class DashboardCopyButtonTests: QuietWindowTestCase {
     func testTheHeaderRevealsTheButtonOnHoverAndAClickOnItCopiesOnce() throws {
         let log = Log()
         let section = DashboardProviderSection(family: family()) {
-            DashboardProviderHeader(provider: provider, onCopyScreenshot: { log.copies += 1; return true })
-                .highPriorityGesture(DragGesture(minimumDistance: 4).onChanged { _ in log.headerDrags += 1 })
+            DashboardProviderHeader(
+                provider: provider,
+                onCopyScreenshot: {
+                    log.copies += 1
+                    return true
+                }
+            )
+            .highPriorityGesture(DragGesture(minimumDistance: 4).onChanged { _ in log.headerDrags += 1 })
         } account: { account in
             DashboardAccountRows(account: account, plan: "Max 5x")
         }
@@ -76,12 +89,17 @@ final class DashboardCopyButtonTests: QuietWindowTestCase {
             sample: WidgetData(title: "Session", kind: .percent, used: 0, limit: 100)
         )
         let registry = WidgetRegistry(providers: [provider], descriptors: [descriptor])
-        let container = AppContainer.forTesting(accounts: AccountStore(defaults: defaults, vault: InMemoryCredentialVault()), defaults: defaults)
+        let container = AppContainer.forTesting(
+            accounts: AccountStore(defaults: defaults, vault: InMemoryCredentialVault()), defaults: defaults)
         let layout = LayoutStore(registry: registry, defaults: defaults, storageKey: "layout")
         let dataStore = WidgetDataStore.forTesting([], registry: registry, defaults: defaults)
         dataStore.snapshots[provider.id] = ProviderSnapshot(
             providerID: provider.id, displayName: provider.displayName, plan: "Max 5x",
-            lines: [.progress(label: "Session", used: 30, limit: 100, format: .percent, resetsAt: Date().addingTimeInterval(3600), periodDurationMs: 5 * 3_600_000)]
+            lines: [
+                .progress(
+                    label: "Session", used: 30, limit: 100, format: .percent, resetsAt: Date().addingTimeInterval(3600),
+                    periodDurationMs: 5 * 3_600_000)
+            ]
         )
         let dashboard = WidgetGroupedListView(reorderSpaceName: "test", reorderLift: .constant(nil))
             .coordinateSpace(name: "test")
@@ -102,11 +120,14 @@ final class DashboardCopyButtonTests: QuietWindowTestCase {
         XCTAssertTrue(container.popover.shareNotice.value, "the button's copy didn't raise the Copied pill")
         let png = try XCTUnwrap(NSPasteboard.general.data(forType: .png), "no PNG on the clipboard")
         let image = try XCTUnwrap(NSBitmapImageRep(data: png))
-        XCTAssertEqual(CGFloat(image.pixelsWide), ShareCardView.width * ShareCardRenderer.scale, "the clipboard holds something other than the share card")
+        XCTAssertEqual(
+            CGFloat(image.pixelsWide), ShareCardView.width * ShareCardRenderer.scale,
+            "the clipboard holds something other than the share card")
     }
 
     private func hostView(_ content: some View) -> (NSWindow, NSView) {
-        let view = content
+        let view =
+            content
             .frame(width: DashboardGrid.cardWidth)
             .environment(AccountRenameStore?.none)
             .environment(\.colorScheme, .light)
@@ -118,18 +139,20 @@ private struct Clipboard {
     let items: [[(NSPasteboard.PasteboardType, Data)]]
 
     static func save() -> Clipboard {
-        Clipboard(items: (NSPasteboard.general.pasteboardItems ?? []).map { item in
-            item.types.compactMap { type in item.data(forType: type).map { (type, $0) } }
-        })
+        Clipboard(
+            items: (NSPasteboard.general.pasteboardItems ?? []).map { item in
+                item.types.compactMap { type in item.data(forType: type).map { (type, $0) } }
+            })
     }
 
     func restore() {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
-        pasteboard.writeObjects(items.map { data in
-            let item = NSPasteboardItem()
-            for (type, bytes) in data { item.setData(bytes, forType: type) }
-            return item
-        })
+        pasteboard.writeObjects(
+            items.map { data in
+                let item = NSPasteboardItem()
+                for (type, bytes) in data { item.setData(bytes, forType: type) }
+                return item
+            })
     }
 }

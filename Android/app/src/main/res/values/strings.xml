@@ -2,4 +2,11 @@
 <resources>
     <string name="app_name">OpenUsage</string>
     <string name="widget_description">Favoritos de uso do OpenUsage</string>
+    <string name="widget_loading">Carregando leituras…</string>
+    <string name="widget_preview_timestamp">Lido às 12:41</string>
+    <string name="widget_action_refresh">Atualizar</string>
+    <string name="widget_preview_row_1">Codex Trabalho · Janela de 5 h</string>
+    <string name="widget_preview_row_1_pct">42%</string>
+    <string name="widget_preview_row_2">Claude Pessoal · Semanal</string>
+    <string name="widget_preview_row_2_pct">84%</string>
 </resources>

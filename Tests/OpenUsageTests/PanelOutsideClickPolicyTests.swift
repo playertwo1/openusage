@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import OpenUsage
 
 final class PanelOutsideClickPolicyTests: XCTestCase {
@@ -40,23 +41,26 @@ final class PanelOutsideClickPolicyTests: XCTestCase {
     private let screenTop: CGFloat = 1000
 
     func testClickAtTopOfScreenWithRealCapturedGeometryHits() {
-        XCTAssertTrue(PanelOutsideClickPolicy.pointHitsStatusButton(
-            NSPoint(x: 4122.98046875, y: 1555),
-            buttonFrame: NSRect(x: 4061, y: 1529, width: 242.5, height: 22),
-            screenTop: 1555
-        ))
+        XCTAssertTrue(
+            PanelOutsideClickPolicy.pointHitsStatusButton(
+                NSPoint(x: 4122.98046875, y: 1555),
+                buttonFrame: NSRect(x: 4061, y: 1529, width: 242.5, height: 22),
+                screenTop: 1555
+            ))
     }
 
     func testClickInsideStatusButtonHits() {
-        XCTAssertTrue(PanelOutsideClickPolicy.pointHitsStatusButton(
-            NSPoint(x: 120, y: 984), buttonFrame: buttonFrame, screenTop: screenTop
-        ))
+        XCTAssertTrue(
+            PanelOutsideClickPolicy.pointHitsStatusButton(
+                NSPoint(x: 120, y: 984), buttonFrame: buttonFrame, screenTop: screenTop
+            ))
     }
 
     func testClickInsideStatusButtonHitsWithoutAScreen() {
-        XCTAssertTrue(PanelOutsideClickPolicy.pointHitsStatusButton(
-            NSPoint(x: 120, y: buttonFrame.maxY), buttonFrame: buttonFrame, screenTop: nil
-        ))
+        XCTAssertTrue(
+            PanelOutsideClickPolicy.pointHitsStatusButton(
+                NSPoint(x: 120, y: buttonFrame.maxY), buttonFrame: buttonFrame, screenTop: nil
+            ))
     }
 
     func testClicksOutsideButtonEdgesAndTopStripMiss() {
@@ -64,17 +68,19 @@ final class PanelOutsideClickPolicyTests: XCTestCase {
             NSPoint(x: 99, y: 984),
             NSPoint(x: 141, y: 984),
             NSPoint(x: 150, y: screenTop),
-            NSPoint(x: 120, y: 971)
+            NSPoint(x: 120, y: 971),
         ] {
-            XCTAssertFalse(PanelOutsideClickPolicy.pointHitsStatusButton(
-                point, buttonFrame: buttonFrame, screenTop: screenTop
-            ))
+            XCTAssertFalse(
+                PanelOutsideClickPolicy.pointHitsStatusButton(
+                    point, buttonFrame: buttonFrame, screenTop: screenTop
+                ))
         }
     }
 
     func testEmptyButtonFrameNeverHits() {
-        XCTAssertFalse(PanelOutsideClickPolicy.pointHitsStatusButton(
-            .zero, buttonFrame: .zero, screenTop: nil
-        ))
+        XCTAssertFalse(
+            PanelOutsideClickPolicy.pointHitsStatusButton(
+                .zero, buttonFrame: .zero, screenTop: nil
+            ))
     }
 }

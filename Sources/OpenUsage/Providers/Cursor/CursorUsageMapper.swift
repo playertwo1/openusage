@@ -17,7 +17,8 @@ struct CursorPlanUsageFacts {
         totalPercentUsed = planUsage.flatMap { ProviderParse.number($0["totalPercentUsed"]) }
         let auto = planUsage.flatMap { ProviderParse.number($0["autoPercentUsed"]) }
         let api = planUsage.flatMap { ProviderParse.number($0["apiPercentUsed"]) }
-        let spent = planUsage.flatMap { ProviderParse.number($0["totalSpend"]) }
+        let spent =
+            planUsage.flatMap { ProviderParse.number($0["totalSpend"]) }
             ?? ((limit ?? 0) - (planUsage.flatMap { ProviderParse.number($0["remaining"]) } ?? limit ?? 0))
         if let auto, let api, auto.isFinite, api.isFinite, auto >= 0, api >= 0 {
             hasModelPools = auto > 0 || api > 0 || spent == 0
@@ -46,10 +47,10 @@ enum CursorUsageMapper {
     /// enterprise accounts and accounts without an included allowance have no separate personal meter.
     static func mapGrokBotUsage(_ usage: [String: Any]) -> MetricLine? {
         guard usage["usesPooledEnterpriseAllowance"] as? Bool != true,
-              usage["hasNonZeroIncludedLimit"] as? Bool != false,
-              usage["includedLimitZero"] as? Bool != true,
-              let percent = ProviderParse.number(usage["usagePercent"]),
-              percent >= 0
+            usage["hasNonZeroIncludedLimit"] as? Bool != false,
+            usage["includedLimitZero"] as? Bool != true,
+            let percent = ProviderParse.number(usage["usagePercent"]),
+            percent >= 0
         else {
             return nil
         }
@@ -63,7 +64,8 @@ enum CursorUsageMapper {
             periodDurationMs = MetricPeriod.weekMs
         }
 
-        return .percent("Grok Bot usage", ProviderParse.clampPercent(percent), resetsAt: reset, periodMs: periodDurationMs)
+        return .percent(
+            "Grok Bot usage", ProviderParse.clampPercent(percent), resetsAt: reset, periodMs: periodDurationMs)
     }
 
     static func mapUsage(
@@ -74,7 +76,7 @@ enum CursorUsageMapper {
     ) throws -> ProviderUsage {
         let facts = CursorPlanUsageFacts(usage: usage)
         guard facts.isEnabled,
-              let planUsage = usage["planUsage"] as? [String: Any]
+            let planUsage = usage["planUsage"] as? [String: Any]
         else {
             throw ProviderError.unavailable("No active Cursor subscription.")
         }
@@ -88,12 +90,14 @@ enum CursorUsageMapper {
         var lines: [MetricLine] = []
         appendCredits(creditGrants: creditGrants, stripeBalanceCents: stripeBalanceCents, to: &lines)
 
-        let planUsedCents = ProviderParse.number(planUsage["totalSpend"])
+        let planUsedCents =
+            ProviderParse.number(planUsage["totalSpend"])
             ?? ((facts.limit ?? 0) - (ProviderParse.number(planUsage["remaining"]) ?? 0))
-        let computedPercentUsed = facts.limit.flatMap { limit -> Double? in
-            guard limit > 0 else { return nil }
-            return planUsedCents / limit * 100
-        } ?? 0
+        let computedPercentUsed =
+            facts.limit.flatMap { limit -> Double? in
+                guard limit > 0 else { return nil }
+                return planUsedCents / limit * 100
+            } ?? 0
         let totalUsagePercent = facts.totalPercentUsed ?? computedPercentUsed
 
         let cycle = billingCycle(from: usage)
@@ -104,62 +108,76 @@ enum CursorUsageMapper {
             // Modern Teams seats still report the old $20 allowance. Structured pool data wins;
             // never synthesize a total from stale dollars when Cursor omits totalPercentUsed.
             if let percent = facts.totalPercentUsed {
-                lines.append(.percent("Total usage", percent, resetsAt: cycle.resetsAt, periodMs: cycle.periodDurationMs))
+                lines.append(
+                    .percent("Total usage", percent, resetsAt: cycle.resetsAt, periodMs: cycle.periodDurationMs))
             }
         } else if isTeamAccount {
             if let limitCents = facts.limit {
-                lines.append(.progress(
-                    label: "Total usage",
-                    used: ProviderParse.centsToDollars(planUsedCents),
-                    limit: ProviderParse.centsToDollars(limitCents),
-                    format: .dollars,
-                    resetsAt: cycle.resetsAt,
-                    periodDurationMs: cycle.periodDurationMs
-                ))
+                lines.append(
+                    .progress(
+                        label: "Total usage",
+                        used: ProviderParse.centsToDollars(planUsedCents),
+                        limit: ProviderParse.centsToDollars(limitCents),
+                        format: .dollars,
+                        resetsAt: cycle.resetsAt,
+                        periodDurationMs: cycle.periodDurationMs
+                    ))
             } else if let percent = facts.totalPercentUsed {
-                lines.append(.percent("Total usage", percent, resetsAt: cycle.resetsAt, periodMs: cycle.periodDurationMs))
+                lines.append(
+                    .percent("Total usage", percent, resetsAt: cycle.resetsAt, periodMs: cycle.periodDurationMs))
             } else {
                 throw ProviderError.unavailable("Cursor request-based usage data unavailable. Try again later.")
             }
         } else {
-            lines.append(.percent("Total usage", totalUsagePercent, resetsAt: cycle.resetsAt, periodMs: cycle.periodDurationMs))
+            lines.append(
+                .percent("Total usage", totalUsagePercent, resetsAt: cycle.resetsAt, periodMs: cycle.periodDurationMs))
         }
 
         if let autoPercentUsed = ProviderParse.number(planUsage["autoPercentUsed"]) {
-            lines.append(.percent("Cursor Models", autoPercentUsed, resetsAt: cycle.resetsAt, periodMs: cycle.periodDurationMs))
+            lines.append(
+                .percent("Cursor Models", autoPercentUsed, resetsAt: cycle.resetsAt, periodMs: cycle.periodDurationMs))
         }
 
         if let apiPercentUsed = ProviderParse.number(planUsage["apiPercentUsed"]) {
-            lines.append(.percent("Other Models", apiPercentUsed, resetsAt: cycle.resetsAt, periodMs: cycle.periodDurationMs))
+            lines.append(
+                .percent("Other Models", apiPercentUsed, resetsAt: cycle.resetsAt, periodMs: cycle.periodDurationMs))
         }
 
         if let spendLimitUsage {
-            let limit = ProviderParse.number(spendLimitUsage["individualLimit"]) ?? ProviderParse.number(spendLimitUsage["pooledLimit"]) ?? 0
-            let remaining = ProviderParse.number(spendLimitUsage["individualRemaining"]) ?? ProviderParse.number(spendLimitUsage["pooledRemaining"]) ?? 0
+            let limit =
+                ProviderParse.number(spendLimitUsage["individualLimit"]) ?? ProviderParse.number(
+                    spendLimitUsage["pooledLimit"]) ?? 0
+            let remaining =
+                ProviderParse.number(spendLimitUsage["individualRemaining"]) ?? ProviderParse.number(
+                    spendLimitUsage["pooledRemaining"]) ?? 0
             let spent = onDemandSpendCents(from: spendLimitUsage, limit: limit, remaining: remaining)
             if limit > 0 {
-                lines.append(.progress(
-                    label: "On-demand",
-                    used: ProviderParse.centsToDollars(spent),
-                    limit: ProviderParse.centsToDollars(limit),
-                    format: .dollars
-                ))
+                lines.append(
+                    .progress(
+                        label: "On-demand",
+                        used: ProviderParse.centsToDollars(spent),
+                        limit: ProviderParse.centsToDollars(limit),
+                        format: .dollars
+                    ))
             } else if spent > 0 {
-                lines.append(.values(
-                    label: "On-demand",
-                    values: [MetricValue(number: ProviderParse.centsToDollars(spent), kind: .dollars)]
-                ))
+                lines.append(
+                    .values(
+                        label: "On-demand",
+                        values: [MetricValue(number: ProviderParse.centsToDollars(spent), kind: .dollars)]
+                    ))
             }
         }
 
         return ProviderUsage(plan: planLabel(planName), lines: lines)
     }
 
-    private static func onDemandSpendCents(from spendLimitUsage: [String: Any], limit: Double, remaining: Double) -> Double {
+    private static func onDemandSpendCents(from spendLimitUsage: [String: Any], limit: Double, remaining: Double)
+        -> Double
+    {
         let reported = [
             ProviderParse.number(spendLimitUsage["individualUsed"]),
             ProviderParse.number(spendLimitUsage["pooledUsed"]),
-            ProviderParse.number(spendLimitUsage["totalSpend"])
+            ProviderParse.number(spendLimitUsage["totalSpend"]),
         ].compactMap { $0 }
         if let positive = reported.first(where: { $0 > 0 }) {
             return positive
@@ -197,15 +215,17 @@ enum CursorUsageMapper {
 
     static func stripeBalanceCents(from body: [String: Any]?) -> Double {
         guard let body,
-              let balance = ProviderParse.number(body["customerBalance"]),
-              balance < 0
+            let balance = ProviderParse.number(body["customerBalance"]),
+            balance < 0
         else {
             return 0
         }
         return abs(balance)
     }
 
-    private static func appendCredits(creditGrants: [String: Any]?, stripeBalanceCents: Double, to lines: inout [MetricLine]) {
+    private static func appendCredits(
+        creditGrants: [String: Any]?, stripeBalanceCents: Double, to lines: inout [MetricLine]
+    ) {
         let hasCreditGrants = creditGrants?["hasCreditGrants"] as? Bool == true
         let grantTotalCents = hasCreditGrants ? ProviderParse.number(creditGrants?["totalCents"]) ?? 0 : 0
         let grantUsedCents = hasCreditGrants ? ProviderParse.number(creditGrants?["usedCents"]) ?? 0 : 0
@@ -214,18 +234,19 @@ enum CursorUsageMapper {
         let remainingCents = max(0, combinedTotalCents - (hasValidGrantData ? grantUsedCents : 0))
 
         guard combinedTotalCents > 0 else { return }
-        lines.append(.values(
-            label: "Credits",
-            values: [MetricValue(number: ProviderParse.centsToDollars(remainingCents), kind: .dollars)]
-        ))
+        lines.append(
+            .values(
+                label: "Credits",
+                values: [MetricValue(number: ProviderParse.centsToDollars(remainingCents), kind: .dollars)]
+            ))
     }
 
     private static func billingCycle(from usage: [String: Any]) -> (resetsAt: Date?, periodDurationMs: Int) {
         let cycleStart = ProviderParse.number(usage["billingCycleStart"])
         let cycleEnd = ProviderParse.number(usage["billingCycleEnd"])
         guard let cycleStart,
-              let cycleEnd,
-              cycleEnd > cycleStart
+            let cycleEnd,
+            cycleEnd > cycleStart
         else {
             return (cycleEnd.map { Date(timeIntervalSince1970: $0 / 1000) }, billingPeriodMs)
         }
@@ -244,7 +265,8 @@ enum CursorUsageMapper {
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .nilIfEmpty
         if let membership, orgMembershipTypes.contains(membership),
-           planInfo == nil || ["pro", "pro plan"].contains(planInfo?.lowercased() ?? "") {
+            planInfo == nil || ["pro", "pro plan"].contains(planInfo?.lowercased() ?? "")
+        {
             return membership
         }
         return planInfo ?? membership

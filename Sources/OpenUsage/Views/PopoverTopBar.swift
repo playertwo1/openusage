@@ -14,13 +14,17 @@ struct PopoverTopBar: View {
             EmptyView()
         case .accounts:
             if let providerID = popover.customizeProviderID, let provider = layout.provider(id: providerID) {
-                navigationBar(back: { popover.back() }) {
+                navigationBar {
+                    popover.back()
+                } title: {
                     AccountTitle(provider: provider)
                 } trailing: {
                     logo(for: provider)
                 }
             } else {
-                navigationBar(back: { popover.back() }) {
+                navigationBar {
+                    popover.back()
+                } title: {
                     Text("Accounts")
                 } trailing: {
                     addAccountButton

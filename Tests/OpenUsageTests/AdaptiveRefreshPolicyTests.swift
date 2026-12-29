@@ -260,6 +260,58 @@ final class AdaptiveRefreshPolicyTests: XCTestCase {
         )
     }
 
+    func testCacheHitPassPreservesCachedSnapshotAgeInsteadOfPostponingRefresh() async {
+        var now = base
+        let defaults = isolatedDefaults()
+        let cachedAt = base.addingTimeInterval(-90)
+        let cache = ProviderSnapshotCache(userDefaults: defaults, storageKey: "snapshots")
+        cache.save([
+            "test": ProviderSnapshot(
+                providerID: "test",
+                displayName: "Test",
+                lines: [.progress(label: "Session", used: 20, limit: 100, format: .percent)],
+                refreshedAt: cachedAt
+            )
+        ])
+
+        let runtime = makeRuntime(used: 20, refreshedAt: { now })
+        let store = WidgetDataStore.forTesting(
+            [runtime],
+            cache: cache,
+            defaults: defaults,
+            now: { now },
+            refreshMode: .adaptive
+        )
+
+        await store.refreshAll()
+        XCTAssertEqual(runtime.refreshCount, 0, "fresh cache should not trigger network refresh")
+        XCTAssertEqual(store.lastRefreshAt, cachedAt, "pure cache-hit pass must preserve cached snapshot age")
+        XCTAssertEqual(store.nextRefreshAnchorDate(for: 30 * 60), cachedAt)
+    }
+
+    func testRecordUserInteractionFiresScheduleChangeOnlyWhenEffectiveIntervalChanges() {
+        var now = base
+        let defaults = isolatedDefaults()
+        let runtime = makeRuntime(used: 20, refreshedAt: { now })
+        let store = WidgetDataStore.forTesting(
+            [runtime],
+            defaults: defaults,
+            now: { now },
+            refreshMode: .adaptive
+        )
+        var scheduleChanges = 0
+        store.onRefreshScheduleChange = { scheduleChanges += 1 }
+
+        // Idle (30m) -> Active (2m): interval changes, callback fires once.
+        XCTAssertTrue(store.recordUserInteraction())
+        XCTAssertEqual(scheduleChanges, 1)
+
+        // Already Active (2m): interval unchanged, callback does not fire again.
+        now = now.addingTimeInterval(30)
+        XCTAssertFalse(store.recordUserInteraction())
+        XCTAssertEqual(scheduleChanges, 1)
+    }
+
     private func makeRuntime(
         used: Double,
         refreshedAt: @escaping @MainActor () -> Date = { Date(timeIntervalSince1970: 1_800_000_000) }

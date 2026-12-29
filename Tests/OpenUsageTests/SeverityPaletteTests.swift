@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import XCTest
+
 @testable import OpenUsage
 
 @MainActor
@@ -29,16 +30,25 @@ final class SeverityPaletteTests: XCTestCase {
             XCTAssertEqual(try dominant(meter), name, "meter \(severity)")
 
             if severity != .normal {
-                let row = DashboardMetricRow(model: DashboardRowModel(label: "Weekly", mark: .bar(fill: 0, severity: severity, value: "0%", reset: "1d 8h")))
-                    .frame(width: 292)
+                let row = DashboardMetricRow(
+                    model: DashboardRowModel(
+                        label: "Weekly", mark: .bar(fill: 0, severity: severity, value: "0%", reset: "1d 8h"))
+                )
+                .frame(width: 292)
                 XCTAssertEqual(try dominant(row), name, "value \(severity)")
-                let count = DashboardMetricRow(model: DashboardRowModel(label: "Limit Resets", mark: .value("2 available", severity: severity)))
-                    .frame(width: 292)
+                let count = DashboardMetricRow(
+                    model: DashboardRowModel(label: "Limit Resets", mark: .value("2 available", severity: severity))
+                )
+                .frame(width: 292)
                 XCTAssertEqual(try dominant(count), name, "count \(severity)")
             }
             if severity == .critical {
-                let flame = DashboardMetricRow(model: DashboardRowModel(label: "Weekly", mark: .bar(fill: 0, severity: .normal, value: "60%", reset: "1d 8h", flame: true)))
-                    .frame(width: 292)
+                let flame = DashboardMetricRow(
+                    model: DashboardRowModel(
+                        label: "Weekly",
+                        mark: .bar(fill: 0, severity: .normal, value: "60%", reset: "1d 8h", flame: true))
+                )
+                .frame(width: 292)
                 XCTAssertEqual(try dominant(flame), name, "flame")
             }
 
@@ -48,10 +58,12 @@ final class SeverityPaletteTests: XCTestCase {
         }
 
         let banners: [(ResetClaimOutcome, String)] = [
-            (.nothingToReset, "systemBlue"), (.unavailableNow(until: nil), "systemOrange"), (.failed(.refused), "systemRed"),
+            (.nothingToReset, "systemBlue"), (.unavailableNow(until: nil), "systemOrange"),
+            (.failed(.refused), "systemRed"),
         ]
         for (outcome, name) in banners {
-            XCTAssertEqual(Self.nearest(NSColor(RateLimitResetsDetail.banner(for: outcome).tint)), name, "banner \(outcome)")
+            XCTAssertEqual(
+                Self.nearest(NSColor(RateLimitResetsDetail.banner(for: outcome).tint)), name, "banner \(outcome)")
         }
     }
 
@@ -83,17 +95,21 @@ final class SeverityPaletteTests: XCTestCase {
         let renderer = ImageRenderer(content: view.environment(\.colorScheme, .light))
         renderer.scale = 2
         let image = try XCTUnwrap(renderer.cgImage, "render failed")
-        let width = image.width, height = image.height
+        let width = image.width
+        let height = image.height
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
-        let context = try XCTUnwrap(CGContext(
-            data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
+        let context = try XCTUnwrap(
+            CGContext(
+                data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
 
         var counts: [UInt32: Int] = [:]
         for i in stride(from: 0, to: pixels.count, by: 4) where pixels[i + 3] == 255 {
-            let r = pixels[i], g = pixels[i + 1], b = pixels[i + 2]
+            let r = pixels[i]
+            let g = pixels[i + 1]
+            let b = pixels[i + 2]
             guard Int(max(r, g, b)) - Int(min(r, g, b)) > 64 else { continue }
             counts[UInt32(r) << 16 | UInt32(g) << 8 | UInt32(b), default: 0] += 1
         }

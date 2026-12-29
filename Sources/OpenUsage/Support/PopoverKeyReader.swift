@@ -1,5 +1,5 @@
-import SwiftUI
 import AppKit
+import SwiftUI
 
 enum PopoverKey {
     case escape
@@ -97,9 +97,12 @@ struct PopoverKeyReader: NSViewRepresentable {
                 }
                 let eventWindow = event.window
                 let consumed = MainActor.assumeIsolated { () -> Bool in
-                    guard let self, let reader = self.reader, let window = self.window, window.isVisible else { return false }
+                    guard let self, let reader = self.reader, let window = self.window, window.isVisible else {
+                        return false
+                    }
                     guard eventWindow === window else { return false }
-                    guard PopoverKeyReader.shouldIntercept(key, firstResponder: window.firstResponder, in: window) else {
+                    guard PopoverKeyReader.shouldIntercept(key, firstResponder: window.firstResponder, in: window)
+                    else {
                         return false
                     }
                     if reader.onKey(key) { return true }

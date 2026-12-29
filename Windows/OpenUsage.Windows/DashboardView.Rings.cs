@@ -34,30 +34,22 @@ public sealed partial class DashboardView
         expansionInitialized = expanded is not null;
     }
 
-    private void RenderList(IReadOnlyDictionary<Guid, AccountStatus> statuses, DateTimeOffset now, IReadOnlyDictionary<Guid, WeeklyPace?> paces)
+    private void RenderList(IReadOnlyDictionary<Guid, AccountStatus> statuses, DateTimeOffset now, IReadOnlyDictionary<Guid, WeeklyPace?> paces, TimeSpan? effectiveInterval = null)
     {
         EnsureExpansionInitialized(statuses);
         var rows = new List<W.UIElement>();
-        var unified = new HashSet<ProviderKind>();
-        var enabledCount = 0;
-        foreach (var account in store.State.Accounts)
+        var entries = AmbientProjection.EnumerateAccountEntries(store, statuses, display, IsOverviewVisible, now, out var enabledCount, effectiveInterval);
+        foreach (var entry in entries)
         {
-            if (!store.IsEnabled(account.Id)) continue;
-            enabledCount++;
-            if (display.UnifyAccounts)
+            if (entry.Unified is UnifiedAccountGroup group)
             {
-                var siblings = store.State.Accounts.Where(a => a.Kind == account.Kind && store.IsEnabled(a.Id)).ToList();
-                if (UnifiedAccounts.ShouldUnify(display, siblings.Count))
-                {
-                    if (!unified.Add(account.Kind)) continue;
-                    var group = UnifiedAccounts.Build(siblings, a => statuses.GetValueOrDefault(a.Id), display, IsOverviewVisible, now);
-                    if (group is not null && (!display.FavoritesOnly || group.Metrics.Count > 0)) rows.Add(UnifiedItem(group, now));
-                    continue;
-                }
+                if (!display.FavoritesOnly || group.Metrics.Count > 0) rows.Add(UnifiedItem(group, now));
+                continue;
             }
+            var account = entry.Single!;
             var status = statuses.GetValueOrDefault(account.Id);
             if (!IsAccountVisible(account, status)) continue;
-            rows.Add(ListItem(account, status, now, paces.GetValueOrDefault(account.Id)));
+            rows.Add(ListItem(account, status, now, paces.GetValueOrDefault(account.Id), effectiveInterval));
         }
         if (rows.Count == 0)
         {
@@ -79,7 +71,7 @@ public sealed partial class DashboardView
         card.SetResourceReference(C.Border.BackgroundProperty, "Surface"); A.AutomationProperties.SetName(card, AppStrings.Get("Dashboard.A11y.AccountsGroup", display)); groups.Children.Add(card);
     }
 
-    private W.UIElement ListItem(Account account, AccountStatus? status, DateTimeOffset now, WeeklyPace? pace)
+    private W.UIElement ListItem(Account account, AccountStatus? status, DateTimeOffset now, WeeklyPace? pace, TimeSpan? effectiveInterval = null)
     {
         var snapshot = status?.Snapshot;
         var session = MetricPresentation.Window(snapshot?.Metrics, false, m => IsOverviewVisible(account, m), m => store.IsPinned(account, m));
@@ -89,7 +81,7 @@ public sealed partial class DashboardView
         var row = Columns(new W.GridLength(1, W.GridUnitType.Star), W.GridLength.Auto, W.GridLength.Auto);
         row.Margin = new W.Thickness(0, 12, 0, 10); row.Background = M.Brushes.Transparent;
         row.Children.Add(ProviderHeader(account.Kind, shown, wrapSubtitle: true));
-        DateTimeOffset? staleFetchedAt = status?.FetchedAt is DateTimeOffset fetched && display.IsStale(fetched, now) ? fetched : null;
+        DateTimeOffset? staleFetchedAt = status?.FetchedAt is DateTimeOffset fetched && display.IsStale(fetched, now, effectiveInterval) ? fetched : null;
         if (BadgeStrip(staleFetchedAt, snapshot?.Plan) is C.StackPanel badges) Put(row, badges, 1);
         var chevron = PresentationTheme.Icon(open ? "Up" : "Down", 16); chevron.Margin = new W.Thickness(8, 0, 0, 0); Put(row, chevron, 2);
         var head = new C.Button { Content = row, ContextMenu = RowMenu(account) };
@@ -99,7 +91,7 @@ public sealed partial class DashboardView
         head.Click += (_, _) => { expanded = open ? null : account.Id; LayoutChanged?.Invoke(); };
         item.Margin = new W.Thickness(12, 0, 12, 12);
         item.Children.Add(head);
-        AddMetricRows(item, session, weekly, now);
+        AddMetricRows(item, session, weekly, now, pace);
         if (status?.Error is string error)
         {
             item.Children.Add(ErrorNotice(account, error, status.NeedsReauth, new W.Thickness(0, 4, 0, 0)));
@@ -160,7 +152,7 @@ public sealed partial class DashboardView
             if (group.NeedsReauthCount == 1)
             {
                 var reauthAccount = group.NeedsReauthAccounts[0];
-                var actionLabel = ReauthActionLabel(reauthAccount, display);
+                var actionLabel = AmbientProjection.ReauthActionLabel(reauthAccount, display);
                 var a11y = AppStrings.Format("Dashboard.ReauthActionA11y", display, actionLabel, reauthAccount.Label);
                 item.Children.Add(NoticeBanner(summary, actionLabel, a11y, primary: true, () => SignInAgainRequested?.Invoke(reauthAccount), new W.Thickness(0, 4, 0, 0)));
             }
@@ -227,15 +219,15 @@ public sealed partial class DashboardView
         return badges.Children.Count > 0 ? badges : null;
     }
 
-    private void AddMetricRows(C.StackPanel item, Metric? session, Metric? weekly, DateTimeOffset now)
+    private void AddMetricRows(C.StackPanel item, Metric? session, Metric? weekly, DateTimeOffset now, WeeklyPace? pace = null)
     {
-        foreach (var (metric, caption) in new[] { (session, AppStrings.Get("Metric.Window.5h", display)), (weekly, AppStrings.Get("Metric.Window.Week", display)) })
+        foreach (var (metric, caption, rowPace) in new[] { (session, AppStrings.Get("Metric.Window.5h", display), (WeeklyPace?)null), (weekly, AppStrings.Get("Metric.Window.Week", display), pace) })
         {
             if (metric is null) continue;
             var metricRow = Columns(new W.GridLength(68), new W.GridLength(1, W.GridUnitType.Star));
             metricRow.Margin = new W.Thickness(0, 3, 0, 9);
             metricRow.Children.Add(Text(caption, 12, "Muted"));
-            Put(metricRow, Cell(metric, now), 1);
+            Put(metricRow, Cell(metric, now, rowPace), 1);
             item.Children.Add(metricRow);
         }
     }
@@ -261,17 +253,65 @@ public sealed partial class DashboardView
 
     private string AccountName(Account account) => MetricPresentation.AccountName(account, store.State.Accounts, display.HideAccountNames, display);
 
+    internal static C.Grid BuildProgressBar(double? fill, string tone, double height, WeeklyPace? pace, DisplayPreferences display, W.Thickness margin)
+    {
+        var bar = new C.Grid { Height = height, Margin = margin, VerticalAlignment = W.VerticalAlignment.Center };
+        var radius = new W.CornerRadius(2);
+        var track = new C.Border { CornerRadius = radius, Opacity = fill is null ? .65 : 1 };
+        track.SetResourceReference(C.Border.BackgroundProperty, "Track");
+        bar.Children.Add(track);
+        C.Border? fillBar = null;
+        if (fill is double percent)
+        {
+            fillBar = new C.Border { CornerRadius = radius, HorizontalAlignment = W.HorizontalAlignment.Left };
+            fillBar.SetResourceReference(C.Border.BackgroundProperty, tone);
+            bar.Children.Add(fillBar);
+        }
+        C.Border? paceTick = null;
+        var markerPosition = MetricPresentation.PaceMarkerPosition(pace, display);
+        if (markerPosition is double)
+        {
+            var tickInner = new C.Border { Width = 2, CornerRadius = new W.CornerRadius(1) };
+            tickInner.SetResourceReference(C.Border.BackgroundProperty, "PaceTick");
+            paceTick = new C.Border
+            {
+                Width = 4,
+                Height = height + 4,
+                Padding = new W.Thickness(1, 0, 1, 0),
+                CornerRadius = new W.CornerRadius(1),
+                HorizontalAlignment = W.HorizontalAlignment.Left,
+                VerticalAlignment = W.VerticalAlignment.Center,
+                Margin = new W.Thickness(0, -2, 0, -2),
+                Tag = "PaceTick",
+                IsHitTestVisible = false,
+                Child = tickInner
+            };
+            paceTick.SetResourceReference(C.Border.BackgroundProperty, "Background");
+            bar.Children.Add(paceTick);
+            if (pace is not null)
+                bar.ToolTip = pace.IsPendingWorkdayRate ? pace.FormatVerdict(display) : $"{pace.FormatVerdict(display)} · {pace.Trend}";
+        }
+        bar.SizeChanged += (_, e) =>
+        {
+            if (fillBar is not null && fill is double p)
+                fillBar.Width = e.NewSize.Width * Math.Clamp(p, 0, 100) / 100;
+            if (paceTick is not null && markerPosition is double pos)
+            {
+                var x = Math.Clamp(e.NewSize.Width * pos / 100d - paceTick.Width / 2d, 0, Math.Max(0, e.NewSize.Width - paceTick.Width));
+                paceTick.Margin = new W.Thickness(x, -2, 0, -2);
+            }
+        };
+        return bar;
+    }
+
     // Bars keep their window colour; the value carries any usage warning.
-    private W.UIElement Cell(Metric? metric, DateTimeOffset now)
+    private W.UIElement Cell(Metric? metric, DateTimeOffset now, WeeklyPace? pace = null)
     {
         if (metric is null || MetricPresentation.Fill(metric, display) is not double fill) { var none = Text("-", 12, "Muted"); none.HorizontalAlignment = W.HorizontalAlignment.Center; return none; }
-        var alert = MetricPresentation.Severity(metric.Percent, display);
+        var alert = MetricPresentation.Severity(metric.Percent, display, pace);
         var cell = Columns(new W.GridLength(1, W.GridUnitType.Star), new W.GridLength(88));
         cell.VerticalAlignment = W.VerticalAlignment.Center;
-        var bar = new C.Grid { Height = 4, Margin = new W.Thickness(0, 0, 12, 0), VerticalAlignment = W.VerticalAlignment.Center };
-        var track = new C.Border { CornerRadius = new W.CornerRadius(2) }; track.SetResourceReference(C.Border.BackgroundProperty, "Track"); bar.Children.Add(track);
-        var fillBar = new C.Border { CornerRadius = new W.CornerRadius(2), HorizontalAlignment = W.HorizontalAlignment.Left }; fillBar.SetResourceReference(C.Border.BackgroundProperty, MetricPresentation.BaseTone(metric.Label)); bar.Children.Add(fillBar);
-        bar.SizeChanged += (_, e) => fillBar.Width = e.NewSize.Width * Math.Clamp(fill, 0, 100) / 100;
+        var bar = BuildProgressBar(fill, MetricPresentation.BaseTone(metric.Label), 4, pace, display, new W.Thickness(0, 0, 12, 0));
         cell.Children.Add(bar);
         var value = new C.StackPanel { HorizontalAlignment = W.HorizontalAlignment.Right, VerticalAlignment = W.VerticalAlignment.Center };
         value.Children.Add(Text($"{fill:0}%", 14, alert, true));
@@ -318,6 +358,25 @@ public sealed partial class DashboardView
         track.SetResourceReference(S.Shape.StrokeProperty, "Track"); return track;
     }
 
+    internal static C.Border? WorkScheduleBadge(WeeklyPace pace, DisplayPreferences? display)
+    {
+        if (!pace.IsWorkScheduleActive || WeeklyPace.FormatWorkScheduleBadge(display) is not string label)
+            return null;
+        var badge = new C.Border
+        {
+            CornerRadius = new W.CornerRadius(4),
+            BorderThickness = new W.Thickness(1),
+            Padding = new W.Thickness(6, 1, 6, 1),
+            VerticalAlignment = W.VerticalAlignment.Center,
+            Margin = new W.Thickness(8, 0, 0, 0),
+            Child = Text(label, 9.5, "Muted", true)
+        };
+        badge.SetResourceReference(C.Border.BackgroundProperty, "Raised");
+        badge.SetResourceReference(C.Border.BorderBrushProperty, "Border");
+        A.AutomationProperties.SetName(badge, label);
+        return badge;
+    }
+
     private W.UIElement Details(WeeklyPace? pace)
     {
         var panel = new C.Grid { Margin = new W.Thickness(0, 10, 0, 10) };
@@ -326,24 +385,46 @@ public sealed partial class DashboardView
         panel.RowDefinitions.Add(new() { Height = W.GridLength.Auto });
         if (pace is not null)
         {
-            var title = Text(AppStrings.Get("Dashboard.WeeklyPace", display), 12, "Foreground", true); title.Margin = new W.Thickness(0, 0, 0, 8); panel.Children.Add(title);
+            var header = new C.StackPanel { Orientation = C.Orientation.Horizontal, Margin = new W.Thickness(0, 0, 0, 8) };
+            header.Children.Add(Text(AppStrings.Get("Dashboard.WeeklyPace", display), 12, "Foreground", true));
+            if (WorkScheduleBadge(pace, display) is C.Border scheduleBadge) header.Children.Add(scheduleBadge);
+            panel.Children.Add(header);
             var chart = new C.Viewbox { Stretch = M.Stretch.Uniform, Child = Chart(pace, display), Margin = new W.Thickness(0, 0, 0, 5) };
             C.Grid.SetRow(chart, 1); panel.Children.Add(chart);
-            var paceState = AppStrings.Get(pace.RunsOut ? "Dashboard.AbovePace" : "Dashboard.WithinPace", display);
-            var state = Text(AppStrings.Format("Dashboard.WeeklyPaceState", display, $"{pace.Used:0}", paceState), 10, pace.RunsOut ? "Warning" : "Success");
+            C.TextBlock state;
+            if (pace.IsPendingWorkdayRate)
+            {
+                state = Text(AppStrings.Format("Dashboard.WeeklyPacePending", display, $"{pace.Used:0}"), 10, "Muted");
+            }
+            else
+            {
+                var paceState = AppStrings.Get(pace.RunsOut ? "Dashboard.AbovePace" : "Dashboard.WithinPace", display);
+                state = Text(AppStrings.Format("Dashboard.WeeklyPaceState", display, $"{pace.Used:0}", paceState), 10, pace.RunsOut ? "Warning" : "Success");
+            }
             state.Margin = new W.Thickness(0, 0, 0, 4); C.Grid.SetRow(state, 2); panel.Children.Add(state);
         }
         else panel.Children.Add(Text(AppStrings.Get("Dashboard.NoWeeklyWindow", display), 11, "Muted"));
         return panel;
     }
 
-    // Cumulative weekly use against the even-pace diagonal, with the projection to day 7 or to the 100% mark.
+    // Cumulative weekly use against the expected-pace curve (even or work-schedule stepped), with projection.
     internal static W.UIElement Chart(WeeklyPace pace, DisplayPreferences? display = null)
     {
         const double width = 430, height = 132, left = 34, top = 9, plotWidth = 385, plotHeight = 91;
         double X(double day) => left + day / 7 * plotWidth; double Y(double percent) => top + (100 - Math.Clamp(percent, 0, 100)) / 100 * plotHeight;
         var canvas = new C.Canvas { Width = width, Height = height, Margin = new W.Thickness(0), VerticalAlignment = W.VerticalAlignment.Top };
         S.Shape Stroke(S.Shape shape, string tone, double thickness, double opacity = 1, M.DoubleCollection? dashes = null) { shape.StrokeThickness = thickness; shape.Opacity = opacity; if (dashes is not null) shape.StrokeDashArray = dashes; shape.SetResourceReference(S.Shape.StrokeProperty, tone); canvas.Children.Add(shape); return shape; }
+        foreach (var (startDay, endDay) in pace.InactiveBands)
+        {
+            var x1 = X(startDay);
+            var x2 = X(endDay);
+            if (x2 <= x1) continue;
+            var band = new S.Rectangle { Width = x2 - x1, Height = plotHeight, Opacity = 0.28, Tag = "InactiveBand" };
+            band.SetResourceReference(S.Shape.FillProperty, "Track");
+            C.Canvas.SetLeft(band, x1);
+            C.Canvas.SetTop(band, top);
+            canvas.Children.Add(band);
+        }
         for (var value = 0; value <= 100; value += 50)
         {
             var y = Y(value);
@@ -353,9 +434,19 @@ public sealed partial class DashboardView
         }
         for (var day = 0; day <= 7; day++)
             Stroke(new S.Line { X1 = X(day), Y1 = top, X2 = X(day), Y2 = top + plotHeight }, "Border", 1, .45, [1, 3]);
-        Stroke(new S.Line { X1 = X(0), Y1 = Y(0), X2 = X(7), Y2 = Y(100) }, "Muted", 1, 1, [3, 3]);
-        var now = pace.ElapsedHours / 24; var end = pace.RunOutHours is double h ? h / 24 : 7; var endPercent = pace.RunOutHours is null ? pace.Projection : 100;
-        Stroke(new S.Line { X1 = X(now), Y1 = Y(pace.Used), X2 = X(end), Y2 = Y(endPercent) }, "Swk", 1.5, .85, [2, 3]);
+        var expectedPoints = pace.ExpectedCurve.Count >= 2 ? pace.ExpectedCurve : [(0d, 0d), (7d, 100d)];
+        var expectedLine = new S.Polyline { Points = new M.PointCollection(expectedPoints.Select(p => new W.Point(X(p.Day), Y(p.Percent)))), Tag = "ExpectedCurve" };
+        Stroke(expectedLine, "Muted", 1, 1, [3, 3]);
+        var now = pace.ElapsedHours / 24;
+        var end = pace.RunOutHours is double h ? h / 24 : 7;
+        if (!pace.IsPendingWorkdayRate)
+        {
+            var projPoints = pace.ProjectionCurve.Count >= 2
+                ? pace.ProjectionCurve
+                : [(now, pace.Used), (end, pace.RunOutHours is null ? pace.Projection : 100)];
+            var projLine = new S.Polyline { Points = new M.PointCollection(projPoints.Select(p => new W.Point(X(p.Day), Y(p.Percent)))), Tag = "ProjectionCurve" };
+            Stroke(projLine, "Swk", 1.5, .85, [2, 3]);
+        }
         if (pace.RunsOut) { var ring = new S.Ellipse { Width = 5, Height = 5 }; ring.StrokeThickness = 1.5; ring.SetResourceReference(S.Shape.StrokeProperty, "Danger"); C.Canvas.SetLeft(ring, X(end) - 2.5); C.Canvas.SetTop(ring, Y(100) - 2.5); canvas.Children.Add(ring); }
         var line = new S.Polyline { Points = new M.PointCollection(pace.Points.Select(p => new W.Point(X(p.Day), Y(p.Percent)))), StrokeLineJoin = M.PenLineJoin.Round };
         Stroke(line, "Swk", 2);
@@ -367,7 +458,12 @@ public sealed partial class DashboardView
             var label = Text(day[..Math.Min(3, day.Length)], 9, "Muted");
             label.Width = 42; label.TextAlignment = W.TextAlignment.Center; C.Canvas.SetLeft(label, X(i) - 21); C.Canvas.SetTop(label, top + plotHeight + 4); canvas.Children.Add(label);
         }
-        A.AutomationProperties.SetName(canvas, AppStrings.Format("Dashboard.ChartA11y", display, $"{pace.Used:0}", $"{pace.Projection:0}"));
+        var a11y = pace.IsPendingWorkdayRate
+            ? AppStrings.Format("Dashboard.ChartA11yPending", display, $"{pace.Used:0}")
+            : AppStrings.Format("Dashboard.ChartA11y", display, $"{pace.Used:0}", $"{pace.Projection:0}");
+        if (pace.IsWorkScheduleActive && WeeklyPace.FormatWorkScheduleBadge(display) is string scheduleText)
+            a11y = AppStrings.Format("Dashboard.ChartA11ySchedule", display, a11y, scheduleText);
+        A.AutomationProperties.SetName(canvas, a11y);
         return canvas;
     }
 }

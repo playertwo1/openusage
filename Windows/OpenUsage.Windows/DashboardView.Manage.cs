@@ -11,7 +11,8 @@ public sealed partial class DashboardView
     private void RenderManage(
         IReadOnlyDictionary<Guid, AccountStatus> statuses,
         DateTimeOffset now,
-        IReadOnlyDictionary<(Guid AccountId, string MetricLabel), WeeklyPace?> paces)
+        IReadOnlyDictionary<(Guid AccountId, string MetricLabel), WeeklyPace?> paces,
+        TimeSpan? effectiveInterval = null)
     {
         foreach (var group in store.State.Accounts.GroupBy(a => a.Kind))
         {
@@ -29,7 +30,7 @@ public sealed partial class DashboardView
             providerActions.Click += (_, _) => { providerMenu.PlacementTarget = providerActions; providerMenu.IsOpen = true; };
             Put(header, providerActions, 3);
             header.ContextMenu = providerMenu; groups.Children.Add(header);
-            foreach (var account in members) groups.Children.Add(AccountList(account, statuses.GetValueOrDefault(account.Id), now, paces));
+            foreach (var account in members) groups.Children.Add(AccountList(account, statuses.GetValueOrDefault(account.Id), now, paces, effectiveInterval));
         }
         if (groups.Children.Count == 0) Empty(EmptyKind.First);
     }
@@ -38,7 +39,8 @@ public sealed partial class DashboardView
         Account account,
         AccountStatus? status,
         DateTimeOffset now,
-        IReadOnlyDictionary<(Guid AccountId, string MetricLabel), WeeklyPace?> paces)
+        IReadOnlyDictionary<(Guid AccountId, string MetricLabel), WeeklyPace?> paces,
+        TimeSpan? effectiveInterval = null)
     {
         var isEnabled = store.IsEnabled(account.Id);
         var list = new C.StackPanel();
@@ -102,7 +104,7 @@ public sealed partial class DashboardView
         if (status?.FetchedAt is DateTimeOffset fetched)
         {
             list.Children.Add(Line());
-            var stale = display.IsStale(fetched, now) ? AppStrings.Get("Dashboard.OutOfDateSuffix", display) : "";
+            var stale = display.IsStale(fetched, now, effectiveInterval) ? AppStrings.Get("Dashboard.OutOfDateSuffix", display) : "";
             var updated = Text(AppStrings.Format("Dashboard.UpdatedAt", display, fetched.ToLocalTime().ToString("HH:mm", AppStrings.CultureFor(display)), stale), 10, "Muted"); updated.Margin = new W.Thickness(12, 4, 12, 4); updated.MinHeight = 26; updated.VerticalAlignment = W.VerticalAlignment.Center; list.Children.Add(updated);
         }
         var card = new C.Border { CornerRadius = new W.CornerRadius(10), Child = list, ClipToBounds = true, Margin = new W.Thickness(0, 0, 0, 8) };
@@ -121,10 +123,7 @@ public sealed partial class DashboardView
         var label = Text(metric.Label, 12, store.IsHidden(account, metric) ? "Muted" : "Foreground"); label.Margin = new W.Thickness(8, 0, 8, 0); Put(row, label, 1);
         if (metric.Text is null && metric.Unit == "percent" && MetricPresentation.Fill(metric, display) is double fill)
         {
-            var bar = new C.Grid { Height = 3, Margin = new W.Thickness(0, 0, 8, 0) };
-            var track = new C.Border { CornerRadius = new W.CornerRadius(2) }; track.SetResourceReference(C.Border.BackgroundProperty, "Track"); bar.Children.Add(track);
-            var inner = new C.Border { CornerRadius = new W.CornerRadius(2), HorizontalAlignment = W.HorizontalAlignment.Left }; inner.SetResourceReference(C.Border.BackgroundProperty, MetricPresentation.BaseTone(metric.Label)); bar.Children.Add(inner);
-            bar.SizeChanged += (_, e) => inner.Width = e.NewSize.Width * Math.Clamp(fill, 0, 100) / 100;
+            var bar = BuildProgressBar(fill, MetricPresentation.BaseTone(metric.Label), 3, pace, display, new W.Thickness(0, 0, 8, 0));
             A.AutomationProperties.SetName(bar, $"{metric.Label}: {MetricPresentation.Value(metric, display)}"); Put(row, bar, 2);
             var alert = MetricPresentation.Severity(metric.Percent, display, pace);
             var value = Text($"{fill:0}%", 12, alert, true); value.HorizontalAlignment = W.HorizontalAlignment.Right; Put(row, value, 3);

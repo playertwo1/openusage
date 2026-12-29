@@ -36,7 +36,6 @@ import java.time.Instant
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w412dp-h915dp-xxhdpi")
 class NavigationAndAccountIsolationTest {
-
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
@@ -101,7 +100,8 @@ class NavigationAndAccountIsolationTest {
         composeRule.onNodeWithText("50% restante").assertIsDisplayed()
 
         // Tap emitted alert for Claude Conta 1 (test-cl-1 -> 84%) and verify exact account opens.
-        composeRule.onNodeWithTag("screen-alerts")
+        composeRule
+            .onNodeWithTag("screen-alerts")
             .performScrollToNode(hasTestTag("alert-history-test-cl-1-5h"))
         composeRule.onNodeWithTag("alert-history-test-cl-1-5h").performClick()
         composeRule.onNodeWithTag("screen-detail-test-cl-1").assertIsDisplayed()
@@ -145,65 +145,66 @@ class NavigationAndAccountIsolationTest {
 
     @Test
     fun repeatedLabelsAcrossAndWithinProvidersNavigateStrictlyByOpaqueAccountId() {
-        val duplicateLabelsJson = """
-        {
-          "schemaVersion": 1,
-          "generatedAt": "2026-12-01T12:41:00Z",
-          "accounts": [
+        val duplicateLabelsJson =
+            """
             {
-              "accountId": "co-same-label",
-              "provider": "codex",
-              "label": "Conta Principal",
-              "limits": [
+              "schemaVersion": 1,
+              "generatedAt": "2026-12-01T12:41:00Z",
+              "accounts": [
                 {
-                  "metricId": "5h",
-                  "kind": "session",
-                  "label": "Janela de 5 h",
-                  "usedPercent": 51,
-                  "observedAt": "2026-12-01T12:40:00Z",
-                  "resetsAt": "2026-12-01T15:00:00Z",
-                  "windowId": "w-co",
-                  "status": "current"
-                }
-              ]
-            },
-            {
-              "accountId": "cl-same-label-a",
-              "provider": "claude",
-              "label": "Conta Principal",
-              "limits": [
+                  "accountId": "co-same-label",
+                  "provider": "codex",
+                  "label": "Conta Principal",
+                  "limits": [
+                    {
+                      "metricId": "5h",
+                      "kind": "session",
+                      "label": "Janela de 5 h",
+                      "usedPercent": 51,
+                      "observedAt": "2026-12-01T12:40:00Z",
+                      "resetsAt": "2026-12-01T15:00:00Z",
+                      "windowId": "w-co",
+                      "status": "current"
+                    }
+                  ]
+                },
                 {
-                  "metricId": "5h",
-                  "kind": "session",
-                  "label": "Janela de 5 h",
-                  "usedPercent": 23,
-                  "observedAt": "2026-12-01T12:40:00Z",
-                  "resetsAt": "2026-12-01T15:00:00Z",
-                  "windowId": "w-cl-a",
-                  "status": "current"
-                }
-              ]
-            },
-            {
-              "accountId": "cl-same-label-b",
-              "provider": "claude",
-              "label": "Conta Principal",
-              "limits": [
+                  "accountId": "cl-same-label-a",
+                  "provider": "claude",
+                  "label": "Conta Principal",
+                  "limits": [
+                    {
+                      "metricId": "5h",
+                      "kind": "session",
+                      "label": "Janela de 5 h",
+                      "usedPercent": 23,
+                      "observedAt": "2026-12-01T12:40:00Z",
+                      "resetsAt": "2026-12-01T15:00:00Z",
+                      "windowId": "w-cl-a",
+                      "status": "current"
+                    }
+                  ]
+                },
                 {
-                  "metricId": "5h",
-                  "kind": "session",
-                  "label": "Janela de 5 h",
-                  "usedPercent": 92,
-                  "observedAt": "2026-12-01T12:40:00Z",
-                  "resetsAt": "2026-12-01T16:00:00Z",
-                  "windowId": "w-cl-b",
-                  "status": "current"
+                  "accountId": "cl-same-label-b",
+                  "provider": "claude",
+                  "label": "Conta Principal",
+                  "limits": [
+                    {
+                      "metricId": "5h",
+                      "kind": "session",
+                      "label": "Janela de 5 h",
+                      "usedPercent": 92,
+                      "observedAt": "2026-12-01T12:40:00Z",
+                      "resetsAt": "2026-12-01T16:00:00Z",
+                      "windowId": "w-cl-b",
+                      "status": "current"
+                    }
+                  ]
                 }
               ]
             }
-          ]
-        }
-        """.trimIndent()
+            """.trimIndent()
 
         val repo = SimulatedCompanionRepository.fromContext(composeRule.activity)
         repo.applySnapshotJson(
@@ -229,31 +230,32 @@ class NavigationAndAccountIsolationTest {
         composeRule.onNodeWithText("51%").assertDoesNotExist()
 
         // If cl-same-label-b is unshared on PC while open, app returns safely to Cotas with notice.
-        val snapshotWithoutB = """
-        {
-          "schemaVersion": 1,
-          "generatedAt": "2026-12-01T12:42:00Z",
-          "accounts": [
+        val snapshotWithoutB =
+            """
             {
-              "accountId": "cl-same-label-a",
-              "provider": "claude",
-              "label": "Conta Principal",
-              "limits": [
+              "schemaVersion": 1,
+              "generatedAt": "2026-12-01T12:42:00Z",
+              "accounts": [
                 {
-                  "metricId": "5h",
-                  "kind": "session",
-                  "label": "Janela de 5 h",
-                  "usedPercent": 25,
-                  "observedAt": "2026-12-01T12:42:00Z",
-                  "resetsAt": "2026-12-01T15:00:00Z",
-                  "windowId": "w-cl-a",
-                  "status": "current"
+                  "accountId": "cl-same-label-a",
+                  "provider": "claude",
+                  "label": "Conta Principal",
+                  "limits": [
+                    {
+                      "metricId": "5h",
+                      "kind": "session",
+                      "label": "Janela de 5 h",
+                      "usedPercent": 25,
+                      "observedAt": "2026-12-01T12:42:00Z",
+                      "resetsAt": "2026-12-01T15:00:00Z",
+                      "windowId": "w-cl-a",
+                      "status": "current"
+                    }
+                  ]
                 }
               ]
             }
-          ]
-        }
-        """.trimIndent()
+            """.trimIndent()
         composeRule.runOnUiThread {
             repo.applySnapshotJson(
                 rawJson = snapshotWithoutB,
@@ -293,15 +295,17 @@ class NavigationAndAccountIsolationTest {
         }
 
         // Scroll to the destructive row and tap it -> opens dialog without wiping data.
-        composeRule.onNodeWithTag("screen-settings")
+        composeRule
+            .onNodeWithTag("screen-settings")
             .performScrollToNode(hasTestTag("btn-disconnect-wipe"))
         composeRule.onNodeWithTag("btn-disconnect-wipe").performClick()
 
         composeRule.onNodeWithTag("dialog-disconnect-wipe").assertIsDisplayed()
         composeRule.onNodeWithText("Desconectar e apagar dados locais?").assertIsDisplayed()
-        composeRule.onNodeWithText(
-            "Isso remove as credenciais pareadas, o cache local de cotas, o histórico de alertas e os favoritos do widget neste aparelho.",
-        ).assertIsDisplayed()
+        composeRule
+            .onNodeWithText(
+                "Isso remove as credenciais pareadas, o cache local de cotas, o histórico de alertas e os favoritos do widget neste aparelho.",
+            ).assertIsDisplayed()
         assertTrue(repo.state.value.isPaired)
         assertNotNull(repo.state.value.snapshot)
         assertEquals(initialFavorites, repo.state.value.favorites)
@@ -323,8 +327,14 @@ class NavigationAndAccountIsolationTest {
         composeRule.onNodeWithTag("dialog-disconnect-wipe").assertDoesNotExist()
         assertFalse(repo.state.value.isPaired)
         assertNull(repo.state.value.snapshot)
-        assertTrue(repo.state.value.favorites.isEmpty())
-        assertTrue(repo.state.value.alertHistory.isEmpty())
+        assertTrue(
+            repo.state.value.favorites
+                .isEmpty(),
+        )
+        assertTrue(
+            repo.state.value.alertHistory
+                .isEmpty(),
+        )
     }
 
     @Test
@@ -347,7 +357,8 @@ class NavigationAndAccountIsolationTest {
         }
 
         // Scroll to the bottom of Settings so all LazyColumn items are composed.
-        composeRule.onNodeWithTag("screen-settings")
+        composeRule
+            .onNodeWithTag("screen-settings")
             .performScrollToNode(hasTestTag("btn-disconnect-wipe"))
         composeRule.onNodeWithTag("btn-disconnect-wipe").assertIsDisplayed()
 
@@ -377,17 +388,20 @@ class NavigationAndAccountIsolationTest {
             }
         }
 
-        composeRule.onNodeWithTag("screen-settings")
+        composeRule
+            .onNodeWithTag("screen-settings")
             .performScrollToNode(hasTestTag("scenario-${SimulationScenario.OFFLINE_STALE.name}"))
         composeRule.onNodeWithText("Cenário simulado (M1)").assertIsDisplayed()
 
         for (scenario in SimulationScenario.entries) {
-            composeRule.onNodeWithTag("screen-settings")
+            composeRule
+                .onNodeWithTag("screen-settings")
                 .performScrollToNode(hasTestTag("scenario-${scenario.name}"))
             composeRule.onNodeWithTag("scenario-${scenario.name}").assertIsDisplayed()
         }
 
-        composeRule.onNodeWithTag("screen-settings")
+        composeRule
+            .onNodeWithTag("screen-settings")
             .performScrollToNode(hasTestTag("scenario-${SimulationScenario.OFFLINE_STALE.name}"))
         composeRule.onNodeWithTag("scenario-${SimulationScenario.OFFLINE_STALE.name}").performClick()
 
@@ -412,7 +426,8 @@ class NavigationAndAccountIsolationTest {
         // Cotas -> Alerts -> AccountDetail
         composeRule.onNodeWithTag("btn-open-alerts").performClick()
         composeRule.onNodeWithTag("screen-alerts").assertIsDisplayed()
-        composeRule.onNodeWithTag("screen-alerts")
+        composeRule
+            .onNodeWithTag("screen-alerts")
             .performScrollToNode(hasTestTag("alert-history-test-cl-1-5h"))
         composeRule.onNodeWithTag("alert-history-test-cl-1-5h").performClick()
         composeRule.onNodeWithTag("screen-detail-test-cl-1").assertIsDisplayed()
@@ -424,7 +439,8 @@ class NavigationAndAccountIsolationTest {
         composeRule.onNodeWithTag("screen-alerts").assertIsDisplayed()
 
         // Re-open AccountDetail from Alerts and verify system back also pops one step to Alerts.
-        composeRule.onNodeWithTag("screen-alerts")
+        composeRule
+            .onNodeWithTag("screen-alerts")
             .performScrollToNode(hasTestTag("alert-history-test-cl-1-5h"))
         composeRule.onNodeWithTag("alert-history-test-cl-1-5h").performClick()
         composeRule.onNodeWithTag("screen-detail-test-cl-1").assertIsDisplayed()
@@ -449,7 +465,8 @@ class NavigationAndAccountIsolationTest {
 
         composeRule.onNodeWithTag("btn-open-settings").performClick()
         composeRule.onNodeWithTag("screen-settings").assertIsDisplayed()
-        composeRule.onNodeWithTag("screen-settings")
+        composeRule
+            .onNodeWithTag("screen-settings")
             .performScrollToNode(hasTestTag("nav-settings-alerts"))
         composeRule.onNodeWithTag("nav-settings-alerts").performClick()
 
@@ -462,7 +479,8 @@ class NavigationAndAccountIsolationTest {
         composeRule.onNodeWithTag("screen-settings").assertIsDisplayed()
 
         // Re-open Alerts from Settings and verify system back also returns to Settings.
-        composeRule.onNodeWithTag("screen-settings")
+        composeRule
+            .onNodeWithTag("screen-settings")
             .performScrollToNode(hasTestTag("nav-settings-alerts"))
         composeRule.onNodeWithTag("nav-settings-alerts").performClick()
         composeRule.onNodeWithTag("screen-alerts").assertIsDisplayed()
@@ -505,11 +523,12 @@ class NavigationAndAccountIsolationTest {
     @Test
     fun bluetoothPairingOpenedFromCotasShowsCotasParentLabelAndReturnsToCotas() {
         val repo = SimulatedCompanionRepository.fromContext(composeRule.activity)
-        val bluetoothRevokedState = repo.state.value.copy(
-            isPaired = true,
-            connectionOnline = false,
-            connectionIssue = ConnectionIssue.Revoked(ActiveChannel.BLUETOOTH),
-        )
+        val bluetoothRevokedState =
+            repo.state.value.copy(
+                isPaired = true,
+                connectionOnline = false,
+                connectionIssue = ConnectionIssue.Revoked(ActiveChannel.BLUETOOTH),
+            )
 
         composeRule.setContent {
             CompanionTheme {

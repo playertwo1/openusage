@@ -26,7 +26,9 @@ struct ProviderSnapshot: Hashable, Sendable, Codable {
     }
 
     init(provider: Provider, plan: String?, lines: [MetricLine], refreshedAt: Date = Date()) {
-        self.init(providerID: provider.id, displayName: provider.displayName, plan: plan, lines: lines, refreshedAt: refreshedAt)
+        self.init(
+            providerID: provider.id, displayName: provider.displayName, plan: plan, lines: lines,
+            refreshedAt: refreshedAt)
     }
 }
 
@@ -43,11 +45,12 @@ struct RefreshFailure: Error, Hashable, Sendable {
 
 extension RefreshFailure {
     init(error: Error) {
-        let kind: Kind = switch error {
-        case ProviderError.rateLimited(let retryAfter): .rateLimited(retryAfter: retryAfter)
-        case is URLError, ProviderError.connectionFailed: .unreachable
-        default: .refused
-        }
+        let kind: Kind =
+            switch error {
+            case ProviderError.rateLimited(let retryAfter): .rateLimited(retryAfter: retryAfter)
+            case is URLError, ProviderError.connectionFailed: .unreachable
+            default: .refused
+            }
         self.init(message: error.localizedDescription, kind: kind)
     }
 }

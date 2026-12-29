@@ -15,7 +15,7 @@ REPO="${REPO:-robinebers/openusage}"
 # settings, so let GitHub be the judge and surface its error if not.
 echo "==> Branch protection on main (required CI check, 2 approvals, code owners, conversation resolution; admins exempt)"
 BRANCH_PROTECTION='{
-  "required_status_checks": {"strict": true, "contexts": ["Build and Test"]},
+  "required_status_checks": {"strict": true, "contexts": ["CI Gate"]},
   "enforce_admins": false,
   "required_pull_request_reviews": {
     "dismiss_stale_reviews": true,
@@ -58,12 +58,12 @@ apply_ruleset() {
 # actor type; on a user-owned repo collaborators top out at write, so the
 # owner is the only admin and the bypass is owner-only in practice. This
 # matches the original repo's ruleset exactly.
-echo "==> Tag ruleset: only the repo owner can create/update/delete v* release tags"
+echo "==> Tag ruleset: only the repo owner can create/update/delete v*, windows-v*, android-companion-v*, and android-mobile-v* release tags"
 apply_ruleset "Release tags owner only" '{
   "name": "Release tags owner only",
   "target": "tag",
   "enforcement": "active",
-  "conditions": {"ref_name": {"include": ["refs/tags/v*"], "exclude": []}},
+  "conditions": {"ref_name": {"include": ["refs/tags/v*", "refs/tags/windows-v*", "refs/tags/android-companion-v*", "refs/tags/android-mobile-v*"], "exclude": []}},
   "rules": [{"type": "creation"}, {"type": "update"}, {"type": "deletion"}],
   "bypass_actors": [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]
 }'

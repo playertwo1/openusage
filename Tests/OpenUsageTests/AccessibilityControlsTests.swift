@@ -1,5 +1,6 @@
 import AppKit
 import XCTest
+
 @testable import OpenUsage
 
 @MainActor
@@ -20,7 +21,8 @@ final class AccessibilityControlsTests: XCTestCase {
         XCTAssertTrue(RateLimitResetsDetail.isUseButtonRevealed(for: first, hovered: nil, focused: .row(first)))
         XCTAssertTrue(RateLimitResetsDetail.isUseButtonRevealed(for: first, hovered: nil, focused: .useButton(first)))
         XCTAssertFalse(RateLimitResetsDetail.isUseButtonRevealed(for: first, hovered: second, focused: .row(second)))
-        XCTAssertFalse(RateLimitResetsDetail.isUseButtonRevealed(for: first, hovered: nil, focused: .confirmReset(first)))
+        XCTAssertFalse(
+            RateLimitResetsDetail.isUseButtonRevealed(for: first, hovered: nil, focused: .confirmReset(first)))
     }
 
     func testReorderGripShowsStepButtonsOnlyWhenFocusedWithKeyboardReorder() {
@@ -64,15 +66,24 @@ final class AccessibilityControlsTests: XCTestCase {
         let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 100, height: 24))
         let focusableView = FocusableTestView(frame: NSRect(x: 0, y: 0, width: 80, height: 24))
 
-        XCTAssertTrue(PopoverKeyReader.shouldIntercept(.return, firstResponder: nil, in: panel, isRecordingShortcut: false))
-        XCTAssertTrue(PopoverKeyReader.shouldIntercept(.return, firstResponder: panel, in: panel, isRecordingShortcut: false))
-        XCTAssertTrue(PopoverKeyReader.shouldIntercept(.return, firstResponder: container, in: panel, isRecordingShortcut: false))
+        XCTAssertTrue(
+            PopoverKeyReader.shouldIntercept(.return, firstResponder: nil, in: panel, isRecordingShortcut: false))
+        XCTAssertTrue(
+            PopoverKeyReader.shouldIntercept(.return, firstResponder: panel, in: panel, isRecordingShortcut: false))
+        XCTAssertTrue(
+            PopoverKeyReader.shouldIntercept(.return, firstResponder: container, in: panel, isRecordingShortcut: false))
 
-        XCTAssertFalse(PopoverKeyReader.shouldIntercept(.return, firstResponder: button, in: panel, isRecordingShortcut: false))
-        XCTAssertFalse(PopoverKeyReader.shouldIntercept(.return, firstResponder: popup, in: panel, isRecordingShortcut: false))
-        XCTAssertFalse(PopoverKeyReader.shouldIntercept(.return, firstResponder: textView, in: panel, isRecordingShortcut: false))
-        XCTAssertFalse(PopoverKeyReader.shouldIntercept(.return, firstResponder: focusableView, in: panel, isRecordingShortcut: false))
-        XCTAssertFalse(PopoverKeyReader.shouldIntercept(.return, firstResponder: nil, in: panel, isRecordingShortcut: true))
+        XCTAssertFalse(
+            PopoverKeyReader.shouldIntercept(.return, firstResponder: button, in: panel, isRecordingShortcut: false))
+        XCTAssertFalse(
+            PopoverKeyReader.shouldIntercept(.return, firstResponder: popup, in: panel, isRecordingShortcut: false))
+        XCTAssertFalse(
+            PopoverKeyReader.shouldIntercept(.return, firstResponder: textView, in: panel, isRecordingShortcut: false))
+        XCTAssertFalse(
+            PopoverKeyReader.shouldIntercept(
+                .return, firstResponder: focusableView, in: panel, isRecordingShortcut: false))
+        XCTAssertFalse(
+            PopoverKeyReader.shouldIntercept(.return, firstResponder: nil, in: panel, isRecordingShortcut: true))
     }
 
     func testPopoverKeyReaderRoutesEscapeAcrossResponderStates() {
@@ -82,14 +93,22 @@ final class AccessibilityControlsTests: XCTestCase {
         let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 100, height: 24))
         let focusableView = FocusableTestView(frame: NSRect(x: 0, y: 0, width: 80, height: 24))
 
-        XCTAssertTrue(PopoverKeyReader.shouldIntercept(.escape, firstResponder: nil, in: panel, isRecordingShortcut: false))
-        XCTAssertTrue(PopoverKeyReader.shouldIntercept(.escape, firstResponder: panel, in: panel, isRecordingShortcut: false))
-        XCTAssertTrue(PopoverKeyReader.shouldIntercept(.escape, firstResponder: button, in: panel, isRecordingShortcut: false))
-        XCTAssertTrue(PopoverKeyReader.shouldIntercept(.escape, firstResponder: popup, in: panel, isRecordingShortcut: false))
-        XCTAssertTrue(PopoverKeyReader.shouldIntercept(.escape, firstResponder: focusableView, in: panel, isRecordingShortcut: false))
+        XCTAssertTrue(
+            PopoverKeyReader.shouldIntercept(.escape, firstResponder: nil, in: panel, isRecordingShortcut: false))
+        XCTAssertTrue(
+            PopoverKeyReader.shouldIntercept(.escape, firstResponder: panel, in: panel, isRecordingShortcut: false))
+        XCTAssertTrue(
+            PopoverKeyReader.shouldIntercept(.escape, firstResponder: button, in: panel, isRecordingShortcut: false))
+        XCTAssertTrue(
+            PopoverKeyReader.shouldIntercept(.escape, firstResponder: popup, in: panel, isRecordingShortcut: false))
+        XCTAssertTrue(
+            PopoverKeyReader.shouldIntercept(
+                .escape, firstResponder: focusableView, in: panel, isRecordingShortcut: false))
 
-        XCTAssertFalse(PopoverKeyReader.shouldIntercept(.escape, firstResponder: textView, in: panel, isRecordingShortcut: false))
-        XCTAssertFalse(PopoverKeyReader.shouldIntercept(.escape, firstResponder: nil, in: panel, isRecordingShortcut: true))
+        XCTAssertFalse(
+            PopoverKeyReader.shouldIntercept(.escape, firstResponder: textView, in: panel, isRecordingShortcut: false))
+        XCTAssertFalse(
+            PopoverKeyReader.shouldIntercept(.escape, firstResponder: nil, in: panel, isRecordingShortcut: true))
     }
 
     func testPopoverKeyReaderClearFocusResetsWindowFirstResponder() {

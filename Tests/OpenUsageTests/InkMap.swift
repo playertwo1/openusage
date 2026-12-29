@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import XCTest
+
 @testable import OpenUsage
 
 struct InkMap {
@@ -29,11 +30,13 @@ struct InkMap {
         let bytesPerPixel = rep.bitsPerPixel / 8
         var map = [Bool](repeating: false, count: width * height)
         for y in 0..<height {
-            let reference: [UInt8] = switch background {
-            case .topLeft: (0..<bytesPerPixel).map { data[$0] }
-            case .column(let x): (0..<bytesPerPixel).map { data[y * rep.bytesPerRow + Int(x * scale) * bytesPerPixel + $0] }
-            case .white: [UInt8](repeating: 255, count: bytesPerPixel)
-            }
+            let reference: [UInt8] =
+                switch background {
+                case .topLeft: (0..<bytesPerPixel).map { data[$0] }
+                case .column(let x):
+                    (0..<bytesPerPixel).map { data[y * rep.bytesPerRow + Int(x * scale) * bytesPerPixel + $0] }
+                case .white: [UInt8](repeating: 255, count: bytesPerPixel)
+                }
             for x in 0..<width {
                 let offset = y * rep.bytesPerRow + x * bytesPerPixel
                 if case .white = background, bytesPerPixel == 4, data[offset + 3] <= 200 { continue }
@@ -58,8 +61,10 @@ struct InkMap {
 
     @MainActor
     init(rendering content: some View, width: CGFloat, scale: CGFloat = 1) throws {
-        let renderer = ImageRenderer(content: content
-            .environment(\.colorScheme, .light))
+        let renderer = ImageRenderer(
+            content:
+                content
+                .environment(\.colorScheme, .light))
         renderer.proposedSize = ProposedViewSize(width: width, height: nil)
         renderer.scale = scale
         let image = try XCTUnwrap(renderer.cgImage)
@@ -76,15 +81,22 @@ struct InkMap {
     }
 
     func bounds(y: Range<CGFloat>) -> CGRect? {
-        var minX = width, maxX = -1, minY = height, maxY = -1
+        var minX = width
+        var maxX = -1
+        var minY = height
+        var maxY = -1
         for row in pixels(y, limit: height) {
             for column in 0..<width where inked[row * width + column] {
-                minX = min(minX, column); maxX = max(maxX, column)
-                minY = min(minY, row); maxY = max(maxY, row)
+                minX = min(minX, column)
+                maxX = max(maxX, column)
+                minY = min(minY, row)
+                maxY = max(maxY, row)
             }
         }
         guard maxX >= minX else { return nil }
-        return CGRect(x: CGFloat(minX) / scale, y: CGFloat(minY) / scale, width: CGFloat(maxX - minX + 1) / scale, height: CGFloat(maxY - minY + 1) / scale)
+        return CGRect(
+            x: CGFloat(minX) / scale, y: CGFloat(minY) / scale, width: CGFloat(maxX - minX + 1) / scale,
+            height: CGFloat(maxY - minY + 1) / scale)
     }
 
     func span(from start: CGFloat = 0, to end: CGFloat? = nil) -> Span? {
@@ -105,7 +117,8 @@ struct InkMap {
         let edge = Int(6 * scale)
         var bands: [Span] = []
         var top: Int?
-        var first = Int.max, last = Int.min
+        var first = Int.max
+        var last = Int.min
         for y in 0...height {
             let ink = y < height ? (edge..<(width - edge)).filter { inked[y * width + $0] } : []
             if let x = ink.first, let end = ink.last {

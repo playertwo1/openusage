@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import OpenUsage
 
 final class ResetDisplayTests: XCTestCase {
@@ -14,13 +15,18 @@ final class ResetDisplayTests: XCTestCase {
         let calendar = utcCalendar()
         let now = calendar.date(from: DateComponents(year: 2024, month: 6, day: 1, hour: 12))!
 
-        XCTAssertEqual(Formatters.whenLabel(at: now.addingTimeInterval(2 * 3600 + 360), mode: .relative, now: now), "2h 6m")
-        XCTAssertTrue(Formatters.whenLabel(at: now.addingTimeInterval(2 * 3600),
-                                           mode: .absolute, now: now, calendar: calendar)!.hasPrefix("today at "))
+        XCTAssertEqual(
+            Formatters.whenLabel(at: now.addingTimeInterval(2 * 3600 + 360), mode: .relative, now: now), "2h 6m")
+        XCTAssertTrue(
+            Formatters.whenLabel(
+                at: now.addingTimeInterval(2 * 3600),
+                mode: .absolute, now: now, calendar: calendar)!.hasPrefix("today at "))
 
         let tomorrow = calendar.date(byAdding: .day, value: 1, to: now)!.addingTimeInterval(3600)
-        XCTAssertTrue(Formatters.whenLabel(at: tomorrow,
-                                           mode: .absolute, now: now, calendar: calendar)!.hasPrefix("tomorrow at "))
+        XCTAssertTrue(
+            Formatters.whenLabel(
+                at: tomorrow,
+                mode: .absolute, now: now, calendar: calendar)!.hasPrefix("tomorrow at "))
 
         let later = calendar.date(byAdding: .day, value: 5, to: now)!
         let label = Formatters.whenLabel(at: later, mode: .absolute, now: now, calendar: calendar)!
@@ -28,8 +34,10 @@ final class ResetDisplayTests: XCTestCase {
         XCTAssertFalse(label.hasPrefix("today") || label.hasPrefix("tomorrow"))
 
         XCTAssertEqual(Formatters.whenLabel(at: now.addingTimeInterval(60), mode: .relative, now: now), "soon")
-        XCTAssertEqual(Formatters.whenLabel(at: now.addingTimeInterval(-1),
-                                            mode: .absolute, now: now, calendar: calendar), "soon")
+        XCTAssertEqual(
+            Formatters.whenLabel(
+                at: now.addingTimeInterval(-1),
+                mode: .absolute, now: now, calendar: calendar), "soon")
     }
 
     func testFreshSessionWindowReadsNotStartedAndSuppressesPacing() {
@@ -79,7 +87,9 @@ final class ResetDisplayTests: XCTestCase {
         data.periodDurationMs = 10 * 3600 * 1000
 
         data.resetDisplayMode = .relative
-        XCTAssertEqual(data.dashboardRow(now: now).mark, .bar(fill: 0.9, severity: .critical, value: "90%", reset: "5h", flame: true))
+        XCTAssertEqual(
+            data.dashboardRow(now: now).mark,
+            .bar(fill: 0.9, severity: .critical, value: "90%", reset: "5h", flame: true))
 
         data.resetDisplayMode = .absolute
         XCTAssertEqual(data.compactResetText(now: now), Formatters.compactClock(data.resetsAt!, now: now))
@@ -109,8 +119,10 @@ final class ResetDisplayTests: XCTestCase {
             runtime.widgetDescriptors.filter { $0.sample.showsResetExpiries || $0.sample.traySuffix != nil }
         }
 
-        XCTAssertEqual(resetsRows.map(\.id), runtimes.filter { [.claude, .codex].contains($0.account.kind) }
-            .map { "\($0.account.cardID).rateLimitResets" })
+        XCTAssertEqual(
+            resetsRows.map(\.id),
+            runtimes.filter { [.claude, .codex].contains($0.account.kind) }
+                .map { "\($0.account.cardID).rateLimitResets" })
         for row in resetsRows {
             XCTAssertEqual(row.sample.title, "Limit Resets")
             XCTAssertEqual(row.metricLabel, "Rate Limit Resets")
@@ -123,7 +135,7 @@ final class ResetDisplayTests: XCTestCase {
         let entries = RateLimitResetsDetail.entries(
             from: [
                 now.addingTimeInterval(12 * 24 * 3600 + 18 * 3600),
-                now.addingTimeInterval(WidgetData.expiryCriticalWindow - 3600)
+                now.addingTimeInterval(WidgetData.expiryCriticalWindow - 3600),
             ],
             now: now
         )

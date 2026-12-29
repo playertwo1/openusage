@@ -2,6 +2,7 @@ import AppKit
 import Observation
 import SwiftUI
 import XCTest
+
 @testable import OpenUsage
 
 @MainActor
@@ -10,11 +11,15 @@ final class AddAccountSheetTests: QuietWindowTestCase {
         let defaults = isolatedDefaults()
         let url = try XCTUnwrap(URL(string: "https://example.com/authorize"))
         var opened: [URL] = []
-        let flow = AddAccountFlow(store: AccountStore(defaults: defaults, vault: InMemoryCredentialVault()), openURL: { opened.append($0) }) { _ in
-            SlowLogin(prompt: .browser(url, acceptsPastedCode: false))
-        }
+        let flow = AddAccountFlow(
+            store: AccountStore(defaults: defaults, vault: InMemoryCredentialVault()),
+            openURL: { opened.append($0) },
+            login: { _ in SlowLogin(prompt: .browser(url, acceptsPastedCode: false)) }
+        )
         let presentation = SheetPresentation()
-        let window = show(SheetHost(presentation: presentation, flow: flow), in: .titled, size: CGSize(width: 400, height: 500)).window
+        let window = show(
+            SheetHost(presentation: presentation, flow: flow), in: .titled, size: CGSize(width: 400, height: 500)
+        ).window
         let sheet = try await waitForSheet(on: window)
 
         flow.choose(.codex)
@@ -42,11 +47,15 @@ final class AddAccountSheetTests: QuietWindowTestCase {
     func testArrowKeysAndReturnChooseAProvider() async throws {
         let defaults = isolatedDefaults()
         let url = try XCTUnwrap(URL(string: "https://example.com/authorize"))
-        let flow = AddAccountFlow(store: AccountStore(defaults: defaults, vault: InMemoryCredentialVault()), openURL: { _ in }) { _ in
-            SlowLogin(prompt: .browser(url, acceptsPastedCode: false))
-        }
+        let flow = AddAccountFlow(
+            store: AccountStore(defaults: defaults, vault: InMemoryCredentialVault()),
+            openURL: { _ in },
+            login: { _ in SlowLogin(prompt: .browser(url, acceptsPastedCode: false)) }
+        )
         let presentation = SheetPresentation()
-        let window = show(SheetHost(presentation: presentation, flow: flow), in: .titled, size: CGSize(width: 400, height: 700)).window
+        let window = show(
+            SheetHost(presentation: presentation, flow: flow), in: .titled, size: CGSize(width: 400, height: 700)
+        ).window
         addTeardownBlock { flow.cancel() }
         let sheet = try await waitForSheet(on: window)
 
@@ -68,15 +77,19 @@ final class AddAccountSheetTests: QuietWindowTestCase {
             ("browser", .claude, .browser(url, acceptsPastedCode: true)),
             ("device-code", .copilot, .deviceCode(userCode: "ABCD-1234", verificationURL: url)),
         ]
-        let renderDirectory = ProcessInfo.processInfo.environment["OPENUSAGE_RENDER_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        let renderDirectory = ProcessInfo.processInfo.environment["OPENUSAGE_RENDER_DIR"].map {
+            URL(fileURLWithPath: $0, isDirectory: true)
+        }
         for step in steps {
             for (scheme, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
-                let flow = AddAccountFlow(store: store, openURL: { _ in }) { _ in SlowLogin(prompt: step.prompt) }
+                let flow = AddAccountFlow(
+                    store: store, openURL: { _ in }, login: { _ in SlowLogin(prompt: step.prompt) })
                 addTeardownBlock { flow.cancel() }
                 flow.choose(step.provider)
                 try await waitUntil { flow.prompt != nil }
                 let host = show(
-                    AddAccountSheet(flow: flow).background(Color(nsColor: .windowBackgroundColor)), in: .titled, appearance: appearance
+                    AddAccountSheet(flow: flow).background(Color(nsColor: .windowBackgroundColor)), in: .titled,
+                    appearance: appearance
                 ).host
                 try await Task.sleep(for: .milliseconds(300))
                 host.layoutSubtreeIfNeeded()
@@ -90,14 +103,84 @@ final class AddAccountSheetTests: QuietWindowTestCase {
                 let size = host.bounds.size
                 XCTAssertEqual(size.width, 300, label)
                 let ink = InkMap(rep, size: size)
-                XCTAssertGreaterThan(ink.count(x: size.width - 40..<size.width - 10, y: 10..<40), 20, "\(label): no close button in the top-right corner")
-                let status = try XCTUnwrap(ink.bounds(y: size.height - 40..<size.height - 18), "\(label): nothing under the buttons")
+                XCTAssertGreaterThan(
+                    ink.count(x: size.width - 40..<size.width - 10, y: 10..<40), 20,
+                    "\(label): no close button in the top-right corner")
+                let status = try XCTUnwrap(
+                    ink.bounds(y: size.height - 40..<size.height - 18), "\(label): nothing under the buttons")
                 XCTAssertEqual(status.midX, size.width / 2, accuracy: 3, "\(label): the status line isn't centred")
                 let buttons = (size.height - 80)..<(size.height - 44)
-                XCTAssertGreaterThan(accent(rep, size: size, x: size.width / 2..<size.width - 20, y: buttons), 400, "\(label): the primary button isn't accent-filled")
-                XCTAssertEqual(accent(rep, size: size, x: 20..<size.width / 2, y: buttons), 0, "\(label): the secondary button is accent-filled")
+                XCTAssertGreaterThan(
+                    accent(rep, size: size, x: size.width / 2..<size.width - 20, y: buttons), 400,
+                    "\(label): the primary button isn't accent-filled")
+                XCTAssertEqual(
+                    accent(rep, size: size, x: 20..<size.width / 2, y: buttons), 0,
+                    "\(label): the secondary button is accent-filled")
             }
         }
+    }
+
+    func testAPIKeyStepShowsValidatingStatusWhileWorking() async throws {
+        let defaults = isolatedDefaults()
+        let store = AccountStore(defaults: defaults, vault: InMemoryCredentialVault())
+        let flow = AddAccountFlow(
+            store: store,
+            openURL: { _ in },
+            login: { _ in HangingAPIKeyLogin() }
+        )
+        addTeardownBlock { flow.cancel() }
+        flow.choose(.openrouter)
+        flow.apiKey = "sk-or-v1-test"
+
+        let host = show(
+            AddAccountSheet(flow: flow).background(Color(nsColor: .windowBackgroundColor)),
+            in: .titled,
+            appearance: .aqua
+        ).host
+        try await Task.sleep(for: .milliseconds(200))
+        host.layoutSubtreeIfNeeded()
+        let idleHeight = host.bounds.size.height
+
+        flow.addKey()
+        try await waitUntil { flow.isWorking }
+        try await Task.sleep(for: .milliseconds(200))
+        host.layoutSubtreeIfNeeded()
+        XCTAssertFalse(flow.canAddKey, "Add Account must disable while validating")
+        XCTAssertGreaterThan(host.bounds.size.height, idleHeight, "Validating status row should appear below buttons")
+    }
+
+    func testBrowserSignInErrorOmitsSecondaryButtonSoTryAgainSpansFullWidth() async throws {
+        let defaults = isolatedDefaults()
+        let store = AccountStore(defaults: defaults, vault: InMemoryCredentialVault())
+        let flow = AddAccountFlow(
+            store: store,
+            openURL: { _ in },
+            login: { _ in FailingLogin() }
+        )
+        addTeardownBlock { flow.cancel() }
+        flow.choose(.codex)
+        try await waitUntil { flow.errorMessage != nil }
+        XCTAssertNil(flow.prompt)
+
+        let host = show(
+            AddAccountSheet(flow: flow).background(Color(nsColor: .windowBackgroundColor)),
+            in: .titled,
+            appearance: .aqua
+        ).host
+        try await Task.sleep(for: .milliseconds(300))
+        host.layoutSubtreeIfNeeded()
+        let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
+        let size = host.bounds.size
+        XCTAssertEqual(size.width, 300)
+        // With secondary button omitted, the primary accent-filled Try Again button spans both halves.
+        let buttons = (size.height - 90)..<(size.height - 44)
+        XCTAssertGreaterThan(
+            accent(rep, size: size, x: 25..<size.width / 2, y: buttons), 200,
+            "Try Again should span the left half when no secondary button is shown")
+        XCTAssertGreaterThan(
+            accent(rep, size: size, x: size.width / 2..<size.width - 25, y: buttons), 200,
+            "Try Again should span the right half")
     }
 
     private func accent(_ rep: NSBitmapImageRep, size: CGSize, x: Range<CGFloat>, y: Range<CGFloat>) -> Int {
@@ -114,11 +197,12 @@ final class AddAccountSheetTests: QuietWindowTestCase {
 
     private func press(keyCode: UInt16, character: String, in sheet: NSWindow) {
         for type in [NSEvent.EventType.keyDown, .keyUp] {
-            sheet.sendEvent(NSEvent.keyEvent(
-                with: type, location: .zero, modifierFlags: keyCode == 125 ? [.numericPad, .function] : [],
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: sheet.windowNumber, context: nil,
-                characters: character, charactersIgnoringModifiers: character, isARepeat: false, keyCode: keyCode
-            )!)
+            sheet.sendEvent(
+                NSEvent.keyEvent(
+                    with: type, location: .zero, modifierFlags: keyCode == 125 ? [.numericPad, .function] : [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: sheet.windowNumber, context: nil,
+                    characters: character, charactersIgnoringModifiers: character, isARepeat: false, keyCode: keyCode
+                )!)
         }
     }
 
@@ -132,11 +216,12 @@ final class AddAccountSheetTests: QuietWindowTestCase {
 
     private func pressEscape(in sheet: NSWindow) {
         for type in [NSEvent.EventType.keyDown, .keyUp] {
-            sheet.sendEvent(NSEvent.keyEvent(
-                with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: sheet.windowNumber, context: nil, characters: "\u{1b}",
-                charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53
-            )!)
+            sheet.sendEvent(
+                NSEvent.keyEvent(
+                    with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: sheet.windowNumber, context: nil, characters: "\u{1b}",
+                    charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53
+                )!)
         }
     }
 
@@ -169,9 +254,28 @@ private struct SheetHost: View {
 private struct SlowLogin: ProviderLogin {
     let prompt: LoginPrompt
 
-    func login(prompt show: @Sendable (LoginPrompt) async -> Void, pastedCode: AsyncStream<String>) async throws -> (label: String, credential: AccountCredential) {
+    func login(prompt show: @Sendable (LoginPrompt) async -> Void, pastedCode: AsyncStream<String>) async throws -> (
+        label: String, credential: AccountCredential
+    ) {
         await show(prompt)
         try await Task.sleep(for: .seconds(30))
         return ("late", .oauth(OAuthTokens(accessToken: "access")))
+    }
+}
+
+private struct HangingAPIKeyLogin: ProviderLogin {
+    func login(prompt show: @Sendable (LoginPrompt) async -> Void, pastedCode: AsyncStream<String>) async throws -> (
+        label: String, credential: AccountCredential
+    ) {
+        try await Task.sleep(for: .seconds(30))
+        return ("late", .apiKey("sk-or-v1-test"))
+    }
+}
+
+private struct FailingLogin: ProviderLogin {
+    func login(prompt show: @Sendable (LoginPrompt) async -> Void, pastedCode: AsyncStream<String>) async throws -> (
+        label: String, credential: AccountCredential
+    ) {
+        throw LoginError.listenerFailed("Port 1455 is already in use.")
     }
 }

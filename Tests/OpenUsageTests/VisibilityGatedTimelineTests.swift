@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import XCTest
+
 @testable import OpenUsage
 
 final class VisibilityGatedTimelineTests: XCTestCase {
@@ -10,7 +11,7 @@ final class VisibilityGatedTimelineTests: XCTestCase {
         let schedule = PopoverFooterTimelineSchedule(
             isVisible: false,
             isUpdating: false,
-            nextRefreshAt: baseDate.addingTimeInterval(RefreshSetting.interval)
+            nextRefreshAt: baseDate.addingTimeInterval(RefreshSetting.defaultInterval)
         )
 
         let entries = Array(schedule.entries(from: baseDate, mode: .normal))
@@ -21,7 +22,7 @@ final class VisibilityGatedTimelineTests: XCTestCase {
         let schedule = PopoverFooterTimelineSchedule(
             isVisible: true,
             isUpdating: true,
-            nextRefreshAt: baseDate.addingTimeInterval(RefreshSetting.interval)
+            nextRefreshAt: baseDate.addingTimeInterval(RefreshSetting.defaultInterval)
         )
 
         let entries = Array(schedule.entries(from: baseDate, mode: .normal))
@@ -45,7 +46,7 @@ final class VisibilityGatedTimelineTests: XCTestCase {
     }
 
     func testFooterScheduleTicksOnMinuteBoundariesThenEverySecondInFinalMinute() {
-        let target = baseDate.addingTimeInterval(RefreshSetting.interval)
+        let target = baseDate.addingTimeInterval(RefreshSetting.defaultInterval)
         let schedule = PopoverFooterTimelineSchedule(
             isVisible: true,
             isUpdating: false,
@@ -71,8 +72,8 @@ final class VisibilityGatedTimelineTests: XCTestCase {
     }
 
     func testFooterScheduleAlignsMidMinuteStartToNextMinuteBoundary() {
-        let target = baseDate.addingTimeInterval(RefreshSetting.interval)
-        let openedAt = baseDate.addingTimeInterval(15.4) // 284.6s remaining ("5m")
+        let target = baseDate.addingTimeInterval(RefreshSetting.defaultInterval)
+        let openedAt = baseDate.addingTimeInterval(15.4)  // 284.6s remaining ("5m")
         let schedule = PopoverFooterTimelineSchedule(
             isVisible: true,
             isUpdating: false,
@@ -83,17 +84,17 @@ final class VisibilityGatedTimelineTests: XCTestCase {
 
         XCTAssertEqual(entries.count, 65)
         XCTAssertEqual(entries[0], openedAt)
-        XCTAssertEqual(entries[1], target.addingTimeInterval(-240)) // transitions to "4m"
-        XCTAssertEqual(entries[2], target.addingTimeInterval(-180)) // transitions to "3m"
-        XCTAssertEqual(entries[3], target.addingTimeInterval(-120)) // transitions to "2m"
+        XCTAssertEqual(entries[1], target.addingTimeInterval(-240))  // transitions to "4m"
+        XCTAssertEqual(entries[2], target.addingTimeInterval(-180))  // transitions to "3m"
+        XCTAssertEqual(entries[3], target.addingTimeInterval(-120))  // transitions to "2m"
         XCTAssertEqual(entries[4], target.addingTimeInterval(-60))  // transitions to "1m"
         XCTAssertEqual(entries[5], target.addingTimeInterval(-59))  // transitions to "59s"
         XCTAssertEqual(entries.last, target)
     }
 
     func testFooterScheduleTicksEverySecondWithinFinalMinute() {
-        let target = baseDate.addingTimeInterval(RefreshSetting.interval)
-        let openedAt = target.addingTimeInterval(-59.4) // totalSeconds = 60 ("1m")
+        let target = baseDate.addingTimeInterval(RefreshSetting.defaultInterval)
+        let openedAt = target.addingTimeInterval(-59.4)  // totalSeconds = 60 ("1m")
         let schedule = PopoverFooterTimelineSchedule(
             isVisible: true,
             isUpdating: false,
@@ -121,12 +122,14 @@ final class VisibilityGatedTimelineTests: XCTestCase {
         let schedule = VisibilityGatedPeriodicTimelineSchedule(isVisible: true, interval: 30)
 
         let entries = Array(schedule.entries(from: baseDate, mode: .normal).prefix(4))
-        XCTAssertEqual(entries, [
-            baseDate,
-            baseDate.addingTimeInterval(30),
-            baseDate.addingTimeInterval(60),
-            baseDate.addingTimeInterval(90)
-        ])
+        XCTAssertEqual(
+            entries,
+            [
+                baseDate,
+                baseDate.addingTimeInterval(30),
+                baseDate.addingTimeInterval(60),
+                baseDate.addingTimeInterval(90),
+            ])
     }
 
     func testPeriodicScheduleProducesNoEntriesForNonPositiveInterval() {
@@ -142,10 +145,12 @@ final class VisibilityGatedTimelineTests: XCTestCase {
 
     @MainActor
     func testMotionAwareProgressViewFallbackPolicy() {
-        XCTAssertTrue(MotionAwareProgressView.shouldShowStaticFallback(reduceAnimations: false, isPopoverVisible: false))
+        XCTAssertTrue(
+            MotionAwareProgressView.shouldShowStaticFallback(reduceAnimations: false, isPopoverVisible: false))
         XCTAssertTrue(MotionAwareProgressView.shouldShowStaticFallback(reduceAnimations: true, isPopoverVisible: true))
         XCTAssertTrue(MotionAwareProgressView.shouldShowStaticFallback(reduceAnimations: true, isPopoverVisible: false))
-        XCTAssertFalse(MotionAwareProgressView.shouldShowStaticFallback(reduceAnimations: false, isPopoverVisible: true))
+        XCTAssertFalse(
+            MotionAwareProgressView.shouldShowStaticFallback(reduceAnimations: false, isPopoverVisible: true))
     }
 }
 

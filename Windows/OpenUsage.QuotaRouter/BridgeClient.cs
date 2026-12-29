@@ -108,27 +108,33 @@ public sealed class BridgeClient(Uri baseUrl, TimeSpan? timeout = null) : IDispo
 }
 
 /// <summary>Caches the last working bridge transport (HTTP or local LAN) with automatic bidirectional failover.</summary>
-public sealed class BridgeSnapshotFetcher
+public sealed class BridgeSnapshotFetcher : IDisposable
 {
     private readonly RouterConfig config;
+    private readonly BridgeClient? ownedClient;
     private readonly Func<string, CancellationToken, Task<string>> fetchHttp;
     private readonly Func<string, CancellationToken, Task<string>> fetchLan;
     private volatile bool preferLan;
+    private bool disposed;
 
     public BridgeSnapshotFetcher(RouterConfig config)
-        : this(
-            config,
-            CreateHttpFetcher(config),
-            (token, ct) => new LanBridgeClient(config.LanPort).GetSnapshotJsonAsync(token, config.HostId!, ct: ct))
+        : this(config, CreateOwnedClient(config), ownsClient: true)
     {
     }
 
     public BridgeSnapshotFetcher(RouterConfig config, BridgeClient bridgeClient)
-        : this(
-            config,
-            (bridgeClient ?? throw new ArgumentNullException(nameof(bridgeClient))).GetSnapshotJsonAsync,
-            (token, ct) => new LanBridgeClient(config.LanPort, bridgeClient.Timeout).GetSnapshotJsonAsync(token, config.HostId!, ct: ct))
+        : this(config, bridgeClient ?? throw new ArgumentNullException(nameof(bridgeClient)), ownsClient: false)
     {
+    }
+
+    private BridgeSnapshotFetcher(RouterConfig config, BridgeClient bridgeClient, bool ownsClient)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        BridgeClient.RequireLoopback(config.BridgeUrl);
+        this.config = config;
+        ownedClient = ownsClient ? bridgeClient : null;
+        fetchHttp = bridgeClient.GetSnapshotJsonAsync;
+        fetchLan = (token, ct) => new LanBridgeClient(config.LanPort, bridgeClient.Timeout).GetSnapshotJsonAsync(token, config.HostId!, ct: ct);
     }
 
     public BridgeSnapshotFetcher(
@@ -147,6 +153,7 @@ public sealed class BridgeSnapshotFetcher
 
     public async Task<string> FetchAsync(string token, CancellationToken ct = default)
     {
+        ObjectDisposedException.ThrowIf(disposed, this);
         var canUseLan = CanUseLanFallback();
         if (preferLan && canUseLan)
         {
@@ -156,9 +163,8 @@ public sealed class BridgeSnapshotFetcher
             }
             catch (RouterException ex) when (IsFallbackError(ex))
             {
-                var json = await fetchHttp(token, ct);
                 preferLan = false;
-                return json;
+                return await fetchHttp(token, ct);
             }
         }
 
@@ -174,21 +180,23 @@ public sealed class BridgeSnapshotFetcher
         }
     }
 
+    public void Dispose()
+    {
+        if (disposed) return;
+        disposed = true;
+        ownedClient?.Dispose();
+    }
+
     private bool CanUseLanFallback() =>
         config.LanFallback && !string.IsNullOrWhiteSpace(config.HostId) && config.LanPort is >= 1024 and <= 65535;
 
     private static bool IsFallbackError(RouterException ex) =>
         ex.Code is "bridge_unavailable" or "bridge_disabled";
 
-    private static Func<string, CancellationToken, Task<string>> CreateHttpFetcher(RouterConfig config)
+    private static BridgeClient CreateOwnedClient(RouterConfig config)
     {
         ArgumentNullException.ThrowIfNull(config);
-        var baseUrl = BridgeClient.RequireLoopback(config.BridgeUrl);
-        return async (token, ct) =>
-        {
-            using var client = new BridgeClient(baseUrl);
-            return await client.GetSnapshotJsonAsync(token, ct);
-        };
+        return new BridgeClient(BridgeClient.RequireLoopback(config.BridgeUrl));
     }
 }
 
