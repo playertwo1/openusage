@@ -261,13 +261,13 @@ class AccountRepository(
                 if (retryAfter != null && retryAfter > clock()) return RefreshResult.RateLimited(id, retryAfter)
                 current to (credentialGenerations[id] ?: 0L)
             }
-        val outcome = withContext(ioDispatcher) { read(account) }
+        val outcome = withContext(ioDispatcher) { read(account, generation) }
         var alerts: Pair<Account, List<QuotaAlert>>? = null
         var weeklyAlerts: Pair<Account, List<WeeklyRenewalReminder>>? = null
         var committed = false
         mutex.withLock {
             val current = state.value.firstOrNull { it.id == id } ?: return@withLock
-            if ((credentialGenerations[id] ?: 0L) != generation || current.credential != account.credential) {
+            if ((credentialGenerations[id] ?: 0L) != generation) {
                 return@withLock
             }
             val updated =
@@ -337,12 +337,42 @@ class AccountRepository(
         ) : Outcome
     }
 
-    private suspend fun read(account: Account): Outcome {
+    /**
+     * Renews the sign-in and saves it before anything else runs. The provider retires the old refresh token as it
+     * hands out the new one, so losing the new one (app closed, worker stopped) would sign the account out.
+     */
+    private suspend fun renew(
+        account: Account,
+        credential: Credential,
+        generation: Long,
+    ): Credential =
+        withContext(NonCancellable) {
+            val renewed = login.refresh(account.provider, credential)
+            try {
+                mutex.withLock {
+                    val isCurrent =
+                        state.value.any { it.id == account.id } &&
+                            (credentialGenerations[account.id] ?: 0L) == generation
+                    if (isCurrent) {
+                        save(state.value.map { if (it.id == account.id) it.copy(credential = renewed) else it })
+                    }
+                }
+            } catch (error: Exception) {
+                // The save after the usage read tries again with the same credential.
+                log("${account.provider.displayName} renewed sign-in could not be saved yet", error)
+            }
+            renewed
+        }
+
+    private suspend fun read(
+        account: Account,
+        generation: Long,
+    ): Outcome {
         var credential = account.credential
         var refreshed = false
         return try {
             if (login.needsRefresh(credential, clock())) {
-                credential = login.refresh(account.provider, credential)
+                credential = renew(account, credential, generation)
                 refreshed = true
             }
             val snapshot =
@@ -351,7 +381,7 @@ class AccountRepository(
                 } catch (error: ProviderException) {
                     // An access token can be revoked before its stated expiry; one refresh is worth trying.
                     if (!error.isAuthFailure || refreshed || credential.refreshToken == null) throw error
-                    credential = login.refresh(account.provider, credential)
+                    credential = renew(account, credential, generation)
                     refreshed = true
                     usage.fetch(account.provider, credential, account.id)
                 }

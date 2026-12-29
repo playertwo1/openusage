@@ -74,9 +74,12 @@ data class Account(
 class ProviderException(
     message: String,
     val statusCode: Int? = null,
+    /** The OAuth `error` code from the response body, such as `invalid_grant`. */
+    val oauthError: String? = null,
     cause: Throwable? = null,
 ) : Exception(message, cause) {
-    val isAuthFailure: Boolean get() = statusCode == 401
+    /** Token endpoints refuse a dead refresh token with HTTP 400 and `invalid_grant`, not with 401. */
+    val isAuthFailure: Boolean get() = statusCode == 401 || oauthError == "invalid_grant"
 }
 
 data class LoginResult(

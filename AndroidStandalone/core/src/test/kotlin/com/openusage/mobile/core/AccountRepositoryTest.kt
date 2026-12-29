@@ -679,6 +679,8 @@ class AccountRepositoryTest {
                 FakeHttp()
                     .on(ProviderLogin.CODEX_TOKEN, body = """{"access_token":"fresh","refresh_token":"fresh-r","expires_in":3600}""")
                     .on("https://chatgpt.com/backend-api/wham/usage") {
+                        // Blocks the save after this read, not the earlier one that stores the renewed sign-in.
+                        if (used == 96) blockNextWrite.set(true)
                         HttpResponse(200, """{"rate_limit":{"primary_window":{"used_percent":$used,"limit_window_seconds":18000,"reset_at":20000}}}""")
                     }
             val fired = mutableListOf<Int>()
@@ -698,7 +700,6 @@ class AccountRepositoryTest {
 
             now += 600_000L
             used = 96
-            blockNextWrite.set(true)
             val refreshJob = launch(Dispatchers.Default) { repo.refresh(account.id) }
             assertTrue(writeStarted.await(5, TimeUnit.SECONDS))
             refreshJob.cancel()
@@ -732,6 +733,143 @@ class AccountRepositoryTest {
                 0.0,
             )
             assertEquals(emptyList<Int>(), fired)
+        }
+
+    @Test
+    fun aRenewedSignInIsSavedBeforeTheUsageRead() =
+        runTest {
+            val store = MemorySecretStore()
+            var savedDuringRead: String? = null
+            val http =
+                FakeHttp()
+                    .on(ProviderLogin.CLAUDE_TOKEN, body = """{"access_token":"fresh","refresh_token":"fresh-r","expires_in":28800}""")
+                    .on("https://api.anthropic.com/api/oauth/usage") {
+                        savedDuringRead = store.value
+                        HttpResponse(500, "")
+                    }.on(ProviderLogin.CLAUDE_PROFILE, body = "{}")
+            val repo = repository(http, store)
+            val account = repo.add(Provider.CLAUDE, LoginResult("c", Credential("stale", "old-r", 10_000_000L)))
+
+            repo.refresh(account.id)
+
+            val onDisk = repository(FakeHttp(), MemorySecretStore(savedDuringRead)).also { it.ensureLoaded() }
+            assertEquals(
+                "fresh-r",
+                onDisk.accounts.value
+                    .single()
+                    .credential.refreshToken,
+            )
+        }
+
+    @Test
+    fun cancellingDuringTheUsageReadKeepsTheRenewedSignIn() =
+        runTest {
+            val readStarted = CountDownLatch(1)
+            val releaseRead = CountDownLatch(1)
+            val store = MemorySecretStore()
+            val http =
+                FakeHttp()
+                    .on(ProviderLogin.CLAUDE_TOKEN, body = """{"access_token":"fresh","refresh_token":"fresh-r","expires_in":28800}""")
+                    .on("https://api.anthropic.com/api/oauth/usage") {
+                        readStarted.countDown()
+                        releaseRead.await(5, TimeUnit.SECONDS)
+                        HttpResponse(200, "{}")
+                    }.on(ProviderLogin.CLAUDE_PROFILE, body = "{}")
+            val repo = repository(http, store)
+            val account = repo.add(Provider.CLAUDE, LoginResult("c", Credential("stale", "old-r", 10_000_000L)))
+
+            val job = launch(Dispatchers.Default) { repo.refresh(account.id) }
+            assertTrue(readStarted.await(5, TimeUnit.SECONDS))
+            job.cancel()
+            releaseRead.countDown()
+            job.join()
+
+            assertTrue(job.isCancelled)
+            assertEquals(
+                "fresh-r",
+                repo.accounts.value
+                    .single()
+                    .credential.refreshToken,
+            )
+            val onDisk =
+                repository(FakeHttp(), store)
+                    .also { it.ensureLoaded() }
+                    .accounts.value
+                    .single()
+            assertEquals("fresh-r", onDisk.credential.refreshToken)
+        }
+
+    @Test
+    fun aRenewedSignInSurvivesAFailedFirstSave() =
+        runTest {
+            val failNextWrite = AtomicBoolean(false)
+            val store =
+                object : SecretStore {
+                    @Volatile var value: String? = null
+
+                    override fun read(): String? = value
+
+                    override fun write(text: String) {
+                        if (failNextWrite.compareAndSet(true, false)) throw java.io.IOException("busy")
+                        value = text
+                    }
+                }
+            val http =
+                FakeHttp()
+                    .on(ProviderLogin.CODEX_TOKEN, body = """{"access_token":"fresh","refresh_token":"fresh-r","expires_in":3600}""")
+                    .on("https://chatgpt.com/backend-api/wham/usage", body = codexUsage)
+            val repo = repository(http, store)
+            val account = repo.add(Provider.CODEX, LoginResult("c", Credential("stale", "old-r", 10_000_000L)))
+            failNextWrite.set(true)
+
+            repo.refresh(account.id)
+
+            val onDisk =
+                repository(FakeHttp(), store)
+                    .also { it.ensureLoaded() }
+                    .accounts.value
+                    .single()
+            assertEquals("fresh-r", onDisk.credential.refreshToken)
+            assertNull(onDisk.lastError)
+        }
+
+    @Test
+    fun aRefusedRefreshTokenAsksToSignInAgain() =
+        runTest {
+            val http = FakeHttp().on(ProviderLogin.CLAUDE_TOKEN, status = 400, body = """{"error":"invalid_grant"}""")
+            val repo = repository(http)
+            val account = repo.add(Provider.CLAUDE, LoginResult("c", Credential("stale", "revoked", 10_000_000L)))
+
+            repo.refresh(account.id)
+
+            val updated = repo.accounts.value.single()
+            assertTrue(updated.needsReauth)
+            assertEquals("Sessão expirada. Entre de novo para atualizar esta conta.", updated.lastError)
+            assertEquals("revoked", updated.credential.refreshToken)
+        }
+
+    @Test
+    fun anotherRefreshErrorDoesNotAskToSignInAgain() =
+        runTest {
+            for (body in listOf("""{"error":"invalid_request"}""", """{"error":{"type":"x"}}""", "<html>", "")) {
+                val http = FakeHttp().on(ProviderLogin.CLAUDE_TOKEN, status = 400, body = body)
+                val repo = repository(http)
+                val account = repo.add(Provider.CLAUDE, LoginResult("c", Credential("stale", "r", 10_000_000L)))
+                repo.refresh(account.id)
+                assertFalse(
+                    body,
+                    repo.accounts.value
+                        .single()
+                        .needsReauth,
+                )
+                assertEquals(
+                    body,
+                    "O provedor respondeu HTTP 400. Tente mais tarde.",
+                    repo.accounts.value
+                        .single()
+                        .lastError,
+                )
+            }
         }
 
     @Test
