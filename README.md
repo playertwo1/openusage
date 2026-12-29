@@ -1,14 +1,30 @@
 <div align="center">
 
+<a href="#get-started">
+  <img src="assets/readme/cover.jpg" alt="OpenUsage — Your AI limits. Always in view. Windows, Android, and macOS." width="100%">
+</a>
+
 # OpenUsage
 
 ### Your AI limits. One quiet place — on Windows, Android, and macOS.
 
 Session limits, weekly usage, pace projections, and reset times — in your system tray, docked on your desktop, on your phone over Wi-Fi / Bluetooth / Tailscale, or one hover away.
 
-[Downloads](#get-started) · [Windows](#openusage-for-windows) · [Android Companion](#openusage-android-companion) · [Android Mobile](#openusage-mobile-standalone-android) · [Architecture & Protocols](#architecture--companion-protocols) · [Providers](#supported-providers) · [Security](#your-accounts-your-credentials) · [Build](#build-from-source)
+<p>
+  <a href="https://github.com/playertwo1/openusage/releases/tag/windows-v0.2.18"><img src="https://img.shields.io/badge/Windows-v0.2.18-a33bef?style=flat-square&logo=windows&logoColor=white" alt="Windows v0.2.18"></a>
+  <a href="https://github.com/playertwo1/openusage/releases/tag/android-companion-v0.2.15"><img src="https://img.shields.io/badge/Android_Companion-v0.2.15-00a6da?style=flat-square&logo=android&logoColor=white" alt="Android Companion v0.2.15"></a>
+  <a href="https://github.com/playertwo1/openusage/releases/tag/android-mobile-v0.1.14"><img src="https://img.shields.io/badge/Android_Mobile-v0.1.14-3ddc84?style=flat-square&logo=android&logoColor=white" alt="Android Mobile v0.1.14"></a>
+  <a href="https://github.com/playertwo1/openusage/actions/workflows/pr-ci.yml"><img src="https://github.com/playertwo1/openusage/actions/workflows/pr-ci.yml/badge.svg?style=flat-square" alt="PR CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-6c6c7a?style=flat-square" alt="MIT License"></a>
+</p>
+
+[Downloads](#get-started) · [What's New](#whats-new) · [Architecture](#architecture--companion-protocols) · [Windows](#openusage-for-windows) · [Android Companion](#openusage-android-companion) · [Android Mobile](#openusage-mobile-standalone-android) · [Quota Router & CLI](#quota-router-mcp--cli) · [Providers](#supported-providers) · [Security](#your-accounts-your-credentials) · [Build](#build-from-source)
 
 </div>
+
+---
+
+## Live UI Showcase
 
 <p align="center">
   <a href="docs/images/windows/overview-dark.png"><img src="docs/images/windows/overview-dark.png" alt="OpenUsage Windows: AMOLED dark dashboard with demo accounts and expanded weekly pace chart" width="320"></a>
@@ -20,48 +36,55 @@ Session limits, weekly usage, pace projections, and reset times — in your syst
 
 <p align="center"><sub>Real renders of OpenUsage Windows and OpenUsage Android Companion using demonstration data.</sub></p>
 
-This fork extends [Robin Ebers' OpenUsage](https://github.com/robinebers/openusage) with a native **Windows** desktop edition (C# / .NET 10 WinForms + WPF), a native **Android Companion** app (Kotlin / Jetpack Compose + Glance Widget), **multi-transport local & remote sync** (Same-Wi-Fi LAN, Bluetooth LE GATT, and Tailscale Serve), and an optional local **Quota Router** for AI coding agents.
+This fork extends [Robin Ebers' OpenUsage](https://github.com/robinebers/openusage) with a native **Windows** desktop edition (C# / .NET 10 WinForms + WPF), a native **Android Companion** app (Kotlin / Jetpack Compose + Glance Widget), a standalone **Android Mobile** app (no PC required), **multi-transport local & remote sync** (Same-Wi-Fi LAN, Bluetooth LE GATT, and Tailscale Serve), and an optional local **Quota Router** MCP server for AI coding agents.
 
-> **Latest Release — Windows v0.2.14 & Android Companion v0.2.13:**
-> - Fixes for paused accounts, the usage alert queue, the limits cache and the `openusage` CLI on Windows; remaining-quota alert and Bluetooth pairing screen fixes on Android.
->
-> **Previous — Windows v0.2.11:**
-> - **Configurable refresh interval:** choose how often Windows refreshes usage in Settings; the polling timers follow it.
-> - **Settings, dialog and Mini Widget UX:** fixes to the Windows Settings page, dialogs and the Mini Widget.
-> - **High Contrast and tooltips:** High Contrast Mini backgrounds, exact reset times, empty Favorites recovery and icon tooltips are fixed.
-> - **Internal cleanup:** cached SVG geometries and brushes, shared companion server helpers, and removed unused helpers, icons, strings and the orphaned `Pace.OnPace` key.
->
-> **Previous — Windows v0.2.9:**
-> - **Signing in again keeps the companion bridge:** removing the only account of a provider and adding it back keeps it shared with the same opaque ID, so it no longer vanishes from the Android Companion and the Quota Router. Other new accounts still stay private until you share them.
-> - **Quota Router — Grok:** the optional router now reads Grok's weekly window and recommends it for agents that call Grok through the `grok-cli` MCP.
->
-> **Previous — Windows v0.2.8:**
-> - **Real Windows installer:** `OpenUsage-Setup-x64.exe` installs per user (no admin) with a Start menu entry, an uninstaller in Settings → Apps and launch at sign-in. Updates keep your startup choice.
-> - **Launch At Sign-In fix:** shows as off when Windows Startup Apps disabled OpenUsage, and turning it on re-enables it.
->
-> **Previous — v0.2.7 (Windows & Android):**
-> - **Automatic Same-Wi-Fi Connection (`openusage-lan-v1`):** Paired phones automatically discover and sync with the Windows PC on the same Wi-Fi network over port `18737`, authenticated with **HMAC-SHA256** and encrypted with **AES-256-GCM** (tokens never cross the network).
-> - **Smart Auto-Transport Priority:** Android `Auto` mode now tries **Same Wi-Fi → Bluetooth LE → Tailscale Serve** seamlessly, falling back to cached SQLite readings when offline.
-> - **Windows Lifecycle Hardening:** Added WPF `Dispatcher.UnhandledException` handling, multi-monitor sleep/wake guards in the Mini Widget, and structured lifecycle event logging (`Start`, `Exit`, `ProcessExit`, `SessionEnding`, `WpfDispatcher`) in `%LOCALAPPDATA%\OpenUsage.Windows\errors.log`.
-> - See releases: [Windows v0.2.14](https://github.com/playertwo1/openusage/releases/tag/windows-v0.2.14) · [Android v0.2.13](https://github.com/playertwo1/openusage/releases/tag/android-v0.2.13).
+---
+
+## What's New
+
+- **Windows `v0.2.18`** — [Release notes](https://github.com/playertwo1/openusage/releases/tag/windows-v0.2.18)
+  - **Single-flight per-account OAuth refresh:** prevents concurrent refreshes from racing single-use refresh tokens (such as Claude), and classifies HTTP 400 `invalid_grant` responses as `RequiresReauth` so expired accounts prompt cleanly.
+  - **Adaptive refresh cadence (#143):** adjusts polling frequency dynamically based on user interaction and power state.
+  - **Optional weekly work schedule (#122):** align weekly pace projections with your working days and hours.
+  - **Ambient projection & inline recovery (#132):** surfaces health signals directly in the UI with inline recovery actions.
+- **Android Mobile `v0.1.14`** — [Release notes](https://github.com/playertwo1/openusage/releases/tag/android-mobile-v0.1.14)
+  - **Immediate rotated refresh token persistence:** saves new refresh tokens right away and detects `invalid_grant` responses to display a one-tap **"Entrar de novo"** prompt (#147).
+- **Android Companion `v0.2.15`** — [Release notes](https://github.com/playertwo1/openusage/releases/tag/android-companion-v0.2.15)
+  - **Staggered transport failover (#133):** seamlessly cascades `Wi-Fi → Bluetooth → Tailscale` for faster recovery on flaky links.
+  - **Persisted sync health & widget/accessibility polish (#121, #123):** records sync health in SQLite and refines the home screen widget and accessibility labels.
+
+<details>
+<summary><strong>Previous releases (v0.2.7 – v0.2.14)</strong></summary>
+
+- **Windows `v0.2.14` & Android Companion `v0.2.13`:** Fixes for paused accounts, the usage alert queue, the limits cache, and the `openusage` CLI on Windows; remaining-quota alert and Bluetooth pairing screen fixes on Android. See [Windows v0.2.14](https://github.com/playertwo1/openusage/releases/tag/windows-v0.2.14) · [Android v0.2.13](https://github.com/playertwo1/openusage/releases/tag/android-v0.2.13).
+- **Windows `v0.2.11`:** Configurable refresh interval in Settings; Settings, dialog, and Mini Widget UX fixes; High Contrast Mini backgrounds, exact reset times, empty Favorites recovery, and icon tooltips; cached SVG geometries/brushes and internal companion server cleanup.
+- **Windows `v0.2.9`:** Removing and re-adding the sole account of a provider preserves its opaque companion ID; optional Quota Router adds Grok weekly window recommendations via `grok-cli` MCP.
+- **Windows `v0.2.8`:** Per-user Inno Setup installer (`OpenUsage-Setup-x64.exe`, no admin required) with Start menu entry, uninstaller in Settings → Apps, and Launch At Sign-In state fix.
+- **v0.2.7 (Windows & Android):** Automatic Same-Wi-Fi discovery (`openusage-lan-v1` on port `18737` with HMAC-SHA256 + AES-256-GCM), `AUTO` transport priority (`Wi-Fi → Bluetooth → Tailscale`), WPF `Dispatcher.UnhandledException` guard, multi-monitor sleep/wake guards, and structured lifecycle event logging in `%LOCALAPPDATA%\OpenUsage.Windows\errors.log`.
+
+</details>
 
 ---
 
 ## Get Started
 
-| | Windows | Android Companion | macOS |
-|---|---|---|---|
-| **Download** | [Installer x64 · v0.2.14](https://github.com/playertwo1/openusage/releases/download/windows-v0.2.14/OpenUsage-Setup-x64.exe) · [Portable](https://github.com/playertwo1/openusage/releases/download/windows-v0.2.14/OpenUsage-windows-x64-v0.2.14.exe) | [Signed APK · v0.2.13](https://github.com/playertwo1/openusage/releases/download/android-v0.2.13/OpenUsage-android-0.2.13.apk) | [Universal DMG](https://github.com/robinebers/openusage/releases/latest) |
-| **Requirements** | Windows 10 or 11 (x64) | Android 10+ (API 29+) | macOS 15 Sequoia or later (Apple Silicon / Intel) |
-| **Install** | Run `OpenUsage-Setup-x64.exe`: installs for your user (no admin), adds a Start menu entry, an uninstaller in Apps and launch at sign-in. The portable `.exe` also runs without installing. No separate .NET runtime needed. | Install the signed APK and pair with OpenUsage Windows via QR Code, Bluetooth, or pairing code. | Open the DMG and drag OpenUsage to Applications (or `brew install --cask openusage`). |
-| **Updates** | Automatic and manual GitHub Releases checks with SHA-256 verification and silent Inno Setup upgrades (portable `.exe` links to the release page). | Install the newer signed APK over the existing app (preserves keystore & paired hosts). | Signed, notarized in-app Sparkle updates. |
-| **Guide** | [Windows documentation](docs/windows.md) | [Android Companion contract](docs/android-companion/contract/) | [macOS documentation](docs/README.md) |
+| | Windows (`v0.2.18`) | Android Companion (`v0.2.15`) | Android Mobile — Standalone (`v0.1.14`) | macOS |
+|---|---|---|---|---|
+| **Download** | [Installer x64](https://github.com/playertwo1/openusage/releases/download/windows-v0.2.18/OpenUsage-Setup-x64-v0.2.18.exe) · [Portable x64](https://github.com/playertwo1/openusage/releases/download/windows-v0.2.18/OpenUsage-Windows-x64-v0.2.18.zip) · [Portable arm64](https://github.com/playertwo1/openusage/releases/download/windows-v0.2.18/OpenUsage-Windows-arm64-v0.2.18.zip) | [Signed APK](https://github.com/playertwo1/openusage/releases/download/android-companion-v0.2.15/openusage-companion-v0.2.15.apk) | [Signed APK](https://github.com/playertwo1/openusage/releases/download/android-mobile-v0.1.14/openusage-mobile-v0.1.14.apk) | [Universal DMG](https://github.com/robinebers/openusage/releases/latest) |
+| **Requirements** | Windows 10 or 11 (x64 / arm64) | Android 10+ (API 29+) | Android 10+ (API 29+) | macOS 15 Sequoia or later (Apple Silicon / Intel) |
+| **Install** | Run `OpenUsage-Setup-x64-v0.2.18.exe` (per-user, no admin) with Start menu entry, uninstaller, and launch at sign-in — or extract either portable `.zip`. No separate .NET runtime needed. | Install the signed APK and pair with OpenUsage Windows via QR Code, Bluetooth, or pairing code. | Install the signed APK alongside Companion (`com.openusage.mobile`) and sign in directly to each provider. No PC required. | Open the DMG and drag OpenUsage to Applications (or `brew install --cask openusage`). |
+| **Updates** | Automatic and manual GitHub Releases checks with SHA-256 verification and silent Inno Setup upgrades. | Install the newer signed APK over the existing app (preserves keystore & paired hosts). | Install the newer signed APK over the existing app (preserves keystore & accounts). | Signed, notarized in-app Sparkle updates. |
+| **Guide** | [Windows documentation](docs/windows.md) | [Android Companion contract](docs/android-companion/contract/) | [Android Mobile documentation](docs/android-mobile.md) | [macOS documentation](docs/README.md) |
 
-> **Windows Firewall note (Same-Wi-Fi):** The first time you run v0.2.7 with companion sharing enabled, allow `OpenUsage.exe` on **Private networks** when Windows Defender Firewall prompts so paired phones can discover the PC on UDP/TCP port `18737`.
+> **Windows Firewall note (Same-Wi-Fi):** The first time you run with companion sharing enabled, allow `OpenUsage.exe` on **Private networks** when Windows Defender Firewall prompts so paired phones can discover the PC on UDP/TCP port `18737`.
 
 ---
 
 ## Architecture & Companion Protocols
+
+<p align="center">
+  <img src="assets/readme/ecosystem.jpg" alt="OpenUsage ecosystem — One quiet view. Every screen. Desktop, Companion, and Standalone Mobile." width="100%">
+</p>
 
 OpenUsage Windows acts as the single credential vault and poller. Paired Android devices never store provider credentials — they only receive a read-only `SnapshotV1` projection over encrypted transports.
 
@@ -167,7 +190,7 @@ A fast, compact native desktop app with three ways to keep an eye on your limits
 
 - **Room for every account.** Multiple accounts per provider stay in your exact saved order.
 - **Content-driven height.** The window grows and shrinks with visible accounts and expanded charts — scrolling appears only if content exceeds your monitor's work area.
-- **Weekly pace projections.** Click any account to compare observed usage against an even weekly pace. Projections rely strictly on provider-reported percentages and reset times (never dollar or token guesses).
+- **Weekly pace projections.** Click any account to compare observed usage against an even weekly pace (with optional working schedule support). Projections rely strictly on provider-reported percentages and reset times — never dollar or token guesses.
 - **Priority Limits & Alerts.** Configure custom **Warning** (20–70%, default 30% remaining) and **Critical** (5–25%, default 15% remaining) thresholds, with alerts at **50% / 40% / 30% / 20% / 10% remaining** shown as mini-widget bubbles or tray notifications.
 - **Localization (PT-BR & English).** Switch between **Automatic (System)**, **Português (Brasil)**, and **English** in **Settings → General**.
 - **Privacy & Appearance.** Choose Light, AMOLED Dark, or System theme, adjustable text size, reset format (relative or clock time), optional soft transparency, and **Hide Account Names** (also masks names in tray tooltips and notifications).
@@ -179,6 +202,10 @@ A fast, compact native desktop app with three ways to keep an eye on your limits
 </p>
 
 ### Floating Mini Widget, Icon Notch & Hover Flyout
+
+<p align="center">
+  <img src="assets/readme/mini-widget.jpg" alt="Less switching. More focus. A mini widget for your desktop." width="100%">
+</p>
 
 **Hover → pick an account → inspect its weekly chart.** The flyout stays open while your pointer is over it.
 
@@ -220,6 +247,19 @@ A fast, compact native desktop app with three ways to keep an eye on your limits
 
 ---
 
+## Quota Router (MCP) & CLI
+
+OpenUsage includes an optional read-only local MCP server ([`Windows/OpenUsage.QuotaRouter/`](Windows/OpenUsage.QuotaRouter/README-quota-router.md)) that reads the loopback companion bridge (`127.0.0.1:18736`) and recommends which account has the most headroom across both **5h** and **weekly** windows before delegating agent work.
+
+- **Supported providers:** **Claude** (native Claude Code), **Antigravity** (`gemini-*` and `claude-*`/`gpt-*` quota groups), **Codex**, and **Grok** (weekly window).
+- **Safe by design:** single read-only tool (`quota_suggest_target`), dedicated Credential Manager pairing (`openusage:quota-router`), opaque account IDs only, never sees prompts, and supports cached bidirectional failover when the bridge is momentarily unavailable.
+- **Instant toggle:** pause or resume routing at any time with `OpenUsage.QuotaRouter.exe off` / `on` / `status` — no client restart needed.
+- **Local CLI (`openusage`):** query live status, inspect remaining windows, and script quota checks directly from the terminal.
+
+See the full setup guide in [README-quota-router.md](Windows/OpenUsage.QuotaRouter/README-quota-router.md).
+
+---
+
 ## OpenUsage Android Companion
 
 Monitor all your PC accounts from your phone — at home over **Same Wi-Fi** or **Bluetooth**, or away over **Tailscale Serve** — with zero provider credentials stored on the phone.
@@ -238,19 +278,21 @@ Monitor all your PC accounts from your phone — at home over **Same Wi-Fi** or 
 
 ### Key Android Features
 
-- **3 Transports + Automatic Switching:**
+- **3 Transports + Staggered Automatic Failover:**
   - **Wi-Fi local (`openusage-lan-v1`):** Zero-config discovery on the same Wi-Fi with HMAC-SHA256 + AES-256-GCM.
   - **Bluetooth LE GATT:** Works even without Wi-Fi or internet when near your PC.
   - **Tailscale Serve HTTPS:** Secure remote access from anywhere, paired in seconds with the built-in **QR Code scanner** (`CameraX` + `ZXing`) or deep link `openusage://pair`.
 - **Remaining Quota Alerts (50% / 40% / 30% / 20% / 10%):** Parity with Windows `UsageAlertTracker` across canonical 5-hour and weekly windows plus Antigravity quota groups (`gemini-5h`, `gemini-weekly`, `3p-5h`, `3p-weekly`), with atomic SQLite deduplication and `VISIBILITY_PRIVATE` lockscreen privacy.
 - **4×2 Home Screen Glance Widget:** Shows your favorite/starred metrics right on the Android home screen with deep links straight to each account.
-- **Background Sync & Offline Cache:** `WorkManager` refreshes every 15 minutes; when the PC is asleep or unreachable, the app cleanly displays the last cached reading from SQLite.
+- **Background Sync & Persisted Health:** `WorkManager` refreshes every 15 minutes and persists sync health in SQLite; when the PC is asleep or unreachable, the app cleanly displays the last cached reading.
 
 ---
 
 ## OpenUsage Mobile (Standalone Android)
 
-[Download OpenUsage Mobile 0.1.9 for Android](https://github.com/playertwo1/openusage/releases/download/android-mobile-v0.1.9/OpenUsage-Mobile-0.1.9-release.apk).
+[Download OpenUsage Mobile v0.1.14 for Android](https://github.com/playertwo1/openusage/releases/download/android-mobile-v0.1.14/openusage-mobile-v0.1.14.apk).
+
+In **v0.1.14**, rotated refresh tokens are persisted immediately, and `invalid_grant` responses trigger a clean one-tap **"Entrar de novo"** prompt to re-authenticate without losing your setup.
 
 Codex and Grok start with a device code. Return to the app to finish sign-in. In Firefox, keep localhost redirects in the browser. Use **Voltar ao OpenUsage Mobile** after authorization or Android Back after approving a device code.
 
@@ -348,10 +390,11 @@ script/test_quiet.sh
 
 ## Documentation & Credits
 
-- **Windows:** [Windows guide](docs/windows.md) · [Visual product tour](docs/windows-tour.md) · [Windows changelog](Windows/CHANGELOG.md)
+- **Windows:** [Windows guide](docs/windows.md) · [Visual product tour](docs/windows-tour.md) · [Windows changelog](Windows/CHANGELOG.md) · [Quota Router (MCP)](Windows/OpenUsage.QuotaRouter/README-quota-router.md)
+- **Android:** [Android Companion contract](docs/android-companion/contract/) · [Android Mobile guide](docs/android-mobile.md)
 - **macOS & Core:** [macOS behavior guides](docs/README.md) · [Architecture](docs/architecture.md) · [Adding a provider](docs/adding-a-provider.md) · [Provider details](docs/providers.md)
 - **Project:** [Engineering conventions](AGENTS.md) · [Contributing](CONTRIBUTING.md) · [Security reporting](SECURITY.md)
 
-The original macOS application was created by [Robin Ebers](https://github.com/robinebers/openusage). This fork adds the native Windows edition, Android Companion app, and multi-transport local/remote sync. Licensed under the [MIT License](LICENSE). The OpenUsage name and logo are covered by the [trademark policy](TRADEMARK.md).
+The original macOS application was created by [Robin Ebers](https://github.com/robinebers/openusage). This fork adds the native Windows edition, Android Companion app, standalone Android Mobile app, Quota Router MCP, and multi-transport local/remote sync. Licensed under the [MIT License](LICENSE). The OpenUsage name and logo are covered by the [trademark policy](TRADEMARK.md).
 
 <sub>All screenshots show real application renders with demonstration accounts. [Windows screenshot source](docs/images/windows/README.md).</sub>
