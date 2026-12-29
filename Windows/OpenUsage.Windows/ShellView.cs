@@ -2,10 +2,10 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using WpfButton = System.Windows.Controls.Button;
 using WpfUserControl = System.Windows.Controls.UserControl;
 using WpfOrientation = System.Windows.Controls.Orientation;
-using WpfHorizontalAlignment = System.Windows.HorizontalAlignment;
 
 namespace OpenUsage.Windows;
 
@@ -178,6 +178,7 @@ public sealed partial class ShellView : WpfUserControl
     public void Navigate(string page, SettingsTab? settingsTab)
     {
         if (!navigation.ContainsKey(page)) throw new ArgumentOutOfRangeException(nameof(page));
+        var previousPage = currentPage;
         var wasOnSettings = currentPage == "Settings";
         var previousTab = currentSettingsTab;
         if (page == "Settings")
@@ -186,6 +187,7 @@ public sealed partial class ShellView : WpfUserControl
             else if (!wasOnSettings) currentSettingsTab = SettingsTab.General;
         }
         var preserveSettingsScroll = page == "Settings" && wasOnSettings && previousTab == currentSettingsTab;
+        var switchedView = IsLoaded && (previousPage != page || (page == "Settings" && previousTab != currentSettingsTab));
         currentPage = page;
         foreach (var (name, button) in navigation)
         {
@@ -218,6 +220,14 @@ public sealed partial class ShellView : WpfUserControl
             }
             pageHost.Content = overviewPage;
             Dashboard.Render(store, statuses, lastEffectiveInterval);
+        }
+        if (switchedView && SystemParameters.ClientAreaAnimation)
+        {
+            var fade = new DoubleAnimation(0.86, 1.0, TimeSpan.FromMilliseconds(120))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            };
+            pageHost.BeginAnimation(OpacityProperty, fade);
         }
         pendingLayoutFit = false;
         ContentChanged?.Invoke();

@@ -1252,24 +1252,23 @@ public static class RefreshConcurrencyChecks
         using var api = new Api(new AsyncHandler(async (req, ct) =>
         {
             var isRemoved = req.RequestUri!.AbsolutePath == "/backend-api/wham/usage";
-            await bothStarted.SignalAndWaitAsync(ct);
-            if (isRemoved)
+            try
             {
-                try { await Task.Delay(TimeSpan.FromSeconds(10), ct); }
-                catch (OperationCanceledException)
+                await bothStarted.SignalAndWaitAsync(ct);
+                if (isRemoved)
                 {
-                    removedWasCanceled = true;
-                    throw;
+                    await Task.Delay(TimeSpan.FromSeconds(10), ct);
+                    return Ok(CodexFixture);
                 }
-                return Ok(CodexFixture);
+                await releaseKept.Task.WaitAsync(ct);
+                return Ok(CopilotFixture);
             }
-            try { await releaseKept.Task.WaitAsync(ct); }
             catch (OperationCanceledException)
             {
-                keptWasCanceled = true;
+                if (isRemoved) removedWasCanceled = true;
+                else keptWasCanceled = true;
                 throw;
             }
-            return Ok(CopilotFixture);
         }));
 
         await SingleThreadedContext.RunAsync(async _ =>
