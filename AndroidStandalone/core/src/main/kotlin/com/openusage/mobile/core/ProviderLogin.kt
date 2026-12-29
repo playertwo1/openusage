@@ -407,6 +407,7 @@ class ProviderLogin(
                     "Sessão expirada. Entre de novo para atualizar esta conta.",
                     statusCode = error.statusCode,
                     oauthError = error.oauthError,
+                    cause = error,
                 )
             }
         var refreshed = token(data, credential)
