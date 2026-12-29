@@ -47,6 +47,10 @@ expire, and once more if the provider rejects one early. A failed refresh keeps 
 reason on the card. After a rate limit the account waits before reading again: an hour for Claude, 15 minutes
 for the others. An account is never refreshed twice at once, so a single-use refresh token is never spent twice.
 
+A renewed sign-in is saved before usage is read, so closing the app halfway doesn't sign the account out. When the
+provider refuses to renew one (`invalid_grant`), the card shows **Entrar de novo**, which signs in again and keeps
+the account's history. The same action is always in the account's menu.
+
 If the saved accounts can't be decrypted (for example after the Keystore key was reset), the list starts empty
 with a message, and you add the accounts again.
 

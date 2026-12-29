@@ -98,6 +98,7 @@ class ProviderApi(
                     else -> "O provedor respondeu HTTP ${response.status}. Tente mais tarde."
                 },
                 response.status,
+                if (response.status == 400) runCatching { parseJson(response.body)["error"].text() }.getOrNull() else null,
             )
         }
         if (response.body.isBlank()) {

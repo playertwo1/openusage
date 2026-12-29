@@ -399,45 +399,15 @@ class ProviderLogin(
     ): Credential {
         val refreshToken = credential.refreshToken ?: return credential
         val data =
-            when (provider) {
-                Provider.CLAUDE ->
-                    api.postJson(
-                        CLAUDE_TOKEN,
-                        buildJsonObject {
-                            put("grant_type", "refresh_token")
-                            put("refresh_token", refreshToken)
-                            put("client_id", CLAUDE_CLIENT)
-                            put("scope", CLAUDE_SCOPES)
-                        },
-                    )
-                Provider.CODEX ->
-                    api.postForm(
-                        CODEX_TOKEN,
-                        mapOf(
-                            "grant_type" to "refresh_token",
-                            "refresh_token" to refreshToken,
-                            "client_id" to CODEX_CLIENT,
-                        ),
-                    )
-                Provider.ANTIGRAVITY ->
-                    api.postForm(
-                        GOOGLE_TOKEN,
-                        mapOf(
-                            "grant_type" to "refresh_token",
-                            "refresh_token" to refreshToken,
-                            "client_id" to GOOGLE_CLIENT,
-                            "client_secret" to GOOGLE_SECRET,
-                        ),
-                    )
-                Provider.GROK ->
-                    api.postForm(
-                        GROK_TOKEN,
-                        mapOf(
-                            "grant_type" to "refresh_token",
-                            "refresh_token" to refreshToken,
-                            "client_id" to GROK_CLIENT,
-                        ),
-                    )
+            try {
+                requestRefresh(provider, refreshToken)
+            } catch (error: ProviderException) {
+                if (!error.isAuthFailure) throw error
+                throw ProviderException(
+                    "Sessão expirada. Entre de novo para atualizar esta conta.",
+                    statusCode = error.statusCode,
+                    oauthError = error.oauthError,
+                )
             }
         var refreshed = token(data, credential)
         if (provider == Provider.ANTIGRAVITY && refreshed.expiresAtMillis == null) {
@@ -445,6 +415,51 @@ class ProviderLogin(
         }
         return refreshed
     }
+
+    private fun requestRefresh(
+        provider: Provider,
+        refreshToken: String,
+    ): JsonElement =
+        when (provider) {
+            Provider.CLAUDE ->
+                api.postJson(
+                    CLAUDE_TOKEN,
+                    buildJsonObject {
+                        put("grant_type", "refresh_token")
+                        put("refresh_token", refreshToken)
+                        put("client_id", CLAUDE_CLIENT)
+                        put("scope", CLAUDE_SCOPES)
+                    },
+                )
+            Provider.CODEX ->
+                api.postForm(
+                    CODEX_TOKEN,
+                    mapOf(
+                        "grant_type" to "refresh_token",
+                        "refresh_token" to refreshToken,
+                        "client_id" to CODEX_CLIENT,
+                    ),
+                )
+            Provider.ANTIGRAVITY ->
+                api.postForm(
+                    GOOGLE_TOKEN,
+                    mapOf(
+                        "grant_type" to "refresh_token",
+                        "refresh_token" to refreshToken,
+                        "client_id" to GOOGLE_CLIENT,
+                        "client_secret" to GOOGLE_SECRET,
+                    ),
+                )
+            Provider.GROK ->
+                api.postForm(
+                    GROK_TOKEN,
+                    mapOf(
+                        "grant_type" to "refresh_token",
+                        "refresh_token" to refreshToken,
+                        "client_id" to GROK_CLIENT,
+                    ),
+                )
+        }
 
     // ---- Helpers ----
 
