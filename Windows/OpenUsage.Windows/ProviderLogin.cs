@@ -94,12 +94,19 @@ public sealed partial class ProviderLogin(Api api)
             default: return credential;
         }
         JsonNode data;
-        try { data = await api.SendAsync(HttpMethod.Post, url, body: body, ct: ct); }
-        catch (ProviderException error) when (kind == ProviderKind.Claude && error.StatusCode == 400
-            && error.ResponseBody?.Contains("invalid_scope", StringComparison.Ordinal) == true)
+        try
         {
-            // Anthropic refuses to widen an older sign-in's scopes on refresh; renew with the scopes it has.
-            data = await api.SendAsync(HttpMethod.Post, url, body: ClaudeRefreshBody(credential.RefreshToken, ClaudeProfileOnlyScopes), ct: ct);
+            try { data = await api.SendAsync(HttpMethod.Post, url, body: body, ct: ct); }
+            catch (ProviderException error) when (kind == ProviderKind.Claude && error.StatusCode == 400
+                && error.ResponseBody?.Contains("invalid_scope", StringComparison.Ordinal) == true)
+            {
+                // Anthropic refuses to widen an older sign-in's scopes on refresh; renew with the scopes it has.
+                data = await api.SendAsync(HttpMethod.Post, url, body: ClaudeRefreshBody(credential.RefreshToken, ClaudeProfileOnlyScopes), ct: ct);
+            }
+        }
+        catch (ProviderException error) when (IsInvalidGrantError(error))
+        {
+            throw new ProviderException("Your Sign-In Has Expired. Sign In Again.", error.StatusCode, requiresReauth: true) { ResponseBody = error.ResponseBody };
         }
         if (data["shouldLogout"].Bool() == true) throw new ProviderException("Your Sign-In Has Expired. Sign In Again.", requiresReauth: true);
         var token = Token(data, credential);
@@ -112,6 +119,20 @@ public sealed partial class ProviderLogin(Api api)
 
     private static object ClaudeRefreshBody(string refreshToken, string scope) =>
         new { grant_type = "refresh_token", refresh_token = refreshToken, client_id = ClaudeClient, scope };
+
+    private static bool IsInvalidGrantError(ProviderException error)
+    {
+        if (error.StatusCode != 400 || string.IsNullOrWhiteSpace(error.ResponseBody)) return false;
+        try
+        {
+            return JsonNode.Parse(error.ResponseBody) is JsonObject payload
+                && string.Equals(payload["error"].Text(), "invalid_grant", StringComparison.Ordinal);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return false;
+        }
+    }
 
     private async Task<LoginResult> BrowserSignInAsync(ProviderKind kind,
         Func<LoginPrompt, CancellationToken, Task<string?>> prompt, CancellationToken ct)

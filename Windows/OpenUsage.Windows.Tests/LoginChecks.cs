@@ -310,6 +310,74 @@ public static class LoginChecks
         }
         Check(!MainForm.IsReauthError(new ProviderException("Forbidden", 403)), "HTTP 403 Must Not Trigger Reauth");
         Check(!MainForm.IsReauthError(new ProviderException("Rate Limited", 429)), "HTTP 429 Must Not Trigger Reauth");
+
+        // HTTP 400 invalid_grant on refresh marks RequiresReauth.
+        using (var invalidGrantApi = new Api(new ReplyHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest)
+        {
+            Content = new StringContent("{\"error\":\"invalid_grant\",\"error_description\":\"Refresh token expired\"}")
+        }))))
+        {
+            try
+            {
+                await new ProviderLogin(invalidGrantApi).RefreshAsync(ProviderKind.Claude, new("old", "expired-refresh"), CancellationToken.None);
+                throw new Exception("Login Check Failed: HTTP 400 invalid_grant Must Be Rejected");
+            }
+            catch (ProviderException error)
+            {
+                Check(error.StatusCode == 400 && error.RequiresReauth && MainForm.IsReauthError(error),
+                    "HTTP 400 invalid_grant Must Set RequiresReauth");
+                Check(error.ResponseBody?.Contains("invalid_grant", StringComparison.Ordinal) == true,
+                    "HTTP 400 invalid_grant Must Preserve ResponseBody");
+            }
+        }
+
+        // Claude invalid_scope retry returning HTTP 400 invalid_grant also marks RequiresReauth.
+        var scopeRetryCalls = 0;
+        using (var scopeThenGrantApi = new Api(new ReplyHandler(_ =>
+        {
+            var body = ++scopeRetryCalls == 1
+                ? "{\"error\":\"invalid_scope\"}"
+                : "{\"error\":\"invalid_grant\"}";
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest)
+            {
+                Content = new StringContent(body)
+            });
+        })))
+        {
+            try
+            {
+                await new ProviderLogin(scopeThenGrantApi).RefreshAsync(ProviderKind.Claude, new("old", "expired-refresh"), CancellationToken.None);
+                throw new Exception("Login Check Failed: invalid_scope Retry invalid_grant Must Be Rejected");
+            }
+            catch (ProviderException error)
+            {
+                Check(scopeRetryCalls == 2 && error.StatusCode == 400 && error.RequiresReauth,
+                    "Claude invalid_scope Retry Returning invalid_grant Must Set RequiresReauth");
+            }
+        }
+
+        // Other HTTP 400 errors (invalid_request or non-JSON body) must NOT mark RequiresReauth.
+        foreach (var (label, responseBody) in new[]
+        {
+            ("invalid_request", "{\"error\":\"invalid_request\"}"),
+            ("non-JSON", "Bad Request")
+        })
+        {
+            using var badRequestApi = new Api(new ReplyHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest)
+            {
+                Content = new StringContent(responseBody)
+            })));
+            try
+            {
+                await new ProviderLogin(badRequestApi).RefreshAsync(ProviderKind.Claude, new("old", "still-valid-refresh"), CancellationToken.None);
+                throw new Exception($"Login Check Failed: HTTP 400 {label} Must Be Rejected");
+            }
+            catch (ProviderException error)
+            {
+                Check(error.StatusCode == 400 && !error.RequiresReauth && !MainForm.IsReauthError(error),
+                    $"HTTP 400 {label} Must Not Set RequiresReauth");
+            }
+        }
     }
 
     private static async Task CallbackChecksAsync()
