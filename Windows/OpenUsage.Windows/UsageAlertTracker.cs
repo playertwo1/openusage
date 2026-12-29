@@ -18,7 +18,25 @@ public sealed record UsageAlert(string Title, string Body, UsageAlertSeverity Se
 /// </summary>
 public sealed class UsageAlertTracker
 {
+    private enum UnusedQuotaStage
+    {
+        None = 0,
+        EarlyWarning = 1,
+        LastCall = 2
+    }
+
+    private static readonly HashSet<string> MultiDayWindowLabels = new(StringComparer.Ordinal)
+    {
+        "Weekly",
+        "Gemini",
+        "Claude Weekly",
+        "Monthly",
+        "Sonnet",
+        "Spark Weekly"
+    };
+
     private readonly Dictionary<string, (int Level, DateTimeOffset? ResetAt, double Remaining)> notified = [];
+    private readonly Dictionary<string, (UnusedQuotaStage Stage, DateTimeOffset ResetAt)> unusedQuotaNotified = [];
 
     public static int[] Milestones(DisplayPreferences display)
     {
@@ -79,6 +97,52 @@ public sealed class UsageAlertTracker
                     : AppStrings.Get("Alert.OnPaceSuffix", display);
             alerts.Add(new UsageAlert(title, text, level <= display.CriticalLeft ? UsageAlertSeverity.Critical : UsageAlertSeverity.Warning));
         }
+        EvaluateUnusedQuota(store, account, snapshot, now, display, alerts);
         return alerts;
+    }
+
+    private static bool IsEligibleMultiDayPercentMetric(Metric metric) =>
+        metric.Text is null
+        && string.Equals(metric.Unit, "percent", StringComparison.Ordinal)
+        && metric.Percent is not null
+        && metric.ResetsAt is not null
+        && MultiDayWindowLabels.Contains(metric.Label);
+
+    private void EvaluateUnusedQuota(AccountStore store, Account account, UsageSnapshot snapshot, DateTimeOffset now, DisplayPreferences display, List<UsageAlert> alerts)
+    {
+        string? title = null;
+        foreach (var metric in snapshot.Metrics)
+        {
+            if (!IsEligibleMultiDayPercentMetric(metric)) continue;
+            var used = metric.Percent!.Value;
+            var remaining = 100 - used;
+            var resetsAt = metric.ResetsAt!.Value;
+            var key = AccountStore.MetricKey(account.Id, metric.Label);
+            var timeUntilReset = resetsAt - now;
+            var stage = timeUntilReset <= TimeSpan.Zero ? UnusedQuotaStage.None
+                : timeUntilReset <= TimeSpan.FromHours(1) ? UnusedQuotaStage.LastCall
+                : timeUntilReset <= TimeSpan.FromHours(24) ? UnusedQuotaStage.EarlyWarning
+                : UnusedQuotaStage.None;
+
+            if (!unusedQuotaNotified.TryGetValue(key, out var prior))
+            {
+                unusedQuotaNotified[key] = (stage, resetsAt);
+                continue;
+            }
+
+            var rolled = prior.ResetAt <= now && (resetsAt - prior.ResetAt).TotalMinutes > 5;
+            var previousStage = rolled ? UnusedQuotaStage.None : prior.Stage;
+            var nextStage = stage > previousStage ? stage : previousStage;
+            unusedQuotaNotified[key] = (nextStage, resetsAt);
+
+            if (!store.State.UnusedQuotaAlerts || store.IsHidden(account, metric)) continue;
+            if (remaining <= 50 || resetsAt <= now || stage <= previousStage) continue;
+            if (MetricPresentation.FormatDuration(now, resetsAt) is not { } duration) continue;
+
+            title ??= $"{account.Kind.Name()} · {MetricPresentation.AccountName(account, store.State.Accounts, display.HideAccountNames, display)}";
+            var windowLabel = AppStrings.MetricWindowLabel(metric.Label, display);
+            var body = AppStrings.Format("Alert.UnusedQuotaBody", display, windowLabel, duration, $"{Math.Clamp(remaining, 0, 100):0}");
+            alerts.Add(new UsageAlert(title, body, UsageAlertSeverity.Warning));
+        }
     }
 }

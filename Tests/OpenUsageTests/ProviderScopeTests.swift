@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import OpenUsage
 
 /// A refresh never asks for more than the sign-in did: Claude's refresh sends the sign-in's own scope
@@ -52,6 +53,7 @@ final class ProviderScopeTests: XCTestCase {
             let body = request.body.flatMap({ String(data: $0, encoding: .utf8) }),
             let items = URLComponents(string: "https://example.invalid/?\(body)")?.queryItems
         else { return [:] }
-        return Dictionary(items.compactMap { item in item.value.map { (item.name, $0) } }, uniquingKeysWith: { _, last in last })
+        return Dictionary(
+            items.compactMap { item in item.value.map { (item.name, $0) } }, uniquingKeysWith: { _, last in last })
     }
 }

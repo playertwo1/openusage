@@ -167,7 +167,7 @@ public sealed partial class ShellView
             OpenReleasePageRequested?.Invoke(release.ReleaseUrl);
             return;
         }
-        Navigate("Settings");
+        Navigate("Settings", SettingsTab.Updates);
     }
 
     private void OnBannerSnooze()

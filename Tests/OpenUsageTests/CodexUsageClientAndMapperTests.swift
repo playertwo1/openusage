@@ -1,13 +1,15 @@
 import XCTest
+
 @testable import OpenUsage
 
 final class CodexUsageClientAndMapperTests: XCTestCase {
     func testRefreshEncodesReservedCharactersInRequestBody() async throws {
-        let http = FakeHTTPClient(response: HTTPResponse(
-            statusCode: 200,
-            headers: [:],
-            body: Data(#"{"access_token":"new-token"}"#.utf8)
-        ))
+        let http = FakeHTTPClient(
+            response: HTTPResponse(
+                statusCode: 200,
+                headers: [:],
+                body: Data(#"{"access_token":"new-token"}"#.utf8)
+            ))
 
         _ = try await CodexLogin.refresh("refresh token&=+/?%", http: http, now: Date())
 
@@ -16,17 +18,18 @@ final class CodexUsageClientAndMapperTests: XCTestCase {
         XCTAssertEqual(request.method, "POST")
         XCTAssertEqual(
             String(data: try XCTUnwrap(request.body), encoding: .utf8),
-            "grant_type=refresh_token&client_id=\(CodexLogin.clientID)" +
-                "&refresh_token=refresh%20token%26%3D%2B%2F%3F%25"
+            "grant_type=refresh_token&client_id=\(CodexLogin.clientID)"
+                + "&refresh_token=refresh%20token%26%3D%2B%2F%3F%25"
         )
     }
 
     func testRefreshRejectsAnExpiredSession() async {
-        let http = FakeHTTPClient(response: HTTPResponse(
-            statusCode: 400,
-            headers: [:],
-            body: Data(#"{"error":{"code":"refresh_token_expired"}}"#.utf8)
-        ))
+        let http = FakeHTTPClient(
+            response: HTTPResponse(
+                statusCode: 400,
+                headers: [:],
+                body: Data(#"{"error":{"code":"refresh_token_expired"}}"#.utf8)
+            ))
 
         do {
             _ = try await CodexLogin.refresh("refresh", http: http, now: Date())
@@ -53,7 +56,8 @@ final class CodexUsageClientAndMapperTests: XCTestCase {
     }
 
     func testShowsRateLimitResetsBeforeCredits() throws {
-        let body = Data(#"{ "rate_limit_reset_credits": { "available_count": 1 }, "credits": { "balance": 100 } }"#.utf8)
+        let body = Data(
+            #"{ "rate_limit_reset_credits": { "available_count": 1 }, "credits": { "balance": 100 } }"#.utf8)
         let mapped = try CodexUsageMapper.mapUsageResponse(
             HTTPResponse(statusCode: 200, headers: [:], body: body), now: Date(timeIntervalSince1970: 1_800_000_000)
         )
@@ -75,18 +79,21 @@ final class CodexUsageClientAndMapperTests: XCTestCase {
         let usage = HTTPResponse(statusCode: 200, headers: [:], body: Data("{}".utf8))
         let expectedExpiries = [
             OpenUsageISO8601.date(from: "2026-02-20T17:30:00.000Z")!,
-            OpenUsageISO8601.date(from: "2026-02-20T19:00:00.000Z")!
+            OpenUsageISO8601.date(from: "2026-02-20T19:00:00.000Z")!,
         ]
 
         for status in ["available", nil] as [String?] {
             let statusField = status.map { "\"status\":\"\($0)\"," } ?? ""
-            let resetCredits = HTTPResponse(statusCode: 200, headers: [:], body: Data("""
-            {"available_count":2,"credits":[
-              {\(statusField)"expires_at":"2026-02-20T19:00:00.000Z"},
-              {\(statusField)"expires_at":"2026-02-20T17:30:00.000Z"},
-              {"status":"consumed","expires_at":"2026-02-20T16:10:00.000Z"}
-            ]}
-            """.utf8))
+            let resetCredits = HTTPResponse(
+                statusCode: 200, headers: [:],
+                body: Data(
+                    """
+                    {"available_count":2,"credits":[
+                      {\(statusField)"expires_at":"2026-02-20T19:00:00.000Z"},
+                      {\(statusField)"expires_at":"2026-02-20T17:30:00.000Z"},
+                      {"status":"consumed","expires_at":"2026-02-20T16:10:00.000Z"}
+                    ]}
+                    """.utf8))
             let mapped = try CodexUsageMapper.mapUsageResponse(
                 usage, resetCredits: resetCredits, now: OpenUsageISO8601.date(from: "2026-02-20T16:00:00.000Z")!
             )
@@ -100,12 +107,13 @@ final class CodexUsageClientAndMapperTests: XCTestCase {
     }
 
     func testInvalidDedicatedResponsesFallBackToUsageBodyCount() throws {
-        let usage = HTTPResponse(statusCode: 200, headers: [:],
-                                 body: Data(#"{ "rate_limit_reset_credits": { "available_count": 3 } }"#.utf8))
+        let usage = HTTPResponse(
+            statusCode: 200, headers: [:],
+            body: Data(#"{ "rate_limit_reset_credits": { "available_count": 3 } }"#.utf8))
         let cases: [(name: String, response: HTTPResponse?)] = [
             ("missing", nil),
             ("null count", HTTPResponse(statusCode: 200, headers: [:], body: Data(#"{"available_count":null}"#.utf8))),
-            ("server failure", HTTPResponse(statusCode: 500, headers: [:], body: Data("<html>oops</html>".utf8)))
+            ("server failure", HTTPResponse(statusCode: 500, headers: [:], body: Data("<html>oops</html>".utf8))),
         ]
 
         for entry in cases {

@@ -3,20 +3,20 @@ import Foundation
 extension GrokLogin {
     static func refresh(_ refreshToken: String, http: any HTTPClient, now: Date) async throws -> OAuthGrant {
         let body =
-            "grant_type=refresh_token" +
-            "&client_id=\(clientID.urlFormEncoded)" +
-            "&refresh_token=\(refreshToken.urlFormEncoded)"
+            "grant_type=refresh_token" + "&client_id=\(clientID.urlFormEncoded)"
+            + "&refresh_token=\(refreshToken.urlFormEncoded)"
 
-        let response = try await http.send(HTTPRequest(
-            method: "POST",
-            url: tokenURL,
-            headers: ["Content-Type": "application/x-www-form-urlencoded"],
-            body: Data(body.utf8),
-            timeout: 15
-        ))
+        let response = try await http.send(
+            HTTPRequest(
+                method: "POST",
+                url: tokenURL,
+                headers: ["Content-Type": "application/x-www-form-urlencoded"],
+                body: Data(body.utf8),
+                timeout: 15
+            ))
         if ProviderError.refusedGrant(response) { throw ProviderError.signInExpired(.grok) }
         guard (200..<300).contains(response.statusCode),
-              let token = try? JSONDecoder().decode(OAuthTokenResponse.self, from: response.body)
+            let token = try? JSONDecoder().decode(OAuthTokenResponse.self, from: response.body)
         else { throw ProviderError.failed(response) }
         return token.grant(now: now)
     }
@@ -35,21 +35,23 @@ struct GrokUsageClient: Sendable {
     }
 
     func fetchCreditsConfig(accessToken: String) async throws -> HTTPResponse {
-        try await httpClient.send(HTTPRequest(
-            method: "GET",
-            url: Self.creditsConfigURL,
-            headers: authHeaders(accessToken: accessToken),
-            timeout: 10
-        ))
+        try await httpClient.send(
+            HTTPRequest(
+                method: "GET",
+                url: Self.creditsConfigURL,
+                headers: authHeaders(accessToken: accessToken),
+                timeout: 10
+            ))
     }
 
     func fetchSettings(accessToken: String) async throws -> HTTPResponse {
-        try await httpClient.send(HTTPRequest(
-            method: "GET",
-            url: Self.settingsURL,
-            headers: authHeaders(accessToken: accessToken),
-            timeout: 10
-        ))
+        try await httpClient.send(
+            HTTPRequest(
+                method: "GET",
+                url: Self.settingsURL,
+                headers: authHeaders(accessToken: accessToken),
+                timeout: 10
+            ))
     }
 
     private func authHeaders(accessToken: String) -> [String: String] {
@@ -57,7 +59,7 @@ struct GrokUsageClient: Sendable {
             "Authorization": "Bearer \(accessToken.trimmingCharacters(in: .whitespacesAndNewlines))",
             "X-XAI-Token-Auth": Self.tokenAuthHeader,
             "Accept": "application/json",
-            "User-Agent": "OpenUsage"
+            "User-Agent": "OpenUsage",
         ]
     }
 }

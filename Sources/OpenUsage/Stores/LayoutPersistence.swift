@@ -37,7 +37,8 @@ final class LayoutPersistence {
         do {
             return try JSONDecoder().decode(type, from: data)
         } catch {
-            AppLog.warn(.config, "saved layout '\(key)' failed to decode; reseeding default: \(error.localizedDescription)")
+            AppLog.warn(
+                .config, "saved layout '\(key)' failed to decode; reseeding default: \(error.localizedDescription)")
             return nil
         }
     }

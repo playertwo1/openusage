@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import XCTest
+
 @testable import OpenUsage
 
 @MainActor
@@ -28,11 +29,12 @@ final class PopoverTopBarTests: QuietWindowTestCase {
 
         let point = NSPoint(x: host.bounds.width - PanelMetrics.margin - 14, y: host.bounds.height - 22)
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            window.sendEvent(NSEvent.mouseEvent(
-                with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
-                pressure: type == .leftMouseDown ? 1 : 0
-            )!)
+            window.sendEvent(
+                NSEvent.mouseEvent(
+                    with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                    pressure: type == .leftMouseDown ? 1 : 0
+                )!)
             try await Task.sleep(for: .milliseconds(50))
         }
         try await Task.sleep(for: .milliseconds(800))
@@ -73,10 +75,14 @@ final class PopoverTopBarTests: QuietWindowTestCase {
 
         let slot: CGFloat = 28
         let leading = CGRect(x: PanelMetrics.margin, y: (height - slot) / 2, width: slot, height: slot)
-        let trailing = CGRect(x: PanelMetrics.width - PanelMetrics.margin - slot, y: leading.minY, width: slot, height: slot)
-        let controls = hostedViews(in: host).map { host.convert($0.bounds, from: $0) }.filter { !$0.isEmpty && $0.width < PanelMetrics.width }
+        let trailing = CGRect(
+            x: PanelMetrics.width - PanelMetrics.margin - slot, y: leading.minY, width: slot, height: slot)
+        let controls = hostedViews(in: host).map { host.convert($0.bounds, from: $0) }.filter {
+            !$0.isEmpty && $0.width < PanelMetrics.width
+        }
         XCTAssertTrue(controls.contains { $0 == leading }, "no Back button filling the leading slot: \(controls)")
-        XCTAssertFalse(controls.contains { $0.intersects(trailing) }, "a control sits in the trailing slot: \(controls)")
+        XCTAssertFalse(
+            controls.contains { $0.intersects(trailing) }, "a control sits in the trailing slot: \(controls)")
 
         let drawn = drawnFrames(in: host)
         let marks = drawn.filter { trailing.contains($0) }
@@ -86,7 +92,8 @@ final class PopoverTopBarTests: QuietWindowTestCase {
         XCTAssertEqual(mark.midY, trailing.midY, accuracy: 0.5)
         XCTAssertGreaterThan(mark.width, DashboardGrid.iconSize, "the mark isn't larger than the dashboard header's")
         XCTAssertLessThan(mark.width, slot, "the mark overruns the slot")
-        let title = try XCTUnwrap(drawn.first { $0.minX > leading.maxX && $0.maxX < trailing.minX }, "no title between the slots: \(drawn)")
+        let title = try XCTUnwrap(
+            drawn.first { $0.minX > leading.maxX && $0.maxX < trailing.minX }, "no title between the slots: \(drawn)")
         XCTAssertEqual(title.midX, PanelMetrics.width / 2, accuracy: 1, "the title isn't centred")
     }
 

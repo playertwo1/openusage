@@ -35,12 +35,13 @@ fun TopBackAction(
     modifier: Modifier = Modifier,
 ) {
     Row(
-        modifier = modifier
-            .defaultMinSize(minWidth = CompanionTokens.MinTouchTarget, minHeight = CompanionTokens.MinTouchTarget)
-            .clickable(role = Role.Button, onClick = onBack)
-            .semantics { contentDescription = "Voltar para $parentLabel" }
-            .testTag("back-button")
-            .padding(vertical = 8.dp, horizontal = 4.dp),
+        modifier =
+            modifier
+                .defaultMinSize(minWidth = CompanionTokens.MinTouchTarget, minHeight = CompanionTokens.MinTouchTarget)
+                .clickable(role = Role.Button, onClick = onBack)
+                .semantics { contentDescription = "Voltar para $parentLabel" }
+                .testTag("back-button")
+                .padding(vertical = 8.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -59,24 +60,29 @@ fun TopBackAction(
 }
 
 @Composable
-fun BellIcon(tint: Color, modifier: Modifier = Modifier) {
+fun BellIcon(
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
     Canvas(
-        modifier = modifier
-            .size(18.dp)
-            .clearAndSetSemantics {},
+        modifier =
+            modifier
+                .size(18.dp)
+                .clearAndSetSemantics {},
     ) {
         val stroke = Stroke(width = 1.7.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
         val w = size.width
         val h = size.height
-        val path = Path().apply {
-            moveTo(w * 0.2f, h * 0.72f)
-            lineTo(w * 0.8f, h * 0.72f)
-            lineTo(w * 0.7f, h * 0.56f)
-            lineTo(w * 0.7f, h * 0.42f)
-            cubicTo(w * 0.7f, h * 0.22f, w * 0.3f, h * 0.22f, w * 0.3f, h * 0.42f)
-            lineTo(w * 0.3f, h * 0.56f)
-            close()
-        }
+        val path =
+            Path().apply {
+                moveTo(w * 0.2f, h * 0.72f)
+                lineTo(w * 0.8f, h * 0.72f)
+                lineTo(w * 0.7f, h * 0.56f)
+                lineTo(w * 0.7f, h * 0.42f)
+                cubicTo(w * 0.7f, h * 0.22f, w * 0.3f, h * 0.22f, w * 0.3f, h * 0.42f)
+                lineTo(w * 0.3f, h * 0.56f)
+                close()
+            }
         drawPath(path = path, color = tint, style = stroke)
         drawLine(
             color = tint,
@@ -89,11 +95,15 @@ fun BellIcon(tint: Color, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun GearIcon(tint: Color, modifier: Modifier = Modifier) {
+fun GearIcon(
+    tint: Color,
+    modifier: Modifier = Modifier,
+) {
     Canvas(
-        modifier = modifier
-            .size(18.dp)
-            .clearAndSetSemantics {},
+        modifier =
+            modifier
+                .size(18.dp)
+                .clearAndSetSemantics {},
     ) {
         val strokeWidth = 1.7.dp.toPx()
         val center = Offset(size.width / 2f, size.height / 2f)

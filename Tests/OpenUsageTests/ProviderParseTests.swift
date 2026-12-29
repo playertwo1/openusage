@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import OpenUsage
 
 final class ProviderParseTests: XCTestCase {
@@ -12,9 +13,11 @@ final class ProviderParseTests: XCTestCase {
     }
 
     func testNumberDistinguishesJSONBooleansFromNumbers() throws {
-        let object = try XCTUnwrap(ProviderParse.jsonObject(Data(
-            #"{"true":true,"false":false,"one":1,"zero":0,"decimal":1.5,"string":" 2.5 "}"#.utf8
-        )))
+        let object = try XCTUnwrap(
+            ProviderParse.jsonObject(
+                Data(
+                    #"{"true":true,"false":false,"one":1,"zero":0,"decimal":1.5,"string":" 2.5 "}"#.utf8
+                )))
 
         XCTAssertNil(ProviderParse.number(object["true"]))
         XCTAssertNil(ProviderParse.number(object["false"]))

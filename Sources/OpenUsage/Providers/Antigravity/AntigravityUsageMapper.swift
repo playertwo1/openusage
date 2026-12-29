@@ -5,13 +5,15 @@ enum AntigravityUsageMapper {
         ("gemini-5h", AntigravityMetric.sessionLabel, MetricPeriod.sessionMs),
         ("gemini-weekly", AntigravityMetric.weeklyLabel, MetricPeriod.weekMs),
         ("3p-5h", AntigravityMetric.claudeLabel, MetricPeriod.sessionMs),
-        ("3p-weekly", AntigravityMetric.claudeWeeklyLabel, MetricPeriod.weekMs)
+        ("3p-weekly", AntigravityMetric.claudeWeeklyLabel, MetricPeriod.weekMs),
     ]
 
     static func parseQuotaSummaries(_ bodies: [Data]) -> [MetricLine]? {
         let groupLists = bodies.compactMap { data -> [QuotaSummaryGroup]? in
             guard let groups = summaryGroups(data) else {
-                AppLog.warn(LogTag.plugin("antigravity"), "quota summary response has no decodable groups; treating as not-a-summary")
+                AppLog.warn(
+                    LogTag.plugin("antigravity"),
+                    "quota summary response has no decodable groups; treating as not-a-summary")
                 return nil
             }
             return groups
@@ -21,12 +23,16 @@ enum AntigravityUsageMapper {
         var pooled: [String: (fraction: Double, resetTime: Date?)] = [:]
         for bucket in groupLists.joined().filter({ $0.displayName != argonGroupName }).flatMap({ $0.buckets ?? [] }) {
             guard let id = bucket.bucketId, summaryBuckets.contains(where: { $0.bucketID == id }) else {
-                AppLog.warn(LogTag.plugin("antigravity"), "quota summary: skipping unrecognized bucket id '\(bucket.bucketId ?? "<absent>")'")
+                AppLog.warn(
+                    LogTag.plugin("antigravity"),
+                    "quota summary: skipping unrecognized bucket id '\(bucket.bucketId ?? "<absent>")'")
                 continue
             }
             guard pooled[id] == nil else { continue }
             guard let fraction = bucket.remainingFraction, fraction.isFinite else {
-                AppLog.warn(LogTag.plugin("antigravity"), "quota summary: bucket '\(id)' has no usable remainingFraction; dropping its line")
+                AppLog.warn(
+                    LogTag.plugin("antigravity"),
+                    "quota summary: bucket '\(id)' has no usable remainingFraction; dropping its line")
                 continue
             }
             pooled[id] = (fraction, bucket.resetTime.flatMap { OpenUsageISO8601.date(from: $0) })
@@ -37,9 +43,10 @@ enum AntigravityUsageMapper {
             return line(pool: spec.label, fraction: entry.fraction, resetTime: entry.resetTime, periodMs: spec.periodMs)
         }
         if let argon = groupLists.lazy.compactMap(argonWeeklyLine).first {
-            let index = lines.firstIndex {
-                $0.label == AntigravityMetric.claudeLabel || $0.label == AntigravityMetric.claudeWeeklyLabel
-            } ?? lines.endIndex
+            let index =
+                lines.firstIndex {
+                    $0.label == AntigravityMetric.claudeLabel || $0.label == AntigravityMetric.claudeWeeklyLabel
+                } ?? lines.endIndex
             lines.insert(argon, at: index)
         }
         return lines
@@ -52,22 +59,29 @@ enum AntigravityUsageMapper {
         guard !argonGroups.isEmpty else { return nil }
         let buckets = argonGroups.flatMap { $0.buckets ?? [] }
         for bucket in buckets where bucket.window != "weekly" {
-            AppLog.warn(LogTag.plugin("antigravity"), "Argon quota has unsupported window '\(bucket.window ?? "<absent>")'; skipping its bucket")
+            AppLog.warn(
+                LogTag.plugin("antigravity"),
+                "Argon quota has unsupported window '\(bucket.window ?? "<absent>")'; skipping its bucket")
         }
         let weekly = buckets.filter { $0.window == "weekly" }
         guard weekly.count == 1, let bucket = weekly.first,
-              let id = bucket.bucketId?.nilIfEmpty,
-              !summaryBuckets.contains(where: { $0.bucketID == id }) else {
-            AppLog.warn(LogTag.plugin("antigravity"), "Argon quota group has no unambiguous separate weekly bucket; dropping its line")
+            let id = bucket.bucketId?.nilIfEmpty,
+            !summaryBuckets.contains(where: { $0.bucketID == id })
+        else {
+            AppLog.warn(
+                LogTag.plugin("antigravity"),
+                "Argon quota group has no unambiguous separate weekly bucket; dropping its line")
             return nil
         }
         guard !bucket.hasInvalidDisabledFlag else {
-            AppLog.warn(LogTag.plugin("antigravity"), "Argon weekly quota has an unusable disabled flag; dropping its line")
+            AppLog.warn(
+                LogTag.plugin("antigravity"), "Argon weekly quota has an unusable disabled flag; dropping its line")
             return nil
         }
         guard bucket.disabled != true else { return nil }
         guard let fraction = bucket.remainingFraction, fraction.isFinite else {
-            AppLog.warn(LogTag.plugin("antigravity"), "Argon weekly quota has no usable remainingFraction; dropping its line")
+            AppLog.warn(
+                LogTag.plugin("antigravity"), "Argon weekly quota has no usable remainingFraction; dropping its line")
             return nil
         }
         return line(
@@ -81,9 +95,10 @@ enum AntigravityUsageMapper {
     static func isCompleteSummary(_ data: Data) -> Bool {
         guard let groups = summaryGroups(data) else { return false }
         let shared = groups.filter { $0.displayName != argonGroupName }
-        let usable = Set(shared.flatMap { $0.buckets ?? [] }.compactMap { bucket in
-            bucket.remainingFraction?.isFinite == true ? bucket.bucketId : nil
-        })
+        let usable = Set(
+            shared.flatMap { $0.buckets ?? [] }.compactMap { bucket in
+                bucket.remainingFraction?.isFinite == true ? bucket.bucketId : nil
+            })
         return summaryBuckets.allSatisfy { usable.contains($0.bucketID) }
     }
 
@@ -92,7 +107,10 @@ enum AntigravityUsageMapper {
         return envelope.response?.groups ?? envelope.groups
     }
 
-    static let paidTierPlans = ["g1-pro-tier": "Google AI Pro", "g1-ultra-tier": "Google AI Ultra", "g1-ultra-lite-tier": "Google AI Ultra Lite"]
+    static let paidTierPlans = [
+        "g1-pro-tier": "Google AI Pro", "g1-ultra-tier": "Google AI Ultra",
+        "g1-ultra-lite-tier": "Google AI Ultra Lite",
+    ]
 
     static func parseLoadCodeAssistPlan(_ data: Data) -> String? {
         guard let envelope = try? JSONDecoder().decode(CCLoadEnvelope.self, from: data) else { return nil }
@@ -154,7 +172,9 @@ private struct QuotaSummaryBucket: Decodable {
     init(from decoder: Decoder) {
         let container = try? decoder.container(keyedBy: CodingKeys.self)
         bucketId = container.flatMap { (try? $0.decodeIfPresent(String.self, forKey: .bucketId)) ?? nil }
-        remainingFraction = container.flatMap { (try? $0.decodeIfPresent(Double.self, forKey: .remainingFraction)) ?? nil }
+        remainingFraction = container.flatMap {
+            (try? $0.decodeIfPresent(Double.self, forKey: .remainingFraction)) ?? nil
+        }
         resetTime = container.flatMap { (try? $0.decodeIfPresent(String.self, forKey: .resetTime)) ?? nil }
         window = container.flatMap { (try? $0.decodeIfPresent(String.self, forKey: .window)) ?? nil }
         do {

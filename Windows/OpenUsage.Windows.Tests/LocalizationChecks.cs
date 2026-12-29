@@ -88,6 +88,19 @@ public static class LocalizationChecks
         Check(ptResetAlerts.Count == 2 && ptResetAlerts.All(a => !a.Critical && a.Severity == UsageAlertSeverity.Success), "pt-BR reset alerts must emit Success severity for both 5h and weekly windows");
         Check(ptResetAlerts[0].Body == "5 horas reiniciou · restam 100%", $"pt-BR 5h reset body mismatch: {ptResetAlerts[0].Body}");
         Check(ptResetAlerts[1].Body == "Semanal reiniciou · restam 100%", $"pt-BR weekly reset body mismatch: {ptResetAlerts[1].Body}");
+        alertStore.Edit(s => { s.Notifications = false; s.ResetNotifications = false; s.UnusedQuotaAlerts = true; });
+        var ptUnusedTracker = new UsageAlertTracker();
+        var ptUnusedBase = DateTimeOffset.Parse("2026-04-01T12:00:00Z");
+        var ptUnusedReset = ptUnusedBase.AddDays(3);
+        Check(ptUnusedTracker.Evaluate(alertStore, acc, new UsageSnapshot("Max", [new("Weekly", 25, ResetsAt: ptUnusedReset), new("Monthly", 20, ResetsAt: ptUnusedReset)]), ptUnusedBase).Count == 0,
+            "pt-BR unused-quota alerts must prime silently");
+        var ptUnusedAlerts = ptUnusedTracker.Evaluate(alertStore, acc, new UsageSnapshot("Max", [new("Weekly", 25, ResetsAt: ptUnusedReset), new("Monthly", 20, ResetsAt: ptUnusedReset)]), ptUnusedReset.AddHours(-12));
+        Check(ptUnusedAlerts.Count == 2 && ptUnusedAlerts.All(a => a.Severity == UsageAlertSeverity.Warning),
+            "pt-BR unused-quota alerts must emit Warning severity for eligible multi-day windows");
+        Check(ptUnusedAlerts[0].Body == "Semanal reinicia em 12h · restam 75%", $"pt-BR weekly unused-quota body mismatch: {ptUnusedAlerts[0].Body}");
+        Check(ptUnusedAlerts[1].Body == "Mensal reinicia em 12h · restam 80%", $"pt-BR monthly unused-quota body mismatch: {ptUnusedAlerts[1].Body}");
+        Check(AppStrings.MetricWindowLabel("Monthly", new DisplayPreferences { Language = AppLanguage.En }) == "Monthly", "English Monthly window label mismatch");
+        Check(AppStrings.MetricWindowLabel("Monthly", ptDisplay) == "Mensal", "Portuguese Monthly window label mismatch");
 
         // 5a. Paused-account empty state, badge, and inline Resume strings in EN and pt-BR.
         var enPausedDisplay = new DisplayPreferences { Language = AppLanguage.En };
@@ -160,6 +173,13 @@ public static class LocalizationChecks
             "English paired-device Revoke accessible name must include device label");
         Check(AppStrings.Format("Settings.Companion.RevokeDeviceA11y", ptDisplay, "Pixel 9") == "Revogar Pixel 9",
             "Portuguese paired-device Revoke accessible name must include device label");
+        Check(AppStrings.LanguageOptionLabel(AppLanguage.Auto, enDisplay) == "Automatic (Windows)",
+            "English Auto language option must render as Automatic (Windows)");
+        Check(AppStrings.LanguageOptionLabel(AppLanguage.Auto, ptDisplay) == "Automático (Windows)",
+            "Portuguese Auto language option must render as Automático (Windows)");
+        Check(AppStrings.Get("Settings.Companion.BluetoothInstruction", enDisplay).Contains("Add via Bluetooth", StringComparison.Ordinal)
+            && !AppStrings.Get("Settings.Companion.BluetoothInstruction", enDisplay).Contains("Adicionar por Bluetooth", StringComparison.Ordinal),
+            "English Bluetooth pairing instruction must not leak Portuguese text");
 
         // 6. UI Settings check on STA thread: language options, pt-BR copy, and LaunchAtSignIn untouched.
         Exception? failure = null;
@@ -182,19 +202,15 @@ public static class LocalizationChecks
         var shell = new ShellView(store, launchAtLogin: true);
         shell.LaunchAtLoginChanged += _ => launchAtLoginChangedCount++;
         shell.Navigate("Settings");
-        shell.Measure(new System.Windows.Size(440, 800));
+        Layout(shell);
 
         var texts = Descendants(shell).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
+        Check(shell.CurrentSettingsTab == SettingsTab.General, "Fresh Settings navigation must open the General tab");
         Check(texts.Contains("Configurações"), "Settings title must be Configurações");
         Check(texts.Contains("Geral"), "General group must be Geral");
         Check(texts.Contains("Iniciar com o Windows"), "Launch At Sign-In must be Iniciar com o Windows");
         Check(texts.Contains("Ao entrar na sua conta do Windows, o OpenUsage fica na bandeja"), "Launch At Sign-In description must match spec");
         Check(texts.Contains("Idioma"), "Language row must be Idioma");
-        Check(texts.Contains(AppStrings.Get("Settings.Group.MiniWidget", AppLanguage.PtBr)), "Mini Widget group must localize in pt-BR");
-        Check(texts.Contains(AppStrings.Get("Settings.Group.Updates", AppLanguage.PtBr)), "Updates group must localize in pt-BR");
-        Check(texts.Contains(AppStrings.Get("Settings.Orientation.Hint", AppLanguage.PtBr)), "Orientation hint must render in pt-BR");
-        Check(texts.Contains(AppStrings.Get("Settings.AlwaysOnTop.Hint", AppLanguage.PtBr)), "Always On Top hint must render in pt-BR");
-        Check(texts.Contains(AppStrings.Get("Settings.LockPosition.Hint", AppLanguage.PtBr)), "Lock Position hint must render in pt-BR");
 
         foreach (var expectedPtTip in new[] { "Ocultar OpenUsage", "Atualizar uso", "Configurações" })
         {
@@ -212,23 +228,53 @@ public static class LocalizationChecks
         refreshBox.SelectedIndex = 5; // 15 min
         Check(store.State.Display.RefreshInterval == RefreshInterval.FifteenMinutes, "Selecting 15 min must persist RefreshInterval.FifteenMinutes");
 
-        // Switch to English via UI ComboBox and verify LaunchAtLoginChanged is never fired.
+        shell.Navigate("Settings", SettingsTab.Display);
+        Layout(shell);
+        var ptDisplayTexts = Descendants(shell).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
+        Check(ptDisplayTexts.Contains(AppStrings.Get("Settings.Group.MiniWidget", AppLanguage.PtBr)), "Mini Widget group must localize in pt-BR");
+        Check(ptDisplayTexts.Contains(AppStrings.Get("Settings.Orientation.Hint", AppLanguage.PtBr)), "Orientation hint must render in pt-BR");
+        Check(ptDisplayTexts.Contains(AppStrings.Get("Settings.AlwaysOnTop.Hint", AppLanguage.PtBr)), "Always On Top hint must render in pt-BR");
+        Check(ptDisplayTexts.Contains(AppStrings.Get("Settings.LockPosition.Hint", AppLanguage.PtBr)), "Lock Position hint must render in pt-BR");
+
+        shell.Navigate("Settings", SettingsTab.Updates);
+        Layout(shell);
+        var ptUpdateTexts = Descendants(shell).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
+        Check(ptUpdateTexts.Contains(AppStrings.Get("Settings.Group.Updates", AppLanguage.PtBr)), "Updates group must localize in pt-BR");
+
+        // Switch back to General, change to English via UI ComboBox, and verify General reloads in place without firing LaunchAtLoginChanged.
+        shell.Navigate("Settings", SettingsTab.General);
+        Layout(shell);
+        languageBox = Descendants(shell).OfType<C.ComboBox>().Single(c => AutomationProperties.GetName(c) == "Idioma");
         languageBox.SelectedIndex = 2; // English
-        shell.Measure(new System.Windows.Size(440, 800));
-        shell.UpdateLayout();
+        Layout(shell);
         Check(store.State.Display.Language == AppLanguage.En, "Selecting English in Idioma must persist AppLanguage.En");
+        Check(shell.CurrentSettingsTab == SettingsTab.General, "Switching language must reload General tab in place");
         Check(launchAtLoginChangedCount == 0, "Changing language must never toggle or alter LaunchAtSignIn");
         var enTexts = Descendants(shell).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
         Check(enTexts.Contains("Settings") && enTexts.Contains("Launch At Sign-In") && enTexts.Contains("Refresh Interval"), "Settings must update live to English");
-        Check(enTexts.Contains(AppStrings.Get("Settings.Group.MiniWidget", AppLanguage.En)), "Mini Widget group must update live to English");
-        Check(enTexts.Contains(AppStrings.Get("Settings.Orientation.Hint", AppLanguage.En)), "Orientation hint must update live to English");
-        Check(enTexts.Contains(AppStrings.Get("Settings.AlwaysOnTop.Hint", AppLanguage.En)), "Always On Top hint must update live to English");
-        Check(enTexts.Contains(AppStrings.Get("Settings.LockPosition.Hint", AppLanguage.En)), "Lock Position hint must update live to English");
+        var enLanguageBox = Descendants(shell).OfType<C.ComboBox>().Single(c => AutomationProperties.GetName(c) == "Language");
+        var enOptions = enLanguageBox.Items.OfType<C.ComboBoxItem>().Select(i => i.Content?.ToString()).ToArray();
+        Check(enOptions.SequenceEqual(["Automatic (Windows)", "Português (Brasil)", "English"]), "English language options must display Automatic (Windows)");
+
+        shell.Navigate("Settings", SettingsTab.Display);
+        Layout(shell);
+        var enDisplayTexts = Descendants(shell).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
+        Check(enDisplayTexts.Contains(AppStrings.Get("Settings.Group.MiniWidget", AppLanguage.En)), "Mini Widget group must update live to English");
+        Check(enDisplayTexts.Contains(AppStrings.Get("Settings.Orientation.Hint", AppLanguage.En)), "Orientation hint must update live to English");
+        Check(enDisplayTexts.Contains(AppStrings.Get("Settings.AlwaysOnTop.Hint", AppLanguage.En)), "Always On Top hint must update live to English");
+        Check(enDisplayTexts.Contains(AppStrings.Get("Settings.LockPosition.Hint", AppLanguage.En)), "Lock Position hint must update live to English");
         foreach (var expectedEnTip in new[] { "Hide OpenUsage", "Refresh Usage", "Settings" })
         {
             var button = Descendants(shell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == expectedEnTip);
             Check(Equals(button.ToolTip, expectedEnTip), $"Header button '{expectedEnTip}' must update ToolTip to English");
         }
+    }
+
+    private static void Layout(FrameworkElement element)
+    {
+        element.Measure(new System.Windows.Size(440, 800));
+        element.Arrange(new Rect(0, 0, 440, 800));
+        element.UpdateLayout();
     }
 
     private static IEnumerable<DependencyObject> Descendants(DependencyObject root)

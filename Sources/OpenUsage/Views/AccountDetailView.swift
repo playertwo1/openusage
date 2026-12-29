@@ -78,10 +78,13 @@ struct AccountDetailView: View {
             },
             trailing: {
                 StarButton(metric: metric)
-                Toggle(metric.title, isOn: Binding(
-                    get: { layout.isMetricEnabled(metric.id) },
-                    set: { layout.setMetricEnabled(metric.id, $0) }
-                ))
+                Toggle(
+                    metric.title,
+                    isOn: Binding(
+                        get: { layout.isMetricEnabled(metric.id) },
+                        set: { layout.setMetricEnabled(metric.id, $0) }
+                    )
+                )
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .controlSize(.small)
@@ -140,10 +143,13 @@ private struct StarButton: View {
         Button {
             if layout.canPin(metric.id) {
                 layout.togglePin(metric.id)
-                popover.accountsNotice.present(CustomizationNoticeContent(message: pinned ? "Removed from menu bar" : "Starred for menu bar", tone: .positive))
+                popover.accountsNotice.present(
+                    CustomizationNoticeContent(
+                        message: pinned ? "Removed from menu bar" : "Starred for menu bar", tone: .positive))
             } else {
                 shakeTrigger += 1
-                popover.accountsNotice.present(CustomizationNoticeContent(message: denialReason ?? "Up to 2 stars per provider", tone: .notice))
+                popover.accountsNotice.present(
+                    CustomizationNoticeContent(message: denialReason ?? "Up to 2 stars per provider", tone: .notice))
             }
         } label: {
             Image(systemName: pinned ? "star.fill" : "star")

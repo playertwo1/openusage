@@ -139,7 +139,8 @@ public sealed partial class DashboardView : C.UserControl
                     {
                         var pace = WeeklyPace.From(metric, store.State.History.GetValueOrDefault(account.Id) ?? [], now, display);
                         managePaces[(account.Id, metric.Label)] = pace;
-                        sb.Append('|').Append(pace?.RunsOut == true ? '1' : '0');
+                        sb.Append('|').Append(pace?.RunsOut == true ? '1' : '0')
+                          .Append('|').Append(pace is not null ? ((int)Math.Round(pace.Expected)).ToString(CultureInfo.InvariantCulture) : "");
                     }
                 }
 
@@ -150,7 +151,8 @@ public sealed partial class DashboardView : C.UserControl
                     overviewPaces[account.Id] = pace;
                     if (pace is not null)
                     {
-                        sb.Append(field).Append('P').Append(pace.RunsOut ? '1' : '0');
+                        sb.Append(field).Append('P').Append(pace.RunsOut ? '1' : '0')
+                          .Append('|').Append(((int)Math.Round(pace.Expected)).ToString(CultureInfo.InvariantCulture));
                         if (expanded == account.Id)
                         {
                             sb.Append('|').Append(pace.Start.UtcTicks)
@@ -188,9 +190,6 @@ public sealed partial class DashboardView : C.UserControl
         }));
         button.SetResourceReference(ForegroundProperty, pinned ? "Accent" : "Muted"); return button;
     }
-    private static string ReauthActionLabel(Account account, DisplayPreferences display)
-        => AppStrings.Get(account.Kind.UsesApiKey(account.Credential) ? "Dashboard.Menu.UpdateApiKey" : "Dashboard.Menu.SignInAgain", display);
-
     private C.ContextMenu AccountMenu(Account account)
     {
         var menu = Menu();
@@ -199,7 +198,7 @@ public sealed partial class DashboardView : C.UserControl
         Item(menu, AppStrings.Get("Dashboard.Menu.MoveAccountDown", display), () => Save(() => store.MoveAccount(account.Id, 1)));
         var enabled = store.IsEnabled(account.Id);
         Item(menu, AppStrings.Get(enabled ? "Dashboard.Menu.PauseAccount" : "Dashboard.Menu.ResumeAccount", display), () => Save(() => { store.SetEnabled(account.Id, !enabled); AccountEnabledChanged?.Invoke(account, !enabled); }));
-        Item(menu, ReauthActionLabel(account, display), () => SignInAgainRequested?.Invoke(account));
+        Item(menu, AmbientProjection.ReauthActionLabel(account, display), () => SignInAgainRequested?.Invoke(account));
         if (account.Kind is ProviderKind.Claude or ProviderKind.Codex)
             Item(menu, AppStrings.Get("Resets.Title", display), () => ResetsRequested?.Invoke(account));
         menu.Items.Add(new C.Separator());
@@ -210,7 +209,7 @@ public sealed partial class DashboardView : C.UserControl
     private W.UIElement ErrorNotice(Account account, string error, bool needsReauth, W.Thickness margin)
     {
         var actionLabel = needsReauth
-            ? ReauthActionLabel(account, display)
+            ? AmbientProjection.ReauthActionLabel(account, display)
             : AppStrings.Get("Dashboard.RetryAction", display);
         var a11yName = needsReauth
             ? AppStrings.Format("Dashboard.ReauthActionA11y", display, actionLabel, account.Label)

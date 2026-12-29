@@ -5,7 +5,8 @@ extension AccountProviderRuntime {
         guard (200..<300).contains(usage.statusCode) else { return nil }
         guard codexResetCreditsRead.isDue(at: now()) else { return codexResetCreditsRead.value }
         do {
-            let response = try await CodexUsageClient(http: http).fetchResetCredits(accessToken: accessToken, accountID: accountID)
+            let response = try await CodexUsageClient(http: http).fetchResetCredits(
+                accessToken: accessToken, accountID: accountID)
             codexResetCreditsRead.record((200..<300).contains(response.statusCode) ? response : nil, at: now())
         } catch {
             AppLog.warn(

@@ -32,6 +32,8 @@ public sealed class MiniWidgetForm : Form
     internal bool IsAlertVisible => alert.Visible;
     internal bool IsFlyoutVisible => flyout.Visible;
     internal bool IsFlyoutKeyboardFocused => flyout.HasKeyboardFocus;
+    internal bool IsLeaveTimerEnabled => leave.Enabled;
+    internal bool IsHoverTimerEnabled => hover.Enabled;
     internal Rectangle FlyoutBounds => flyout.Bounds;
     internal MiniFlyoutView FlyoutView => flyout.View;
     internal int WidgetCreateParamsExStyle => CreateParams.ExStyle;
@@ -68,7 +70,7 @@ public sealed class MiniWidgetForm : Form
         flyout.RefreshRequested += () => RefreshRequested?.Invoke();
         flyout.CloseRequested += CloseFlyoutFromKeyboard;
         flyout.ContentChanged += () => { if (flyout.Visible) PositionFlyout(); };
-        flyout.VisibleChanged += (_, _) => { if (flyout.Visible) leave.Start(); else leave.Stop(); };
+        flyout.VisibleChanged += (_, _) => { if (flyout.Visible && !flyout.HasKeyboardFocus) leave.Start(); else leave.Stop(); };
         view.PressStarted += BeginDrag;
         view.CollapseRequested += ToggleCollapsed;
         view.FlyoutRequested += () => ShowFlyout(focus: true);
@@ -78,8 +80,8 @@ public sealed class MiniWidgetForm : Form
             flyout.Hide();
             return true;
         };
-        view.HoverStarted += () => { if (!flyout.Visible && DateTime.UtcNow >= suppressHoverUntil) { hover.Stop(); hover.Start(); } };
-        hover.Tick += (_, _) => { hover.Stop(); if (Bounds.Contains(Cursor.Position)) ShowFlyout(); };
+        view.HoverStarted += () => { if (Visible && !IsDisposed && !flyout.Visible && DateTime.UtcNow >= suppressHoverUntil) { hover.Stop(); hover.Start(); } };
+        hover.Tick += (_, _) => { hover.Stop(); if (Visible && !IsDisposed && Bounds.Contains(Cursor.Position)) ShowFlyout(); };
         leave.Tick += (_, _) => OnLeaveTick();
         menuSignature = MenuSignature(store.State.Display);
         view.ContextMenu = BuildMenu();
@@ -92,7 +94,7 @@ public sealed class MiniWidgetForm : Form
     private void OnLeaveTick()
     {
         if (!flyout.Visible) { leave.Stop(); return; }
-        if (flyout.HasKeyboardFocus) return;
+        if (flyout.HasKeyboardFocus) { leave.Stop(); return; }
         if (!Bounds.Contains(Cursor.Position) && !flyout.Bounds.Contains(Cursor.Position))
         {
             flyout.Hide();
@@ -383,11 +385,16 @@ public sealed class MiniWidgetForm : Form
     {
         base.WndProc(ref m);
         if (m.Msg != 0x0216 || m.LParam == IntPtr.Zero) return; // WM_MOVING
-        var edges = new int[4];
-        System.Runtime.InteropServices.Marshal.Copy(m.LParam, edges, 0, 4);
-        var bounds = Rectangle.FromLTRB(edges[0], edges[1], edges[2], edges[3]);
+        var left = System.Runtime.InteropServices.Marshal.ReadInt32(m.LParam, 0);
+        var top = System.Runtime.InteropServices.Marshal.ReadInt32(m.LParam, 4);
+        var right = System.Runtime.InteropServices.Marshal.ReadInt32(m.LParam, 8);
+        var bottom = System.Runtime.InteropServices.Marshal.ReadInt32(m.LParam, 12);
+        var bounds = Rectangle.FromLTRB(left, top, right, bottom);
         var snapped = SnapBounds(bounds, Screen.FromRectangle(bounds).WorkingArea, DeviceDpi / 96d, store.State.Display.MiniCollapsed);
-        System.Runtime.InteropServices.Marshal.Copy(new[] { snapped.Left, snapped.Top, snapped.Right, snapped.Bottom }, 0, m.LParam, 4);
+        System.Runtime.InteropServices.Marshal.WriteInt32(m.LParam, 0, snapped.Left);
+        System.Runtime.InteropServices.Marshal.WriteInt32(m.LParam, 4, snapped.Top);
+        System.Runtime.InteropServices.Marshal.WriteInt32(m.LParam, 8, snapped.Right);
+        System.Runtime.InteropServices.Marshal.WriteInt32(m.LParam, 12, snapped.Bottom);
         m.Result = (IntPtr)1;
     }
 
@@ -435,13 +442,15 @@ public sealed class MiniWidgetForm : Form
         {
             flyout.Show();
             flyout.FocusContent();
+            leave.Stop();
         }
         else
         {
             flyout.ClearKeyboardFocus();
-            flyout.Show();
+            if (!flyout.Visible) flyout.Show();
+            if (flyout.ContainsFocus) flyout.ClearKeyboardFocus();
+            leave.Start();
         }
-        leave.Start();
     }
 
     // A low-usage or quota-reset alert that grows out of the widget, in the widget's own look. Gives way to the hover flyout.
@@ -488,6 +497,9 @@ public sealed class MiniWidgetForm : Form
         base.OnVisibleChanged(e);
         if (!Visible)
         {
+            hover.Stop();
+            leave.Stop();
+            flyout.Hide();
             ClearAlertQueue();
             alert.Hide();
         }
@@ -603,7 +615,13 @@ public sealed class MiniWidgetForm : Form
             host.Focus();
             content.FocusFirst();
         }
-        public void ClearKeyboardFocus() => keyboardFocusActive = false;
+        public void ClearKeyboardFocus()
+        {
+            keyboardFocusActive = false;
+            ActiveControl = null;
+            System.Windows.Input.Keyboard.ClearFocus();
+            _ = WindowsIntegration.SetFocus(IntPtr.Zero);
+        }
         public void HandleDeactivate()
         {
             var wasFocused = HasKeyboardFocus;

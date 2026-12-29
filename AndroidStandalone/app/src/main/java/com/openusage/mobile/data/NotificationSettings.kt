@@ -1,6 +1,7 @@
 package com.openusage.mobile.data
 
 import android.content.Context
+import androidx.core.content.edit
 import com.openusage.mobile.core.QuotaAlerts
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,7 +18,9 @@ data class NotificationSettings(
 )
 
 /** Persists [NotificationSettings] in the app's private preferences. */
-class NotificationSettingsStore(context: Context) {
+class NotificationSettingsStore(
+    context: Context,
+) {
     private val prefs = context.getSharedPreferences("notification_settings", Context.MODE_PRIVATE)
     private val state = MutableStateFlow(load())
     val settings: StateFlow<NotificationSettings> = state.asStateFlow()
@@ -26,21 +29,23 @@ class NotificationSettingsStore(context: Context) {
 
     fun update(change: (NotificationSettings) -> NotificationSettings) {
         val next = change(state.value)
-        prefs.edit()
-            .putBoolean(ENABLED, next.enabled)
-            .putBoolean(FIVE_HOUR, next.fiveHour)
-            .putBoolean(WEEKLY, next.weekly)
-            .putStringSet(THRESHOLDS, next.thresholds.map(Int::toString).toSet())
-            .putBoolean(RENEWAL_48, next.renewal48h)
-            .putBoolean(RENEWAL_24, next.renewal24h)
-            .apply()
+        prefs.edit {
+            putBoolean(ENABLED, next.enabled)
+            putBoolean(FIVE_HOUR, next.fiveHour)
+            putBoolean(WEEKLY, next.weekly)
+            putStringSet(THRESHOLDS, next.thresholds.map(Int::toString).toSet())
+            putBoolean(RENEWAL_48, next.renewal48h)
+            putBoolean(RENEWAL_24, next.renewal24h)
+        }
         state.value = next
     }
 
     /** The automatic permission prompt is shown once per install; Settings can ask again. */
     var permissionPromptShown: Boolean
         get() = prefs.getBoolean(PROMPT_SHOWN, false)
-        set(value) { prefs.edit().putBoolean(PROMPT_SHOWN, value).apply() }
+        set(value) {
+            prefs.edit { putBoolean(PROMPT_SHOWN, value) }
+        }
 
     private fun load(): NotificationSettings {
         val defaults = NotificationSettings()
@@ -48,9 +53,13 @@ class NotificationSettingsStore(context: Context) {
             enabled = prefs.getBoolean(ENABLED, defaults.enabled),
             fiveHour = prefs.getBoolean(FIVE_HOUR, defaults.fiveHour),
             weekly = prefs.getBoolean(WEEKLY, defaults.weekly),
-            thresholds = prefs.getStringSet(THRESHOLDS, null)
-                ?.mapNotNull(String::toIntOrNull)?.filter { it in QuotaAlerts.thresholds }?.toSet()
-                ?: defaults.thresholds,
+            thresholds =
+                prefs
+                    .getStringSet(THRESHOLDS, null)
+                    ?.mapNotNull(String::toIntOrNull)
+                    ?.filter { it in QuotaAlerts.thresholds }
+                    ?.toSet()
+                    ?: defaults.thresholds,
             renewal48h = prefs.getBoolean(RENEWAL_48, defaults.renewal48h),
             renewal24h = prefs.getBoolean(RENEWAL_24, defaults.renewal24h),
         )

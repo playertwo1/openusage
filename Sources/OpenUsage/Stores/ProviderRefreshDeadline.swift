@@ -13,18 +13,23 @@ import os
 /// cancellation-aware). What the deadline guarantees is that the *store* stops waiting.
 @MainActor
 enum ProviderRefreshDeadline {
-    static func refresh(_ provider: ProviderRuntime, timeout: TimeInterval) async -> Result<ProviderSnapshot, RefreshFailure> {
+    static func refresh(_ provider: ProviderRuntime, timeout: TimeInterval) async -> Result<
+        ProviderSnapshot, RefreshFailure
+    > {
         let work = Task { @MainActor in
             await provider.refresh()
         }
         let claim = ContinuationClaim()
         return await withTaskCancellationHandler {
-            await withCheckedContinuation { (continuation: CheckedContinuation<Result<ProviderSnapshot, RefreshFailure>, Never>) in
+            await withCheckedContinuation {
+                (continuation: CheckedContinuation<Result<ProviderSnapshot, RefreshFailure>, Never>) in
                 let deadline = Task.detached {
                     try? await Task.sleep(for: .seconds(timeout))
                     guard !Task.isCancelled, claim.claim() else { return }
                     work.cancel()
-                    continuation.resume(returning: .failure(RefreshFailure(message: "Refresh timed out after \(Int(timeout))s", kind: .refused)))
+                    continuation.resume(
+                        returning: .failure(
+                            RefreshFailure(message: "Refresh timed out after \(Int(timeout))s", kind: .refused)))
                 }
                 Task { @MainActor in
                     let result = await work.value

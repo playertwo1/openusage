@@ -25,7 +25,8 @@ struct DashboardView: View {
 
     var body: some View {
         @Bindable var popover = popover
-        return modeBody
+        return
+            modeBody
             .environment(\.isPopoverVisible, popover.popoverShown)
             .frame(width: PanelMetrics.width)
             .frame(maxHeight: .infinity, alignment: .top)
@@ -94,7 +95,8 @@ struct DashboardView: View {
                 animatedSlideID = id
                 let destination = popover.screen
                 Task { @MainActor in
-                    let coTarget: CGFloat? = heightTarget(for: destination)
+                    let coTarget: CGFloat? =
+                        heightTarget(for: destination)
                         ?? (animatedHeight > 0 ? animatedHeight : nil)
                     if coTarget != nil { didEstablishHeight = true }
                     withAnimation(Motion.spring, completionCriteria: .removed) {
@@ -164,11 +166,13 @@ struct DashboardView: View {
                 screenView(.settings, includeChrome: Self.settingsChromeIsVisible(pages: pages))
                     .frame(width: PanelMetrics.width)
                     .frame(maxHeight: .infinity, alignment: .top)
-                    .offset(x: Self.settingsOverlayOffset(
-                        pages: pages,
-                        slideOffset: pagerOffset,
-                        pageWidth: PanelMetrics.width
-                    ))
+                    .offset(
+                        x: Self.settingsOverlayOffset(
+                            pages: pages,
+                            slideOffset: pagerOffset,
+                            pageWidth: PanelMetrics.width
+                        )
+                    )
                     .allowsHitTesting(popover.screen == .settings)
                     .disabled(Self.isSettingsOverlayDisabled(pages: pages))
                     .accessibilityHidden(popover.screen != .settings)

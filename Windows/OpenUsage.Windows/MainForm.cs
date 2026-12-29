@@ -19,9 +19,11 @@ public sealed class MainForm : Form
     private readonly LimitsCacheWriter limitsCache = new();
     private readonly AccountRefreshCoordinator refreshCoordinator;
     private readonly CoalescedRenderScheduler renderScheduler;
+    private static readonly TimeSpan DefaultInstallerExitTimeout = TimeSpan.FromSeconds(30);
     private readonly WindowsUpdateService updateService;
     private readonly bool ownsUpdateService;
     private readonly bool isInstalledCopy;
+    private readonly TimeSpan installerExitTimeout;
     private readonly ShellView shell;
     private DashboardView dashboard => shell.Dashboard;
     private DashboardView accounts => shell.Accounts;
@@ -67,6 +69,8 @@ public sealed class MainForm : Form
     internal Icon? CurrentTrayIcon => tray.Icon;
     internal MiniWidgetForm? MiniWidget => mini;
     internal ConcurrentDictionary<Guid, AccountStatus> Statuses => statuses;
+    internal UpdateUiState UpdateUiState => updateUiState;
+    internal ShellView Shell => shell;
 
     public MainForm(
         AccountStore store,
@@ -74,6 +78,7 @@ public sealed class MainForm : Form
         bool background = false,
         WindowsUpdateService? updateService = null,
         bool? isInstalledCopy = null,
+        TimeSpan? installerExitTimeout = null,
         Func<DateTimeOffset>? clock = null,
         Func<AdaptiveRefreshPolicy.PowerState>? powerStateProvider = null)
     {
@@ -83,6 +88,7 @@ public sealed class MainForm : Form
         this.updateService = updateService ?? new WindowsUpdateService();
         ownsUpdateService = updateService is null;
         this.isInstalledCopy = isInstalledCopy ?? WindowsIntegration.IsInstalledViaInnoSetup();
+        this.installerExitTimeout = installerExitTimeout ?? DefaultInstallerExitTimeout;
         updateUiState = new UpdateUiState(UpdateUiStatus.Idle, this.updateService.CurrentVersion, this.isInstalledCopy);
         activeRefreshInterval = store.State.Display.RefreshInterval;
         activeEffectiveRefreshInterval = CurrentEffectiveRefreshInterval();
@@ -194,7 +200,7 @@ public sealed class MainForm : Form
             if (!exiting && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); }
             else { AppLog.Event($"Exit reason={e.CloseReason} requested={exiting}"); lifetime.Cancel(); }
         };
-        Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+        PresentationTheme.SystemThemeChanged += OnSystemThemeChanged;
         Microsoft.Win32.SystemEvents.PowerModeChanged += OnPowerModeChanged;
         Render();
     }
@@ -493,7 +499,7 @@ public sealed class MainForm : Form
             trayMenu.Items.Add(AppStrings.Get("Main.Tray.CheckForUpdates", display), null, (_, _) =>
             {
                 ShowPanel();
-                shell.Navigate("Settings");
+                shell.Navigate("Settings", SettingsTab.Updates);
                 _ = CheckForUpdatesAsync(manual: true);
             });
             trayMenu.Items.Add(AppStrings.Get(display.MiniWidget ? "Main.Tray.HideMini" : "Main.Tray.ShowMini", display), null, (_, _) => ToggleMini());
@@ -641,29 +647,41 @@ public sealed class MainForm : Form
         trayIconSignature = null;
         mini?.InvalidateSignatures();
     }
-    private void OnUserPreferenceChanged(object? sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
+    private int pendingThemeRefresh;
+
+    private void OnSystemThemeChanged()
     {
-        PresentationTheme.InvalidateSystemThemeCache();
-        TrayIconRenderer.InvalidateThemeCache();
         if (IsDisposed) return;
-        InvalidateSignatures();
-        if (!IsHandleCreated) { pendingRender = true; return; }
-        BeginInvoke(() =>
+        if (!IsHandleCreated)
         {
-            if (IsDisposed) return;
-            InvalidateSignatures();
-            if (Visible)
-            {
-                shell.Render(statuses, refreshing, statusText);
-                ApplyAppearance();
-            }
-            else
-            {
-                pendingRender = true;
-            }
-            SyncMini();
-            UpdateTrayIcon();
-        });
+            Volatile.Write(ref pendingThemeRefresh, 1);
+            return;
+        }
+        try
+        {
+            BeginInvoke(ApplySystemThemeRefresh);
+        }
+        catch (ObjectDisposedException) { }
+        catch (InvalidOperationException) { }
+    }
+
+    private void ApplySystemThemeRefresh()
+    {
+        if (IsDisposed) return;
+        Volatile.Write(ref pendingThemeRefresh, 0);
+        TrayIconRenderer.InvalidateThemeCache();
+        InvalidateSignatures();
+        if (Visible)
+        {
+            shell.Render(statuses, refreshing, statusText);
+            ApplyAppearance();
+        }
+        else
+        {
+            pendingRender = true;
+        }
+        SyncMini();
+        UpdateTrayIcon();
     }
     protected override void OnDpiChanged(DpiChangedEventArgs e)
     {
@@ -689,6 +707,8 @@ public sealed class MainForm : Form
         hotkeyRegistered = WindowsIntegration.RegisterHotKey(Handle, 1, 0x4003, (uint)Keys.U);
         statusText = IdleStatusText();
         WindowsIntegration.RoundWindow(Handle);
+        if (Interlocked.Exchange(ref pendingThemeRefresh, 0) != 0)
+            ApplySystemThemeRefresh();
     }
     protected override void WndProc(ref Message m)
     {
@@ -1005,6 +1025,7 @@ public sealed class MainForm : Form
                 release,
                 stage =>
                 {
+                    if (IsDisposed || lifetime.IsCancellationRequested) return;
                     var uiStage = stage switch
                     {
                         UpdateInstallStage.DownloadingChecksums => UpdateUiStatus.DownloadingChecksums,
@@ -1018,15 +1039,48 @@ public sealed class MainForm : Form
 
             if (IsDisposed || lifetime.IsCancellationRequested) return;
 
-            var finalStatus = result.Kind switch
+            if (result.Kind != UpdateInstallKind.Launched)
             {
-                UpdateInstallKind.Launched => UpdateUiStatus.LaunchingInstaller,
-                UpdateInstallKind.ChecksumMismatch => UpdateUiStatus.ChecksumMismatch,
-                UpdateInstallKind.MissingChecksum => UpdateUiStatus.MissingChecksum,
-                UpdateInstallKind.LaunchFailed => UpdateUiStatus.LaunchFailed,
-                _ => UpdateUiStatus.Error
-            };
-            PublishUpdateState(new UpdateUiState(finalStatus, updateService.CurrentVersion, isInstalledCopy, release));
+                var finalStatus = result.Kind switch
+                {
+                    UpdateInstallKind.ChecksumMismatch => UpdateUiStatus.ChecksumMismatch,
+                    UpdateInstallKind.MissingChecksum => UpdateUiStatus.MissingChecksum,
+                    UpdateInstallKind.LaunchFailed => UpdateUiStatus.LaunchFailed,
+                    _ => UpdateUiStatus.Error
+                };
+                PublishUpdateState(new UpdateUiState(finalStatus, updateService.CurrentVersion, isInstalledCopy, release));
+                return;
+            }
+
+            PublishUpdateState(new UpdateUiState(UpdateUiStatus.LaunchingInstaller, updateService.CurrentVersion, isInstalledCopy, release));
+            if (result.InstallerExitTask is not { } exitTask)
+                return;
+
+            try
+            {
+                var exitCode = await exitTask.WaitAsync(installerExitTimeout, lifetime.Token);
+                if (IsDisposed || lifetime.IsCancellationRequested) return;
+                AppLog.Event($"UpdateInstallerExited tag={release.TagName} code={exitCode}");
+                var recoveredStatus = exitCode == 0 ? UpdateUiStatus.UpdateAvailable : UpdateUiStatus.LaunchFailed;
+                PublishUpdateState(new UpdateUiState(recoveredStatus, updateService.CurrentVersion, isInstalledCopy, release));
+            }
+            catch (TimeoutException)
+            {
+                ObserveInstallerExitFault(exitTask);
+                if (IsDisposed || lifetime.IsCancellationRequested) return;
+                AppLog.Event($"UpdateInstallerTimedOut tag={release.TagName}");
+                PublishUpdateState(new UpdateUiState(UpdateUiStatus.LaunchFailed, updateService.CurrentVersion, isInstalledCopy, release));
+            }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested)
+            {
+                return;
+            }
+            catch (Exception error)
+            {
+                AppLog.Error("UpdateInstallerExit", error);
+                if (!IsDisposed && !lifetime.IsCancellationRequested)
+                    PublishUpdateState(new UpdateUiState(UpdateUiStatus.LaunchFailed, updateService.CurrentVersion, isInstalledCopy, release));
+            }
         }
         catch (OperationCanceledException) { }
         catch (Exception error)
@@ -1039,6 +1093,19 @@ public sealed class MainForm : Form
         {
             installingUpdate = false;
         }
+    }
+
+    private static void ObserveInstallerExitFault(Task<int> exitTask)
+    {
+        _ = exitTask.ContinueWith(
+            static task =>
+            {
+                if (task.IsFaulted && task.Exception is { } error)
+                    AppLog.Error("UpdateInstallerExit", error.GetBaseException());
+            },
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
     }
 
     private void OpenUpdateReleasePage(string url)
@@ -1057,10 +1124,12 @@ public sealed class MainForm : Form
 
     private void PublishUpdateState(UpdateUiState next)
     {
-        updateUiState = next;
         if (IsDisposed) return;
+        updateUiState = next;
         if (InvokeRequired && IsHandleCreated)
             BeginInvoke(() => { if (!IsDisposed) shell.SetUpdateState(next); });
+        else if (!shell.Dispatcher.CheckAccess())
+            shell.Dispatcher.BeginInvoke(() => { if (!IsDisposed) shell.SetUpdateState(next); });
         else
             shell.SetUpdateState(next);
     }
@@ -1073,7 +1142,7 @@ public sealed class MainForm : Form
     {
         if (disposing)
         {
-            Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
+            PresentationTheme.SystemThemeChanged -= OnSystemThemeChanged;
             Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerModeChanged;
             renderScheduler.Dispose();
             companionBridge.Dispose();

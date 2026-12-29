@@ -9,11 +9,12 @@ extension View {
         reduceAnimations: Bool,
         @ViewBuilder content: @escaping () -> PopoverContent
     ) -> some View {
-        modifier(MotionAwareHoverPopoverModifier(
-            isPresented: isPresented,
-            reduceAnimations: reduceAnimations,
-            popoverContent: content
-        ))
+        modifier(
+            MotionAwareHoverPopoverModifier(
+                isPresented: isPresented,
+                reduceAnimations: reduceAnimations,
+                popoverContent: content
+            ))
     }
 }
 

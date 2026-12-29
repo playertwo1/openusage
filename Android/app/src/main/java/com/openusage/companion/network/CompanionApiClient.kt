@@ -1,5 +1,6 @@
 package com.openusage.companion.network
 
+import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -22,6 +23,14 @@ interface CompanionTransport {
         bearerToken: String? = null,
         jsonBody: String? = null,
     ): HttpResponseData
+
+    fun execute(
+        method: String,
+        url: String,
+        bearerToken: String? = null,
+        jsonBody: String? = null,
+        cancellation: CompanionCallCancellation?,
+    ): HttpResponseData = execute(method, url, bearerToken, jsonBody)
 }
 
 /**
@@ -33,41 +42,54 @@ class StrictHttpsTransport(
     private val readTimeoutMs: Int = 8_000,
     private val allowLoopbackHttpForTests: Boolean = false,
 ) : CompanionTransport {
+    override fun execute(
+        method: String,
+        url: String,
+        bearerToken: String?,
+        jsonBody: String?,
+    ): HttpResponseData = execute(method, url, bearerToken, jsonBody, cancellation = null)
 
     override fun execute(
         method: String,
         url: String,
         bearerToken: String?,
         jsonBody: String?,
+        cancellation: CompanionCallCancellation?,
     ): HttpResponseData {
+        cancellation?.throwIfCancelled()
         val parsed = URI(url)
         val isHttps = parsed.scheme.equals("https", ignoreCase = true)
-        val isTestLoopback = allowLoopbackHttpForTests &&
-            parsed.scheme.equals("http", ignoreCase = true) &&
-            (parsed.host == "127.0.0.1" || parsed.host == "localhost")
+        val isTestLoopback =
+            allowLoopbackHttpForTests &&
+                parsed.scheme.equals("http", ignoreCase = true) &&
+                (parsed.host == "127.0.0.1" || parsed.host == "localhost")
         require(isHttps || isTestLoopback) { "Apenas HTTPS é permitido." }
 
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            if (this is HttpsURLConnection) {
-                // Keep default system SSLSocketFactory and HostnameVerifier.
+        val conn =
+            (URL(url).openConnection() as HttpURLConnection).apply {
+                if (this is HttpsURLConnection) {
+                    // Keep default system SSLSocketFactory and HostnameVerifier.
+                }
+                requestMethod = method
+                instanceFollowRedirects = false
+                useCaches = false
+                connectTimeout = connectTimeoutMs
+                readTimeout = readTimeoutMs
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("Cache-Control", "no-store")
+                if (bearerToken != null) {
+                    setRequestProperty("Authorization", "Bearer $bearerToken")
+                }
+                if (jsonBody != null) {
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                }
             }
-            requestMethod = method
-            instanceFollowRedirects = false
-            useCaches = false
-            connectTimeout = connectTimeoutMs
-            readTimeout = readTimeoutMs
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("Cache-Control", "no-store")
-            if (bearerToken != null) {
-                setRequestProperty("Authorization", "Bearer $bearerToken")
-            }
-            if (jsonBody != null) {
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=utf-8")
-            }
-        }
 
+        val unregister = cancellation?.onCancel { runCatching { conn.disconnect() } }
+        var keepAlive = false
         try {
+            cancellation?.throwIfCancelled()
             if (jsonBody != null) {
                 conn.outputStream.use { out ->
                     out.write(jsonBody.toByteArray(Charsets.UTF_8))
@@ -79,9 +101,21 @@ class StrictHttpsTransport(
             }
             val stream: InputStream? = if (code in 200..299) conn.inputStream else conn.errorStream
             val body = stream?.use { readCappedUtf8(it) }.orEmpty()
+            cancellation?.throwIfCancelled()
+            keepAlive = true
             return HttpResponseData(code, body, redirected = false)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (cancellation?.isCancelled == true) {
+                throw CancellationException("HTTPS request cancelled", e)
+            }
+            throw e
         } finally {
-            conn.disconnect()
+            unregister?.invoke()
+            if (!keepAlive) {
+                runCatching { conn.disconnect() }
+            }
         }
     }
 
@@ -109,15 +143,28 @@ class StrictHttpsTransport(
 }
 
 sealed interface PairResult {
-    data class Success(val token: String, val hostId: String = "") : PairResult
-    data class Failed(val message: String) : PairResult
+    data class Success(
+        val token: String,
+        val hostId: String = "",
+    ) : PairResult
+
+    data class Failed(
+        val message: String,
+    ) : PairResult
 }
 
 sealed interface RemoteSnapshotResult {
-    data class Success(val rawJson: String) : RemoteSnapshotResult
+    data class Success(
+        val rawJson: String,
+    ) : RemoteSnapshotResult
+
     data object Unauthorized : RemoteSnapshotResult
+
     data object WarmingUp : RemoteSnapshotResult
-    data class Error(val message: String) : RemoteSnapshotResult
+
+    data class Error(
+        val message: String,
+    ) : RemoteSnapshotResult
 }
 
 data class PairingQrPayload(
@@ -126,15 +173,19 @@ data class PairingQrPayload(
 )
 
 object PairingQrParser {
-    fun parse(rawText: String, validateHost: (String) -> String?): PairingQrPayload? {
+    fun parse(
+        rawText: String,
+        validateHost: (String) -> String?,
+    ): PairingQrPayload? {
         val text = rawText.trim()
         if (text.isEmpty() || text.length > 1024) return null
 
-        val (rawHost, rawCode) = when {
-            text.startsWith("openusage://", ignoreCase = true) -> parseUriPayload(text)
-            text.startsWith("{") -> parseJsonPayload(text)
-            else -> null
-        } ?: return null
+        val (rawHost, rawCode) =
+            when {
+                text.startsWith("openusage://", ignoreCase = true) -> parseUriPayload(text)
+                text.startsWith("{") -> parseJsonPayload(text)
+                else -> null
+            } ?: return null
 
         val host = validateHost(rawHost) ?: return null
         val code = rawCode.trim()
@@ -142,19 +193,25 @@ object PairingQrParser {
         return PairingQrPayload(hostUrl = host, code = code)
     }
 
-    fun isValidPairingCode(code: String): Boolean =
-        code.length in 4..32 && code.all { it.isLetterOrDigit() || it == '-' }
+    fun isValidPairingCode(code: String): Boolean = code.length in 4..32 && code.all { it.isLetterOrDigit() || it == '-' }
 
     private fun parseUriPayload(rawUri: String): Pair<String, String>? {
         val uri = runCatching { URI(rawUri) }.getOrNull() ?: return null
         if (!uri.scheme.equals("openusage", ignoreCase = true) || !uri.host.equals("pair", ignoreCase = true)) {
             return null
         }
-        val params = uri.rawQuery.orEmpty().split('&').mapNotNull { part ->
-            val eq = part.indexOf('=')
-            if (eq <= 0) null
-            else URLDecoder.decode(part.substring(0, eq), "UTF-8") to URLDecoder.decode(part.substring(eq + 1), "UTF-8")
-        }.toMap()
+        val params =
+            uri.rawQuery
+                .orEmpty()
+                .split('&')
+                .mapNotNull { part ->
+                    val eq = part.indexOf('=')
+                    if (eq <= 0) {
+                        null
+                    } else {
+                        URLDecoder.decode(part.substring(0, eq), "UTF-8") to URLDecoder.decode(part.substring(eq + 1), "UTF-8")
+                    }
+                }.toMap()
         val host = params["host"] ?: return null
         val code = params["code"] ?: return null
         return host to code
@@ -183,15 +240,19 @@ class CompanionApiClient(
         return normalized
     }
 
-    fun pair(hostUrl: String, code: String): PairResult {
+    fun pair(
+        hostUrl: String,
+        code: String,
+    ): PairResult {
         val payload = JSONObject().put("code", code.trim()).toString()
-        val response = try {
-            transport.execute("POST", "$hostUrl/companion/v1/pair", jsonBody = payload)
-        } catch (_: StrictHttpsTransport.PayloadTooLargeException) {
-            return PairResult.Failed("Resposta do PC excedeu 256 KiB.")
-        } catch (_: Exception) {
-            return PairResult.Failed("Não foi possível alcançar o PC pela rede Tailscale.")
-        }
+        val response =
+            try {
+                transport.execute("POST", "$hostUrl/companion/v1/pair", jsonBody = payload)
+            } catch (_: StrictHttpsTransport.PayloadTooLargeException) {
+                return PairResult.Failed("Resposta do PC excedeu 256 KiB.")
+            } catch (_: Exception) {
+                return PairResult.Failed("Não foi possível alcançar o PC pela rede Tailscale.")
+            }
 
         if (response.redirected) {
             return PairResult.Failed("Redirecionamento bloqueado por segurança.")
@@ -214,14 +275,21 @@ class CompanionApiClient(
         }
     }
 
-    fun fetchSnapshot(hostUrl: String, token: String): RemoteSnapshotResult {
-        val response = try {
-            transport.execute("GET", "$hostUrl/companion/v1/snapshot", bearerToken = token)
-        } catch (_: StrictHttpsTransport.PayloadTooLargeException) {
-            return RemoteSnapshotResult.Error("Resposta acima de 256 KiB.")
-        } catch (_: Exception) {
-            return RemoteSnapshotResult.Error("PC indisponível na rede Tailscale.")
-        }
+    fun fetchSnapshot(
+        hostUrl: String,
+        token: String,
+        cancellation: CompanionCallCancellation? = null,
+    ): RemoteSnapshotResult {
+        val response =
+            try {
+                transport.execute("GET", "$hostUrl/companion/v1/snapshot", bearerToken = token, cancellation = cancellation)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: StrictHttpsTransport.PayloadTooLargeException) {
+                return RemoteSnapshotResult.Error("Resposta acima de 256 KiB.")
+            } catch (_: Exception) {
+                return RemoteSnapshotResult.Error("PC indisponível na rede Tailscale.")
+            }
 
         if (response.redirected) {
             return RemoteSnapshotResult.Error("Redirecionamento bloqueado.")

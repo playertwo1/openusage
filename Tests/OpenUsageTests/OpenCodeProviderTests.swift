@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import OpenUsage
 
 @MainActor
@@ -21,7 +22,8 @@ final class OpenCodeProviderTests: XCTestCase {
         let account = Account(kind: .opencodeGo, label: "OpenCode")
         let vault = InMemoryCredentialVault()
         try vault.save(.apiKey("key"), for: account.id)
-        let body = #"{"usage":{"rolling":{"percent":12,"resetsAt":"2026-07-12T13:30:00Z"},"weekly":{"percent":8,"resetsAt":"2026-07-13T00:00:00Z"},"monthly":{"percent":40,"resetsAt":"2026-08-04T11:18:32Z"}}}"#
+        let body =
+            #"{"usage":{"rolling":{"percent":12,"resetsAt":"2026-07-12T13:30:00Z"},"weekly":{"percent":8,"resetsAt":"2026-07-13T00:00:00Z"},"monthly":{"percent":40,"resetsAt":"2026-08-04T11:18:32Z"}}}"#
         let http = RoutingHTTPClient { _ in HTTPResponse(statusCode: 200, headers: [:], body: Data(body.utf8)) }
         let runtime = AccountProviderRuntime(account: account, vault: vault, http: http)
 

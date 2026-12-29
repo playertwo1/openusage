@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import XCTest
+
 @testable import OpenUsage
 
 @MainActor
@@ -20,17 +21,24 @@ final class DashboardSectionTests: QuietWindowTestCase {
         let accountID: String
     }
 
-    private static let captionY = DashboardGrid.headerHeight + DashboardGrid.headerGap + DashboardGrid.cardPadding + DashboardGrid.captionHeight / 2
-    private static let firstRowY = DashboardGrid.headerHeight + DashboardGrid.headerGap + DashboardGrid.cardPadding
+    private static let captionY =
+        DashboardGrid.headerHeight + DashboardGrid.headerGap + DashboardGrid.cardPadding + DashboardGrid.captionHeight
+        / 2
+    private static let firstRowY =
+        DashboardGrid.headerHeight + DashboardGrid.headerGap + DashboardGrid.cardPadding
         + DashboardGrid.captionHeight + DashboardGrid.rowHeight / 2
     private static let nameX = DashboardGrid.cardPadding + DashboardGrid.inset + 10
-    private static let headerNameX = DashboardGrid.cardPadding + DashboardGrid.inset + DashboardGrid.iconSize + DashboardGrid.columnGap + 10
+    private static let headerNameX =
+        DashboardGrid.cardPadding + DashboardGrid.inset + DashboardGrid.iconSize + DashboardGrid.columnGap + 10
 
     private let lines: [DashboardLine] = ["Session", "Weekly", "Fable"].map { title in
         var data = WidgetData(title: title, kind: .percent, used: 30, limit: 100)
         data.resetsAt = Date().addingTimeInterval(86_400)
         data.periodDurationMs = 7 * 86_400 * 1000
-        return DashboardLine(descriptor: WidgetDescriptor(provider: Provider(id: "claude", kind: .claude), key: title, metricLabel: title, sample: data), data: data)
+        return DashboardLine(
+            descriptor: WidgetDescriptor(
+                provider: Provider(id: "claude", kind: .claude), key: title, metricLabel: title, sample: data),
+            data: data)
     }
 
     private let resets: DashboardLine = {
@@ -38,7 +46,10 @@ final class DashboardSectionTests: QuietWindowTestCase {
         data.values = [MetricValue(number: 2, kind: .count, label: "available")]
         data.showsResetExpiries = true
         data.expiriesAt = [Date().addingTimeInterval(3 * 86_400), Date().addingTimeInterval(20 * 86_400)]
-        return DashboardLine(descriptor: WidgetDescriptor(provider: Provider(id: "claude", kind: .claude), key: "resets", metricLabel: "Limit Resets", sample: data), data: data)
+        return DashboardLine(
+            descriptor: WidgetDescriptor(
+                provider: Provider(id: "claude", kind: .claude), key: "resets", metricLabel: "Limit Resets",
+                sample: data), data: data)
     }()
 
     private let work = Provider(id: "claude@2", kind: .claude, accountLabel: "Work")
@@ -55,27 +66,39 @@ final class DashboardSectionTests: QuietWindowTestCase {
         let height = hosted.host.fittingSize.height
         let atRest = try pixels(of: hosted.host)
         let resetsRowY = Self.firstRowY + 3 * DashboardGrid.rowHeight
-        let figureX = DashboardGrid.cardPadding + DashboardGrid.inset + DashboardGrid.labelWidth + DashboardGrid.columnGap + 12
+        let figureX =
+            DashboardGrid.cardPadding + DashboardGrid.inset + DashboardGrid.labelWidth + DashboardGrid.columnGap + 12
         let trailing = hosted.host.bounds.width - DashboardGrid.cardPadding - DashboardGrid.inset
 
-        for (name, point) in [("the name", CGPoint(x: Self.nameX, y: Self.captionY)),
-                              ("a row's label", CGPoint(x: Self.nameX, y: Self.firstRowY)),
-                              ("the resets row's label", CGPoint(x: Self.nameX, y: resetsRowY))] {
+        for (name, point) in [
+            ("the name", CGPoint(x: Self.nameX, y: Self.captionY)),
+            ("a row's label", CGPoint(x: Self.nameX, y: Self.firstRowY)),
+            ("the resets row's label", CGPoint(x: Self.nameX, y: resetsRowY)),
+        ] {
             try hover(point, hosted.window, hosted.host)
             XCTAssertTrue(opened().isEmpty, "hovering \(name) opens something")
             XCTAssertNil(HoverTooltips.visibleText, "hovering \(name) shows a tooltip")
-            XCTAssertEqual(try pixels(of: hosted.host), atRest, "\(name) under the pointer draws differently from at rest")
+            XCTAssertEqual(
+                try pixels(of: hosted.host), atRest, "\(name) under the pointer draws differently from at rest")
             try leave(hosted.window, hosted.host)
         }
 
         let session = lines[0].data
-        for (name, point, text) in [("the bar", CGPoint(x: hosted.host.bounds.width / 2, y: Self.firstRowY), session.paceTooltip()),
-                                    ("the value", CGPoint(x: trailing - DashboardGrid.resetWidth - DashboardGrid.columnGap - 10, y: Self.firstRowY), session.meterStyleTooltip),
-                                    ("the reset", CGPoint(x: trailing - 10, y: Self.firstRowY), session.resetTooltip())] {
+        for (name, point, text) in [
+            ("the bar", CGPoint(x: hosted.host.bounds.width / 2, y: Self.firstRowY), session.paceTooltip()),
+            (
+                "the value",
+                CGPoint(x: trailing - DashboardGrid.resetWidth - DashboardGrid.columnGap - 10, y: Self.firstRowY),
+                session.meterStyleTooltip
+            ),
+            ("the reset", CGPoint(x: trailing - 10, y: Self.firstRowY), session.resetTooltip()),
+        ] {
             try hover(point, hosted.window, hosted.host)
             XCTAssertEqual(opened().count, 1, "hovering \(name) opens no tooltip")
-            XCTAssertEqual(HoverTooltips.visibleText, try XCTUnwrap(text), "the tooltip on \(name) reads something else")
-            XCTAssertEqual(try pixels(of: hosted.host), atRest, "\(name) under the pointer draws differently from at rest")
+            XCTAssertEqual(
+                HoverTooltips.visibleText, try XCTUnwrap(text), "the tooltip on \(name) reads something else")
+            XCTAssertEqual(
+                try pixels(of: hosted.host), atRest, "\(name) under the pointer draws differently from at rest")
             try leave(hosted.window, hosted.host)
             XCTAssertTrue(opened().isEmpty, "the tooltip on \(name) stayed after the pointer left")
         }
@@ -102,7 +125,8 @@ final class DashboardSectionTests: QuietWindowTestCase {
         let shown = Set(NSApp.windows.filter(\.isVisible).map(ObjectIdentifier.init))
         func opened() -> [NSWindow] { NSApp.windows.filter { $0.isVisible && !shown.contains(ObjectIdentifier($0)) } }
         let resetsRowY = Self.firstRowY + 3 * DashboardGrid.rowHeight
-        let figureX = DashboardGrid.cardPadding + DashboardGrid.inset + DashboardGrid.labelWidth + DashboardGrid.columnGap + 12
+        let figureX =
+            DashboardGrid.cardPadding + DashboardGrid.inset + DashboardGrid.labelWidth + DashboardGrid.columnGap + 12
 
         try hover(CGPoint(x: figureX, y: resetsRowY), window, host)
         XCTAssertEqual(opened().count, 1, "hovering the resets count opens no popover")
@@ -134,7 +158,9 @@ final class DashboardSectionTests: QuietWindowTestCase {
         let captionFont = NSFont.systemFont(ofSize: DashboardGrid.planNSFont.pointSize, weight: .semibold)
         let nameEnd = Self.nameX - 10 + ("Work" as NSString).size(withAttributes: [.font: captionFont]).width
 
-        try hover(CGPoint(x: DashboardGrid.cardPadding + DashboardGrid.inset + DashboardGrid.iconSize / 2, y: headerMid), window, host)
+        try hover(
+            CGPoint(x: DashboardGrid.cardPadding + DashboardGrid.inset + DashboardGrid.iconSize / 2, y: headerMid),
+            window, host)
         XCTAssertTrue(opened().isEmpty, "hovering the logo opens something")
         XCTAssertNil(HoverTooltips.visibleText)
 
@@ -178,7 +204,8 @@ final class DashboardSectionTests: QuietWindowTestCase {
         XCTAssertEqual(log.resetFlips, 2, "a click on the second row's reset didn't flip the reset display")
         XCTAssertEqual(log.styleFlips, 1)
 
-        XCTAssertFalse(NSApp.windows.contains { $0.isVisible && !shown.contains(ObjectIdentifier($0)) }, "a click opened a window")
+        XCTAssertFalse(
+            NSApp.windows.contains { $0.isVisible && !shown.contains(ObjectIdentifier($0)) }, "a click opened a window")
         XCTAssertEqual(log.accountDrags + log.metricDrags, 0)
         XCTAssertNil(hosted.renaming.edit)
     }
@@ -189,15 +216,20 @@ final class DashboardSectionTests: QuietWindowTestCase {
         let shown = Set(NSApp.windows.filter(\.isVisible).map(ObjectIdentifier.init))
         let points = [
             CGPoint(x: Self.nameX, y: Self.captionY),
-            CGPoint(x: hosted.host.bounds.width - DashboardGrid.cardPadding - DashboardGrid.inset - 12, y: Self.captionY),
+            CGPoint(
+                x: hosted.host.bounds.width - DashboardGrid.cardPadding - DashboardGrid.inset - 12, y: Self.captionY),
             CGPoint(x: hosted.host.bounds.width / 2, y: Self.firstRowY),
         ]
         for point in points {
             send(.mouseMoved, at: point, hosted.window, hosted.host)
             send(.leftMouseDown, at: point, hosted.window, hosted.host)
             send(.leftMouseUp, at: point, hosted.window, hosted.host)
-            XCTAssertFalse(NSApp.windows.contains { $0.isVisible && !shown.contains(ObjectIdentifier($0)) }, "a click at \(point) opened a window")
-            send(.mouseMoved, at: CGPoint(x: hosted.host.bounds.width / 2, y: DashboardGrid.headerHeight / 2), hosted.window, hosted.host)
+            XCTAssertFalse(
+                NSApp.windows.contains { $0.isVisible && !shown.contains(ObjectIdentifier($0)) },
+                "a click at \(point) opened a window")
+            send(
+                .mouseMoved, at: CGPoint(x: hosted.host.bounds.width / 2, y: DashboardGrid.headerHeight / 2),
+                hosted.window, hosted.host)
             RunLoop.main.run(until: Date().addingTimeInterval(0.3))
         }
         XCTAssertEqual(log.accountDrags + log.metricDrags, 0)
@@ -254,7 +286,8 @@ final class DashboardSectionTests: QuietWindowTestCase {
 
         XCTAssertEqual(
             host.fittingSize.height,
-            DashboardGrid.headerHeight + DashboardGrid.headerGap + 2 * DashboardGrid.cardPadding + DashboardGrid.captionHeight + 3 * DashboardGrid.rowHeight,
+            DashboardGrid.headerHeight + DashboardGrid.headerGap + 2 * DashboardGrid.cardPadding
+                + DashboardGrid.captionHeight + 3 * DashboardGrid.rowHeight,
             accuracy: 1,
             "a header and a card of a caption over three rows"
         )
@@ -291,9 +324,12 @@ final class DashboardSectionTests: QuietWindowTestCase {
     }
 
     private func assertWholeNameSelected(_ name: String, in window: NSWindow, line: UInt = #line) throws {
-        let editor = try XCTUnwrap(window.firstResponder as? NSTextView, "the rename field doesn't take focus", line: line)
+        let editor = try XCTUnwrap(
+            window.firstResponder as? NSTextView, "the rename field doesn't take focus", line: line)
         XCTAssertEqual(editor.string, name, line: line)
-        XCTAssertEqual(editor.selectedRange(), NSRange(location: 0, length: (name as NSString).length), "the whole name isn't selected", line: line)
+        XCTAssertEqual(
+            editor.selectedRange(), NSRange(location: 0, length: (name as NSString).length),
+            "the whole name isn't selected", line: line)
     }
 
     func testDraggingTheNameDragsTheAccountAtOnce() {
@@ -326,14 +362,18 @@ final class DashboardSectionTests: QuietWindowTestCase {
 
     private func hostWithRenaming(log: Log, lines: [DashboardLine]? = nil) -> Hosted {
         let (renaming, provider) = storedAccount(label: "Personal")
-        let family = DashboardFamily(id: "claude", provider: provider, accounts: [account(provider, lines: lines), account(work)])
+        let family = DashboardFamily(
+            id: "claude", provider: provider, accounts: [account(provider, lines: lines), account(work)])
         let view = DashboardProviderSection(family: family) { account in
             VStack(alignment: .leading, spacing: 0) {
                 DashboardAccountCaption(account: account, plan: "Max 5x")
                     .highPriorityGesture(DragGesture(minimumDistance: 4).onChanged { _ in log.accountDrags += 1 })
                 ForEach(account.lines) { line in
-                    DashboardLiveRow(line: line, onToggleMeterStyle: { log.styleFlips += 1 }, onToggleResetDisplay: { log.resetFlips += 1 })
-                        .highPriorityGesture(DragGesture(minimumDistance: 4).onChanged { _ in log.metricDrags += 1 })
+                    DashboardLiveRow(
+                        line: line, onToggleMeterStyle: { log.styleFlips += 1 },
+                        onToggleResetDisplay: { log.resetFlips += 1 }
+                    )
+                    .highPriorityGesture(DragGesture(minimumDistance: 4).onChanged { _ in log.metricDrags += 1 })
                 }
             }
         }
@@ -342,7 +382,8 @@ final class DashboardSectionTests: QuietWindowTestCase {
     }
 
     private func hostView(_ content: some View, renaming: AccountRenameStore) -> (NSWindow, NSView) {
-        let view = content
+        let view =
+            content
             .frame(width: PanelMetrics.width - 2 * PanelMetrics.margin)
             .environment(renaming)
             .environment(\.colorScheme, .light)

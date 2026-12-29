@@ -168,8 +168,37 @@ try
         "Including Weekends Must Count All Seven Days Of Active Hours");
     var monBeforeWork = LocalTime(2026, 1, 5, 8); // Before Monday 09:00 -> 0 active hours elapsed
     var offHoursPace = WeeklyPace.From(new Metric("Weekly", 12, ResetsAt: monReset), [], monBeforeWork, weekdayDisplay)!;
-    Check(Math.Abs(offHoursPace.Projection - 12) < 0.01 && offHoursPace.RunOutHours is null,
-        "Sub-Hour Active Elapsed Time Must Return Projection Equal To Used And Null RunOutHours");
+    Check(Math.Abs(offHoursPace.Projection - 12) < 0.01 && offHoursPace.RunOutHours is null && offHoursPace.IsPendingWorkdayRate,
+        "Sub-Hour Active Elapsed Time Must Return Projection Equal To Used, Null RunOutHours, And IsPendingWorkdayRate");
+    Check(offHoursPace.FormatVerdict(weekdayDisplay) == "Waiting for work hours",
+        $"Pending Workday Rate Verdict Mismatch: {offHoursPace.FormatVerdict(weekdayDisplay)}");
+    Check(tueWork.IsWorkScheduleActive && !tueCalendar.IsWorkScheduleActive, "IsWorkScheduleActive Must Reflect Active Work Schedule");
+    Check(tueWork.ExpectedCurve.Count > 2 && tueWork.InactiveBands.Count > 0 && tueCalendar.InactiveBands.Count == 0,
+        "Work Schedule Pace Must Generate Stepped ExpectedCurve And InactiveBands");
+    Check(tueWork.ExpectedCurve[0].Day == 0 && Math.Abs(tueWork.ExpectedCurve[0].Percent) < 0.01
+        && Math.Abs(tueWork.ExpectedCurve[^1].Day - 7) < 0.01 && Math.Abs(tueWork.ExpectedCurve[^1].Percent - 100) < 0.01,
+        "Stepped ExpectedCurve Must Span 0..7 Days And 0..100%");
+    Check(tueWork.ProjectionCurve.Count >= 2 && Math.Abs(tueWork.ProjectionCurve[0].Day - (tueWork.ElapsedHours / 24d)) < 0.01,
+        "Work Schedule ProjectionCurve Must Start At Current Elapsed Day");
+    Check(WeeklyPace.FormatWorkScheduleBadge(weekdayDisplay) == "Mon–Fri · 09:00–17:00",
+        $"Weekday Badge Mismatch: {WeeklyPace.FormatWorkScheduleBadge(weekdayDisplay)}");
+    Check(WeeklyPace.FormatWorkScheduleBadge(allDaysDisplay) == "Daily · 09:00–17:00",
+        $"All-Days Badge Mismatch: {WeeklyPace.FormatWorkScheduleBadge(allDaysDisplay)}");
+    var ptWeekdayDisplay = new DisplayPreferences { Language = AppLanguage.PtBr, WorkScheduleEnabled = true, ExcludeWeekends = true, WorkStartHour = 9, WorkEndHour = 17 };
+    Check(WeeklyPace.FormatWorkScheduleBadge(ptWeekdayDisplay) == "Seg–Sex · 09:00–17:00",
+        $"pt-BR Weekday Badge Mismatch: {WeeklyPace.FormatWorkScheduleBadge(ptWeekdayDisplay)}");
+    Check(offHoursPace.FormatVerdict(ptWeekdayDisplay) == "Aguardando horário de trabalho",
+        $"pt-BR Pending Workday Rate Verdict Mismatch: {offHoursPace.FormatVerdict(ptWeekdayDisplay)}");
+
+    // Inline expected-pace tick position in Used vs Remaining modes, and suppression when Expected is out of bounds.
+    var usedPrefs = new DisplayPreferences { Usage = UsageDisplay.Used };
+    var remPrefs = new DisplayPreferences { Usage = UsageDisplay.Remaining };
+    Check(Math.Abs(MetricPresentation.PaceMarkerPosition(tueWork, usedPrefs)!.Value - 40) < 0.01,
+        "Used Mode Pace Marker Must Sit At Expected Percent");
+    Check(Math.Abs(MetricPresentation.PaceMarkerPosition(tueWork, remPrefs)!.Value - 60) < 0.01,
+        "Remaining Mode Pace Marker Must Sit At 100 - Expected Percent");
+    Check(MetricPresentation.PaceMarkerPosition(null, usedPrefs) is null, "Null Pace Must Not Produce A Pace Marker");
+    Check(MetricPresentation.PaceMarkerPosition(offHoursPace, usedPrefs) is null, "Zero Expected Pace Must Not Produce A Pace Marker");
     var satNoon = LocalTime(2026, 1, 10, 12); // After Friday 17:00 before Monday reset -> 0 active hours remaining
     var postWorkPace = WeeklyPace.From(new Metric("Weekly", 50, ResetsAt: monReset), [], satNoon, weekdayDisplay)!;
     Check(double.IsFinite(postWorkPace.PerDayLeft) && postWorkPace.PerDayLeft > 0,
@@ -267,6 +296,109 @@ try
     resetStore.Edit(s => { s.Hidden.Clear(); s.ResetNotifications = false; });
     Check(resetTracker.Evaluate(resetStore, resetProfile, new UsageSnapshot("Pro", [new("Session", 100, ResetsAt: resetWin2.AddHours(5))]), DateTimeOffset.UtcNow).Count == 0, "Opt-Out Depletion Must Not Emit");
     Check(resetTracker.Evaluate(resetStore, resetProfile, new UsageSnapshot("Pro", [new("Session", 0, ResetsAt: resetWin2.AddHours(10))]), DateTimeOffset.UtcNow).Count == 0, "Disabled ResetNotifications Must Suppress Reset Alert");
+
+    // Unused-quota pre-reset alerts: opt-in default, persistence, legacy accounts.dat compatibility, launch priming,
+    // 24h/1h staged alerts, <=50% suppression, session/usd/unknown exclusion, deduplication, 5m jitter, rollover re-arming,
+    // hidden-metric and paused-account suppression, and HideAccountNames masking.
+    var unusedStoreDir = Path.Combine(directory, "unused-quota-alerts");
+    var unusedStore = new AccountStore(unusedStoreDir);
+    Check(!unusedStore.State.UnusedQuotaAlerts, "UnusedQuotaAlerts Must Default To False");
+    var unusedProfile = new Account(Guid.NewGuid(), ProviderKind.Claude, "Work Claude", new Credential("token-unused"));
+    unusedStore.Add(unusedProfile);
+    unusedStore.Edit(s => { s.Notifications = false; s.ResetNotifications = false; s.UnusedQuotaAlerts = true; s.Display.Language = AppLanguage.En; });
+    Check(new AccountStore(unusedStoreDir).State.UnusedQuotaAlerts, "UnusedQuotaAlerts Must Persist Across Restarts");
+
+    // Legacy accounts.dat without UnusedQuotaAlerts property must deserialize cleanly with UnusedQuotaAlerts == false.
+    var legacyUnusedDir = Path.Combine(directory, "unused-quota-legacy");
+    Directory.CreateDirectory(legacyUnusedDir);
+    var protectedBytes = File.ReadAllBytes(Path.Combine(unusedStoreDir, "accounts.dat"));
+    var legacyNode = JsonNode.Parse(ProtectedData.Unprotect(protectedBytes, null, DataProtectionScope.CurrentUser))!.AsObject();
+    legacyNode.Remove("UnusedQuotaAlerts");
+    File.WriteAllBytes(Path.Combine(legacyUnusedDir, "accounts.dat"),
+        ProtectedData.Protect(Encoding.UTF8.GetBytes(legacyNode.ToJsonString()), null, DataProtectionScope.CurrentUser));
+    Check(!new AccountStore(legacyUnusedDir).State.UnusedQuotaAlerts, "Legacy accounts.dat Without UnusedQuotaAlerts Must Upgrade With Default False");
+
+    var unusedBase = DateTimeOffset.Parse("2026-04-01T12:00:00Z");
+    var unusedReset1 = unusedBase.AddDays(3);
+    // Launch priming inside the 24h window must NOT emit an alert on the first observation, nor on a repeat poll in the same stage,
+    // but must still emit LastCall when entering <=1h.
+    var primedTracker = new UsageAlertTracker();
+    Check(primedTracker.Evaluate(unusedStore, unusedProfile, new UsageSnapshot("Max", [new("Weekly", 20, ResetsAt: unusedReset1)]), unusedReset1.AddHours(-12)).Count == 0,
+        "First Observation Inside 24h Window Must Prime Without Emitting");
+    Check(primedTracker.Evaluate(unusedStore, unusedProfile, new UsageSnapshot("Max", [new("Weekly", 20, ResetsAt: unusedReset1)]), unusedReset1.AddHours(-10)).Count == 0,
+        "Subsequent Poll In Primed 24h Stage Must Not Emit");
+    var primedLastCall = primedTracker.Evaluate(unusedStore, unusedProfile, new UsageSnapshot("Max", [new("Weekly", 20, ResetsAt: unusedReset1)]), unusedReset1.AddMinutes(-45));
+    Check(primedLastCall.Count == 1 && primedLastCall[0].Severity == UsageAlertSeverity.Warning && !primedLastCall[0].Critical
+        && primedLastCall[0].Title == "Claude · Work Claude" && primedLastCall[0].Body == "Weekly resets in 45m · 80% left",
+        $"Primed Tracker Must Emit LastCall At <=1h, Got: {(primedLastCall.Count > 0 ? primedLastCall[0].Body : "<none>")}");
+
+    // Full cycle: prime outside 24h -> 24h EarlyWarning -> dedupe -> 5m jitter -> 1h LastCall -> dedupe -> rollover re-arming.
+    var unusedTracker = new UsageAlertTracker();
+    Check(unusedTracker.Evaluate(unusedStore, unusedProfile, new UsageSnapshot("Max", [new("Weekly", 25, ResetsAt: unusedReset1)]), unusedBase).Count == 0,
+        "Outside 24h Window Must Prime Silently");
+    var earlyAlerts = unusedTracker.Evaluate(unusedStore, unusedProfile, new UsageSnapshot("Max", [new("Weekly", 25, ResetsAt: unusedReset1)]), unusedReset1.AddHours(-23));
+    Check(earlyAlerts.Count == 1 && earlyAlerts[0].Severity == UsageAlertSeverity.Warning && earlyAlerts[0].Title == "Claude · Work Claude"
+        && earlyAlerts[0].Body == "Weekly resets in 23h · 75% left",
+        $"24h Unused Quota Alert Mismatch: {(earlyAlerts.Count > 0 ? earlyAlerts[0].Body : "<none>")}");
+    Check(unusedTracker.Evaluate(unusedStore, unusedProfile, new UsageSnapshot("Max", [new("Weekly", 25, ResetsAt: unusedReset1)]), unusedReset1.AddHours(-12)).Count == 0,
+        "Same-Cycle EarlyWarning Poll Must Deduplicate");
+    // 5-minute jitter tolerance: shifting ResetsAt by <=5m must not re-arm or duplicate.
+    Check(unusedTracker.Evaluate(unusedStore, unusedProfile, new UsageSnapshot("Max", [new("Weekly", 25, ResetsAt: unusedReset1.AddMinutes(4))]), unusedReset1.AddHours(-11)).Count == 0,
+        "Pre-Expiry 4-Minute Jitter Must Not Re-Arm EarlyWarning");
+    var lastCallAlerts = unusedTracker.Evaluate(unusedStore, unusedProfile, new UsageSnapshot("Max", [new("Weekly", 25, ResetsAt: unusedReset1.AddMinutes(4))]), unusedReset1.AddMinutes(-26));
+    Check(lastCallAlerts.Count == 1 && lastCallAlerts[0].Severity == UsageAlertSeverity.Warning && lastCallAlerts[0].Body == "Weekly resets in 30m · 75% left",
+        $"1h LastCall Alert Mismatch: {(lastCallAlerts.Count > 0 ? lastCallAlerts[0].Body : "<none>")}");
+    Check(unusedTracker.Evaluate(unusedStore, unusedProfile, new UsageSnapshot("Max", [new("Weekly", 25, ResetsAt: unusedReset1.AddMinutes(4))]), unusedReset1.AddMinutes(-10)).Count == 0,
+        "Same-Cycle LastCall Poll Must Deduplicate");
+    // Post-expiry <=5m jitter must NOT re-arm; real rollover (>5m after prior reset passes) MUST re-arm.
+    Check(unusedTracker.Evaluate(unusedStore, unusedProfile, new UsageSnapshot("Max", [new("Weekly", 10, ResetsAt: unusedReset1.AddMinutes(8))]), unusedReset1.AddMinutes(5)).Count == 0,
+        "Post-Expiry <=5m Jitter Must Not Re-Arm Unused Quota Stage");
+    var unusedReset2 = unusedReset1.AddDays(7);
+    Check(unusedTracker.Evaluate(unusedStore, unusedProfile, new UsageSnapshot("Max", [new("Weekly", 10, ResetsAt: unusedReset2)]), unusedReset1.AddMinutes(10)).Count == 0,
+        "Rollover Outside 24h Must Re-Arm Silently");
+    unusedStore.Edit(s => s.Display.HideAccountNames = true);
+    var rearmedAlerts = unusedTracker.Evaluate(unusedStore, unusedProfile, new UsageSnapshot("Max", [new("Weekly", 10, ResetsAt: unusedReset2)]), unusedReset2.AddHours(-20));
+    Check(rearmedAlerts.Count == 1 && rearmedAlerts[0].Title == "Claude · Account 1" && rearmedAlerts[0].Body == "Weekly resets in 20h · 90% left",
+        $"Re-Armed Rollover Must Emit Privacy-Masked Alert, Got: {(rearmedAlerts.Count > 0 ? $"{rearmedAlerts[0].Title} | {rearmedAlerts[0].Body}" : "<none>")}");
+    unusedStore.Edit(s => s.Display.HideAccountNames = false);
+
+    // <=50% remaining suppression (50% exact and 40% remaining), plus exclusion of Session/5h/unknown/missing-reset/usd/text metrics,
+    // and inclusion of other multi-day windows (Monthly, Sonnet, Spark Weekly).
+    var filterTracker = new UsageAlertTracker();
+    var filterReset = unusedBase.AddDays(5);
+    Metric[] mixedMetrics =
+    [
+        new("Weekly", 50, ResetsAt: filterReset),                    // exactly 50% remaining -> suppressed
+        new("Gemini", 60, ResetsAt: filterReset),                    // 40% remaining -> suppressed
+        new("Session", 10, ResetsAt: filterReset),                   // 5h session -> excluded
+        new("Gemini 5h", 10, ResetsAt: filterReset),                 // 5h session -> excluded
+        new("Claude 5h", 10, ResetsAt: filterReset),                 // 5h session -> excluded
+        new("Daily", 10, ResetsAt: filterReset),                     // unknown window -> excluded
+        new("Monthly", 10, ResetsAt: null),                          // missing reset -> excluded
+        new("Claude Weekly", 10, Limit: 100, Unit: "usd", ResetsAt: filterReset), // usd balance -> excluded
+        new("Spark Weekly", 10, ResetsAt: filterReset, Text: "OK"),  // text metric -> excluded
+        new("Sonnet", 20, ResetsAt: filterReset)                     // eligible multi-day -> fires
+    ];
+    Check(filterTracker.Evaluate(unusedStore, unusedProfile, new UsageSnapshot("Max", mixedMetrics), unusedBase).Count == 0, "Mixed Metrics Must Prime Silently");
+    var filteredAlerts = filterTracker.Evaluate(unusedStore, unusedProfile, new UsageSnapshot("Max", mixedMetrics), filterReset.AddHours(-18));
+    Check(filteredAlerts.Count == 1 && filteredAlerts[0].Body == "Sonnet resets in 18h · 80% left",
+        $"Only Eligible Multi-Day >50% Percent Metric Must Fire, Got {filteredAlerts.Count}: {(filteredAlerts.Count > 0 ? filteredAlerts[0].Body : "<none>")}");
+
+    // Hidden metric, paused account, and opt-out suppression.
+    var suppressTracker = new UsageAlertTracker();
+    var suppressReset = unusedBase.AddDays(4);
+    Check(suppressTracker.Evaluate(unusedStore, unusedProfile, new UsageSnapshot("Max", [new("Monthly", 10, ResetsAt: suppressReset)]), unusedBase).Count == 0, "Suppress Test Prime");
+    unusedStore.Edit(s => s.Hidden.Add(AccountStore.MetricKey(unusedProfile.Id, "Monthly")));
+    Check(suppressTracker.Evaluate(unusedStore, unusedProfile, new UsageSnapshot("Max", [new("Monthly", 10, ResetsAt: suppressReset)]), suppressReset.AddHours(-12)).Count == 0,
+        "Hidden Metric Must Suppress Unused Quota Alert");
+    unusedStore.Edit(s => s.Hidden.Clear());
+    unusedStore.SetEnabled(unusedProfile.Id, false);
+    Check(suppressTracker.Evaluate(unusedStore, unusedProfile, new UsageSnapshot("Max", [new("Monthly", 10, ResetsAt: suppressReset)]), suppressReset.AddMinutes(-30)).Count == 0,
+        "Paused Account Must Suppress Unused Quota Alert");
+    unusedStore.SetEnabled(unusedProfile.Id, true);
+    unusedStore.Edit(s => s.UnusedQuotaAlerts = false);
+    Check(suppressTracker.Evaluate(unusedStore, unusedProfile, new UsageSnapshot("Max", [new("Monthly", 10, ResetsAt: suppressReset)]), suppressReset.AddMinutes(-20)).Count == 0,
+        "Disabled UnusedQuotaAlerts Must Suppress Unused Quota Alert");
     store.Edit(s => s.Hidden.Add(AccountStore.MetricKey(a.Id, "Weekly")));
     store.Remove(a.Id);
     Check(!store.State.Hidden.Any(), "Removing An Account Must Clear Its Layout Settings");

@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import OpenUsage
 
 @MainActor
@@ -31,7 +32,8 @@ final class LayoutPersistenceTests: XCTestCase {
         persistence.savePins(["claude.session"])
 
         XCTAssertEqual(defaults.stringArray(forKey: "layout.hiddenMetrics"), ["claude.session", "claude.weekly"])
-        XCTAssertEqual(try decode([String].self, key: "layout.providerOrder", defaults: defaults), ["cursor", "claude"])
+        XCTAssertEqual(
+            try decode([String].self, key: "layout.providerOrder", defaults: defaults), ["cursor", "claude"])
         XCTAssertEqual(
             try decode([String: [String]].self, key: "layout.metricOrderByProvider", defaults: defaults)["claude"],
             ["claude.weekly", "claude.session"]

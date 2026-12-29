@@ -12,7 +12,8 @@ enum CopilotUsageMapper {
 
     static func map(body: [String: Any]) throws -> ProviderUsage {
         let plan = planLabel(body["copilot_plan"])
-        let resetsAt = parseResetDate(body["quota_reset_date"])
+        let resetsAt =
+            parseResetDate(body["quota_reset_date"])
             ?? parseResetDate(body["limited_user_reset_date"])
 
         var lines: [MetricLine] = []
@@ -31,8 +32,14 @@ enum CopilotUsageMapper {
         if lines.isEmpty {
             let limited = body["limited_user_quotas"] as? [String: Any]
             let monthly = body["monthly_quotas"] as? [String: Any]
-            appendIfPresent(&lines, limitedLine(label: "Chat", remaining: limited?["chat"], total: monthly?["chat"], resetsAt: resetsAt))
-            appendIfPresent(&lines, limitedLine(label: "Completions", remaining: limited?["completions"], total: monthly?["completions"], resetsAt: resetsAt))
+            appendIfPresent(
+                &lines,
+                limitedLine(label: "Chat", remaining: limited?["chat"], total: monthly?["chat"], resetsAt: resetsAt))
+            appendIfPresent(
+                &lines,
+                limitedLine(
+                    label: "Completions", remaining: limited?["completions"], total: monthly?["completions"],
+                    resetsAt: resetsAt))
         }
 
         guard !lines.isEmpty else {
@@ -71,8 +78,8 @@ enum CopilotUsageMapper {
 
     private static func personalCreditsLines(_ raw: Any?) -> [MetricLine] {
         guard let snapshot = raw as? [String: Any],
-              let creditsUsed = ProviderParse.number(snapshot["credits_used"]),
-              creditsUsed > 0
+            let creditsUsed = ProviderParse.number(snapshot["credits_used"]),
+            creditsUsed > 0
         else {
             return []
         }
@@ -81,7 +88,7 @@ enum CopilotUsageMapper {
 
     private static func overageLine(_ raw: Any?) -> MetricLine? {
         guard let snapshot = raw as? [String: Any],
-              ProviderParse.bool(snapshot["overage_permitted"]) == true
+            ProviderParse.bool(snapshot["overage_permitted"]) == true
         else {
             return nil
         }
@@ -91,7 +98,7 @@ enum CopilotUsageMapper {
 
     private static func limitedLine(label: String, remaining: Any?, total: Any?, resetsAt: Date?) -> MetricLine? {
         guard let total = ProviderParse.number(total), total > 0,
-              let remaining = ProviderParse.number(remaining)
+            let remaining = ProviderParse.number(remaining)
         else {
             return nil
         }

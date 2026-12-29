@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import OpenUsage
 
 @MainActor
@@ -51,8 +52,11 @@ final class WidgetDataStoreNotificationTests: XCTestCase {
         ProviderSnapshot(
             providerID: Self.provider.id,
             displayName: Self.provider.displayName,
-            lines: [.progress(label: "Session", used: used, limit: 100, format: .percent,
-                              resetsAt: resetsAt ?? self.resetsAt, periodDurationMs: Int(week * 1000))]
+            lines: [
+                .progress(
+                    label: "Session", used: used, limit: 100, format: .percent,
+                    resetsAt: resetsAt ?? self.resetsAt, periodDurationMs: Int(week * 1000))
+            ]
         )
     }
 
@@ -110,8 +114,11 @@ final class WidgetDataStoreNotificationTests: XCTestCase {
             ProviderSnapshot(
                 providerID: provider.id,
                 displayName: provider.displayName,
-                lines: [.progress(label: "Session", used: used, limit: 100, format: .percent,
-                                  resetsAt: resetsAt, periodDurationMs: Int(week * 1000))]
+                lines: [
+                    .progress(
+                        label: "Session", used: used, limit: 100, format: .percent,
+                        resetsAt: resetsAt, periodDurationMs: Int(week * 1000))
+                ]
             )
         }
         let runtimes = zip(providers, descriptors).map {
@@ -237,8 +244,9 @@ final class WidgetDataStoreNotificationTests: XCTestCase {
         let settings = isolatedDefaults()
         allOn(settings)
         let recorder = Recorder()
-        let (store, runtime, _) = makeStore(used: 80, settings: settings, recorder: recorder,
-                                            delivered: { false })
+        let (store, runtime, _) = makeStore(
+            used: 80, settings: settings, recorder: recorder,
+            delivered: { false })
         await evaluate(store, runtime: runtime)
         await evaluate(store, runtime: runtime, used: 87)
         await evaluate(store, runtime: runtime)

@@ -39,14 +39,15 @@ object CompanionNotificationHelper {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         val existing = manager.getNotificationChannel(CHANNEL_ID)
         if (existing != null) return
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            "Alertas de cotas",
-            NotificationManager.IMPORTANCE_DEFAULT,
-        ).apply {
-            description = "Avisos locais quando uma cota atinge 50%, 40%, 30%, 20% ou 10% restantes."
-            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
-        }
+        val channel =
+            NotificationChannel(
+                CHANNEL_ID,
+                "Alertas de cotas",
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
+                description = "Avisos locais quando uma cota atinge 50%, 40%, 30%, 20% ou 10% restantes."
+                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            }
         manager.createNotificationChannel(channel)
     }
 
@@ -74,20 +75,24 @@ object CompanionNotificationHelper {
         val visual = resolveProviderVisual(alert.provider)
         val remainingText = SnapshotFormatting.formatPercentExact(alert.remainingPercent)
         val windowPhrase = formatWindowPhrase(alert)
-        val resetText = alert.resetsAt?.let {
-            " · renova ${SnapshotFormatting.formatResetInline(it, now, zoneId)}"
-        }.orEmpty()
+        val resetText =
+            alert.resetsAt
+                ?.let {
+                    " · renova ${SnapshotFormatting.formatResetInline(it, now, zoneId)}"
+                }.orEmpty()
         val title = "${visual.displayName} · ${alert.accountLabel}"
-        val body = if (alert.isReset) {
-            "Reinício $windowPhrase · restam $remainingText$resetText"
-        } else {
-            "Restam $remainingText $windowPhrase$resetText"
-        }
-        val summaryLine = if (alert.isReset) {
-            "$title: reinício $windowPhrase · restam $remainingText$resetText"
-        } else {
-            "$title: restam $remainingText $windowPhrase$resetText"
-        }
+        val body =
+            if (alert.isReset) {
+                "Reinício $windowPhrase · restam $remainingText$resetText"
+            } else {
+                "Restam $remainingText $windowPhrase$resetText"
+            }
+        val summaryLine =
+            if (alert.isReset) {
+                "$title: reinício $windowPhrase · restam $remainingText$resetText"
+            } else {
+                "$title: restam $remainingText $windowPhrase$resetText"
+            }
         return AlertNotificationCopy(
             title = title,
             body = body,
@@ -95,7 +100,10 @@ object CompanionNotificationHelper {
         )
     }
 
-    fun buildAccountDetailIntent(context: Context, accountId: String): Intent =
+    fun buildAccountDetailIntent(
+        context: Context,
+        accountId: String,
+    ): Intent =
         Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             putExtra(EXTRA_ACCOUNT_ID, accountId)
@@ -108,21 +116,25 @@ object CompanionNotificationHelper {
         zoneId: ZoneId = ZoneId.systemDefault(),
     ): Notification {
         val intent = buildAccountDetailIntent(context, alert.accountId)
-        val pendingIntent = PendingIntent.getActivity(
-            context,
-            alert.id.hashCode(),
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
+        val pendingIntent =
+            PendingIntent.getActivity(
+                context,
+                alert.id.hashCode(),
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
         val copy = formatNotificationCopy(alert, now, zoneId)
-        val publicNotification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("OpenUsage")
-            .setContentText("Alerta de cota disponível")
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .build()
+        val publicNotification =
+            NotificationCompat
+                .Builder(context, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle("OpenUsage")
+                .setContentText("Alerta de cota disponível")
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .build()
 
-        return NotificationCompat.Builder(context, CHANNEL_ID)
+        return NotificationCompat
+            .Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle(copy.title)
             .setContentText(copy.body)
@@ -133,8 +145,7 @@ object CompanionNotificationHelper {
                 } else {
                     NotificationCompat.PRIORITY_DEFAULT
                 },
-            )
-            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            ).setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(publicNotification)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)

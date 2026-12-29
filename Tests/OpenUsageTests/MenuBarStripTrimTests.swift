@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import OpenUsage
 
 /// Covers the Text strip's transparent-margin trim: `visibleBounds(of:)` finds the opaque pixel box in
@@ -32,7 +33,7 @@ final class MenuBarStripTrimTests: XCTestCase {
                     provider: Provider(id: "claude", kind: .claude),
                     metrics: [
                         MenuBarContent.Metric(id: "claude.session", label: "Session", value: "99%"),
-                        MenuBarContent.Metric(id: "claude.weekly", label: "Weekly", value: "87%")
+                        MenuBarContent.Metric(id: "claude.weekly", label: "Weekly", value: "87%"),
                     ]
                 )
             ]
@@ -52,11 +53,12 @@ final class MenuBarStripTrimTests: XCTestCase {
     /// canvas. The fill converts to the context's bottom-left-origin user space, so the produced
     /// `CGImage` has the block exactly where the test expects it.
     private func makeImage(width: Int, height: Int, opaqueRect: CGRect?) throws -> CGImage {
-        let context = try XCTUnwrap(CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: 8,
-            bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ))
+        let context = try XCTUnwrap(
+            CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8,
+                bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
         if let rect = opaqueRect {
             context.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
             context.fill(CGRect(x: rect.minX, y: CGFloat(height) - rect.maxY, width: rect.width, height: rect.height))

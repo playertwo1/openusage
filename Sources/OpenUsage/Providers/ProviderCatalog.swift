@@ -12,7 +12,8 @@ enum ProviderCatalog {
         let existingByID = Dictionary(existing.map { ($0.account.id, $0) }, uniquingKeysWith: { first, _ in first })
         return accounts.map { account in
             guard let runtime = existingByID[account.id] else {
-                return AccountProviderRuntime(account: account, vault: vault, http: http, claudeSessions: claudeSessions)
+                return AccountProviderRuntime(
+                    account: account, vault: vault, http: http, claudeSessions: claudeSessions)
             }
             runtime.update(account)
             return runtime

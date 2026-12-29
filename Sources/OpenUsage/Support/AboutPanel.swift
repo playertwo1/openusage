@@ -36,7 +36,9 @@ enum AboutPanel {
         return credits
     }
 
-    private static func link(_ text: String, _ urlString: String, base: [NSAttributedString.Key: Any]) -> NSAttributedString {
+    private static func link(_ text: String, _ urlString: String, base: [NSAttributedString.Key: Any])
+        -> NSAttributedString
+    {
         var attributes = base
         if let url = URL(string: urlString) {
             attributes[.link] = url

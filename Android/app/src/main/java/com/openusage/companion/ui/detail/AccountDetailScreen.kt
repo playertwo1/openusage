@@ -48,28 +48,31 @@ fun AccountDetailScreen(
     val safePadding = WindowInsets.safeDrawing.asPaddingValues()
     val providerVisual = resolveProviderVisual(account.provider)
     val latestAccountObs = account.limits.mapNotNull { it.observedAt }.maxOrNull()
-    val subtitle = buildString {
-        append(account.label)
-        if (latestAccountObs != null) {
-            append(" · Leitura do PC às ")
-            append(SnapshotFormatting.formatClockTime(latestAccountObs, uiState.zoneId))
+    val subtitle =
+        buildString {
+            append(account.label)
+            if (latestAccountObs != null) {
+                append(" · Leitura do PC às ")
+                append(SnapshotFormatting.formatClockTime(latestAccountObs, uiState.zoneId))
+            }
+            if (!uiState.connectionOnline) {
+                append(" · Dados desatualizados")
+            }
         }
-        if (!uiState.connectionOnline) {
-            append(" · Dados desatualizados")
-        }
-    }
 
     LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .background(CompanionTokens.Background)
-            .testTag("screen-detail-${account.accountId}"),
-        contentPadding = PaddingValues(
-            start = CompanionTokens.ScreenHorizontalPadding,
-            end = CompanionTokens.ScreenHorizontalPadding,
-            top = safePadding.calculateTopPadding() + 4.dp,
-            bottom = safePadding.calculateBottomPadding() + 28.dp,
-        ),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(CompanionTokens.Background)
+                .testTag("screen-detail-${account.accountId}"),
+        contentPadding =
+            PaddingValues(
+                start = CompanionTokens.ScreenHorizontalPadding,
+                end = CompanionTokens.ScreenHorizontalPadding,
+                top = safePadding.calculateTopPadding() + 4.dp,
+                bottom = safePadding.calculateBottomPadding() + 28.dp,
+            ),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item(key = "back") {
@@ -143,45 +146,50 @@ private fun AccountLimitDetailRow(
     providerVisual: ProviderVisual,
     uiState: CompanionUiState,
 ) {
-    val effectiveStatus = limit.effectiveStatus(
-        now = uiState.now,
-        ttl = uiState.effectiveTtl,
-        connectionOnline = uiState.connectionOnline,
-    )
+    val effectiveStatus =
+        limit.effectiveStatus(
+            now = uiState.now,
+            ttl = uiState.effectiveTtl,
+            connectionOnline = uiState.connectionOnline,
+        )
     val isUnavailable = effectiveStatus == LimitStatus.UNAVAILABLE || limit.usedPercent == null
     val usedPercent = limit.usedPercent
-    val valueText = if (isUnavailable) {
-        "Indisponível"
-    } else {
-        SnapshotFormatting.formatPercentExact(checkNotNull(usedPercent))
-    }
+    val valueText =
+        if (isUnavailable) {
+            "Indisponível"
+        } else {
+            SnapshotFormatting.formatPercentExact(checkNotNull(usedPercent))
+        }
 
-    val statusHint: String? = when {
-        isUnavailable -> null
-        effectiveStatus == LimitStatus.STALE -> "Dados desatualizados"
-        checkNotNull(usedPercent) >= 80.0 -> "Atenção"
-        else -> "usado"
-    }
-    val statusColor = if (statusHint == "Atenção") {
-        CompanionTokens.WarningAccent
-    } else {
-        CompanionTokens.TextSecondary
-    }
+    val statusHint: String? =
+        when {
+            isUnavailable -> null
+            effectiveStatus == LimitStatus.STALE -> "Dados desatualizados"
+            checkNotNull(usedPercent) >= 80.0 -> "Atenção"
+            else -> "usado"
+        }
+    val statusColor =
+        if (statusHint == "Atenção") {
+            CompanionTokens.WarningAccent
+        } else {
+            CompanionTokens.TextSecondary
+        }
 
-    val resetLine = if (isUnavailable) {
-        "Sem leitura disponível do provedor"
-    } else {
-        SnapshotFormatting.formatResetDetail(limit.resetsAt, uiState.now, uiState.zoneId)
-    }
+    val resetLine =
+        if (isUnavailable) {
+            "Sem leitura disponível do provedor"
+        } else {
+            SnapshotFormatting.formatResetDetail(limit.resetsAt, uiState.now, uiState.zoneId)
+        }
 
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .semantics(mergeDescendants = true) {
-                stateDescription = "${providerVisual.displayName}, ${account.label}"
-            }
-            .testTag("detail-limit-${account.accountId}-${limit.metricId}")
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .semantics(mergeDescendants = true) {
+                    stateDescription = "${providerVisual.displayName}, ${account.label}"
+                }.testTag("detail-limit-${account.accountId}-${limit.metricId}")
+                .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         FlowRow(

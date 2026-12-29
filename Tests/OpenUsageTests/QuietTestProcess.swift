@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import XCTest
+
 @testable import OpenUsage
 
 /// Tests host real windows in the xctest process, on a Mac whose owner is typing somewhere else. The
@@ -46,7 +47,9 @@ enum QuietTestProcess {
         window.alphaValue = 0
         window.setFrameOrigin(origin)
         window.orderFrontRegardless()
-        XCTAssertFalse(screens.contains { $0.intersects(window.frame) }, "the window sits on a screen at \(window.frame)", file: file, line: line)
+        XCTAssertFalse(
+            screens.contains { $0.intersects(window.frame) }, "the window sits on a screen at \(window.frame)",
+            file: file, line: line)
         XCTAssertFalse(window.isKeyWindow, "showing the window made it key", file: file, line: line)
         XCTAssertFalse(NSApp.isActive, "showing the window activated the process", file: file, line: line)
         testCase.addTeardownBlock { @MainActor in
@@ -130,11 +133,13 @@ extension QuietWindowTestCase {
     ) -> (window: NSWindow, host: NSView) {
         let host = NSHostingView(rootView: content)
         host.frame = NSRect(origin: .zero, size: size ?? host.fittingSize)
-        let window: NSWindow = switch kind {
-        case .panel: QuietMenuBarPanel(contentRect: host.frame)
-        case .titled: QuietWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        case .borderless: QuietWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        }
+        let window: NSWindow =
+            switch kind {
+            case .panel: QuietMenuBarPanel(contentRect: host.frame)
+            case .titled: QuietWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
+            case .borderless:
+                QuietWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            }
         window.acceptsMouseMovedEvents = true
         window.appearance = NSAppearance(named: appearance)
         window.contentView = host
@@ -155,7 +160,10 @@ extension QuietWindowTestCase {
 /// window back onto a screen as it shows, and this one sits beyond every screen; it can't become key,
 /// and a sheet it presents is invisible.
 final class QuietWindow: NSWindow, NSWindowDelegate {
-    override init(contentRect: NSRect, styleMask style: NSWindow.StyleMask, backing backingStoreType: NSWindow.BackingStoreType, defer flag: Bool) {
+    override init(
+        contentRect: NSRect, styleMask style: NSWindow.StyleMask, backing backingStoreType: NSWindow.BackingStoreType,
+        defer flag: Bool
+    ) {
         super.init(contentRect: contentRect, styleMask: style, backing: backingStoreType, defer: flag)
         delegate = self
     }

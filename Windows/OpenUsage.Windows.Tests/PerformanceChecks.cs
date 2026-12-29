@@ -28,6 +28,7 @@ public static class PerformanceChecks
     private static void CheckAll(string directory)
     {
         CheckRegistryCache();
+        CheckPreferenceEventCategoryFiltering();
         CheckThemeResourceCache();
         CheckIconCache();
         CheckHiddenRenderGating(directory);
@@ -35,6 +36,72 @@ public static class PerformanceChecks
         CheckEditDisplaySingleRender(directory);
         CheckTrayMenuSignatureGating(directory);
         CheckMiniWidgetAndRegionGating(directory);
+    }
+
+    private static void CheckPreferenceEventCategoryFiltering()
+    {
+        var originalReader = PresentationTheme.SystemDarkReader;
+        var simulatedDark = true;
+        var raised = 0;
+        void OnChanged() => raised++;
+        PresentationTheme.SystemThemeChanged += OnChanged;
+        try
+        {
+            PresentationTheme.SystemDarkReader = () => simulatedDark;
+            PresentationTheme.InvalidateSystemThemeCache();
+            var systemPrefs = new DisplayPreferences { Theme = ColorTheme.System };
+
+            if (!SystemParameters.HighContrast)
+            {
+                Check(PresentationTheme.IsDark(systemPrefs), "Initial System Dark Mode Must Be True");
+                var readsAfterPrime = PresentationTheme.RegistryReadCount;
+                simulatedDark = false;
+
+                foreach (var nonTheme in new[]
+                {
+                    Microsoft.Win32.UserPreferenceCategory.Desktop,
+                    Microsoft.Win32.UserPreferenceCategory.Icon,
+                    Microsoft.Win32.UserPreferenceCategory.Keyboard,
+                    Microsoft.Win32.UserPreferenceCategory.Locale,
+                    Microsoft.Win32.UserPreferenceCategory.Menu,
+                    Microsoft.Win32.UserPreferenceCategory.Mouse,
+                    Microsoft.Win32.UserPreferenceCategory.Power,
+                    Microsoft.Win32.UserPreferenceCategory.Screensaver,
+                    Microsoft.Win32.UserPreferenceCategory.Window
+                })
+                {
+                    Check(!PresentationTheme.IsThemePreferenceCategory(nonTheme), $"Non-theme category {nonTheme} must be filtered out");
+                    PresentationTheme.HandleUserPreferenceChanged(nonTheme);
+                }
+
+                Check(raised == 0, "Non-theme UserPreferenceCategory events must not raise SystemThemeChanged");
+                Check(PresentationTheme.IsDark(systemPrefs) && PresentationTheme.RegistryReadCount == readsAfterPrime,
+                    "Non-theme UserPreferenceCategory events must not invalidate cached system theme");
+
+                foreach (var themeCategory in new[]
+                {
+                    Microsoft.Win32.UserPreferenceCategory.General,
+                    Microsoft.Win32.UserPreferenceCategory.Color,
+                    Microsoft.Win32.UserPreferenceCategory.Accessibility,
+                    Microsoft.Win32.UserPreferenceCategory.VisualStyle
+                })
+                {
+                    Check(PresentationTheme.IsThemePreferenceCategory(themeCategory), $"Theme category {themeCategory} must be accepted");
+                    var before = raised;
+                    PresentationTheme.HandleUserPreferenceChanged(themeCategory);
+                    Check(raised == before + 1, $"Theme category {themeCategory} must raise SystemThemeChanged once");
+                }
+
+                Check(!PresentationTheme.IsDark(systemPrefs) && PresentationTheme.RegistryReadCount == readsAfterPrime + 1,
+                    "Theme UserPreferenceCategory event must invalidate cache and re-read system theme");
+            }
+        }
+        finally
+        {
+            PresentationTheme.SystemThemeChanged -= OnChanged;
+            PresentationTheme.SystemDarkReader = originalReader;
+            PresentationTheme.InvalidateSystemThemeCache();
+        }
     }
 
     private static void CheckRegistryCache()

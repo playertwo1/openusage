@@ -46,7 +46,6 @@ import com.openusage.companion.ui.components.rememberRuntimePermissionsState
 import com.openusage.ui.CompanionTokens
 import com.openusage.ui.GroupItemDivider
 import com.openusage.ui.GroupedCard
-import com.openusage.ui.resolveProviderVisual
 
 @Composable
 fun AlertsScreen(
@@ -58,30 +57,32 @@ fun AlertsScreen(
     parentLabel: String = "Cotas",
 ) {
     val safePadding = WindowInsets.safeDrawing.asPaddingValues()
-    val notificationPermissions = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            listOf(Manifest.permission.POST_NOTIFICATIONS)
-        } else {
-            emptyList()
+    val notificationPermissions =
+        remember {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                listOf(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                emptyList()
+            }
         }
-    }
-    val notificationPermission = rememberRuntimePermissionsState(
-        permissions = notificationPermissions,
-        onGranted = {
-            if (!uiState.demoMode) {
-                onEvent(CompanionEvent.SetNotificationPermission(true))
-            }
-        },
-        onResult = { result ->
-            if (!uiState.demoMode) {
-                if (result == PermissionStatus.Granted) {
+    val notificationPermission =
+        rememberRuntimePermissionsState(
+            permissions = notificationPermissions,
+            onGranted = {
+                if (!uiState.demoMode) {
                     onEvent(CompanionEvent.SetNotificationPermission(true))
-                } else {
-                    onEvent(CompanionEvent.RefreshOnForeground)
                 }
-            }
-        },
-    )
+            },
+            onResult = { result ->
+                if (!uiState.demoMode) {
+                    if (result == PermissionStatus.Granted) {
+                        onEvent(CompanionEvent.SetNotificationPermission(true))
+                    } else {
+                        onEvent(CompanionEvent.RefreshOnForeground)
+                    }
+                }
+            },
+        )
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (!uiState.demoMode) {
@@ -90,16 +91,18 @@ fun AlertsScreen(
     }
 
     LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .background(CompanionTokens.Background)
-            .testTag("screen-alerts"),
-        contentPadding = PaddingValues(
-            start = CompanionTokens.ScreenHorizontalPadding,
-            end = CompanionTokens.ScreenHorizontalPadding,
-            top = safePadding.calculateTopPadding() + 4.dp,
-            bottom = safePadding.calculateBottomPadding() + 28.dp,
-        ),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(CompanionTokens.Background)
+                .testTag("screen-alerts"),
+        contentPadding =
+            PaddingValues(
+                start = CompanionTokens.ScreenHorizontalPadding,
+                end = CompanionTokens.ScreenHorizontalPadding,
+                top = safePadding.calculateTopPadding() + 4.dp,
+                bottom = safePadding.calculateBottomPadding() + 28.dp,
+            ),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item(key = "header") {
@@ -185,30 +188,32 @@ fun AlertsScreen(
                         modifier = Modifier.testTag("switch-band-${band.remainingPercent}"),
                     )
                 }
-                val configWarning = when {
-                    !uiState.alertPrefs.notificationsPermissionGranted || !anyAlertEnabled -> null
-                    !uiState.alertPrefs.enable5hWindow && !uiState.alertPrefs.enableWeeklyWindow ->
-                        "Nenhuma janela ativa. Ative a janela de 5 h ou semanal para receber alertas."
-                    uiState.alertPrefs.alertsEnabled &&
-                        uiState.alertPrefs.enabledRemainingBands.isEmpty() &&
-                        !uiState.alertPrefs.enableResetNotifications ->
-                        "Nenhuma faixa selecionada e alertas de reinício desativados. Ative ao menos uma faixa ou alertas de reinício para receber avisos."
-                    uiState.alertPrefs.alertsEnabled &&
-                        uiState.alertPrefs.enabledRemainingBands.isEmpty() &&
-                        uiState.alertPrefs.enableResetNotifications ->
-                        "Nenhuma faixa de cota restante selecionada. Apenas alertas de reinício serão emitidos."
-                    else -> null
-                }
+                val configWarning =
+                    when {
+                        !uiState.alertPrefs.notificationsPermissionGranted || !anyAlertEnabled -> null
+                        !uiState.alertPrefs.enable5hWindow && !uiState.alertPrefs.enableWeeklyWindow ->
+                            "Nenhuma janela ativa. Ative a janela de 5 h ou semanal para receber alertas."
+                        uiState.alertPrefs.alertsEnabled &&
+                            uiState.alertPrefs.enabledRemainingBands.isEmpty() &&
+                            !uiState.alertPrefs.enableResetNotifications ->
+                            "Nenhuma faixa selecionada e alertas de reinício desativados. Ative ao menos uma faixa ou alertas de reinício para receber avisos."
+                        uiState.alertPrefs.alertsEnabled &&
+                            uiState.alertPrefs.enabledRemainingBands.isEmpty() &&
+                            uiState.alertPrefs.enableResetNotifications ->
+                            "Nenhuma faixa de cota restante selecionada. Apenas alertas de reinício serão emitidos."
+                        else -> null
+                    }
                 if (configWarning != null) {
                     GroupItemDivider()
                     Text(
                         text = configWarning,
                         style = MaterialTheme.typography.bodySmall,
                         color = CompanionTokens.WarningAccent,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp)
-                            .testTag("alert-config-warning"),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp)
+                                .testTag("alert-config-warning"),
                     )
                 }
             }
@@ -286,30 +291,33 @@ private fun NotificationPermissionStatusSection(
     onOpenSettings: () -> Unit,
     onToggleDemoPermission: (Boolean) -> Unit,
 ) {
-    val title = when {
-        granted && demoMode -> "Notificações permitidas (simulado)"
-        granted -> "Notificações permitidas"
-        demoMode -> "Notificações bloqueadas (simulado)"
-        else -> "Notificações bloqueadas"
-    }
-    val subtitle = when {
-        demoMode && granted ->
-            "Modo demonstração: simule o bloqueio sem abrir os ajustes do Android."
-        demoMode ->
-            "Modo demonstração: consulta manual continua ativa."
-        granted ->
-            "O Android deixa o OpenUsage avisar sobre as suas cotas. Gerencie ou desative nos ajustes do sistema."
-        isPermanentlyDenied ->
-            "O Android bloqueou novos pedidos de notificação. Abra os ajustes do sistema para permitir avisos."
-        else ->
-            "Sem essa permissão o OpenUsage não consegue mostrar nenhum alerta. A consulta manual continua ativa."
-    }
+    val title =
+        when {
+            granted && demoMode -> "Notificações permitidas (simulado)"
+            granted -> "Notificações permitidas"
+            demoMode -> "Notificações bloqueadas (simulado)"
+            else -> "Notificações bloqueadas"
+        }
+    val subtitle =
+        when {
+            demoMode && granted ->
+                "Modo demonstração: simule o bloqueio sem abrir os ajustes do Android."
+            demoMode ->
+                "Modo demonstração: consulta manual continua ativa."
+            granted ->
+                "O Android deixa o OpenUsage avisar sobre as suas cotas. Gerencie ou desative nos ajustes do sistema."
+            isPermanentlyDenied ->
+                "O Android bloqueou novos pedidos de notificação. Abra os ajustes do sistema para permitir avisos."
+            else ->
+                "Sem essa permissão o OpenUsage não consegue mostrar nenhum alerta. A consulta manual continua ativa."
+        }
 
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(16.dp)
-            .testTag("card-alert-permission"),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+                .testTag("card-alert-permission"),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
@@ -328,10 +336,11 @@ private fun NotificationPermissionStatusSection(
                     onClick = { onToggleDemoPermission(false) },
                     border = BorderStroke(1.dp, CompanionTokens.ActionAccent),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = CompanionTokens.ActionAccent),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
-                        .testTag("btn-alert-permission-action"),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                            .testTag("btn-alert-permission-action"),
                 ) {
                     Text(
                         text = "Simular bloqueio",
@@ -342,14 +351,16 @@ private fun NotificationPermissionStatusSection(
             demoMode -> {
                 Button(
                     onClick = { onToggleDemoPermission(true) },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = CompanionTokens.ActionAccent,
-                        contentColor = CompanionTokens.Background,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
-                        .testTag("btn-alert-permission-action"),
+                    colors =
+                        ButtonDefaults.buttonColors(
+                            containerColor = CompanionTokens.ActionAccent,
+                            contentColor = CompanionTokens.Background,
+                        ),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                            .testTag("btn-alert-permission-action"),
                 ) {
                     Text(
                         text = "Simular permissão",
@@ -362,10 +373,11 @@ private fun NotificationPermissionStatusSection(
                     onClick = onOpenSettings,
                     border = BorderStroke(1.dp, CompanionTokens.ActionAccent),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = CompanionTokens.ActionAccent),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
-                        .testTag("btn-alert-permission-action"),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                            .testTag("btn-alert-permission-action"),
                 ) {
                     Text(
                         text = "Abrir ajustes",
@@ -376,14 +388,16 @@ private fun NotificationPermissionStatusSection(
             isPermanentlyDenied || !canRequestRuntimePermission -> {
                 Button(
                     onClick = onOpenSettings,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = CompanionTokens.ActionAccent,
-                        contentColor = CompanionTokens.Background,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
-                        .testTag("btn-alert-permission-action"),
+                    colors =
+                        ButtonDefaults.buttonColors(
+                            containerColor = CompanionTokens.ActionAccent,
+                            contentColor = CompanionTokens.Background,
+                        ),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                            .testTag("btn-alert-permission-action"),
                 ) {
                     Text(
                         text = "Abrir ajustes",
@@ -394,14 +408,16 @@ private fun NotificationPermissionStatusSection(
             else -> {
                 Button(
                     onClick = onRequestPermission,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = CompanionTokens.ActionAccent,
-                        contentColor = CompanionTokens.Background,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
-                        .testTag("btn-alert-permission-action"),
+                    colors =
+                        ButtonDefaults.buttonColors(
+                            containerColor = CompanionTokens.ActionAccent,
+                            contentColor = CompanionTokens.Background,
+                        ),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                            .testTag("btn-alert-permission-action"),
                 ) {
                     Text(
                         text = "Permitir notificações",
@@ -422,19 +438,21 @@ private fun AlertHistoryRow(
     val copy = CompanionNotificationHelper.formatNotificationCopy(record, uiState.now, uiState.zoneId)
 
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 60.dp)
-            .clickable(role = Role.Button, onClick = onClick)
-            .testTag("alert-history-${record.accountId}-${record.metricId}")
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 60.dp)
+                .clickable(role = Role.Button, onClick = onClick)
+                .testTag("alert-history-${record.accountId}-${record.metricId}")
+                .padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(end = 12.dp),
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .padding(end = 12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(

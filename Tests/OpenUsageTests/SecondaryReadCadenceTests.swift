@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+
 @testable import OpenUsage
 
 @MainActor
@@ -21,7 +22,7 @@ final class SecondaryReadCadenceTests: XCTestCase {
         let cases: [(name: String, dedicated: Int, live: Int, expiries: Int)] = [
             ("spent outside OpenUsage", 1, 0, 0),
             ("granted since the hourly read", 0, 1, 0),
-            ("unchanged", 1, 1, 1)
+            ("unchanged", 1, 1, 1),
         ]
         for entry in cases {
             let account = Account(kind: .codex, label: "Work")
@@ -31,7 +32,9 @@ final class SecondaryReadCadenceTests: XCTestCase {
             let http = RoutingHTTPClient { request in
                 switch request.url {
                 case CodexUsageClient.resetCreditsURL:
-                    let credits = entry.dedicated > 0 ? #"{"id":"RateLimitResetCredit_1","status":"available","expires_at":"\#(expiry)"}"# : ""
+                    let credits =
+                        entry.dedicated > 0
+                        ? #"{"id":"RateLimitResetCredit_1","status":"available","expires_at":"\#(expiry)"}"# : ""
                     return Self.ok(#"{"available_count":\#(entry.dedicated),"credits":[\#(credits)]}"#)
                 default:
                     return Self.ok(#"{"rate_limit":{},"rate_limit_reset_credits":{"available_count":\#(live.value)}}"#)
@@ -44,19 +47,29 @@ final class SecondaryReadCadenceTests: XCTestCase {
             clock.set(start.addingTimeInterval(RefreshSetting.interval))
             let snapshot = try await runtime.refresh().get()
 
-            guard case .values(_, let values, let expiries)? = snapshot.lines.first(where: { $0.label == "Rate Limit Resets" }) else {
+            guard
+                case .values(_, let values, let expiries)? = snapshot.lines.first(where: {
+                    $0.label == "Rate Limit Resets"
+                })
+            else {
                 return XCTFail("\(entry.name): no resets row")
             }
-            XCTAssertEqual(values, [MetricValue(number: Double(entry.live), kind: .count, label: "available")], entry.name)
+            XCTAssertEqual(
+                values, [MetricValue(number: Double(entry.live), kind: .count, label: "available")], entry.name)
             XCTAssertEqual(expiries.count, entry.expiries, entry.name)
-            XCTAssertEqual(http.requests.count { $0.url == CodexUsageClient.resetCreditsURL }, 1, "\(entry.name): the list is read once an hour")
+            XCTAssertEqual(
+                http.requests.count { $0.url == CodexUsageClient.resetCreditsURL }, 1,
+                "\(entry.name): the list is read once an hour")
         }
     }
 
     func testGrokReadsThePlanHourly() async throws {
-        let credits = #"{"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":"2026-06-30T21:36:52+00:00","end":"2026-07-07T21:36:52+00:00"},"creditUsagePercent":40}}"#
-        let counts = try await hourOfRefreshes(.grok, credential: .oauth(OAuthTokens(accessToken: "token"))) { request in
-            request.url == GrokUsageClient.settingsURL ? Self.ok(#"{"subscription_tier_display":"SuperGrok"}"#) : Self.ok(credits)
+        let credits =
+            #"{"config":{"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":"2026-06-30T21:36:52+00:00","end":"2026-07-07T21:36:52+00:00"},"creditUsagePercent":40}}"#
+        let counts = try await hourOfRefreshes(.grok, credential: .oauth(OAuthTokens(accessToken: "token"))) {
+            request in
+            request.url == GrokUsageClient.settingsURL
+                ? Self.ok(#"{"subscription_tier_display":"SuperGrok"}"#) : Self.ok(credits)
         }
         XCTAssertEqual(counts.perHour[GrokUsageClient.settingsURL.path], 1)
         XCTAssertEqual(counts.total, 13)
@@ -78,21 +91,30 @@ final class SecondaryReadCadenceTests: XCTestCase {
     }
 
     func testCursorReadsThePlanHourly() async throws {
-        let token = "e30." + Data(#"{"sub":"auth0|user_fake"}"#.utf8).base64EncodedString()
+        let token =
+            "e30."
+            + Data(#"{"sub":"auth0|user_fake"}"#.utf8).base64EncodedString()
             .replacingOccurrences(of: "=", with: "") + ".sig"
-        let counts = try await hourOfRefreshes(.cursor, credential: .oauth(OAuthTokens(
-            accessToken: token, refreshToken: "refresh", expiresAt: start.addingTimeInterval(30 * 86_400)
-        ))) { _ in Self.ok(#"{"planUsage":{"limit":40000,"remaining":30000,"totalPercentUsed":25},"enabled":true}"#) }
+        let counts = try await hourOfRefreshes(
+            .cursor,
+            credential: .oauth(
+                OAuthTokens(
+                    accessToken: token, refreshToken: "refresh", expiresAt: start.addingTimeInterval(30 * 86_400)
+                ))
+        ) { _ in Self.ok(#"{"planUsage":{"limit":40000,"remaining":30000,"totalPercentUsed":25},"enabled":true}"#) }
         XCTAssertEqual(counts.perHour[CursorUsageClient.usageURL.path], 12)
         XCTAssertEqual(counts.perHour[CursorUsageClient.planURL.path], 1)
     }
 
     func testCursorReadsStripeAndCreditsHourlyAndReReadsOnForcedRefresh() async throws {
-        let token = "e30." + Data(#"{"sub":"auth0|user_fake"}"#.utf8).base64EncodedString()
+        let token =
+            "e30."
+            + Data(#"{"sub":"auth0|user_fake"}"#.utf8).base64EncodedString()
             .replacingOccurrences(of: "=", with: "") + ".sig"
-        let credential = AccountCredential.oauth(OAuthTokens(
-            accessToken: token, refreshToken: "refresh", expiresAt: start.addingTimeInterval(30 * 86_400)
-        ))
+        let credential = AccountCredential.oauth(
+            OAuthTokens(
+                accessToken: token, refreshToken: "refresh", expiresAt: start.addingTimeInterval(30 * 86_400)
+            ))
         let handler: @Sendable (HTTPRequest) -> HTTPResponse = { request in
             switch request.url {
             case CursorUsageClient.stripeURL:
@@ -119,12 +141,17 @@ final class SecondaryReadCadenceTests: XCTestCase {
     }
 
     func testAntigravityReadsCodeAssistHourly() async throws {
-        let counts = try await hourOfRefreshes(.antigravity, credential: .oauth(OAuthTokens(accessToken: "token"))) { request in
+        let counts = try await hourOfRefreshes(.antigravity, credential: .oauth(OAuthTokens(accessToken: "token"))) {
+            request in
             request.url.path.hasSuffix(AntigravityUsageClient.loadCodeAssistPath)
                 ? Self.ok(#"{"cloudaicompanionProject":"p"}"#)
-                : Self.ok(#"{"groups":[{"displayName":"Gemini Models","buckets":[{"bucketId":"gemini-5h","remainingFraction":0.8}]}]}"#)
+                : Self.ok(
+                    #"{"groups":[{"displayName":"Gemini Models","buckets":[{"bucketId":"gemini-5h","remainingFraction":0.8}]}]}"#
+                )
         }
-        XCTAssertEqual(counts.perHour.filter { $0.key.hasSuffix(AntigravityUsageClient.loadCodeAssistPath) }.values.reduce(0, +), 1)
+        XCTAssertEqual(
+            counts.perHour.filter { $0.key.hasSuffix(AntigravityUsageClient.loadCodeAssistPath) }.values.reduce(0, +), 1
+        )
     }
 
     func testAForcedRefreshAsksTheHourlyReadsAgain() async throws {

@@ -8,6 +8,7 @@ struct DashboardRowModel: Equatable {
 
     let label: String
     let mark: Mark
+    var paceMarker: Double? = nil
 }
 
 extension WidgetData {
@@ -24,7 +25,8 @@ extension WidgetData {
                 value: valueText,
                 reset: compactResetText(now: now),
                 flame: state == .runningOut
-            )
+            ),
+            paceMarker: paceMarkerFraction(now: now)
         )
     }
 
@@ -35,7 +37,9 @@ extension WidgetData {
     }
 
     func resetTooltip(now: Date = Date()) -> String? {
-        guard hasData, let resetsAt, !isFreshSessionWindow(now: now), resetsAt.timeIntervalSince(now) > 0 else { return nil }
+        guard hasData, let resetsAt, !isFreshSessionWindow(now: now), resetsAt.timeIntervalSince(now) > 0 else {
+            return nil
+        }
         return Self.resetReading(resetsAt, as: resetDisplayMode == .relative ? .absolute : .relative, now: now)
     }
 

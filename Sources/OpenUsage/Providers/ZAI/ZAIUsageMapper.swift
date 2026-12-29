@@ -55,9 +55,9 @@ enum ZAIUsageMapper {
 
     static func planName(from body: Data) -> String? {
         guard let root = ProviderParse.jsonObject(body),
-              let list = root["data"] as? [[String: Any]],
-              let first = list.first,
-              let name = (first["productName"] as? String)?.trimmingCharacters(in: .whitespaces).nilIfEmpty
+            let list = root["data"] as? [[String: Any]],
+            let first = list.first,
+            let name = (first["productName"] as? String)?.trimmingCharacters(in: .whitespaces).nilIfEmpty
         else {
             return nil
         }
@@ -71,8 +71,9 @@ enum ZAIUsageMapper {
 
     private static func classifyTokenWindow(_ entry: [String: Any]) throws -> TokenWindow? {
         guard let unit = ProviderParse.number(entry["unit"]),
-              let number = ProviderParse.number(entry["number"]),
-              number > 0 else {
+            let number = ProviderParse.number(entry["number"]),
+            number > 0
+        else {
             throw ProviderError.invalidResponse
         }
         let unitMs: Double
@@ -105,9 +106,10 @@ enum ZAIUsageMapper {
 
     private static func webSearchLine(from entry: [String: Any]) throws -> MetricLine {
         guard let used = ProviderParse.number(entry["currentValue"]),
-              let limit = ProviderParse.number(entry["usage"]),
-              used >= 0,
-              limit >= 0 else {
+            let limit = ProviderParse.number(entry["usage"]),
+            used >= 0,
+            limit >= 0
+        else {
             throw ProviderError.invalidResponse
         }
         let resetsAt = ProviderParse.number(entry["nextResetTime"]).map { epochMsToDate($0) }

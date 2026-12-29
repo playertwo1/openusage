@@ -20,7 +20,8 @@ final class AccountStore {
 
     static func load(from defaults: UserDefaults) -> [Account] {
         guard let data = defaults.data(forKey: storageKey),
-              let decoded = try? JSONDecoder().decode([Account].self, from: data) else { return [] }
+            let decoded = try? JSONDecoder().decode([Account].self, from: data)
+        else { return [] }
         return decoded.sorted { $0.addedAt < $1.addedAt }
     }
 

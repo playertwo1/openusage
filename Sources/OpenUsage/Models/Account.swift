@@ -35,22 +35,45 @@ enum ProviderKind: String, Codable, CaseIterable, Sendable {
 
     var links: [ProviderLink] {
         switch self {
-        case .claude: [.init(label: "Status Page", url: URL(string: "https://status.claude.com/")!),
-                       .init(label: "Usage Dashboard", url: URL(string: "https://claude.ai/settings/usage")!)]
-        case .codex: [.init(label: "Status Page", url: URL(string: "https://status.openai.com/")!),
-                      .init(label: "Usage Dashboard", url: URL(string: "https://chatgpt.com/settings/usage")!)]
-        case .cursor: [.init(label: "Status Page", url: URL(string: "https://status.cursor.com/")!),
-                       .init(label: "Usage Dashboard", url: URL(string: "https://www.cursor.com/dashboard")!)]
+        case .claude:
+            [
+                .init(label: "Status Page", url: URL(string: "https://status.claude.com/")!),
+                .init(label: "Usage Dashboard", url: URL(string: "https://claude.ai/settings/usage")!),
+            ]
+        case .codex:
+            [
+                .init(label: "Status Page", url: URL(string: "https://status.openai.com/")!),
+                .init(label: "Usage Dashboard", url: URL(string: "https://chatgpt.com/settings/usage")!),
+            ]
+        case .cursor:
+            [
+                .init(label: "Status Page", url: URL(string: "https://status.cursor.com/")!),
+                .init(label: "Usage Dashboard", url: URL(string: "https://www.cursor.com/dashboard")!),
+            ]
         case .antigravity: []
-        case .copilot: [.init(label: "Status Page", url: URL(string: "https://www.githubstatus.com/")!),
-                        .init(label: "Usage Dashboard", url: URL(string: "https://github.com/settings/billing")!)]
+        case .copilot:
+            [
+                .init(label: "Status Page", url: URL(string: "https://www.githubstatus.com/")!),
+                .init(label: "Usage Dashboard", url: URL(string: "https://github.com/settings/billing")!),
+            ]
         case .grok: [.init(label: "Usage Dashboard", url: URL(string: "https://grok.com/?_s=usage")!)]
         case .ollama: [.init(label: "Usage Dashboard", url: URL(string: "https://ollama.com/settings")!)]
-        case .opencodeGo: [.init(label: "Status Page", url: URL(string: "https://status.opencode.ai/")!),
-                           .init(label: "Usage Dashboard", url: URL(string: "https://opencode.ai/console")!)]
-        case .openrouter: [.init(label: "Status Page", url: URL(string: "https://status.openrouter.ai/")!),
-                           .init(label: "Usage Dashboard", url: URL(string: "https://openrouter.ai/activity")!)]
-        case .zai: [.init(label: "Usage Dashboard", url: URL(string: "https://z.ai/manage-apikey/coding-plan/personal/my-plan")!)]
+        case .opencodeGo:
+            [
+                .init(label: "Status Page", url: URL(string: "https://status.opencode.ai/")!),
+                .init(label: "Usage Dashboard", url: URL(string: "https://opencode.ai/console")!),
+            ]
+        case .openrouter:
+            [
+                .init(label: "Status Page", url: URL(string: "https://status.openrouter.ai/")!),
+                .init(label: "Usage Dashboard", url: URL(string: "https://openrouter.ai/activity")!),
+            ]
+        case .zai:
+            [
+                .init(
+                    label: "Usage Dashboard",
+                    url: URL(string: "https://z.ai/manage-apikey/coding-plan/personal/my-plan")!)
+            ]
         }
     }
 

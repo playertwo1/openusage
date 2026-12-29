@@ -77,16 +77,18 @@ fun CotasScreen(
     val latestObserved = snapshot?.latestObservedAt()
 
     LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .background(CompanionTokens.Background)
-            .testTag("screen-cotas"),
-        contentPadding = PaddingValues(
-            start = CompanionTokens.ScreenHorizontalPadding,
-            end = CompanionTokens.ScreenHorizontalPadding,
-            top = safePadding.calculateTopPadding() + 8.dp,
-            bottom = safePadding.calculateBottomPadding() + 28.dp,
-        ),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(CompanionTokens.Background)
+                .testTag("screen-cotas"),
+        contentPadding =
+            PaddingValues(
+                start = CompanionTokens.ScreenHorizontalPadding,
+                end = CompanionTokens.ScreenHorizontalPadding,
+                top = safePadding.calculateTopPadding() + 8.dp,
+                bottom = safePadding.calculateBottomPadding() + 28.dp,
+            ),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item(key = "header") {
@@ -107,14 +109,14 @@ fun CotasScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Row(
-                            modifier = Modifier
-                                .defaultMinSize(
-                                    minWidth = CompanionTokens.MinTouchTarget,
-                                    minHeight = CompanionTokens.MinTouchTarget,
-                                )
-                                .clickable(role = Role.Button, onClick = onOpenAlerts)
-                                .testTag("btn-open-alerts")
-                                .padding(horizontal = 8.dp, vertical = 10.dp),
+                            modifier =
+                                Modifier
+                                    .defaultMinSize(
+                                        minWidth = CompanionTokens.MinTouchTarget,
+                                        minHeight = CompanionTokens.MinTouchTarget,
+                                    ).clickable(role = Role.Button, onClick = onOpenAlerts)
+                                    .testTag("btn-open-alerts")
+                                    .padding(horizontal = 8.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
@@ -126,15 +128,15 @@ fun CotasScreen(
                             )
                         }
                         Row(
-                            modifier = Modifier
-                                .defaultMinSize(
-                                    minWidth = CompanionTokens.MinTouchTarget,
-                                    minHeight = CompanionTokens.MinTouchTarget,
-                                )
-                                .clickable(role = Role.Button, onClick = onOpenSettings)
-                                .semantics { contentDescription = "Ajustes" }
-                                .testTag("btn-open-settings")
-                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                            modifier =
+                                Modifier
+                                    .defaultMinSize(
+                                        minWidth = CompanionTokens.MinTouchTarget,
+                                        minHeight = CompanionTokens.MinTouchTarget,
+                                    ).clickable(role = Role.Button, onClick = onOpenSettings)
+                                    .semantics { contentDescription = "Ajustes" }
+                                    .testTag("btn-open-settings")
+                                    .padding(horizontal = 10.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center,
                         ) {
@@ -149,13 +151,14 @@ fun CotasScreen(
                     color = CompanionTokens.TextPrimary,
                 )
                 Text(
-                    text = if (uiState.connectionOnline && uiState.isPaired) {
-                        "Selecione uma conta para ver todos os limites."
-                    } else if (!uiState.isPaired) {
-                        "Conecte seu celular ao PC por Tailscale ou Bluetooth."
-                    } else {
-                        "Últimos valores guardados neste celular."
-                    },
+                    text =
+                        if (uiState.connectionOnline && uiState.isPaired) {
+                            "Selecione uma conta para ver todos os limites."
+                        } else if (!uiState.isPaired) {
+                            "Conecte seu celular ao PC por Tailscale ou Bluetooth."
+                        } else {
+                            "Últimos valores guardados neste celular."
+                        },
                     style = MaterialTheme.typography.bodyMedium,
                     color = CompanionTokens.TextSecondary,
                 )
@@ -166,12 +169,13 @@ fun CotasScreen(
             item(key = "notice") {
                 GroupedCard {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
-                            .clickable(role = Role.Button) { onEvent(CompanionEvent.DismissNotice) }
-                            .testTag("banner-transient-notice")
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                                .clickable(role = Role.Button) { onEvent(CompanionEvent.DismissNotice) }
+                                .testTag("banner-transient-notice")
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -209,9 +213,10 @@ fun CotasScreen(
             val ageText = latestObserved?.let { formatDataAge(it, uiState.now) }
             ConnectionStatusSection(
                 uiState = uiState,
-                latestObservedText = latestObserved?.let {
-                    SnapshotFormatting.formatClockTime(it, uiState.zoneId)
-                },
+                latestObservedText =
+                    latestObserved?.let {
+                        SnapshotFormatting.formatClockTime(it, uiState.zoneId)
+                    },
                 dataAgeText = ageText,
                 onRetry = { onEvent(CompanionEvent.RetryConnection) },
                 onOpenSettings = onOpenSettings,
@@ -256,11 +261,12 @@ fun CotasScreen(
         if (groups.isNotEmpty()) {
             item(key = "footer-hint") {
                 Text(
-                    text = if (uiState.connectionOnline) {
-                        "Toque na linha da conta para ver os limites."
-                    } else {
-                        "Nenhum alerta novo usa valores antigos."
-                    },
+                    text =
+                        if (uiState.connectionOnline) {
+                            "Toque na linha da conta para ver os limites."
+                        } else {
+                            "Nenhum alerta novo usa valores antigos."
+                        },
                     style = MaterialTheme.typography.bodySmall,
                     color = CompanionTokens.TextSecondary,
                 )
@@ -269,8 +275,15 @@ fun CotasScreen(
     }
 }
 
-private fun formatDataAge(observedAt: java.time.Instant, now: java.time.Instant): String {
-    val minutes = java.time.Duration.between(observedAt, now).toMinutes().coerceAtLeast(0L)
+private fun formatDataAge(
+    observedAt: java.time.Instant,
+    now: java.time.Instant,
+): String {
+    val minutes =
+        java.time.Duration
+            .between(observedAt, now)
+            .toMinutes()
+            .coerceAtLeast(0L)
     return when {
         minutes < 1L -> "agora"
         minutes < 60L -> "há $minutes min"
@@ -308,12 +321,13 @@ private fun ConnectionStatusSection(
             }
             GroupItemDivider()
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
-                    .clickable(role = Role.Button, onClick = onOpenPairing)
-                    .testTag("btn-cta-pair")
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                        .clickable(role = Role.Button, onClick = onOpenPairing)
+                        .testTag("btn-cta-pair")
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -331,12 +345,13 @@ private fun ConnectionStatusSection(
             }
             GroupItemDivider()
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
-                    .clickable(role = Role.Button, onClick = onOpenBluetoothPairing)
-                    .testTag("btn-cta-bluetooth-pair")
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                        .clickable(role = Role.Button, onClick = onOpenBluetoothPairing)
+                        .testTag("btn-cta-bluetooth-pair")
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -358,24 +373,26 @@ private fun ConnectionStatusSection(
 
     val issue = uiState.connectionIssue
     if (!uiState.connectionOnline || issue != null) {
-        val lastReadingLine = buildString {
-            append("Última leitura")
-            if (latestObservedText != null) {
-                append(" · às $latestObservedText")
+        val lastReadingLine =
+            buildString {
+                append("Última leitura")
+                if (latestObservedText != null) {
+                    append(" · às $latestObservedText")
+                }
+                if (dataAgeText != null) {
+                    append(" ($dataAgeText)")
+                }
+                append(" · Dados desatualizados")
             }
-            if (dataAgeText != null) {
-                append(" ($dataAgeText)")
-            }
-            append(" · Dados desatualizados")
-        }
 
         when (issue) {
             ConnectionIssue.MissingCredentials -> {
-                val repairAction = if (uiState.isBluetoothPaired && !uiState.isTailscalePaired) {
-                    onOpenBluetoothPairing
-                } else {
-                    onOpenPairing
-                }
+                val repairAction =
+                    if (uiState.isBluetoothPaired && !uiState.isTailscalePaired) {
+                        onOpenBluetoothPairing
+                    } else {
+                        onOpenPairing
+                    }
                 RecoveryStatusCard(
                     title = "Reconexão necessária",
                     body = "As credenciais deste celular não estão mais disponíveis. Pareie novamente para retomar a sincronização.",
@@ -389,11 +406,12 @@ private fun ConnectionStatusSection(
 
             is ConnectionIssue.Revoked -> {
                 val isBluetooth = issue.channel == ActiveChannel.BLUETOOTH
-                val body = if (isBluetooth) {
-                    "Bluetooth revogado ou não autorizado no Windows. Pareie este celular novamente para retomar a sincronização."
-                } else {
-                    "Dispositivo revogado ou não autorizado no Windows. Pareie este celular novamente para retomar a sincronização."
-                }
+                val body =
+                    if (isBluetooth) {
+                        "Bluetooth revogado ou não autorizado no Windows. Pareie este celular novamente para retomar a sincronização."
+                    } else {
+                        "Dispositivo revogado ou não autorizado no Windows. Pareie este celular novamente para retomar a sincronização."
+                    }
                 RecoveryStatusCard(
                     title = "Reconexão necessária",
                     body = body,
@@ -406,11 +424,12 @@ private fun ConnectionStatusSection(
             }
 
             is ConnectionIssue.UnpairedTransportMode -> {
-                val (primaryLabel, primaryAction) = when (issue.mode) {
-                    TransportMode.BLUETOOTH -> "Parear Bluetooth" to onOpenBluetoothPairing
-                    TransportMode.TAILSCALE -> "Parear Tailscale" to onOpenPairing
-                    TransportMode.WIFI, TransportMode.AUTO -> "Abrir configurações" to onOpenSettings
-                }
+                val (primaryLabel, primaryAction) =
+                    when (issue.mode) {
+                        TransportMode.BLUETOOTH -> "Parear Bluetooth" to onOpenBluetoothPairing
+                        TransportMode.TAILSCALE -> "Parear Tailscale" to onOpenPairing
+                        TransportMode.WIFI, TransportMode.AUTO -> "Abrir configurações" to onOpenSettings
+                    }
                 RecoveryStatusCard(
                     title = "Canal não pareado",
                     body = "O canal ${issue.mode.label} não está pareado neste celular. Pareie este canal ou ajuste a conexão.",
@@ -425,9 +444,10 @@ private fun ConnectionStatusSection(
             is ConnectionIssue.TransportError, null -> {
                 GroupedCard {
                     Column(
-                        modifier = Modifier
-                            .padding(16.dp)
-                            .testTag("card-connection-status"),
+                        modifier =
+                            Modifier
+                                .padding(16.dp)
+                                .testTag("card-connection-status"),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
@@ -452,31 +472,33 @@ private fun ConnectionStatusSection(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Row(
-                                modifier = Modifier
-                                    .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
-                                    .clickable(
-                                        enabled = !uiState.isRefreshing,
-                                        role = Role.Button,
-                                        onClick = onRetry,
-                                    )
-                                    .testTag("btn-retry-connection"),
+                                modifier =
+                                    Modifier
+                                        .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                                        .clickable(
+                                            enabled = !uiState.isRefreshing,
+                                            role = Role.Button,
+                                            onClick = onRetry,
+                                        ).testTag("btn-retry-connection"),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
                                     text = if (uiState.isRefreshing) "Tentando novamente…" else "Tentar novamente",
                                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = if (uiState.isRefreshing) {
-                                        CompanionTokens.DisabledAction
-                                    } else {
-                                        CompanionTokens.ActionAccent
-                                    },
+                                    color =
+                                        if (uiState.isRefreshing) {
+                                            CompanionTokens.DisabledAction
+                                        } else {
+                                            CompanionTokens.ActionAccent
+                                        },
                                 )
                             }
                             Row(
-                                modifier = Modifier
-                                    .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
-                                    .clickable(role = Role.Button, onClick = onOpenSettings)
-                                    .testTag("btn-connection-settings"),
+                                modifier =
+                                    Modifier
+                                        .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                                        .clickable(role = Role.Button, onClick = onOpenSettings)
+                                        .testTag("btn-connection-settings"),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
@@ -503,18 +525,20 @@ private fun ConnectionStatusSection(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Canvas(
-                modifier = Modifier
-                    .size(7.dp)
-                    .clearAndSetSemantics {},
+                modifier =
+                    Modifier
+                        .size(7.dp)
+                        .clearAndSetSemantics {},
             ) {
                 drawCircle(color = CompanionTokens.ConnectedAccent)
             }
-            val channelLabel = when (uiState.activeChannel) {
-                ActiveChannel.WIFI -> "Wi-Fi local conectado"
-                ActiveChannel.BLUETOOTH -> "Bluetooth conectado"
-                ActiveChannel.TAILSCALE -> "Tailscale conectado"
-                ActiveChannel.LAST_READING -> "Última leitura"
-            }
+            val channelLabel =
+                when (uiState.activeChannel) {
+                    ActiveChannel.WIFI -> "Wi-Fi local conectado"
+                    ActiveChannel.BLUETOOTH -> "Bluetooth conectado"
+                    ActiveChannel.TAILSCALE -> "Tailscale conectado"
+                    ActiveChannel.LAST_READING -> "Última leitura"
+                }
             Text(
                 text = channelLabel,
                 style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
@@ -559,10 +583,11 @@ private fun RecoveryStatusCard(
 ) {
     GroupedCard {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp)
-                .testTag("card-connection-recovery"),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp)
+                    .testTag("card-connection-recovery"),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
@@ -581,23 +606,26 @@ private fun RecoveryStatusCard(
                 color = CompanionTokens.TextSecondary,
             )
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Button(
                     onClick = onPrimaryClick,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = CompanionTokens.ActionAccent,
-                        contentColor = CompanionTokens.Background,
-                    ),
+                    colors =
+                        ButtonDefaults.buttonColors(
+                            containerColor = CompanionTokens.ActionAccent,
+                            contentColor = CompanionTokens.Background,
+                        ),
                     shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
-                        .testTag(primaryTag),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                            .testTag(primaryTag),
                 ) {
                     Text(
                         text = primaryLabel,
@@ -605,11 +633,12 @@ private fun RecoveryStatusCard(
                     )
                 }
                 Row(
-                    modifier = Modifier
-                        .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
-                        .clickable(role = Role.Button, onClick = onOpenSettings)
-                        .testTag("btn-connection-settings")
-                        .padding(horizontal = 8.dp),
+                    modifier =
+                        Modifier
+                            .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
+                            .clickable(role = Role.Button, onClick = onOpenSettings)
+                            .testTag("btn-connection-settings")
+                            .padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
                 ) {
@@ -645,9 +674,10 @@ private fun ProviderAccountsSection(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Canvas(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clearAndSetSemantics {},
+                    modifier =
+                        Modifier
+                            .size(8.dp)
+                            .clearAndSetSemantics {},
                 ) {
                     drawCircle(color = providerVisual.accentColor)
                 }
@@ -687,12 +717,13 @@ private fun AccountSummaryRow(
     uiState: CompanionUiState,
     onClick: () -> Unit,
 ) {
-    val summary = account.selectSummaryQuota(
-        now = uiState.now,
-        zoneId = uiState.zoneId,
-        ttl = uiState.effectiveTtl,
-        connectionOnline = uiState.connectionOnline,
-    )
+    val summary =
+        account.selectSummaryQuota(
+            now = uiState.now,
+            zoneId = uiState.zoneId,
+            ttl = uiState.effectiveTtl,
+            connectionOnline = uiState.connectionOnline,
+        )
 
     val usedPercent: Double?
     val isUnavailable: Boolean
@@ -727,24 +758,25 @@ private fun AccountSummaryRow(
         }
     }
 
-    val exactValueText = if (isUnavailable || usedPercent == null) {
-        "Indisponível"
-    } else {
-        SnapshotFormatting.formatPercentExact(usedPercent)
-    }
+    val exactValueText =
+        if (isUnavailable || usedPercent == null) {
+            "Indisponível"
+        } else {
+            SnapshotFormatting.formatPercentExact(usedPercent)
+        }
 
     val fontScale = LocalDensity.current.fontScale
 
     BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 64.dp)
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics {
-                stateDescription = providerVisual.displayName
-            }
-            .testTag("account-row-${account.accountId}")
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 64.dp)
+                .clickable(role = Role.Button, onClick = onClick)
+                .semantics {
+                    stateDescription = providerVisual.displayName
+                }.testTag("account-row-${account.accountId}")
+                .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
         val useStackedLayout = maxWidth < 340.dp || fontScale >= 1.3f
 
@@ -812,9 +844,10 @@ private fun AccountSummaryRow(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 12.dp),
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(

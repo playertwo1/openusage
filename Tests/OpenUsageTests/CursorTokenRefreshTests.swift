@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import OpenUsage
 
 /// Cursor's access token is a 60-day JWT that is also its refresh token. The login poll returns the
@@ -12,9 +13,9 @@ final class CursorTokenRefreshTests: XCTestCase {
     nonisolated private static let newToken = fakeJWT(exp: newExpiry, user: "new")
 
     nonisolated private static let usageBody = #"""
-    {"billingCycleEnd":"1764547200000","billingCycleStart":"1761955200000","enabled":true,
-     "planUsage":{"limit":2000,"remaining":1500,"totalPercentUsed":25}}
-    """#
+        {"billingCycleEnd":"1764547200000","billingCycleStart":"1761955200000","enabled":true,
+         "planUsage":{"limit":2000,"remaining":1500,"totalPercentUsed":25}}
+        """#
 
     nonisolated private static func fakeJWT(exp: Date, user: String) -> String {
         let payload = #"{"sub":"auth0|user_\#(user)","exp":\#(Int(exp.timeIntervalSince1970)),"type":"session"}"#
@@ -29,7 +30,8 @@ final class CursorTokenRefreshTests: XCTestCase {
         HTTPResponse(statusCode: status, headers: [:], body: Data(text.utf8))
     }
 
-    nonisolated private static let refreshed = json(#"{"access_token":"\#(newToken)","id_token":"fake","shouldLogout":false}"#)
+    nonisolated private static let refreshed = json(
+        #"{"access_token":"\#(newToken)","id_token":"fake","shouldLogout":false}"#)
 
     private struct Harness {
         let runtime: AccountProviderRuntime
@@ -50,7 +52,9 @@ final class CursorTokenRefreshTests: XCTestCase {
         }
     }
 
-    private func harness(stored: OAuthTokens, now: Date, refresh: HTTPResponse, acceptedTokens: Set<String>) throws -> Harness {
+    private func harness(stored: OAuthTokens, now: Date, refresh: HTTPResponse, acceptedTokens: Set<String>) throws
+        -> Harness
+    {
         let account = Account(kind: .cursor, label: "Cursor Account")
         let vault = InMemoryCredentialVault()
         try vault.save(.oauth(stored), for: account.id)
@@ -68,9 +72,11 @@ final class CursorTokenRefreshTests: XCTestCase {
         return Harness(runtime: runtime, vault: vault, http: http, account: account)
     }
 
-    private func assertRefreshedAndSaved(_ harness: Harness, file: StaticString = #filePath, line: UInt = #line) throws {
+    private func assertRefreshedAndSaved(_ harness: Harness, file: StaticString = #filePath, line: UInt = #line) throws
+    {
         let request = try XCTUnwrap(harness.refreshRequests.first, "no refresh request", file: file, line: line)
-        let body = try XCTUnwrap(request.body.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: String] })
+        let body = try XCTUnwrap(
+            request.body.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: String] })
         XCTAssertEqual(body["grant_type"], "refresh_token", file: file, line: line)
         XCTAssertEqual(body["client_id"], CursorUsageClient.clientID, file: file, line: line)
         XCTAssertEqual(body["refresh_token"], Self.oldToken, file: file, line: line)
