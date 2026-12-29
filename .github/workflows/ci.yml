@@ -1,24 +1,7 @@
 name: Swift
 
+# Só manual: o app de macOS não é usado neste fork, e a fila de runners segurava as PRs.
 on:
-  push:
-    branches: [main]
-    paths:
-      - "Sources/**"
-      - "Tests/**"
-      - "Package.swift"
-      - "Package.resolved"
-      - ".swift-format"
-      - ".github/workflows/ci.yml"
-  pull_request:
-    branches: [main]
-    paths:
-      - "Sources/**"
-      - "Tests/**"
-      - "Package.swift"
-      - "Package.resolved"
-      - ".swift-format"
-      - ".github/workflows/ci.yml"
   workflow_dispatch:
 
 permissions:
