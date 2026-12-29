@@ -556,14 +556,21 @@ public sealed class CompanionBridgeServer : IDisposable
         {
             var colon = lines[i].IndexOf(':');
             if (colon <= 0) continue;
-            headers[lines[i][..colon].Trim().ToLowerInvariant()] = lines[i][(colon + 1)..].Trim();
+            var name = lines[i][..colon].Trim().ToLowerInvariant();
+            var value = lines[i][(colon + 1)..].Trim();
+            // Ambiguous framing on a persistent connection would desync the next request.
+            if (name == "transfer-encoding" || (name == "content-length" && headers.ContainsKey(name)))
+                return new HttpReadResult(HttpReadKind.BadRequest);
+            headers[name] = name == "connection" && headers.TryGetValue(name, out var previous)
+                ? $"{previous}, {value}"
+                : value;
         }
 
         var contentLength = 0;
         if (headers.TryGetValue("content-length", out var lenText))
         {
             if (!int.TryParse(lenText, NumberStyles.None, CultureInfo.InvariantCulture, out contentLength)
-                || contentLength < 0 || headerEnd + 4 + contentLength > MaxRequestBytes)
+                || contentLength < 0 || contentLength > MaxRequestBytes - (headerEnd + 4))
                 return new HttpReadResult(HttpReadKind.BadRequest);
         }
 

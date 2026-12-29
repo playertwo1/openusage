@@ -71,6 +71,23 @@ public static class CompanionChecks
                 $"Second request on same socket with Connection: close must succeed and close, got: {resp2}");
         }
 
+        // Ambiguous or oversized framing is rejected and the connection closed
+        foreach (var framing in new[]
+        {
+            "Transfer-Encoding: chunked",
+            "Content-Length: 0\r\nContent-Length: 5",
+            $"Content-Length: {int.MaxValue}",
+        })
+        {
+            using var badTcp = new TcpClient();
+            await badTcp.ConnectAsync(IPAddress.Loopback, port);
+            using var badStream = badTcp.GetStream();
+            await badStream.WriteAsync(Encoding.ASCII.GetBytes($"GET /unknown HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{framing}\r\n\r\n"));
+            var badResponse = await ReadSingleHttpResponseAsync(badStream);
+            Check(badResponse.Contains("HTTP/1.1 400", StringComparison.Ordinal) && badResponse.Contains("Connection: close", StringComparison.OrdinalIgnoreCase),
+                $"'{framing}' must return 400 and close, got: {badResponse}");
+        }
+
         // Pairing lockout after 5 failures
         var (firstCode, _) = bridge.StartPairing();
         for (var i = 0; i < 4; i++)
