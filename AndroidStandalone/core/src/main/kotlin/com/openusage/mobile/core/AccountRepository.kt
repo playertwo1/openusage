@@ -253,6 +253,14 @@ class AccountRepository(
     }
 
     private suspend fun refreshLocked(id: String): RefreshResult {
+        val (account, generation) =
+            mutex.withLock {
+                ensureLoadedLocked()
+                val current = state.value.firstOrNull { it.id == id } ?: return RefreshResult.NotFound(id)
+                val retryAfter = current.retryAfterMillis
+                if (retryAfter != null && retryAfter > clock()) return RefreshResult.RateLimited(id, retryAfter)
+                current to (credentialGenerations[id] ?: 0L)
+            }
         val outcome = withContext(ioDispatcher) { read(account, generation) }
         var alerts: Pair<Account, List<QuotaAlert>>? = null
         var weeklyAlerts: Pair<Account, List<WeeklyRenewalReminder>>? = null
