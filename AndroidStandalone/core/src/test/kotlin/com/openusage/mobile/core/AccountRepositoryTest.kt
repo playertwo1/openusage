@@ -198,6 +198,7 @@ class AccountRepositoryTest {
             repo.refresh(account.id)
             assertEquals("85% used marked 20% remaining silently; 96% used crosses 10%", listOf(10), fired)
         }
+
     @Test
     fun staleSuccessDoesNotOverwriteReplacedCredentialOrFireAlerts() =
         runTest {
@@ -855,8 +856,19 @@ class AccountRepositoryTest {
                 val repo = repository(http)
                 val account = repo.add(Provider.CLAUDE, LoginResult("c", Credential("stale", "r", 10_000_000L)))
                 repo.refresh(account.id)
-                assertFalse(body, repo.accounts.value.single().needsReauth)
-                assertEquals(body, "O provedor respondeu HTTP 400. Tente mais tarde.", repo.accounts.value.single().lastError)
+                assertFalse(
+                    body,
+                    repo.accounts.value
+                        .single()
+                        .needsReauth,
+                )
+                assertEquals(
+                    body,
+                    "O provedor respondeu HTTP 400. Tente mais tarde.",
+                    repo.accounts.value
+                        .single()
+                        .lastError,
+                )
             }
         }
 
