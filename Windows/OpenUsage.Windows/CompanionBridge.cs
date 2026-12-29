@@ -219,6 +219,7 @@ public sealed class CompanionBridgeServer : IDisposable
     private readonly CompanionPairingSession pairing;
     private readonly CompanionSnapshotGate snapshotGate;
     private readonly object gate = new();
+    private readonly HashSet<TcpClient> activeClients = [];
 
     private TcpListener? listener;
     private CancellationTokenSource? serverCts;
@@ -299,6 +300,11 @@ public sealed class CompanionBridgeServer : IDisposable
     {
         try { serverCts?.Cancel(); } catch { }
         try { listener?.Stop(); } catch { }
+        foreach (var activeClient in activeClients)
+        {
+            try { activeClient.Close(); } catch { }
+        }
+        activeClients.Clear();
         serverCts?.Dispose();
         serverCts = null;
         listener = null;
@@ -308,73 +314,90 @@ public sealed class CompanionBridgeServer : IDisposable
 
     private async Task HandleClientAsync(TcpClient client, CancellationToken ct)
     {
-        using (client)
+        lock (gate)
         {
-            try
+            if (ct.IsCancellationRequested || listener is null)
             {
-                client.ReceiveTimeout = (int)KeepAliveIdleTimeout.TotalMilliseconds;
-                client.SendTimeout = (int)RequestTimeout.TotalMilliseconds;
-                using var stream = client.GetStream();
-                var buffer = new byte[MaxRequestBytes];
-                var buffered = 0;
-
-                for (var requestCount = 0; requestCount < MaxRequestsPerConnection && !ct.IsCancellationRequested; requestCount++)
-                {
-                    var idleTimeout = requestCount == 0 ? RequestTimeout : KeepAliveIdleTimeout;
-                    var readResult = await ReadHttpRequestAsync(stream, buffer, buffered, idleTimeout, RequestTimeout, ct);
-                    if (readResult.Kind == HttpReadKind.CleanEof) return;
-                    if (readResult.Kind == HttpReadKind.BadRequest)
-                    {
-                        using var writeTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                        writeTimeout.CancelAfter(RequestTimeout);
-                        await WriteResponseAsync(stream, 400, """{"error":"bad_request"}""", keepAlive: false, writeTimeout.Token);
-                        return;
-                    }
-
-                    buffered = readResult.RemainingBytes;
-                    var (method, path, version, headers, body) = (readResult.Method, readResult.Path, readResult.Version, readResult.Headers, readResult.Body);
-                    var keepAlive = ShouldKeepAlive(version, headers)
-                        && !ct.IsCancellationRequested
-                        && requestCount + 1 < MaxRequestsPerConnection
-                        && store.State.Companion.Enabled;
-
-                    using var responseTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    responseTimeout.CancelAfter(RequestTimeout);
-
-                    if (path == "/companion/v1/pair")
-                    {
-                        if (!string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase))
-                        {
-                            await WriteResponseAsync(stream, 405, """{"error":"method_not_allowed"}""", keepAlive, responseTimeout.Token);
-                        }
-                        else
-                        {
-                            var (statusCode, json) = HandlePair(body);
-                            await WriteResponseAsync(stream, statusCode, json, keepAlive, responseTimeout.Token);
-                        }
-                    }
-                    else if (path == "/companion/v1/snapshot")
-                    {
-                        if (!string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase))
-                        {
-                            await WriteResponseAsync(stream, 405, """{"error":"method_not_allowed"}""", keepAlive, responseTimeout.Token);
-                        }
-                        else
-                        {
-                            var (statusCode, json) = HandleSnapshot(headers);
-                            await WriteResponseAsync(stream, statusCode, json, keepAlive, responseTimeout.Token);
-                        }
-                    }
-                    else
-                    {
-                        await WriteResponseAsync(stream, 404, """{"error":"not_found"}""", keepAlive, responseTimeout.Token);
-                    }
-
-                    if (!keepAlive) return;
-                }
+                try { client.Close(); } catch { }
+                return;
             }
-            catch (Exception ex) when (ex is IOException or ObjectDisposedException or OperationCanceledException or SocketException) { }
-            catch (Exception ex) { AppLog.Error("CompanionBridgeRequest", ex); }
+            activeClients.Add(client);
+        }
+        try
+        {
+            using (client)
+            {
+                try
+                {
+                    client.ReceiveTimeout = (int)KeepAliveIdleTimeout.TotalMilliseconds;
+                    client.SendTimeout = (int)RequestTimeout.TotalMilliseconds;
+                    using var stream = client.GetStream();
+                    var buffer = new byte[MaxRequestBytes];
+                    var buffered = 0;
+
+                    for (var requestCount = 0; requestCount < MaxRequestsPerConnection && !ct.IsCancellationRequested; requestCount++)
+                    {
+                        var idleTimeout = requestCount == 0 ? RequestTimeout : KeepAliveIdleTimeout;
+                        var readResult = await ReadHttpRequestAsync(stream, buffer, buffered, idleTimeout, RequestTimeout, ct);
+                        if (readResult.Kind == HttpReadKind.CleanEof) return;
+                        if (readResult.Kind == HttpReadKind.BadRequest)
+                        {
+                            using var writeTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                            writeTimeout.CancelAfter(RequestTimeout);
+                            await WriteResponseAsync(stream, 400, """{"error":"bad_request"}""", keepAlive: false, writeTimeout.Token);
+                            return;
+                        }
+
+                        buffered = readResult.RemainingBytes;
+                        var (method, path, version, headers, body) = (readResult.Method, readResult.Path, readResult.Version, readResult.Headers, readResult.Body);
+                        var keepAlive = ShouldKeepAlive(version, headers)
+                            && !ct.IsCancellationRequested
+                            && requestCount + 1 < MaxRequestsPerConnection
+                            && store.State.Companion.Enabled
+                            && !(path == "/companion/v1/pair" && string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase));
+
+                        using var responseTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                        responseTimeout.CancelAfter(RequestTimeout);
+
+                        if (path == "/companion/v1/pair")
+                        {
+                            if (!string.Equals(method, "POST", StringComparison.OrdinalIgnoreCase))
+                            {
+                                await WriteResponseAsync(stream, 405, """{"error":"method_not_allowed"}""", keepAlive, responseTimeout.Token);
+                            }
+                            else
+                            {
+                                var (statusCode, json) = HandlePair(body);
+                                await WriteResponseAsync(stream, statusCode, json, keepAlive, responseTimeout.Token);
+                            }
+                        }
+                        else if (path == "/companion/v1/snapshot")
+                        {
+                            if (!string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase))
+                            {
+                                await WriteResponseAsync(stream, 405, """{"error":"method_not_allowed"}""", keepAlive, responseTimeout.Token);
+                            }
+                            else
+                            {
+                                var (statusCode, json) = HandleSnapshot(headers);
+                                await WriteResponseAsync(stream, statusCode, json, keepAlive, responseTimeout.Token);
+                            }
+                        }
+                        else
+                        {
+                            await WriteResponseAsync(stream, 404, """{"error":"not_found"}""", keepAlive, responseTimeout.Token);
+                        }
+
+                        if (!keepAlive) return;
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or ObjectDisposedException or OperationCanceledException or SocketException) { }
+                catch (Exception ex) { AppLog.Error("CompanionBridgeRequest", ex); }
+            }
+        }
+        finally
+        {
+            lock (gate) activeClients.Remove(client);
         }
     }
 
