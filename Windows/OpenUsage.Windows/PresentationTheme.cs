@@ -160,9 +160,15 @@ public static partial class PresentationTheme
     private static void OnSwitchToggled(object sender, RoutedEventArgs e)
     {
         if (sender is not System.Windows.Controls.CheckBox toggle || !toggle.IsLoaded || !ClientAreaAnimationReader()) return;
-        if (toggle.Template?.FindName("thumbShift", toggle) is not TranslateTransform thumbShift) return;
+        if (toggle.Template?.FindName("thumb", toggle) is not System.Windows.Shapes.Ellipse thumb) return;
+        if (thumb.RenderTransform is not TranslateTransform thumbShift) return;
+        if (thumbShift.IsFrozen)
+        {
+            thumbShift = thumbShift.Clone();
+            thumb.RenderTransform = thumbShift;
+        }
         var checkedState = toggle.IsChecked == true;
-        var animation = new DoubleAnimation(checkedState ? 0d : 12d, checkedState ? 12d : 0d, TimeSpan.FromMilliseconds(130))
+        var animation = new DoubleAnimation(checkedState ? -12d : 12d, 0d, TimeSpan.FromMilliseconds(130))
         {
             EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
             FillBehavior = FillBehavior.Stop
@@ -344,7 +350,7 @@ public static partial class PresentationTheme
                 <Trigger Property="HasContent" Value="False"><Setter TargetName="content" Property="Visibility" Value="Collapsed" /></Trigger>
                 <Trigger Property="IsChecked" Value="True">
                   <Setter TargetName="track" Property="Background" Value="{DynamicResource Accent}" />
-                  <Setter TargetName="thumbShift" Property="X" Value="12" />
+                  <Setter TargetName="thumb" Property="Margin" Value="14,0,0,0" />
                 </Trigger>
                 <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="track" Property="Opacity" Value="0.86" /></Trigger>
                 <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45" /></Trigger>

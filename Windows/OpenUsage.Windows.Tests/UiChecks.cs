@@ -2976,8 +2976,13 @@ public static class UiChecks
                 .Single(c => AutomationProperties.GetName(c) == "Credential Expiry Alerts");
             Check(expiryToggle.IsChecked == false && !motionStore.State.CredentialExpiryAlerts,
                 "Credential Expiry Alerts Toggle Must Default To Off");
+            var thumb = expiryToggle.Template?.FindName("thumb", expiryToggle) as System.Windows.Shapes.Ellipse;
+            Check(thumb is not null && thumb.Margin.Left == 2,
+                "Unchecked Switch Thumb Must Rest At Left Position");
             expiryToggle.IsChecked = true;
             Check(motionStore.State.CredentialExpiryAlerts, "Toggling Credential Expiry Alerts Must Persist Opt-In");
+            Check(thumb!.Margin.Left == 14,
+                "Checked Switch Thumb Must Rest At Right Position Immediately");
         }
         finally
         {
