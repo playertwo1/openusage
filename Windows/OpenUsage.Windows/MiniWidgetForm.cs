@@ -580,7 +580,7 @@ public sealed class MiniWidgetForm : Form
         private readonly ElementHost host;
         private bool keyboardFocusActive;
         public MiniFlyoutView View => content;
-        public bool HasKeyboardFocus => ContainsFocus || keyboardFocusActive;
+        public bool HasKeyboardFocus => Visible && (ContainsFocus || keyboardFocusActive);
         public int CreateParamsExStyle => CreateParams.ExStyle;
         public event Action? OpenRequested;
         public event Action? RefreshRequested;
