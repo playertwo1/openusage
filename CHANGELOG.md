@@ -38,6 +38,19 @@ shows only what each provider's API reports for the accounts you sign in to.
 - Notifications, menu-bar stars, keyboard shortcuts, Launch at Login, and the appearance settings.
 - The `openusage` command, which now prints what the app last fetched and nothing computed.
 
+## Windows v0.2.20
+
+### New
+- Change or turn off the global shortcut in **Settings → General**. Combinations with only Shift and a
+  letter or digit are rejected so typing is never captured.
+- Opt-in alerts when a provider sign-in expires or an API key is rejected.
+
+### Changed
+- Provider errors, sign-in prompts, and the browser sign-in callback pages follow the app language
+  (English or Brazilian Portuguese).
+- Switches animate only when toggled, and the weekly pace panel only when you expand it. Both respect
+  the Windows animation setting.
+
 ## v0.7.16
 
 > **A new OpenUsage is coming.** The next update removes spend and token tracking, with no transition period, and moves sign-in into the app. To keep these features, stay on this version. Details: [#1441](https://github.com/robinebers/openusage/issues/1441)

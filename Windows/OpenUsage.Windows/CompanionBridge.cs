@@ -249,6 +249,9 @@ public sealed class CompanionBridgeServer : IDisposable
 
     public (string Code, DateTimeOffset ExpiresAt) StartPairing() => pairing.StartPairing();
 
+    /// <summary>Invalidates any pending pairing code without stopping the channel.</summary>
+    public void CancelPairing() => pairing.Reset();
+
     public void Sync(bool allowPortFallback = false)
     {
         var enabled = store.State.Companion.Enabled;

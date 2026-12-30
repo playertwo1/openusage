@@ -1,8 +1,10 @@
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using WpfBrushes = System.Windows.Media.Brushes;
+using WpfButton = System.Windows.Controls.Button;
 using WpfCheckBox = System.Windows.Controls.CheckBox;
 using WpfHorizontalAlignment = System.Windows.HorizontalAlignment;
 using WpfImage = System.Windows.Controls.Image;
@@ -17,20 +19,34 @@ public sealed partial class ShellView
         string S(string key) => AppStrings.Get(key, display);
         string F(string key, params object[] args) => AppStrings.Format(key, display, args);
 
-        var companionGroup = Group(page, S("Settings.Group.AndroidCompanion"));
-
-        static Border SectionSeparator()
+        static Border CreateSeparator()
         {
             var separator = new Border { Height = 1 };
             separator.SetResourceReference(Border.BackgroundProperty, "Border");
             return separator;
         }
 
-        Action syncCompanionState = () => { };
-        Action clearBluetoothCode = () => { };
-        Action clearTailscalePairing = () => { };
-        Action refreshAdvancedDetails = () => { };
+        static void InsertTopSeparator(StackPanel section)
+        {
+            if (section.Children.Count > 0)
+                section.Children.Insert(0, CreateSeparator());
+        }
 
+        static bool HasKeyboardFocus(UIElement element)
+            => element.IsKeyboardFocusWithin || element.IsFocused || ReferenceEquals(Keyboard.FocusedElement, element);
+
+        static bool TryFocus(UIElement? target)
+        {
+            if (target is null || !target.IsEnabled || target.Visibility != Visibility.Visible || !target.Focusable)
+                return false;
+            return target.Focus() || ReferenceEquals(Keyboard.Focus(target), target);
+        }
+
+        Action<bool, bool, int, bool>? syncCompanionState = null;
+        Action? clearTailscalePairing = null;
+        PairingCodeStrip? bleCodeStrip = null;
+
+        var companionGroup = Group(page, S("Settings.Group.AndroidCompanion"));
         WpfCheckBox? localBridgeToggle = null;
         var revertingLocalBridge = false;
         localBridgeToggle = Toggle(S("Settings.Companion.LocalBridge"), store.State.Companion.Enabled, value =>
@@ -61,9 +77,9 @@ public sealed partial class ShellView
                     if (value) state.Companion.EnsureHostId();
                     if (!value && !state.Companion.LanEnabled) state.Companion.PairedDevices.RemoveAll(d => string.Equals(d.Channel, "https", StringComparison.OrdinalIgnoreCase));
                 });
-                if (!value) clearTailscalePairing();
+                if (!value) clearTailscalePairing?.Invoke();
                 CompanionChanged?.Invoke();
-                syncCompanionState();
+                syncCompanionState?.Invoke(value, false, -1, true);
             }
             catch (Exception error) { HandleSettingsError("CompanionToggle", error, "Settings"); }
         });
@@ -81,9 +97,9 @@ public sealed partial class ShellView
                     state.Companion.BluetoothEnabled = value;
                     if (value) state.Companion.EnsureHostId();
                 });
-                if (!value) clearBluetoothCode();
+                if (!value) bleCodeStrip?.Reset();
                 BluetoothCompanionChanged?.Invoke();
-                syncCompanionState();
+                syncCompanionState?.Invoke(false, false, -1, true);
             }
             catch (Exception error) { HandleSettingsError("BluetoothCompanionToggle", error, "Settings"); }
         });
@@ -98,17 +114,18 @@ public sealed partial class ShellView
             {
                 store.Edit(state => state.Companion.LanEnabled = value);
                 CompanionChanged?.Invoke();
-                syncCompanionState();
+                syncCompanionState?.Invoke(false, false, -1, true);
             }
             catch (Exception error) { HandleSettingsError("LanCompanionToggle", error, "Settings"); }
         });
         var lanRow = Row(
             companionGroup,
             S("Settings.Companion.Lan"),
-            store.State.Companion.PairedDevices.Count > 0 ? S("Settings.Companion.Lan.Hint") : S("Settings.Companion.Lan.NeedsPairingHint"),
+            S("Settings.Companion.Lan.NeedsPairingHint"),
             lanToggle);
-        var lanLabels = lanRow.Children.Count > 0 ? lanRow.Children[0] as StackPanel : null;
-        var lanHintText = lanLabels is { Children.Count: > 1 } ? lanLabels.Children[1] as TextBlock : null;
+        var lanHintText = lanRow.Children.Count > 0 && lanRow.Children[0] is StackPanel lanLabels && lanLabels.Children.Count > 1
+            ? lanLabels.Children[1] as TextBlock
+            : null;
 
         if (BluetoothAvailabilityRequested is not null)
         {
@@ -132,46 +149,38 @@ public sealed partial class ShellView
             }, pageToken, TaskContinuationOptions.None, TaskScheduler.Default);
         }
 
-        // Persistent container: Shared Accounts
         var sharedAccountsSection = new StackPanel { Visibility = Visibility.Collapsed };
-        if (store.State.Accounts.Count > 0)
+        foreach (var account in store.State.Accounts)
         {
-            sharedAccountsSection.Children.Add(SectionSeparator());
-            var sharedRows = new StackPanel();
-            foreach (var account in store.State.Accounts)
+            var accountId = account.Id;
+            var shared = store.State.Companion.SharedAccounts.Contains(accountId);
+            WpfCheckBox? shareToggle = null;
+            var revertingShare = false;
+            shareToggle = Toggle(F("Settings.Companion.ShareAccountA11y", account.Label), shared, value =>
             {
-                var accountId = account.Id;
-                var shared = store.State.Companion.SharedAccounts.Contains(accountId);
-                WpfCheckBox? shareToggle = null;
-                var revertingShare = false;
-                shareToggle = Toggle(F("Settings.Companion.ShareAccountA11y", account.Label), shared, value =>
+                if (revertingShare) return;
+                try { store.SetCompanionShared(accountId, value); }
+                catch (Exception error)
                 {
-                    if (revertingShare) return;
-                    try { store.SetCompanionShared(accountId, value); }
-                    catch (Exception error)
-                    {
-                        AppLog.Error("CompanionShare", error, accountId);
-                        revertingShare = true;
-                        try { shareToggle!.IsChecked = store.State.Companion.SharedAccounts.Contains(accountId); }
-                        finally { revertingShare = false; }
-                        ErrorRequested(AppLog.Friendly(error, store.State.Display), "OpenUsage");
-                    }
-                });
-                Row(sharedRows, F("Settings.Companion.ShareProvider", account.Kind.Name()), account.Label, shareToggle);
-            }
-            sharedAccountsSection.Children.Add(sharedRows);
+                    AppLog.Error("CompanionShare", error, accountId);
+                    revertingShare = true;
+                    try { shareToggle!.IsChecked = store.State.Companion.SharedAccounts.Contains(accountId); }
+                    finally { revertingShare = false; }
+                    ErrorRequested(AppLog.Friendly(error, store.State.Display), "OpenUsage");
+                }
+            });
+            Row(sharedAccountsSection, F("Settings.Companion.ShareProvider", account.Kind.Name()), account.Label, shareToggle);
         }
+        InsertTopSeparator(sharedAccountsSection);
         companionGroup.Children.Add(sharedAccountsSection);
 
-        // Persistent container: Bluetooth Pairing
         var bluetoothSection = new StackPanel { Visibility = Visibility.Collapsed };
-        var bleCodeStrip = CreatePairingCodeStrip(
+        bleCodeStrip = CreatePairingCodeStrip(
             display,
             pageToken,
             S("Settings.Companion.BluetoothInstruction"),
             S("Settings.Companion.BluetoothCodeA11y"),
             "CompanionCopyBluetoothCode");
-        clearBluetoothCode = bleCodeStrip.Clear;
         var bleActions = new WrapPanel { Orientation = WpfOrientation.Horizontal };
         bleActions.Children.Add(Button(S("Settings.Companion.GenerateBluetoothCode"), "QuietButton", () =>
         {
@@ -180,17 +189,14 @@ public sealed partial class ShellView
             bleCodeStrip.Show(code, F("Settings.Companion.BluetoothCodeActive", code, expires.ToLocalTime().ToString("HH:mm", culture)));
             ContentChanged?.Invoke();
         }));
-        bluetoothSection.Children.Add(SectionSeparator());
-        var bleRows = new StackPanel();
-        Row(bleRows, S("Settings.Companion.PairViaBluetooth"), S("Settings.Companion.PairViaBluetooth.Hint"), bleActions);
-        bleRows.Children.Add(bleCodeStrip.Root);
-        bluetoothSection.Children.Add(bleRows);
+        Row(bluetoothSection, S("Settings.Companion.PairViaBluetooth"), S("Settings.Companion.PairViaBluetooth.Hint"), bleActions);
+        bluetoothSection.Children.Add(bleCodeStrip.Root);
+        InsertTopSeparator(bluetoothSection);
         companionGroup.Children.Add(bluetoothSection);
 
-        // Persistent container: Tailscale HTTPS and Pairing
         var tailscaleSection = new StackPanel { Visibility = Visibility.Collapsed };
         string? discoveredServeUrl = null;
-        var serveStatusStarted = false;
+        Task? inFlightServeStatusTask = null;
         var serveHint = Text(S("Settings.Companion.CheckingServe"), 11);
         serveHint.TextWrapping = TextWrapping.Wrap;
         serveHint.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
@@ -199,7 +205,7 @@ public sealed partial class ShellView
         var serveActions = new WrapPanel { Orientation = WpfOrientation.Horizontal };
         var copyServeLabel = S("Settings.Companion.CopyUrl");
         var copyServeGeneration = 0;
-        System.Windows.Controls.Button? copyServeButton = null;
+        WpfButton? copyServeButton = null;
         copyServeButton = Button(copyServeLabel, "QuietButton", () =>
         {
             if (discoveredServeUrl is null) return;
@@ -237,6 +243,9 @@ public sealed partial class ShellView
         exposeServeButton.Margin = new Thickness(6, 0, 0, 0);
         exposeServeButton.Visibility = Visibility.Collapsed;
         serveActions.Children.Add(exposeServeButton);
+
+        Row(tailscaleSection, S("Settings.Companion.TailscaleHttps"), S("Settings.Companion.TailscaleHttps.Hint"), serveActions);
+        tailscaleSection.Children.Add(serveHint);
 
         var qrImage = new WpfImage
         {
@@ -305,7 +314,6 @@ public sealed partial class ShellView
             else _ = Dispatcher.BeginInvoke(() => { if (!pageToken.IsCancellationRequested) action(); });
         }
 
-        var port = store.State.Companion.Port;
         var pairGeneration = 0;
         Task<(bool Ok, string? Url, string? Error)>? inFlightServeTask = null;
 
@@ -320,7 +328,7 @@ public sealed partial class ShellView
                 exposeServeButton.IsEnabled = false;
                 try
                 {
-                    return await EnsureServeHttpsUrlAsync(port, pageToken);
+                    return await EnsureServeHttpsUrlAsync(store.State.Companion.Port, pageToken);
                 }
                 finally
                 {
@@ -361,7 +369,7 @@ public sealed partial class ShellView
         {
             try
             {
-                var url = await FindServeHttpsUrlAsync(port, pageToken);
+                var url = await FindServeHttpsUrlAsync(store.State.Companion.Port, pageToken);
                 OnUiThread(() =>
                 {
                     if (string.IsNullOrWhiteSpace(discoveredServeUrl) || !string.IsNullOrWhiteSpace(url))
@@ -381,6 +389,17 @@ public sealed partial class ShellView
             }
         }
 
+        void EnsureServeStatusLoaded()
+        {
+            if (!store.State.Companion.Enabled) return;
+            if (!string.IsNullOrWhiteSpace(discoveredServeUrl)) return;
+            if (inFlightServeStatusTask is not null && !inFlightServeStatusTask.IsCompleted) return;
+            serveHint.Text = S("Settings.Companion.CheckingServe");
+            copyServeButton.IsEnabled = false;
+            exposeServeButton.Visibility = Visibility.Collapsed;
+            inFlightServeStatusTask = LoadServeStatusAsync();
+        }
+
         var pairCodeStrip = CreatePairingCodeStrip(
             display,
             pageToken,
@@ -391,7 +410,7 @@ public sealed partial class ShellView
         clearTailscalePairing = () =>
         {
             pairGeneration++;
-            pairCodeStrip.Clear();
+            pairCodeStrip.Reset();
             qrCard.Visibility = Visibility.Collapsed;
             qrImage.Source = null;
         };
@@ -447,21 +466,15 @@ public sealed partial class ShellView
             _ = PreparePairingQrAsync(generation, code, expiresTime);
         });
         pairActions.Children.Add(generate);
-
-        tailscaleSection.Children.Add(SectionSeparator());
-        var tailscaleRows = new StackPanel();
-        Row(tailscaleRows, S("Settings.Companion.TailscaleHttps"), S("Settings.Companion.TailscaleHttps.Hint"), serveActions);
-        tailscaleRows.Children.Add(serveHint);
-        Row(tailscaleRows, S("Settings.Companion.PairAndroid"), S("Settings.Companion.PairAndroid.Hint"), pairActions);
-        tailscaleRows.Children.Add(pairCodeStrip.Root);
-        tailscaleRows.Children.Add(qrCard);
-        tailscaleSection.Children.Add(tailscaleRows);
+        Row(tailscaleSection, S("Settings.Companion.PairAndroid"), S("Settings.Companion.PairAndroid.Hint"), pairActions);
+        tailscaleSection.Children.Add(pairCodeStrip.Root);
+        tailscaleSection.Children.Add(qrCard);
+        InsertTopSeparator(tailscaleSection);
         companionGroup.Children.Add(tailscaleSection);
 
-        // Persistent container: Paired Devices (unified header with bulk Revoke ({0}) for all channels)
-        var pairedDevicesSection = new StackPanel { Visibility = Visibility.Collapsed };
         var pairedDevicesList = new StackPanel();
-        System.Windows.Controls.Button? bulkRevokeButton = null;
+        var pairedDeviceRows = new List<(string DeviceId, Border Separator, Grid Row, WpfButton RevokeButton)>();
+        WpfButton? bulkRevokeButton = null;
         bulkRevokeButton = Button(F("Settings.Companion.RevokeCount", store.State.Companion.PairedDevices.Count), "QuietButton", () =>
         {
             var count = store.State.Companion.PairedDevices.Count;
@@ -470,115 +483,167 @@ public sealed partial class ShellView
                 ? S("Settings.Companion.RevokeAll.ConfirmSingle")
                 : F("Settings.Companion.RevokeAll.ConfirmPlural", count);
             if (!ConfirmRequested(message, S("Settings.Companion.RevokeAll.Title"))) return;
-            var hadFocus = bulkRevokeButton!.IsKeyboardFocusWithin;
-            clearBluetoothCode();
-            clearTailscalePairing();
-            CompanionRevokeRequested?.Invoke();
-            syncCompanionState();
-            if (hadFocus) localBridgeToggle.Focus();
-        });
-        pairedDevicesSection.Children.Add(SectionSeparator());
-        var pairedHeaderRows = new StackPanel();
-        Row(pairedHeaderRows, S("Settings.Companion.PairedDevices"), S("Settings.Companion.PairedDevices.Hint"), bulkRevokeButton);
-        pairedDevicesSection.Children.Add(pairedHeaderRows);
-        pairedDevicesSection.Children.Add(pairedDevicesList);
-        companionGroup.Children.Add(pairedDevicesSection);
-
-        refreshAdvancedDetails = AddCompanionAdvancedDetails(page, display);
-
-        void RebuildPairedDevices(int? preferredFocusIndex = null)
-        {
-            pairedDevicesList.Children.Clear();
-            var devices = store.State.Companion.PairedDevices.ToList();
-            var revokeButtons = new List<System.Windows.Controls.Button>(devices.Count);
-            for (var index = 0; index < devices.Count; index++)
+            var hadFocus = HasKeyboardFocus(bulkRevokeButton!);
+            try
             {
-                var device = devices[index];
-                var rowIndex = index;
+                clearTailscalePairing();
+                bleCodeStrip.Reset();
+                CompanionRevokeRequested?.Invoke();
+                syncCompanionState?.Invoke(false, hadFocus, -1, true);
+            }
+            catch (Exception error) { HandleSettingsError("CompanionRevoke", error, "Settings"); }
+        });
+
+        var pairedDevicesHeader = new Grid { MinHeight = 40 };
+        pairedDevicesHeader.ColumnDefinitions.Add(new ColumnDefinition());
+        pairedDevicesHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var pairedDevicesTitle = Text(S("Settings.Companion.PairedDevices"), 12, FontWeights.SemiBold);
+        pairedDevicesTitle.Margin = new Thickness(0, 8, 12, 8);
+        pairedDevicesHeader.Children.Add(pairedDevicesTitle);
+        Grid.SetColumn(bulkRevokeButton, 1);
+        pairedDevicesHeader.Children.Add(bulkRevokeButton);
+
+        var pairedDevicesStack = new StackPanel();
+        pairedDevicesStack.Children.Add(pairedDevicesHeader);
+        pairedDevicesStack.Children.Add(pairedDevicesList);
+        var pairedDevicesSection = new Border
+        {
+            Child = pairedDevicesStack,
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(12, 0, 12, 0),
+            Margin = new Thickness(0, 0, 0, 16),
+            Visibility = Visibility.Collapsed
+        };
+        pairedDevicesSection.SetResourceReference(Border.BackgroundProperty, "Surface");
+        page.Children.Add(pairedDevicesSection);
+
+        void SyncPairedDevices()
+        {
+            var currentDevices = store.State.Companion.PairedDevices;
+            var currentIds = new HashSet<string>(currentDevices.Select(d => d.Id), StringComparer.Ordinal);
+            for (var i = pairedDeviceRows.Count - 1; i >= 0; i--)
+            {
+                var existing = pairedDeviceRows[i];
+                if (!currentIds.Contains(existing.DeviceId))
+                {
+                    pairedDevicesList.Children.Remove(existing.Separator);
+                    pairedDevicesList.Children.Remove(existing.Row);
+                    pairedDeviceRows.RemoveAt(i);
+                }
+            }
+
+            var renderedIds = new HashSet<string>(pairedDeviceRows.Select(r => r.DeviceId), StringComparer.Ordinal);
+            foreach (var device in currentDevices)
+            {
+                if (!renderedIds.Add(device.Id)) continue;
                 var label = string.IsNullOrWhiteSpace(device.Label) ? device.Id : $"{device.Label} ({device.Id})";
                 var channelLabel = string.Equals(device.Channel, "bluetooth", StringComparison.OrdinalIgnoreCase)
                     ? S("Settings.Companion.Channel.Bluetooth")
                     : S("Settings.Companion.Channel.TailscaleHttps");
                 var deviceId = device.Id;
-                System.Windows.Controls.Button? revokeDeviceButton = null;
+                WpfButton? revokeDeviceButton = null;
                 revokeDeviceButton = Button(S("Settings.Companion.Revoke"), "QuietButton", () =>
                 {
                     if (!ConfirmRequested(F("Settings.Companion.RevokeDevice.Confirm", label), S("Settings.Companion.RevokeDevice.Title"))) return;
-                    var hadFocus = revokeDeviceButton!.IsKeyboardFocusWithin;
-                    CompanionRevokeDeviceRequested?.Invoke(deviceId);
-                    SyncCompanionStateInternal(hadFocus ? rowIndex : null);
+                    var hadFocus = HasKeyboardFocus(revokeDeviceButton!);
+                    var removedIndex = pairedDeviceRows.FindIndex(r => string.Equals(r.DeviceId, deviceId, StringComparison.Ordinal));
+                    try
+                    {
+                        CompanionRevokeDeviceRequested?.Invoke(deviceId);
+                        syncCompanionState?.Invoke(false, hadFocus, removedIndex, true);
+                    }
+                    catch (Exception error) { HandleSettingsError("CompanionRevokeDevice", error, "Settings"); }
                 });
                 AutomationProperties.SetName(revokeDeviceButton, F("Settings.Companion.RevokeDeviceA11y", label));
-                pairedDevicesList.Children.Add(SectionSeparator());
-                var singleDeviceRow = new StackPanel();
-                Row(singleDeviceRow, label, F("Settings.Companion.PairedAt", channelLabel, device.PairedAt.ToLocalTime().ToString("dd/MM HH:mm", culture)), revokeDeviceButton);
-                pairedDevicesList.Children.Add(singleDeviceRow);
-                revokeButtons.Add(revokeDeviceButton);
-            }
 
-            if (preferredFocusIndex is int targetIndex)
-            {
-                if (revokeButtons.Count > 0)
-                {
-                    var nextIndex = Math.Min(targetIndex, revokeButtons.Count - 1);
-                    revokeButtons[nextIndex].Focus();
-                }
-                else if (pairedDevicesSection.Visibility == Visibility.Visible && bulkRevokeButton.IsEnabled)
-                {
-                    bulkRevokeButton.Focus();
-                }
-                else
-                {
-                    localBridgeToggle.Focus();
-                }
+                var separator = CreateSeparator();
+                pairedDevicesList.Children.Add(separator);
+                var row = new Grid { MinHeight = 44 };
+                row.ColumnDefinitions.Add(new ColumnDefinition());
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                var labels = new StackPanel { Margin = new Thickness(0, 6, 12, 6), VerticalAlignment = VerticalAlignment.Center };
+                labels.Children.Add(Text(label, 12, FontWeights.Medium));
+                var subtitle = Text(F("Settings.Companion.PairedAt", channelLabel, device.PairedAt.ToLocalTime().ToString("dd/MM HH:mm", culture)), 11);
+                subtitle.TextWrapping = TextWrapping.Wrap;
+                subtitle.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+                subtitle.Margin = new Thickness(0, 1, 0, 0);
+                labels.Children.Add(subtitle);
+                row.Children.Add(labels);
+                revokeDeviceButton.VerticalAlignment = VerticalAlignment.Center;
+                Grid.SetColumn(revokeDeviceButton, 1);
+                row.Children.Add(revokeDeviceButton);
+                pairedDevicesList.Children.Add(row);
+                pairedDeviceRows.Add((deviceId, separator, row, revokeDeviceButton));
             }
         }
 
-        void SyncCompanionStateInternal(int? revokedFocusIndex)
+        var refreshAdvancedDetails = AddCompanionAdvancedDetails(page, display);
+
+        syncCompanionState = (checkServeStatus, restoreFocus, removedDeviceIndex, notifyContentChanged) =>
         {
             var companion = store.State.Companion;
-            var hasPairedDevices = companion.PairedDevices.Count > 0;
+            var deviceCount = companion.PairedDevices.Count;
+            var hasPairedDevices = deviceCount > 0;
 
             lanToggle.IsEnabled = hasPairedDevices;
             lanRow.IsEnabled = hasPairedDevices;
-            if (lanLabels is not null) lanLabels.Opacity = hasPairedDevices ? 1.0 : 0.72;
+            if (lanRow.Children.Count > 0 && lanRow.Children[0] is UIElement lanLabelsElement)
+                lanLabelsElement.Opacity = hasPairedDevices ? 1.0 : 0.72;
             if (lanHintText is not null)
-                lanHintText.Text = hasPairedDevices ? S("Settings.Companion.Lan.Hint") : S("Settings.Companion.Lan.NeedsPairingHint");
+                lanHintText.Text = hasPairedDevices
+                    ? S("Settings.Companion.Lan.Hint")
+                    : S("Settings.Companion.Lan.NeedsPairingHint");
 
-            var showSharedAccounts = store.State.Accounts.Count > 0
-                && (companion.Enabled || companion.BluetoothEnabled || (companion.LanEnabled && hasPairedDevices));
-            sharedAccountsSection.Visibility = showSharedAccounts ? Visibility.Visible : Visibility.Collapsed;
-
+            sharedAccountsSection.Visibility = store.State.Accounts.Count > 0
+                && (companion.Enabled || companion.BluetoothEnabled || (companion.LanEnabled && hasPairedDevices))
+                ? Visibility.Visible
+                : Visibility.Collapsed;
             bluetoothSection.Visibility = companion.BluetoothEnabled ? Visibility.Visible : Visibility.Collapsed;
-
             tailscaleSection.Visibility = companion.Enabled ? Visibility.Visible : Visibility.Collapsed;
-            if (companion.Enabled && !serveStatusStarted && string.IsNullOrWhiteSpace(discoveredServeUrl))
-            {
-                serveStatusStarted = true;
-                _ = LoadServeStatusAsync();
-            }
 
-            var showPairedDevices = (companion.Enabled || companion.BluetoothEnabled || companion.LanEnabled) && hasPairedDevices;
-            pairedDevicesSection.Visibility = showPairedDevices ? Visibility.Visible : Visibility.Collapsed;
-            var revokeLabel = F("Settings.Companion.RevokeCount", companion.PairedDevices.Count);
+            if (checkServeStatus && companion.Enabled)
+                EnsureServeStatusLoaded();
+
+            SyncPairedDevices();
+
+            var revokeLabel = F("Settings.Companion.RevokeCount", deviceCount);
             bulkRevokeButton.Content = revokeLabel;
             AutomationProperties.SetName(bulkRevokeButton, revokeLabel);
             bulkRevokeButton.IsEnabled = hasPairedDevices;
+            pairedDevicesSection.Visibility = (companion.Enabled || companion.BluetoothEnabled || companion.LanEnabled) && hasPairedDevices
+                ? Visibility.Visible
+                : Visibility.Collapsed;
 
-            RebuildPairedDevices(revokedFocusIndex);
             refreshAdvancedDetails();
-            ContentChanged?.Invoke();
-        }
 
-        syncCompanionState = () => SyncCompanionStateInternal(null);
-        SyncCompanionStateInternal(null);
+            if (restoreFocus)
+            {
+                UIElement? focusTarget = null;
+                if (pairedDevicesSection.Visibility == Visibility.Visible && pairedDeviceRows.Count > 0)
+                {
+                    var nextIndex = removedDeviceIndex < 0 ? 0 : Math.Min(removedDeviceIndex, pairedDeviceRows.Count - 1);
+                    focusTarget = pairedDeviceRows[nextIndex].RevokeButton;
+                }
+                else if (pairedDevicesSection.Visibility == Visibility.Visible && bulkRevokeButton.IsEnabled)
+                {
+                    focusTarget = bulkRevokeButton;
+                }
+
+                if (!TryFocus(focusTarget) && !TryFocus(bulkRevokeButton))
+                    TryFocus(localBridgeToggle);
+            }
+
+            if (notifyContentChanged) ContentChanged?.Invoke();
+        };
+
+        syncCompanionState(store.State.Companion.Enabled, false, -1, false);
     }
 
-    private sealed class PairingCodeStrip(Border root, Action<string, string> updateCode, Action clearCode)
+    private sealed class PairingCodeStrip(Border root, Action<string, string> updateCode, Action resetCode)
     {
         public Border Root { get; } = root;
         public void Show(string code, string statusMessage) => updateCode(code, statusMessage);
-        public void Clear() => clearCode();
+        public void Reset() => resetCode();
     }
 
     private PairingCodeStrip CreatePairingCodeStrip(
@@ -620,7 +685,7 @@ public sealed partial class ShellView
         copyErrorText.Visibility = Visibility.Collapsed;
         AutomationProperties.SetLiveSetting(copyErrorText, AutomationLiveSetting.Assertive);
 
-        System.Windows.Controls.Button? copyButton = null;
+        WpfButton? copyButton = null;
         async Task ResetCopyFeedbackAsync(int generation)
         {
             try { await Task.Delay(1800, pageToken); }
@@ -713,15 +778,14 @@ public sealed partial class ShellView
             {
                 activeCode = null;
                 copyGeneration++;
-                card.Background = WpfBrushes.Transparent;
-                card.ClearValue(Border.BorderBrushProperty);
                 card.BorderThickness = new Thickness(0);
+                card.Background = WpfBrushes.Transparent;
                 card.Padding = new Thickness(0);
                 codeBox.Text = "";
                 codeBox.Visibility = Visibility.Collapsed;
-                copyButton.Visibility = Visibility.Collapsed;
                 copyButton.Content = copyLabel;
                 AutomationProperties.SetName(copyButton, copyLabel);
+                copyButton.Visibility = Visibility.Collapsed;
                 copyErrorText.Text = "";
                 copyErrorText.Visibility = Visibility.Collapsed;
                 statusText.Text = instructionText;
@@ -747,13 +811,9 @@ public sealed partial class ShellView
         advancedDetailsCard.SetResourceReference(Border.BorderBrushProperty, "Border");
 
         var advancedExpanded = false;
-        var advancedLabel = S("Settings.Companion.AdvancedDetails");
-        System.Windows.Controls.Button? advancedToggle = null;
-
-        void RenderAdvancedLines()
+        void PopulateAdvancedDetails()
         {
             advancedDetailsList.Children.Clear();
-            if (!advancedExpanded) return;
             var hostIdValue = string.IsNullOrWhiteSpace(store.State.Companion.HostId)
                 ? S("Settings.Companion.Advanced.HostIdPending")
                 : store.State.Companion.HostId;
@@ -775,17 +835,20 @@ public sealed partial class ShellView
             }
         }
 
+        var advancedLabel = S("Settings.Companion.AdvancedDetails");
+        WpfButton? advancedToggle = null;
         advancedToggle = Button(advancedLabel, "QuietButton", () =>
         {
             advancedExpanded = !advancedExpanded;
-            RenderAdvancedLines();
             if (advancedExpanded)
             {
+                PopulateAdvancedDetails();
                 advancedDetailsCard.Visibility = Visibility.Visible;
                 AutomationProperties.SetItemStatus(advancedToggle!, "Expanded");
             }
             else
             {
+                advancedDetailsList.Children.Clear();
                 advancedDetailsCard.Visibility = Visibility.Collapsed;
                 AutomationProperties.SetItemStatus(advancedToggle!, "Collapsed");
             }
@@ -800,6 +863,9 @@ public sealed partial class ShellView
         page.Children.Add(advancedToggle);
         page.Children.Add(advancedDetailsCard);
 
-        return RenderAdvancedLines;
+        return () =>
+        {
+            if (advancedExpanded) PopulateAdvancedDetails();
+        };
     }
 }

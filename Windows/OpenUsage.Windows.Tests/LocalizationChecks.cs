@@ -233,7 +233,6 @@ public static class LocalizationChecks
         foreach (var key in new[]
         {
             "Settings.Companion.PairedDevices",
-            "Settings.Companion.PairedDevices.Hint",
             "Settings.CredentialExpiryAlerts",
             "Settings.CredentialExpiryAlerts.Hint",
             "Alert.CredentialExpiryOAuthBody",
