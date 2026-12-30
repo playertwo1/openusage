@@ -68,6 +68,13 @@ public sealed class DisplayPreferences
     // Position inside the monitor's work area, 0 to 1 on each axis; negative means the default corner.
     public double MiniX { get; set; } = -1;
     public double MiniY { get; set; } = -1;
+    public bool GlobalShortcutEnabled { get; set; } = true;
+    public uint GlobalShortcutModifiers { get; set; } = GlobalShortcut.DefaultModifiers;
+    public uint GlobalShortcutKey { get; set; } = GlobalShortcut.DefaultKey;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsDefaultGlobalShortcut => GlobalShortcutEnabled
+        && GlobalShortcutModifiers == GlobalShortcut.DefaultModifiers
+        && GlobalShortcutKey == GlobalShortcut.DefaultKey;
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsValid => Enum.IsDefined(Theme) && Enum.IsDefined(Density) && Enum.IsDefined(Layout)
         && Enum.IsDefined(Usage) && Enum.IsDefined(Reset) && Enum.IsDefined(Language)
@@ -77,7 +84,15 @@ public sealed class DisplayPreferences
         && CriticalLeft < WarningLeft
         && WorkStartHour is >= 0 and <= 23
         && WorkEndHour is >= 1 and <= 24
-        && WorkStartHour < WorkEndHour;
+        && WorkStartHour < WorkEndHour
+        && (!GlobalShortcutEnabled || GlobalShortcut.IsValid(GlobalShortcutModifiers, GlobalShortcutKey));
+
+    public void ResetGlobalShortcut()
+    {
+        GlobalShortcutEnabled = true;
+        GlobalShortcutModifiers = GlobalShortcut.DefaultModifiers;
+        GlobalShortcutKey = GlobalShortcut.DefaultKey;
+    }
 
     public TimeSpan? PrimaryRefreshInterval(TimeSpan? adaptiveInterval = null) => PrimaryRefreshInterval(RefreshInterval, adaptiveInterval);
 
