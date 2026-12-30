@@ -11,7 +11,7 @@
 Session limits, weekly usage, pace projections, and reset times — in your system tray, docked on your desktop, on your phone over Wi-Fi / Bluetooth / Tailscale, or one hover away.
 
 <p>
-  <a href="https://github.com/playertwo1/openusage/releases/tag/windows-v0.2.20"><img src="https://img.shields.io/badge/Windows-v0.2.20-a33bef?style=flat-square&logo=windows&logoColor=white" alt="Windows v0.2.20"></a>
+  <a href="https://github.com/playertwo1/openusage/releases/tag/windows-v0.2.21"><img src="https://img.shields.io/badge/Windows-v0.2.21-a33bef?style=flat-square&logo=windows&logoColor=white" alt="Windows v0.2.21"></a>
   <a href="https://github.com/playertwo1/openusage/releases/tag/android-companion-v0.2.15"><img src="https://img.shields.io/badge/Android_Companion-v0.2.15-00a6da?style=flat-square&logo=android&logoColor=white" alt="Android Companion v0.2.15"></a>
   <a href="https://github.com/playertwo1/openusage/releases/tag/android-mobile-v0.1.14"><img src="https://img.shields.io/badge/Android_Mobile-v0.1.14-3ddc84?style=flat-square&logo=android&logoColor=white" alt="Android Mobile v0.1.14"></a>
   <a href="https://github.com/playertwo1/openusage/actions/workflows/pr-ci.yml"><img src="https://github.com/playertwo1/openusage/actions/workflows/pr-ci.yml/badge.svg?style=flat-square" alt="PR CI"></a>
@@ -42,6 +42,9 @@ This fork extends [Robin Ebers' OpenUsage](https://github.com/robinebers/openusa
 
 ## What's New
 
+- **Windows `v0.2.21`** — [Release notes](https://github.com/playertwo1/openusage/releases/tag/windows-v0.2.21)
+  - **Companion settings update in place:** toggling a channel or revoking one device keeps your pairing code, QR code, and focus.
+  - **Revoke all devices from any channel:** also cancels pending pairing codes.
 - **Windows `v0.2.20`** — [Release notes](https://github.com/playertwo1/openusage/releases/tag/windows-v0.2.20)
   - **Customizable global shortcut:** record another combination, disable it, or reset to Ctrl+Alt+U in Settings.
   - **Credential expiry alerts (opt-in):** a notification naming only the provider when a sign-in expires or an API key is rejected.
@@ -73,11 +76,11 @@ This fork extends [Robin Ebers' OpenUsage](https://github.com/robinebers/openusa
 
 ## Get Started
 
-| | Windows (`v0.2.20`) | Android Companion (`v0.2.15`) | Android Mobile — Standalone (`v0.1.14`) | macOS |
+| | Windows (`v0.2.21`) | Android Companion (`v0.2.15`) | Android Mobile — Standalone (`v0.1.14`) | macOS |
 |---|---|---|---|---|
-| **Download** | [Installer x64](https://github.com/playertwo1/openusage/releases/download/windows-v0.2.20/OpenUsage-Setup-x64-v0.2.20.exe) · [Portable x64](https://github.com/playertwo1/openusage/releases/download/windows-v0.2.20/OpenUsage-Windows-x64-v0.2.20.zip) · [Portable arm64](https://github.com/playertwo1/openusage/releases/download/windows-v0.2.20/OpenUsage-Windows-arm64-v0.2.20.zip) | [Signed APK](https://github.com/playertwo1/openusage/releases/download/android-companion-v0.2.15/openusage-companion-v0.2.15.apk) | [Signed APK](https://github.com/playertwo1/openusage/releases/download/android-mobile-v0.1.14/openusage-mobile-v0.1.14.apk) | [Universal DMG](https://github.com/robinebers/openusage/releases/latest) |
+| **Download** | [Installer x64](https://github.com/playertwo1/openusage/releases/download/windows-v0.2.21/OpenUsage-Setup-x64-v0.2.21.exe) · [Portable x64](https://github.com/playertwo1/openusage/releases/download/windows-v0.2.21/OpenUsage-Windows-x64-v0.2.21.zip) · [Portable arm64](https://github.com/playertwo1/openusage/releases/download/windows-v0.2.21/OpenUsage-Windows-arm64-v0.2.21.zip) | [Signed APK](https://github.com/playertwo1/openusage/releases/download/android-companion-v0.2.15/openusage-companion-v0.2.15.apk) | [Signed APK](https://github.com/playertwo1/openusage/releases/download/android-mobile-v0.1.14/openusage-mobile-v0.1.14.apk) | [Universal DMG](https://github.com/robinebers/openusage/releases/latest) |
 | **Requirements** | Windows 10 or 11 (x64 / arm64) | Android 10+ (API 29+) | Android 10+ (API 29+) | macOS 15 Sequoia or later (Apple Silicon / Intel) |
-| **Install** | Run `OpenUsage-Setup-x64-v0.2.20.exe` (per-user, no admin) with Start menu entry, uninstaller, and launch at sign-in — or extract either portable `.zip`. No separate .NET runtime needed. | Install the signed APK and pair with OpenUsage Windows via QR Code, Bluetooth, or pairing code. | Install the signed APK alongside Companion (`com.openusage.mobile`) and sign in directly to each provider. No PC required. | Open the DMG and drag OpenUsage to Applications (or `brew install --cask openusage`). |
+| **Install** | Run `OpenUsage-Setup-x64-v0.2.21.exe` (per-user, no admin) with Start menu entry, uninstaller, and launch at sign-in — or extract either portable `.zip`. No separate .NET runtime needed. | Install the signed APK and pair with OpenUsage Windows via QR Code, Bluetooth, or pairing code. | Install the signed APK alongside Companion (`com.openusage.mobile`) and sign in directly to each provider. No PC required. | Open the DMG and drag OpenUsage to Applications (or `brew install --cask openusage`). |
 | **Updates** | Automatic and manual GitHub Releases checks with SHA-256 verification and silent Inno Setup upgrades. | Install the newer signed APK over the existing app (preserves keystore & paired hosts). | Install the newer signed APK over the existing app (preserves keystore & accounts). | Signed, notarized in-app Sparkle updates. |
 | **Guide** | [Windows documentation](docs/windows.md) | [Android Companion contract](docs/android-companion/contract/) | [Android Mobile documentation](docs/android-mobile.md) | [macOS documentation](docs/README.md) |
 

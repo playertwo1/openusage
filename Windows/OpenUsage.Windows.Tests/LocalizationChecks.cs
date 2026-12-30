@@ -229,6 +229,22 @@ public static class LocalizationChecks
             && !AppStrings.Get("Settings.Companion.BluetoothInstruction", enDisplay).Contains("Adicionar por Bluetooth", StringComparison.Ordinal),
             "English Bluetooth pairing instruction must not leak Portuguese text");
 
+        // 5e. Companion paired-devices and credential expiry strings.
+        foreach (var key in new[]
+        {
+            "Settings.Companion.PairedDevices",
+            "Settings.CredentialExpiryAlerts",
+            "Settings.CredentialExpiryAlerts.Hint",
+            "Alert.CredentialExpiryOAuthBody",
+            "Alert.CredentialExpiryApiKeyBody"
+        })
+        {
+            var enVal = AppStrings.Get(key, enDisplay);
+            var ptVal = AppStrings.Get(key, ptDisplay);
+            Check(!string.IsNullOrWhiteSpace(enVal) && !string.IsNullOrWhiteSpace(ptVal) && enVal != ptVal,
+                $"{key} must have distinct non-empty en and pt-BR translations");
+        }
+
         // 6. UI Settings check on STA thread: language options, pt-BR copy, and LaunchAtSignIn untouched.
         Exception? failure = null;
         var thread = new Thread(() =>
