@@ -164,18 +164,26 @@ public sealed class MiniWidgetView : C.UserControl
         {
             var iconPillVertical = VerticalFor(display, dockedEdges);
             var providers = new List<ProviderKind>();
-            var providerHealth = new Dictionary<ProviderKind, (bool HasErrorOrReauth, bool IsStale)>();
+            var providerHealth = new Dictionary<ProviderKind, (bool HasErrorOrReauth, bool IsStale, int Count, double? TightestFill)>();
             for (var i = 0; i < rows.Count; i++)
             {
                 var row = rows[i];
                 var kind = row.Account.Kind;
                 var rowError = row.NeedsReauth || row.HasError;
+                var rowCount = row.Unified?.Count ?? 1;
+                var rowFill = TightestRowFill(row, display);
                 if (providerHealth.TryGetValue(kind, out var existing))
-                    providerHealth[kind] = (existing.HasErrorOrReauth || rowError, existing.IsStale || row.IsStale);
+                {
+                    providerHealth[kind] = (
+                        existing.HasErrorOrReauth || rowError,
+                        existing.IsStale || row.IsStale,
+                        existing.Count + rowCount,
+                        CombineTightestFill(existing.TightestFill, rowFill, display));
+                }
                 else
                 {
                     providers.Add(kind);
-                    providerHealth[kind] = (rowError, row.IsStale);
+                    providerHealth[kind] = (rowError, row.IsStale, rowCount, rowFill);
                 }
             }
             var icons = new C.StackPanel { Orientation = iconPillVertical ? C.Orientation.Vertical : C.Orientation.Horizontal };
@@ -183,39 +191,19 @@ public sealed class MiniWidgetView : C.UserControl
             for (var i = 0; i < providers.Count; i++)
             {
                 var kind = providers[i];
-                var (hasErrorOrReauth, isStale) = providerHealth[kind];
+                var (hasErrorOrReauth, isStale, count, tightestFill) = providerHealth[kind];
                 var margin = iconPillVertical
-                    ? new W.Thickness(0, 0, 0, i + 1 < providers.Count ? 10 : 0)
-                    : new W.Thickness(0, 0, i + 1 < providers.Count ? 10 : 0, 0);
+                    ? new W.Thickness(0, 0, 0, i + 1 < providers.Count ? 8 : 0)
+                    : new W.Thickness(0, 0, i + 1 < providers.Count ? 8 : 0, 0);
 
-                var icon = PresentationTheme.ProviderIcon(kind, 20);
-                if (!hasErrorOrReauth && !isStale)
-                {
-                    icon.Margin = margin;
-                    icons.Children.Add(icon);
-                }
-                else
-                {
-                    if (!hasErrorOrReauth && isStale) icon.Opacity = 0.65;
-                    var marker = new C.Border
-                    {
-                        Height = 2,
-                        CornerRadius = new W.CornerRadius(1),
-                        Margin = new W.Thickness(2, 2, 2, 0)
-                    };
-                    marker.SetResourceReference(C.Border.BackgroundProperty, hasErrorOrReauth ? "Danger" : "Warning");
-                    var holder = new C.StackPanel { Margin = margin };
-                    holder.Children.Add(icon);
-                    holder.Children.Add(marker);
-                    icons.Children.Add(holder);
-                }
+                icons.Children.Add(BuildCalmDockedChip(kind, tightestFill, hasErrorOrReauth, isStale, count, margin));
             }
             var pillAlert = HighestAlert(rows, display);
             var iconPill = new C.Button
             {
                 Tag = DockRadius(dockedEdges),
                 BorderThickness = DockBorder(dockedEdges),
-                Padding = iconPillVertical ? new W.Thickness(8, 12, 8, 12) : new W.Thickness(12, 8, 12, 8),
+                Padding = iconPillVertical ? new W.Thickness(7, 12, 7, 12) : new W.Thickness(12, 7, 12, 7),
                 Content = icons
             };
             iconPill.SetResourceReference(StyleProperty, "PillButton");
@@ -232,21 +220,25 @@ public sealed class MiniWidgetView : C.UserControl
         }
         var vertical = display.MiniVertical;
         var panel = new C.StackPanel { Orientation = vertical ? C.Orientation.Vertical : C.Orientation.Horizontal };
-        var grip = new C.Button { Content = PresentationTheme.Icon("Minus", 12), Width = 18, Height = 24, MinHeight = 0, Padding = new W.Thickness(0) };
+        var grip = new C.Button { Content = PresentationTheme.Icon("Minus", 12), Width = 20, Height = 24, MinHeight = 0, Padding = new W.Thickness(0) };
         grip.SetResourceReference(StyleProperty, "IconButton");
         var collapseName = AppStrings.Get("Mini.CollapseA11y", display);
         A.AutomationProperties.SetName(grip, collapseName);
         grip.ToolTip = collapseName;
         grip.Click += (_, _) => CollapseRequested?.Invoke();
-        grip.Margin = vertical ? new W.Thickness(0, 0, 0, 3) : new W.Thickness(0, 0, 5, 0); panel.Children.Add(grip);
-        foreach (var row in rows) panel.Children.Add(Cell(row, display, vertical));
+        grip.Margin = vertical ? new W.Thickness(0, 0, 0, 4) : new W.Thickness(0, 0, 6, 0); panel.Children.Add(grip);
+        for (var i = 0; i < rows.Count; i++)
+        {
+            if (i > 0) panel.Children.Add(CellDivider(vertical));
+            panel.Children.Add(Cell(rows[i], display, vertical));
+        }
         if (rows.Count == 0) panel.Children.Add(MiniParts.Text(AppStrings.Get("Mini.NoUsageYet", display), 11, "Muted"));
         var pill = new C.Border
         {
-            CornerRadius = new W.CornerRadius(14),
+            CornerRadius = new W.CornerRadius(16),
             BorderThickness = new W.Thickness(1),
             Cursor = W.Input.Cursors.Arrow,
-            Padding = new W.Thickness(8, 5, 8, 5),
+            Padding = new W.Thickness(10, 7, 10, 7),
             Child = panel
         };
         pill.SetResourceReference(C.Border.BackgroundProperty, "Surface");
@@ -254,6 +246,123 @@ public sealed class MiniWidgetView : C.UserControl
         pill.MouseLeftButtonDown += (_, e) => { if (e.ChangedButton == W.Input.MouseButton.Left) PressStarted?.Invoke(); };
         pill.MouseEnter += (_, _) => HoverStarted?.Invoke();
         Content = pill; A.AutomationProperties.SetName(pill, AppStrings.Get("Mini.WidgetA11y", display));
+    }
+
+    internal static string CalmRingTone(ProviderKind kind) => kind switch
+    {
+        ProviderKind.Claude => "CalmRingClaude",
+        ProviderKind.Codex => "CalmRingCodex",
+        ProviderKind.Antigravity => "CalmRingAntigravity",
+        ProviderKind.Grok => "CalmRingGrok",
+        _ => "CalmRingNeutral"
+    };
+
+    private static double? TightestRowFill(MiniRow row, DisplayPreferences display)
+    {
+        var session = row.Session is null ? null : MetricPresentation.Fill(row.Session, display);
+        var weekly = row.Weekly is null ? null : MetricPresentation.Fill(row.Weekly, display);
+        return CombineTightestFill(session, weekly, display);
+    }
+
+    private static double? CombineTightestFill(double? first, double? second, DisplayPreferences display)
+    {
+        if (first is null) return second;
+        if (second is null) return first;
+        return display.Usage == UsageDisplay.Remaining ? Math.Min(first.Value, second.Value) : Math.Max(first.Value, second.Value);
+    }
+
+    private static W.UIElement BuildCalmDockedChip(
+        ProviderKind kind,
+        double? tightestFill,
+        bool hasErrorOrReauth,
+        bool isStale,
+        int accountCount,
+        W.Thickness margin)
+    {
+        const double chipSize = 32;
+        const double radius = 13.5;
+        const double stroke = 2.2;
+        var chip = new C.Grid { Width = chipSize, Height = chipSize, Margin = margin };
+
+        // Subtle circular track drawn with Path (no Ellipse) to preserve calm peripheral chrome.
+        var track = DashboardView.Arc(chipSize, radius, stroke, 100, "MiniRingTrack");
+        track.Tag = "CalmMicroRingTrack";
+        chip.Children.Add(track);
+
+        var ringTone = hasErrorOrReauth ? "CalmStatus" : CalmRingTone(kind);
+        var fillValue = hasErrorOrReauth ? 100d : Math.Clamp(tightestFill ?? 0d, 6d, 100d);
+        if (hasErrorOrReauth || tightestFill is not null)
+        {
+            var arc = DashboardView.Arc(chipSize, radius, stroke, fillValue, ringTone);
+            arc.Tag = "CalmMicroRing";
+            if (hasErrorOrReauth)
+            {
+                arc.StrokeDashArray = [2.4, 2.8];
+                arc.Opacity = 0.78;
+            }
+            chip.Children.Add(arc);
+        }
+
+        var icon = PresentationTheme.ProviderIcon(kind, 15);
+        icon.HorizontalAlignment = W.HorizontalAlignment.Center;
+        icon.VerticalAlignment = W.VerticalAlignment.Center;
+        if (hasErrorOrReauth) icon.Opacity = 0.65;
+        else if (isStale) icon.Opacity = 0.78;
+        chip.Children.Add(icon);
+
+        if (accountCount > 1)
+        {
+            var pips = new C.StackPanel
+            {
+                Orientation = C.Orientation.Horizontal,
+                HorizontalAlignment = W.HorizontalAlignment.Center,
+                VerticalAlignment = W.VerticalAlignment.Bottom,
+                Margin = new W.Thickness(0, 0, 0, 1)
+            };
+            var visiblePips = Math.Min(accountCount, 3);
+            for (var p = 0; p < visiblePips; p++)
+            {
+                var pip = new C.Border
+                {
+                    Width = 3,
+                    Height = 2,
+                    CornerRadius = new W.CornerRadius(1),
+                    Margin = new W.Thickness(p > 0 ? 1.5 : 0, 0, 0, 0)
+                };
+                pip.SetResourceReference(C.Border.BackgroundProperty, CalmRingTone(kind));
+                pips.Children.Add(pip);
+            }
+            chip.Children.Add(pips);
+        }
+
+        if (hasErrorOrReauth)
+        {
+            var cue = new C.Border
+            {
+                Width = 5,
+                Height = 5,
+                CornerRadius = new W.CornerRadius(2.5),
+                HorizontalAlignment = W.HorizontalAlignment.Right,
+                VerticalAlignment = W.VerticalAlignment.Bottom,
+                Margin = new W.Thickness(0, 0, 1, 1)
+            };
+            cue.SetResourceReference(C.Border.BackgroundProperty, "CalmStatus");
+            chip.Children.Add(cue);
+        }
+
+        return chip;
+    }
+
+    private static W.UIElement CellDivider(bool vertical)
+    {
+        var line = new C.Border
+        {
+            Width = vertical ? double.NaN : 1,
+            Height = vertical ? 1 : double.NaN,
+            Margin = vertical ? new W.Thickness(0, 4, 0, 5) : new W.Thickness(6, 2, 7, 2)
+        };
+        line.SetResourceReference(C.Border.BackgroundProperty, "MiniDivider");
+        return line;
     }
 
     internal static bool VerticalFor(DisplayPreferences display, MiniDockEdges dockedEdges)
@@ -265,7 +374,7 @@ public sealed class MiniWidgetView : C.UserControl
 
     private static W.CornerRadius DockRadius(MiniDockEdges edges)
     {
-        double topLeft = 14, topRight = 14, bottomRight = 14, bottomLeft = 14;
+        double topLeft = 16, topRight = 16, bottomRight = 16, bottomLeft = 16;
         if ((edges & MiniDockEdges.Top) != 0) topLeft = topRight = 0;
         if ((edges & MiniDockEdges.Bottom) != 0) bottomLeft = bottomRight = 0;
         if ((edges & MiniDockEdges.Left) != 0) topLeft = bottomLeft = 0;
@@ -330,7 +439,7 @@ public sealed class MiniWidgetView : C.UserControl
 
     private static W.UIElement Cell(MiniRow row, DisplayPreferences display, bool vertical)
     {
-        var cell = new C.Grid { Width = 140, Margin = vertical ? new W.Thickness(0, 0, 0, 5) : new W.Thickness(0, 0, 7, 0) };
+        var cell = new C.Grid { Width = 142, Margin = new W.Thickness(0) };
         var stack = new C.StackPanel();
         var ordinal = row.IsUnified ? "" : new string(row.Short.Where(char.IsDigit).ToArray());
         var titleText = row.IsUnified
@@ -346,7 +455,7 @@ public sealed class MiniWidgetView : C.UserControl
         icon.Margin = new W.Thickness(0, 0, 5, 0);
         if (row.IsStale && !row.HasError) icon.Opacity = 0.7;
         heading.Children.Add(icon);
-        heading.Children.Add(MiniParts.Text(titleText, 10, "Foreground", true));
+        heading.Children.Add(MiniParts.Text(titleText, 10.5, "Foreground", true));
         headingRow.Children.Add(heading);
 
         if (row.HasUsageMetrics && row.HasAnyHealthIssue)
@@ -358,6 +467,14 @@ public sealed class MiniWidgetView : C.UserControl
             tag.HorizontalAlignment = W.HorizontalAlignment.Right;
             C.Grid.SetColumn(tag, 1);
             headingRow.Children.Add(tag);
+        }
+        else if (row.Session?.ResetsAt is DateTimeOffset sessionReset)
+        {
+            var resetTag = MiniParts.Text(DashboardView.FormatReset(sessionReset, display), 9, "Muted");
+            resetTag.Margin = new W.Thickness(4, 0, 0, 0);
+            resetTag.HorizontalAlignment = W.HorizontalAlignment.Right;
+            C.Grid.SetColumn(resetTag, 1);
+            headingRow.Children.Add(resetTag);
         }
 
         stack.Children.Add(headingRow);
@@ -399,7 +516,7 @@ public sealed class MiniWidgetView : C.UserControl
 
     private static W.UIElement Window(Metric? metric, DisplayPreferences display, string caption, string tone, string severity, bool dimmed = false, WeeklyPace? pace = null)
     {
-        var row = new C.Grid { Margin = new W.Thickness(0, 3, 0, 0), Opacity = dimmed ? 0.58 : 1 };
+        var row = new C.Grid { Margin = new W.Thickness(0, 3.5, 0, 0), Opacity = dimmed ? 0.58 : 1 };
         row.ColumnDefinitions.Add(new() { Width = new W.GridLength(37) });
         row.ColumnDefinitions.Add(new() { Width = new W.GridLength(1, W.GridUnitType.Star) });
         row.ColumnDefinitions.Add(new() { Width = new W.GridLength(34) });
@@ -412,7 +529,7 @@ public sealed class MiniWidgetView : C.UserControl
     }
 
     private static W.UIElement Bar(double? fill, string tone, WeeklyPace? pace, DisplayPreferences display)
-        => DashboardView.BuildProgressBar(fill, tone, 4, pace, display, new W.Thickness(0, 3, 0, 0));
+        => DashboardView.BuildProgressBar(fill, tone, 5, pace, display, new W.Thickness(0, 2, 0, 0));
 }
 
 // Hover flyout: one row per account with both windows, reset times, per-row freshness, inline recovery, and the pace verdict.
@@ -472,14 +589,31 @@ public sealed class MiniFlyoutView : C.UserControl
                 Render(store, rows, updated, status); ContentChanged?.Invoke();
             }));
         }
-        var foot = new C.Grid { Margin = new W.Thickness(14, 8, 14, 2) };
+        var foot = new C.Grid { Margin = new W.Thickness(14, 9, 14, 3) };
         foot.ColumnDefinitions.Add(new() { Width = new W.GridLength(1, W.GridUnitType.Star) });
         foot.ColumnDefinitions.Add(new() { Width = W.GridLength.Auto });
+        foot.ColumnDefinitions.Add(new() { Width = W.GridLength.Auto });
         foot.Children.Add(MiniParts.Text(status, 10, "Muted"));
+        var refreshBtn = new C.Button
+        {
+            Content = PresentationTheme.Icon("Refresh", 12),
+            Width = 24,
+            Height = 24,
+            MinHeight = 0,
+            Padding = new W.Thickness(0),
+            Margin = new W.Thickness(0, 0, 6, 0),
+            VerticalAlignment = W.VerticalAlignment.Center,
+        };
+        refreshBtn.SetResourceReference(StyleProperty, "IconButton");
+        A.AutomationProperties.SetName(refreshBtn, AppStrings.Get("Mini.Menu.RefreshNow", display));
+        refreshBtn.ToolTip = AppStrings.Get("Mini.Menu.RefreshNow", display);
+        refreshBtn.Click += (_, _) => RefreshRequested?.Invoke();
+        C.Grid.SetColumn(refreshBtn, 1);
+        foot.Children.Add(refreshBtn);
         var open = new C.Button
         {
-            Content = MiniParts.Text(AppStrings.Get("Mini.Flyout.OpenApp", display), 10, "Accent"),
-            Padding = new W.Thickness(4, 1, 4, 1),
+            Content = MiniParts.Text(AppStrings.Get("Mini.Flyout.OpenApp", display), 10.5, "Accent", true),
+            Padding = new W.Thickness(6, 2, 6, 2),
             MinHeight = 0,
             HorizontalAlignment = W.HorizontalAlignment.Right,
             VerticalAlignment = W.VerticalAlignment.Center,
@@ -488,10 +622,10 @@ public sealed class MiniFlyoutView : C.UserControl
         open.SetResourceReference(C.Control.ForegroundProperty, "Accent");
         A.AutomationProperties.SetName(open, AppStrings.Get("Mini.Menu.OpenApp", display));
         open.Click += (_, _) => OpenRequested?.Invoke();
-        C.Grid.SetColumn(open, 1);
+        C.Grid.SetColumn(open, 2);
         foot.Children.Add(open);
         panel.Children.Add(Rule()); panel.Children.Add(foot);
-        var surface = new C.Border { CornerRadius = new W.CornerRadius(8), BorderThickness = new W.Thickness(1), Child = panel };
+        var surface = new C.Border { CornerRadius = new W.CornerRadius(14), BorderThickness = new W.Thickness(1), Child = panel };
         surface.SetResourceReference(C.Border.BackgroundProperty, "Surface");
         surface.SetResourceReference(C.Border.BorderBrushProperty, "Border");
         Content = new C.ScrollViewer { Content = surface, VerticalScrollBarVisibility = C.ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = C.ScrollBarVisibility.Disabled };
@@ -533,7 +667,7 @@ public sealed class MiniFlyoutView : C.UserControl
     {
         var dot = new S.Ellipse { Width = 7, Height = 7, StrokeThickness = 2, Margin = new W.Thickness(8, 0, 4, 0) }; dot.SetResourceReference(S.Shape.StrokeProperty, tone); return dot;
     }
-    private static W.UIElement Rule() { var line = new C.Border { Height = 1, Margin = new W.Thickness(0, 4, 0, 0) }; line.SetResourceReference(C.Border.BackgroundProperty, "Border"); return line; }
+    private static W.UIElement Rule() { var line = new C.Border { Height = 1, Margin = new W.Thickness(0, 4, 0, 0) }; line.SetResourceReference(C.Border.BackgroundProperty, "MiniDivider"); return line; }
 
     private W.UIElement Row(AccountStore store, MiniRow row, DisplayPreferences display, Action toggle)
     {
@@ -544,8 +678,8 @@ public sealed class MiniFlyoutView : C.UserControl
         if (!row.HasUsageMetrics && row.HasError)
         {
             var (messageText, actionLabel, a11yName, primary, onAction) = BuildRecoveryAction(row, accountName, display);
-            var errorGrid = new C.Grid { Margin = new W.Thickness(14, 7, 14, 7) };
-            errorGrid.ColumnDefinitions.Add(new() { Width = new W.GridLength(22) });
+            var errorGrid = new C.Grid { Margin = new W.Thickness(14, 8, 14, 8) };
+            errorGrid.ColumnDefinitions.Add(new() { Width = new W.GridLength(26) });
             errorGrid.ColumnDefinitions.Add(new() { Width = new W.GridLength(1, W.GridUnitType.Star) });
             errorGrid.ColumnDefinitions.Add(new() { Width = W.GridLength.Auto });
             var icon = PresentationTheme.ProviderIcon(row.Account.Kind, 18);
@@ -567,16 +701,16 @@ public sealed class MiniFlyoutView : C.UserControl
             A.AutomationProperties.SetName(host, $"{row.Account.Kind.Name()} {row.Short}");
             return host;
         }
-        var grid = new C.Grid { Height = 34, Margin = new W.Thickness(14, 0, 14, 0) };
-        foreach (var width in new[] { 22d, 0, 86, 86, 84 }) grid.ColumnDefinitions.Add(new() { Width = width == 0 ? new W.GridLength(1, W.GridUnitType.Star) : new W.GridLength(width) });
-        var ring = new C.Grid { Width = 22, Height = 22, Opacity = row.IsStale ? 0.65 : 1 };
+        var grid = new C.Grid { Height = 42, Margin = new W.Thickness(14, 0, 14, 0) };
+        foreach (var width in new[] { 28d, 0, 84, 84, 84 }) grid.ColumnDefinitions.Add(new() { Width = width == 0 ? new W.GridLength(1, W.GridUnitType.Star) : new W.GridLength(width) });
+        var ring = new C.Grid { Width = 28, Height = 28, Opacity = row.IsStale ? 0.65 : 1 };
         var first = row.Session ?? row.Weekly; var single = row.Session is null || row.Weekly is null;
-        ring.Children.Add(DashboardView.Track(9, 2.5));
-        if (first is not null && MetricPresentation.Fill(first, display) is double outer && outer > 0) ring.Children.Add(DashboardView.Arc(22, 9, 2.5, outer, MetricPresentation.BaseTone(first.Label)));
-        if (!single) { ring.Children.Add(DashboardView.Track(5, 2.5)); if (MetricPresentation.Fill(row.Weekly!, display) is double inner && inner > 0) ring.Children.Add(DashboardView.Arc(22, 5, 2.5, inner, "Swk")); }
+        ring.Children.Add(DashboardView.Track(11.5, 2.6));
+        if (first is not null && MetricPresentation.Fill(first, display) is double outer && outer > 0) ring.Children.Add(DashboardView.Arc(28, 11.5, 2.6, outer, MetricPresentation.BaseTone(first.Label)));
+        if (!single) { ring.Children.Add(DashboardView.Track(7, 2.6)); if (MetricPresentation.Fill(row.Weekly!, display) is double inner && inner > 0) ring.Children.Add(DashboardView.Arc(28, 7, 2.6, inner, "Swk")); }
         grid.Children.Add(ring);
 
-        var name = MiniParts.Text(accountName, 12, "Foreground", true); name.Margin = new W.Thickness(8, 0, 4, 0); Put(grid, name, 1);
+        var name = MiniParts.Text(accountName, 12, "Foreground", true); name.Margin = new W.Thickness(10, 0, 4, 0); Put(grid, name, 1);
 
         var sessionCell = Value(row.Session, display, MetricPresentation.Severity(row.Session?.Percent, display));
         var weeklyCell = Value(row.Weekly, display, MetricPresentation.Severity(row.Weekly?.Percent, display, row.Pace));
@@ -594,9 +728,22 @@ public sealed class MiniFlyoutView : C.UserControl
         var verdictBrush = row.Pace is not null
             ? (row.Pace.RunsOut ? "Warning" : "Success")
             : "Muted";
-        var verdict = MiniParts.Text(verdictText, 11, verdictBrush);
-        verdict.HorizontalAlignment = W.HorizontalAlignment.Right;
-        Put(grid, verdict, 4);
+        var verdictLabel = MiniParts.Text(verdictText, 10.5, verdictBrush, row.Pace is not null);
+        var verdictPill = new C.Border
+        {
+            CornerRadius = new W.CornerRadius(8),
+            Padding = new W.Thickness(7, 2, 7, 2),
+            HorizontalAlignment = W.HorizontalAlignment.Right,
+            VerticalAlignment = W.VerticalAlignment.Center,
+            Child = verdictLabel
+        };
+        if (row.Pace is not null)
+        {
+            verdictPill.SetResourceReference(C.Border.BackgroundProperty, "Raised");
+            verdictPill.BorderThickness = new W.Thickness(1);
+            verdictPill.SetResourceReference(C.Border.BorderBrushProperty, "MiniDivider");
+        }
+        Put(grid, verdictPill, 4);
 
         if (row.IsUnified)
         {
@@ -604,7 +751,7 @@ public sealed class MiniFlyoutView : C.UserControl
         }
         else
         {
-            var button = new C.Button { Content = grid, Padding = new W.Thickness(0), MinHeight = 34, HorizontalContentAlignment = W.HorizontalAlignment.Stretch };
+            var button = new C.Button { Content = grid, Padding = new W.Thickness(0), MinHeight = 42, HorizontalContentAlignment = W.HorizontalAlignment.Stretch };
             button.SetResourceReference(StyleProperty, "QuietButton");
             A.AutomationProperties.SetName(button, AppStrings.Format("Mini.Flyout.WeeklyChartA11y", display, accountName));
             A.AutomationProperties.SetItemStatus(button, AppStrings.Get(expanded == row.Account.Id ? "Mini.Flyout.Expanded" : "Mini.Flyout.Collapsed", display));
@@ -623,7 +770,7 @@ public sealed class MiniFlyoutView : C.UserControl
 
         if (!row.IsUnified && expanded == row.Account.Id)
         {
-            var details = new C.StackPanel { Margin = new W.Thickness(18, 8, 18, 12) };
+            var details = new C.StackPanel();
             var header = new C.StackPanel { Orientation = C.Orientation.Horizontal };
             header.Children.Add(MiniParts.Text(AppStrings.Get("Dashboard.WeeklyPace", display), 12, "Foreground", true));
             if (row.Pace is WeeklyPace activePace && DashboardView.WorkScheduleBadge(activePace, display) is C.Border scheduleBadge)
@@ -638,7 +785,17 @@ public sealed class MiniFlyoutView : C.UserControl
                 details.Children.Add(MiniParts.Text(caption, 11, "Muted"));
             }
             else details.Children.Add(MiniParts.Text(AppStrings.Get("Mini.Flyout.NoWeeklyReset", display), 11, "Muted"));
-            host.Children.Add(details);
+            var chartCard = new C.Border
+            {
+                CornerRadius = new W.CornerRadius(10),
+                BorderThickness = new W.Thickness(1),
+                Padding = new W.Thickness(12, 10, 12, 10),
+                Margin = new W.Thickness(14, 4, 14, 10),
+                Child = details
+            };
+            chartCard.SetResourceReference(C.Border.BackgroundProperty, "Raised");
+            chartCard.SetResourceReference(C.Border.BorderBrushProperty, "MiniDivider");
+            host.Children.Add(chartCard);
         }
         A.AutomationProperties.SetName(host, $"{row.Account.Kind.Name()} {row.Short}");
         return host;

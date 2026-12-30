@@ -2151,6 +2151,12 @@ public static class UiChecks
             && Equals(dangerPill.ToolTip, dangerPillName),
             "Critical Collapsed Mini Pill Must Keep Expand Prefix And Matching Critical Name And ToolTip");
 
+        var calmRings = Descendants(dangerPill).OfType<System.Windows.Shapes.Path>().Where(p => Equals(p.Tag, "CalmMicroRing")).ToArray();
+        Check(calmRings.Length == 2
+            && calmRings.All(p => !ReferenceEquals(p.Stroke, collapsed.TryFindResource("Danger"))
+                && !ReferenceEquals(p.Stroke, collapsed.TryFindResource("Warning"))),
+            "Collapsed Mini Pill Must Render Calm Provider Micro-Rings Without Alarm Danger Or Warning Brushes");
+
         collapsed.Resources["Danger"] = hcDanger;
         Check(ReferenceEquals(dangerPill.BorderBrush, collapsed.TryFindResource("Border"))
             && ReferenceEquals(dangerChrome.BorderBrush, collapsed.TryFindResource("Border")),

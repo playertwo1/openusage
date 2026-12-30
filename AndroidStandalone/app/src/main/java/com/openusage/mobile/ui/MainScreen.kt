@@ -5,31 +5,22 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -49,16 +40,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -69,11 +55,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import com.openusage.mobile.MobileApp
 import com.openusage.mobile.core.Account
+import com.openusage.mobile.core.Provider
 import com.openusage.mobile.core.ProviderOrder
 import com.openusage.ui.CompanionTokens
 import com.openusage.ui.GroupItemDivider
 import com.openusage.ui.GroupedCard
-import com.openusage.ui.resolveProviderVisual
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -83,6 +69,7 @@ fun MainScreen(
     viewModel: MainViewModel,
     clock: () -> Long = System::currentTimeMillis,
 ) {
+    val palette = LocalMobilePalette.current
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
     val isLoaded by viewModel.isLoaded.collectAsStateWithLifecycle()
     val loadError by viewModel.loadError.collectAsStateWithLifecycle()
@@ -94,6 +81,7 @@ fun MainScreen(
     var confirmOverwriteOnAdd by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<Account?>(null) }
     var showingSettings by rememberSaveable { mutableStateOf(false) }
+    var selectedProvider by remember { mutableStateOf<Provider?>(null) }
     val requestAddAccount = {
         if (loadError != null && accounts.isEmpty()) {
             confirmOverwriteOnAdd = true
@@ -124,8 +112,20 @@ fun MainScreen(
         return
     }
     val now by rememberStartedClockMillis(clock = clock)
+    val orderedProviders = ProviderOrder.apply(accounts.map { it.provider }, savedOrder)
+    if (selectedProvider != null && selectedProvider !in orderedProviders) {
+        selectedProvider = null
+    }
+    val latestUpdatedMillis = accounts.mapNotNull { it.lastUpdatedMillis }.maxOrNull()
+    val syncLabel =
+        if (accounts.isNotEmpty() && latestUpdatedMillis != null) {
+            updatedText(latestUpdatedMillis, now)
+        } else {
+            null
+        }
 
     Scaffold(
+        containerColor = palette.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
     ) { padding ->
         val content: @Composable () -> Unit = {
@@ -136,8 +136,7 @@ fun MainScreen(
                         start = 20.dp,
                         end = 20.dp,
                         top = padding.calculateTopPadding() + 8.dp,
-                        bottom =
-                            padding.calculateBottomPadding() + 28.dp,
+                        bottom = padding.calculateBottomPadding() + 28.dp,
                     ),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
@@ -148,12 +147,30 @@ fun MainScreen(
                         onRefreshAll = viewModel::refreshAll,
                         onAddAccount = requestAddAccount,
                         onOpenSettings = { showingSettings = true },
+                        syncLabel = syncLabel,
                     )
+                }
+
+                if (accounts.isNotEmpty()) {
+                    item(key = "summary-strip") {
+                        HealthSummaryStrip(accounts = accounts)
+                    }
                 }
 
                 if (accounts.isNotEmpty() && !notificationsAllowed) {
                     item(key = "notifications-blocked") {
                         NotificationsBlockedBanner(onClick = { showingSettings = true })
+                    }
+                }
+
+                if (orderedProviders.size > 1) {
+                    item(key = "provider-filters") {
+                        ProviderFilterRow(
+                            providers = orderedProviders,
+                            accounts = accounts,
+                            selectedProvider = selectedProvider,
+                            onSelect = { selectedProvider = it },
+                        )
                     }
                 }
 
@@ -165,6 +182,7 @@ fun MainScreen(
                         ) {
                             CircularProgressIndicator(
                                 modifier = Modifier.semantics { contentDescription = "Carregando contas" },
+                                color = palette.accent,
                             )
                         }
                     }
@@ -187,39 +205,39 @@ fun MainScreen(
                 }
 
                 val byProvider = accounts.groupBy { it.provider }
-                ProviderOrder.apply(accounts.map { it.provider }, savedOrder).forEach { provider ->
-                    val providerAccounts = byProvider.getValue(provider)
+                val visibleProviders =
+                    selectedProvider?.let { listOf(it) } ?: orderedProviders
+                visibleProviders.forEach { provider ->
+                    val providerAccounts = byProvider[provider].orEmpty()
+                    if (providerAccounts.isEmpty()) return@forEach
+                    val hasCritical =
+                        providerAccounts.any { account ->
+                            account.needsReauth ||
+                                account.lastSnapshot?.metrics?.any { (it.percent ?: 0.0) >= 90.0 } == true
+                        }
                     item(key = "provider-${provider.name}") {
-                        val visual = resolveProviderVisual(provider.name)
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
+                            ProviderGroupHeader(
+                                provider = provider,
+                                providerAccounts = providerAccounts,
+                            )
+                            GroupedCard(
+                                containerColor = palette.card,
+                                cornerRadius = CompanionTokens.GroupCornerRadiusLarge,
+                                border =
+                                    BorderStroke(
+                                        width = 1.dp,
+                                        color = if (hasCritical) palette.danger.copy(alpha = 0.32f) else palette.border,
+                                    ),
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Box(
-                                        Modifier
-                                            .padding(end = 9.dp)
-                                            .size(9.dp)
-                                            .clip(CircleShape)
-                                            .background(visual.accentColor),
-                                    )
-                                    Text(
-                                        visual.displayName,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = visual.accentColor,
-                                    )
-                                }
-                                Text(
-                                    "${providerAccounts.size} ${if (providerAccounts.size == 1) "conta" else "contas"}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = CompanionTokens.TextSecondary,
-                                )
-                            }
-                            GroupedCard {
                                 providerAccounts.forEachIndexed { index, account ->
-                                    if (index > 0) GroupItemDivider()
+                                    if (index > 0) {
+                                        GroupItemDivider(
+                                            color = palette.divider,
+                                            horizontalInset = 16.dp,
+                                            endInset = 16.dp,
+                                        )
+                                    }
                                     AccountCard(
                                         account = account,
                                         now = now,
@@ -227,6 +245,7 @@ fun MainScreen(
                                         onReauthenticate = { viewModel.reauthenticate(account) },
                                         onRemove = { removing = account },
                                         isRefreshing = account.id in refreshingAccountIds,
+                                        ordinal = if (providerAccounts.size > 1) index + 1 else null,
                                     )
                                 }
                             }
@@ -251,6 +270,7 @@ fun MainScreen(
     if (confirmOverwriteOnAdd) {
         AlertDialog(
             onDismissRequest = { confirmOverwriteOnAdd = false },
+            containerColor = palette.card,
             title = { Text("Substituir contas salvas?") },
             text = {
                 Text(
@@ -277,6 +297,7 @@ fun MainScreen(
     }
     if (choosingProvider) {
         ProviderPicker(
+            connectedCounts = accounts.groupingBy { it.provider }.eachCount(),
             onPick = {
                 choosingProvider = false
                 viewModel.startSignIn(it)
@@ -319,106 +340,6 @@ internal fun rememberStartedClockMillis(
                 delay(intervalMillis)
             }
         }
-    }
-}
-
-@Composable
-internal fun MainHeader(
-    refreshing: Boolean,
-    hasAccounts: Boolean,
-    onRefreshAll: () -> Unit,
-    onAddAccount: () -> Unit,
-    onOpenSettings: () -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                "OpenUsage",
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = CompanionTokens.TextSecondary,
-                modifier = Modifier.padding(vertical = 12.dp),
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (refreshing) {
-                    CircularProgressIndicator(
-                        modifier =
-                            Modifier
-                                .padding(12.dp)
-                                .size(24.dp)
-                                .semantics { contentDescription = "Atualizando cotas" },
-                        strokeWidth = 2.dp,
-                    )
-                } else if (hasAccounts) {
-                    HeaderAction("Atualizar", Icons.Filled.Refresh, onRefreshAll)
-                }
-                HeaderAction("Adicionar", Icons.Filled.Add, onAddAccount)
-                HeaderAction("Configurações", Icons.Filled.Settings, onOpenSettings)
-            }
-        }
-        Text("Cotas", style = MaterialTheme.typography.displaySmall, color = CompanionTokens.TextPrimary)
-        Text(
-            "Acompanhe os limites das suas contas.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = CompanionTokens.TextSecondary,
-        )
-    }
-}
-
-@Composable
-internal fun NotificationsBlockedBanner(onClick: () -> Unit) {
-    GroupedCard(
-        Modifier
-            .defaultMinSize(minHeight = CompanionTokens.MinTouchTarget)
-            .clickable(role = Role.Button, onClick = onClick),
-    ) {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    "Notificações Bloqueadas",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = CompanionTokens.WarningAccent,
-                )
-                Text(
-                    "Toque para permitir os alertas de cota e de renovação semanal.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = CompanionTokens.TextSecondary,
-                )
-            }
-            Text(
-                text = "›",
-                style = MaterialTheme.typography.titleMedium,
-                color = CompanionTokens.TextSecondary,
-                modifier =
-                    Modifier.clearAndSetSemantics {
-                        testTag = "notifications-blocked-chevron"
-                    },
-            )
-        }
-    }
-}
-
-@Composable
-private fun HeaderAction(
-    label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    onClick: () -> Unit,
-) {
-    androidx.compose.material3.IconButton(onClick = onClick) {
-        Icon(icon, contentDescription = label, tint = CompanionTokens.ActionAccent)
     }
 }
 

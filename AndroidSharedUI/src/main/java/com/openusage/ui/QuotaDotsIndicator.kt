@@ -38,6 +38,9 @@ fun QuotaDotsIndicator(
     dotDiameter: Dp = 6.dp,
     dotSpacing: Dp = 6.dp,
     expectedPercent: Double? = null,
+    trackColor: Color = CompanionTokens.DotTrack,
+    haloColor: Color = CompanionTokens.SurfaceGrouped,
+    tickColor: Color = CompanionTokens.TextPrimary,
 ) {
     val totalDots = 10
     val clampedPercent =
@@ -79,7 +82,7 @@ fun QuotaDotsIndicator(
         for (index in 0 until totalDots) {
             val cx = radius + index * step
             drawCircle(
-                color = CompanionTokens.DotTrack,
+                color = trackColor,
                 radius = radius,
                 center = Offset(cx, cy),
             )
@@ -113,13 +116,13 @@ fun QuotaDotsIndicator(
             val centerX = rawX.coerceIn(haloWidth / 2f, (size.width - haloWidth / 2f).coerceAtLeast(haloWidth / 2f))
             val tickHeight = size.height + overhang * 2f
             drawRoundRect(
-                color = CompanionTokens.SurfaceGrouped,
+                color = haloColor,
                 topLeft = Offset(centerX - haloWidth / 2f, -overhang - 0.5.dp.toPx()),
                 size = Size(haloWidth, tickHeight + 1.dp.toPx()),
                 cornerRadius = CornerRadius(haloWidth / 2f, haloWidth / 2f),
             )
             drawRoundRect(
-                color = CompanionTokens.TextPrimary,
+                color = tickColor,
                 topLeft = Offset(centerX - tickWidth / 2f, -overhang),
                 size = Size(tickWidth, tickHeight),
                 cornerRadius = CornerRadius(tickWidth / 2f, tickWidth / 2f),
