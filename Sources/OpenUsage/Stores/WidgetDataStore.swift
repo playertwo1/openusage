@@ -154,7 +154,7 @@ final class WidgetDataStore {
         snapshots = next
         if removed { cache.save(next) }
         backoffs = backoffs.filter { ids.contains($0.key) }
-        authExpiredProviderIDs.formIntersection(ids)
+        authExpiredProviderIDs = authExpiredProviderIDs.intersection(ids)
     }
 
     func refreshAll(force: Bool = false) async {
@@ -301,13 +301,11 @@ final class WidgetDataStore {
     private func recordFailure(_ failure: RefreshFailure, providerID: String, kind: ProviderKind, force: Bool)
         -> RefreshOutcome
     {
-        if failure.kind == .authExpired {
-            authExpiredProviderIDs.insert(providerID)
-        } else {
-            authExpiredProviderIDs.remove(providerID)
-        }
         let backoff = RefreshBackoff.after(failure, previous: backoffs[providerID], now: now())
         backoffs[providerID] = backoff
+        if failure.kind == .authExpired {
+            authExpiredProviderIDs.insert(providerID)
+        }
         let wait = Int(backoff.retryAt.timeIntervalSince(now()))
         AppLog.warn(.refresh, "\(providerID) failed: \(failure.message) Next try in \(wait)s.")
         onRefreshOutcome?(kind, .failed, force)

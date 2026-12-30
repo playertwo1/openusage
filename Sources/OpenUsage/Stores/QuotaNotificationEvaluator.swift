@@ -1,60 +1,73 @@
 import Foundation
 
+enum CredentialExpiryNotification {
+    static let settingKey = "openusage.notifications.credentialExpiry"
+    static let title = "Sign-In Expired"
+    static let body = "Open OpenUsage to sign in again."
+
+    static func identifier(for providerID: String) -> String {
+        "openusage-credential-expiry-\(providerID)"
+    }
+}
+
 @MainActor
 final class QuotaNotificationEvaluator {
-    static let credentialExpirySettingKey = "notify.credentialExpiry"
-
     private var notificationState: [String: NotificationState] = [:]
-    private var expiredAuthProviders: Set<String> = []
+    private var credentialExpiryNotified: Set<String> = []
     private let post: @MainActor (String, String, String, String) async -> Bool
-    private let postDeterministic: @MainActor (String, String, String, String) async -> Bool
+    private let postWithIdentifier: @MainActor (String, String, String, String) async -> Bool
     private let withdraw: @MainActor ([String]) -> Void
 
     init(
         post: @escaping @MainActor (String, String, String, String) async -> Bool = { idPrefix, title, subtitle, body in
             await AppNotifications.shared.post(idPrefix: idPrefix, title: title, subtitle: subtitle, body: body)
         },
-        postDeterministic: @escaping @MainActor (String, String, String, String) async -> Bool = {
-            id, title, subtitle, body in
-            await AppNotifications.shared.post(id: id, title: title, subtitle: subtitle, body: body)
+        postWithIdentifier: @escaping @MainActor (String, String, String, String) async -> Bool = {
+            identifier, title, subtitle, body in
+            await AppNotifications.shared.post(
+                idPrefix: "credentialExpiry", identifier: identifier, title: title, subtitle: subtitle, body: body)
         },
-        withdraw: @escaping @MainActor ([String]) -> Void = { ids in
-            AppNotifications.shared.withdraw(ids: ids)
+        withdraw: @escaping @MainActor ([String]) -> Void = { identifiers in
+            AppNotifications.shared.withdraw(identifiers: identifiers)
         }
     ) {
         self.post = post
-        self.postDeterministic = postDeterministic
+        self.postWithIdentifier = postWithIdentifier
         self.withdraw = withdraw
     }
 
-    static func credentialExpiryNotificationID(for providerID: String) -> String {
-        "openusage-auth-expired-\(providerID)"
-    }
-
     func evaluateCredentialExpiry(
-        expiredProviderIDs: Set<String>,
-        isEnabled: Bool,
-        providerDisplayName: @MainActor (String) -> String
+        providers: [Provider],
+        authExpiredIDs: Set<String>,
+        isEnabled: Bool
     ) async {
-        let recovered = expiredAuthProviders.subtracting(expiredProviderIDs)
-        if !recovered.isEmpty {
-            expiredAuthProviders.subtract(recovered)
-            withdraw(recovered.sorted().map(Self.credentialExpiryNotificationID(for:)))
+        let activeIDs = Set(providers.map(\.id))
+        let clearedIDs = credentialExpiryNotified.filter { !activeIDs.contains($0) || !authExpiredIDs.contains($0) }
+        if !clearedIDs.isEmpty {
+            credentialExpiryNotified.subtract(clearedIDs)
+            withdraw(clearedIDs.sorted().map(CredentialExpiryNotification.identifier(for:)))
         }
         guard isEnabled else { return }
-        for providerID in expiredProviderIDs.sorted() where !expiredAuthProviders.contains(providerID) {
-            let name = providerDisplayName(providerID)
-            let id = Self.credentialExpiryNotificationID(for: providerID)
-            let delivered = await postDeterministic(
-                id,
-                "Sign-In Expired",
-                name,
-                "Open OpenUsage to sign in again."
+        for provider in providers
+        where authExpiredIDs.contains(provider.id) && !credentialExpiryNotified.contains(provider.id) {
+            let identifier = CredentialExpiryNotification.identifier(for: provider.id)
+            let delivered = await postWithIdentifier(
+                identifier,
+                CredentialExpiryNotification.title,
+                provider.displayName,
+                CredentialExpiryNotification.body
             )
             if delivered {
-                expiredAuthProviders.insert(providerID)
+                credentialExpiryNotified.insert(provider.id)
             }
         }
+    }
+
+    func pruneCredentialExpiry(activeProviderIDs: Set<String>) {
+        let removedIDs = credentialExpiryNotified.filter { !activeProviderIDs.contains($0) }
+        guard !removedIDs.isEmpty else { return }
+        credentialExpiryNotified.subtract(removedIDs)
+        withdraw(removedIDs.sorted().map(CredentialExpiryNotification.identifier(for:)))
     }
 
     func evaluate(

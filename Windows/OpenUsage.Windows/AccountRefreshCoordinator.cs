@@ -210,7 +210,10 @@ internal sealed class AccountRefreshCoordinator
             state.NeedsReauth = MainForm.IsReauthError(error);
             if (error is ProviderException { StatusCode: 429 } limited) SaveBackoff(account, state, limited);
             if (state.NeedsReauth && onAuthError is not null && store.State.Accounts.Any(a => a.Id == account.Id) && store.IsEnabled(account.Id))
-                await InvokeOnContextAsync(uiContext, () => onAuthError(account), lifetimeToken).ConfigureAwait(false);
+            {
+                try { await InvokeOnContextAsync(uiContext, () => onAuthError(account), lifetimeToken).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (lifetimeToken.IsCancellationRequested) { }
+            }
         }
         finally
         {
@@ -265,7 +268,10 @@ internal sealed class AccountRefreshCoordinator
             state.NeedsReauth = MainForm.IsReauthError(error);
             if (error is ProviderException { StatusCode: 429 } limited) SaveBackoff(account, state, limited);
             if (state.NeedsReauth && onAuthError is not null && store.State.Accounts.Any(a => a.Id == account.Id) && store.IsEnabled(account.Id))
-                await InvokeOnContextAsync(uiContext, () => onAuthError(account), lifetimeToken).ConfigureAwait(false);
+            {
+                try { await InvokeOnContextAsync(uiContext, () => onAuthError(account), lifetimeToken).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (lifetimeToken.IsCancellationRequested) { }
+            }
             return false;
         }
         finally

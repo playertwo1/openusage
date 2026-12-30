@@ -61,18 +61,18 @@ public sealed class UsageAlertTracker
         var display = store.State.Display;
         var title = account.Kind.Name();
         var body = AppStrings.Get(
-            account.Kind.UsesApiKey(account.Credential) ? "Alert.CredentialExpiryApiKey" : "Alert.CredentialExpiryOAuth",
+            account.Kind.UsesApiKey(account.Credential) ? "Alert.CredentialExpiryApiKeyBody" : "Alert.CredentialExpiryOAuthBody",
             display);
         return new UsageAlert(title, body, UsageAlertSeverity.Warning);
     }
 
-    public void ClearAccount(Guid accountId)
+    public void ForgetAccount(Guid accountId)
     {
         credentialExpiryNotified.Remove(accountId);
         var prefix = $"{accountId:N}/";
-        foreach (var key in notified.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).ToList())
+        foreach (var key in notified.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).ToArray())
             notified.Remove(key);
-        foreach (var key in unusedQuotaNotified.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).ToList())
+        foreach (var key in unusedQuotaNotified.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).ToArray())
             unusedQuotaNotified.Remove(key);
     }
 

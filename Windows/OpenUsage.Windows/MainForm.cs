@@ -102,7 +102,7 @@ public sealed class MainForm : Form
         statusText = AppStrings.RefreshStatusText(store.State.Display, activeEffectiveRefreshInterval);
         usage = new UsageService(api); login = new ProviderLogin(api, () => store.State.Display);
         renderScheduler = new CoalescedRenderScheduler(Render);
-        refreshCoordinator = new AccountRefreshCoordinator(store, usage, login, statuses, lifetime.Token, Notify, renderScheduler.RequestRender, clock: this.clock, onCacheWrite: WriteLimitsCache, effectiveRefreshInterval: CurrentEffectiveRefreshInterval, onAuthError: NotifyAuthError);
+        refreshCoordinator = new AccountRefreshCoordinator(store, usage, login, statuses, lifetime.Token, Notify, renderScheduler.RequestRender, clock: this.clock, onCacheWrite: WriteLimitsCache, effectiveRefreshInterval: CurrentEffectiveRefreshInterval, onAuthError: NotifyCredentialExpiry);
         resetClaims = new ResetClaimService(api, usage, login, store);
         Func<IReadOnlyDictionary<Guid, AccountStatus>> statusSnapshot = () => statuses.ToDictionary(
             kv => kv.Key,
@@ -365,7 +365,7 @@ public sealed class MainForm : Form
         {
             store.Remove(account.Id);
             usage.ForgetAccount(account.Id);
-            alertTracker.ClearAccount(account.Id);
+            alertTracker.ForgetAccount(account.Id);
             refreshCoordinator.CancelAccount(account.Id);
             statuses.TryRemove(account.Id, out _);
             lastCacheAccountState = CaptureCacheAccountState();
@@ -477,18 +477,17 @@ public sealed class MainForm : Form
     private void Notify(Account account, UsageSnapshot snapshot)
     {
         foreach (var alert in alertTracker.Evaluate(store, account, snapshot, DateTimeOffset.UtcNow))
-        {
-            if (mini is not null && store.State.Display.MiniWidget) mini.ShowAlert(account.Kind, alert.Title, alert.Body, alert.Severity);
-            else tray.ShowBalloonTip(8000, alert.Title, alert.Body, alert.Critical ? ToolTipIcon.Warning : ToolTipIcon.Info);
-        }
+            DeliverAlert(account.Kind, alert);
     }
-    private void NotifyAuthError(Account account)
+    private void NotifyCredentialExpiry(Account account)
     {
         if (alertTracker.EvaluateCredentialExpiry(store, account) is { } alert)
-        {
-            if (mini is not null && store.State.Display.MiniWidget) mini.ShowAlert(account.Kind, alert.Title, alert.Body, alert.Severity);
-            else tray.ShowBalloonTip(8000, alert.Title, alert.Body, ToolTipIcon.Warning);
-        }
+            DeliverAlert(account.Kind, alert);
+    }
+    private void DeliverAlert(ProviderKind kind, UsageAlert alert)
+    {
+        if (mini is not null && store.State.Display.MiniWidget) mini.ShowAlert(kind, alert.Title, alert.Body, alert.Severity);
+        else tray.ShowBalloonTip(8000, alert.Title, alert.Body, alert.Critical ? ToolTipIcon.Warning : ToolTipIcon.Info);
     }
     internal static int AlertLevel(double remaining) => UsageAlertTracker.AlertLevel(remaining);
     internal void Render() => Render(DateTimeOffset.UtcNow);

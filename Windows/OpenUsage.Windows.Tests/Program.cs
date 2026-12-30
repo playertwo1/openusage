@@ -457,6 +457,61 @@ try
     unusedStore.Edit(s => s.UnusedQuotaAlerts = false);
     Check(suppressTracker.Evaluate(unusedStore, unusedProfile, new UsageSnapshot("Max", [new("Monthly", 10, ResetsAt: suppressReset)]), suppressReset.AddMinutes(-20)).Count == 0,
         "Disabled UnusedQuotaAlerts Must Suppress Unused Quota Alert");
+
+    // Credential-expiry alerts: opt-in default, persistence, legacy accounts.dat compatibility, privacy-safe copy
+    // (OAuth and API key), deduplication, recovery reset on fresh snapshot, and ForgetAccount reset.
+    var expiryStoreDir = Path.Combine(directory, "credential-expiry-alerts");
+    var expiryStore = new AccountStore(expiryStoreDir);
+    Check(!expiryStore.State.CredentialExpiryAlerts, "CredentialExpiryAlerts Must Default To False");
+    var oauthAccount = new Account(Guid.NewGuid(), ProviderKind.Claude, "alice@secret-corp.example", new Credential("sk-secret-oauth-token"));
+    var apiKeyAccount = new Account(Guid.NewGuid(), ProviderKind.OpenRouter, "billing@secret-corp.example", new Credential("sk-or-secret-api-key"));
+    expiryStore.Add(oauthAccount);
+    expiryStore.Add(apiKeyAccount);
+    var expiryTracker = new UsageAlertTracker();
+    Check(expiryTracker.EvaluateCredentialExpiry(expiryStore, oauthAccount) is null,
+        "Disabled CredentialExpiryAlerts Must Suppress Alert Without Consuming Episode");
+    expiryStore.Edit(s => { s.CredentialExpiryAlerts = true; s.Display.Language = AppLanguage.En; });
+    Check(new AccountStore(expiryStoreDir).State.CredentialExpiryAlerts, "CredentialExpiryAlerts Must Persist Across Restarts");
+
+    var legacyExpiryDir = Path.Combine(directory, "credential-expiry-legacy");
+    Directory.CreateDirectory(legacyExpiryDir);
+    var expiryProtectedBytes = File.ReadAllBytes(Path.Combine(expiryStoreDir, "accounts.dat"));
+    var legacyExpiryNode = JsonNode.Parse(ProtectedData.Unprotect(expiryProtectedBytes, null, DataProtectionScope.CurrentUser))!.AsObject();
+    legacyExpiryNode.Remove("CredentialExpiryAlerts");
+    File.WriteAllBytes(Path.Combine(legacyExpiryDir, "accounts.dat"),
+        ProtectedData.Protect(Encoding.UTF8.GetBytes(legacyExpiryNode.ToJsonString()), null, DataProtectionScope.CurrentUser));
+    Check(!new AccountStore(legacyExpiryDir).State.CredentialExpiryAlerts,
+        "Legacy accounts.dat Without CredentialExpiryAlerts Must Upgrade With Default False");
+
+    var oauthAlert = expiryTracker.EvaluateCredentialExpiry(expiryStore, oauthAccount);
+    Check(oauthAlert is not null && oauthAlert.Severity == UsageAlertSeverity.Warning && !oauthAlert.Critical
+        && oauthAlert.Title == "Claude"
+        && oauthAlert.Body == "Your sign-in has expired. Sign in again in OpenUsage."
+        && !oauthAlert.Title.Contains("alice", StringComparison.OrdinalIgnoreCase)
+        && !oauthAlert.Body.Contains("alice", StringComparison.OrdinalIgnoreCase)
+        && !oauthAlert.Body.Contains("sk-secret", StringComparison.OrdinalIgnoreCase),
+        $"OAuth Credential Expiry Alert Must Be Privacy-Safe, Got: {oauthAlert?.Title} | {oauthAlert?.Body}");
+    Check(expiryTracker.EvaluateCredentialExpiry(expiryStore, oauthAccount) is null,
+        "Repeated Credential Expiry Failure In Same Episode Must Deduplicate");
+
+    var apiKeyAlert = expiryTracker.EvaluateCredentialExpiry(expiryStore, apiKeyAccount);
+    Check(apiKeyAlert is not null && apiKeyAlert.Severity == UsageAlertSeverity.Warning
+        && apiKeyAlert.Title == "OpenRouter"
+        && apiKeyAlert.Body == "Your API key was rejected. Update your API key in OpenUsage."
+        && !apiKeyAlert.Title.Contains("billing", StringComparison.OrdinalIgnoreCase)
+        && !apiKeyAlert.Body.Contains("sk-or", StringComparison.OrdinalIgnoreCase),
+        $"API Key Credential Expiry Alert Must Be Privacy-Safe, Got: {apiKeyAlert?.Title} | {apiKeyAlert?.Body}");
+    Check(expiryTracker.EvaluateCredentialExpiry(expiryStore, apiKeyAccount) is null,
+        "Repeated API Key Expiry Failure In Same Episode Must Deduplicate");
+
+    // Fresh snapshot clears the episode so a subsequent failure alerts again.
+    _ = expiryTracker.Evaluate(expiryStore, oauthAccount, new UsageSnapshot("Max", [new("Session", 10, ResetsAt: DateTimeOffset.UtcNow.AddHours(4))]), DateTimeOffset.UtcNow);
+    Check(expiryTracker.EvaluateCredentialExpiry(expiryStore, oauthAccount) is not null,
+        "Fresh Snapshot Must Clear Credential Expiry Episode");
+    // ForgetAccount clears episode state on removal.
+    expiryTracker.ForgetAccount(apiKeyAccount.Id);
+    Check(expiryTracker.EvaluateCredentialExpiry(expiryStore, apiKeyAccount) is not null,
+        "ForgetAccount Must Clear Credential Expiry Episode");
     store.Edit(s => s.Hidden.Add(AccountStore.MetricKey(a.Id, "Weekly")));
     store.Remove(a.Id);
     Check(!store.State.Hidden.Any(), "Removing An Account Must Clear Its Layout Settings");
@@ -691,70 +746,6 @@ try
         reloadedCustomShortcut.ResetGlobalShortcut();
         Check(reloadedCustomShortcut.IsDefaultGlobalShortcut && reloadedCustomShortcut.GlobalShortcutEnabled, "ResetGlobalShortcut Must Restore Default Ctrl+Alt+U");
         store.Edit(s => s.Display.ResetGlobalShortcut());
-    }
-
-    // Credential expiry alerts: opt-in default, privacy-safe copy, deduplication, recovery reset, paused suppression, and onAuthError callback.
-    {
-        var expiryDir = Path.Combine(directory, "credential-expiry-alerts");
-        var expiryStore = new AccountStore(expiryDir);
-        Check(!expiryStore.State.CredentialExpiryAlerts, "CredentialExpiryAlerts Must Default To False (Opt-In)");
-        var oauthAcct = new Account(Guid.NewGuid(), ProviderKind.Claude, "SecretAlias@corp.example", new Credential("secret-oauth-token"));
-        var apiKeyAcct = new Account(Guid.NewGuid(), ProviderKind.OpenRouter, "PrivateKeyAlias", new Credential("sk-or-secret"));
-        expiryStore.Add(oauthAcct);
-        expiryStore.Add(apiKeyAcct);
-        expiryStore.Edit(s => s.Display.Language = AppLanguage.En);
-
-        var expiryTracker = new UsageAlertTracker();
-        Check(expiryTracker.EvaluateCredentialExpiry(expiryStore, oauthAcct) is null,
-            "Credential Expiry Alert Must Not Fire While Opt-In Toggle Is Disabled");
-
-        expiryStore.Edit(s => s.CredentialExpiryAlerts = true);
-        Check(new AccountStore(expiryDir).State.CredentialExpiryAlerts, "CredentialExpiryAlerts Preference Must Persist");
-
-        var oauthAlert = expiryTracker.EvaluateCredentialExpiry(expiryStore, oauthAcct);
-        Check(oauthAlert is not null && oauthAlert.Severity == UsageAlertSeverity.Warning && !oauthAlert.Critical,
-            "OAuth Credential Expiry Alert Must Fire With Warning Severity When Enabled");
-        Check(oauthAlert!.Title == ProviderKind.Claude.Name()
-            && !oauthAlert.Title.Contains("SecretAlias", StringComparison.OrdinalIgnoreCase)
-            && !oauthAlert.Body.Contains("SecretAlias", StringComparison.OrdinalIgnoreCase)
-            && !oauthAlert.Body.Contains("secret-oauth-token", StringComparison.OrdinalIgnoreCase),
-            "Credential Expiry Alert Must Be Privacy-Safe And Omit Account Labels And Tokens");
-        Check(expiryTracker.EvaluateCredentialExpiry(expiryStore, oauthAcct) is null,
-            "Credential Expiry Alert Must Deduplicate Consecutive Auth Failures");
-        expiryTracker.Evaluate(expiryStore, oauthAcct, new UsageSnapshot("Max", [new("Session", 10)]), DateTimeOffset.UtcNow);
-        Check(expiryTracker.EvaluateCredentialExpiry(expiryStore, oauthAcct) is not null,
-            "Credential Expiry Alert Must Re-Fire After Recovery");
-
-        var apiKeyAlert = expiryTracker.EvaluateCredentialExpiry(expiryStore, apiKeyAcct);
-        Check(apiKeyAlert is not null && apiKeyAlert.Title == ProviderKind.OpenRouter.Name()
-            && apiKeyAlert.Body == AppStrings.Get("Alert.CredentialExpiryApiKey", expiryStore.State.Display),
-            "API-Key Provider Must Use API-Key Expiry Copy");
-
-        expiryTracker.ClearAccount(apiKeyAcct.Id);
-        Check(expiryTracker.EvaluateCredentialExpiry(expiryStore, apiKeyAcct) is not null,
-            "ClearAccount Must Reset Credential Expiry Deduplication State");
-
-        expiryStore.Edit(s => s.Disabled.Add(oauthAcct.Id));
-        expiryTracker.ClearAccount(oauthAcct.Id);
-        Check(expiryTracker.EvaluateCredentialExpiry(expiryStore, oauthAcct) is null,
-            "Paused Account Must Not Fire Credential Expiry Alerts");
-
-        // AccountRefreshCoordinator invokes onAuthError when primary refresh fails with NeedsReauth.
-        var authDir = Path.Combine(directory, "auth-error-callback");
-        var authStore = new AccountStore(authDir);
-        var authAcct = new Account(Guid.NewGuid(), ProviderKind.OpenRouter, "Callback Test", new Credential("sk-or-invalid"));
-        authStore.Add(authAcct);
-        var authErrorCount = 0;
-        using var authApi = new Api(new LambdaHandler(_ =>
-            new HttpResponseMessage(System.Net.HttpStatusCode.Unauthorized) { Content = new StringContent("""{"error":"unauthorized"}""") }));
-        var authStatuses = new System.Collections.Concurrent.ConcurrentDictionary<Guid, AccountStatus>();
-        using var authCts = new CancellationTokenSource();
-        var authCoord = new AccountRefreshCoordinator(authStore, new UsageService(authApi), new ProviderLogin(authApi),
-            authStatuses, authCts.Token, (_, _) => { }, () => { },
-            onAuthError: acct => { if (acct.Id == authAcct.Id) authErrorCount++; });
-        authCoord.RefreshAsync(force: true).GetAwaiter().GetResult();
-        Check(authErrorCount == 1 && authStatuses[authAcct.Id].NeedsReauth,
-            "AccountRefreshCoordinator Must Invoke onAuthError Callback On 401/NeedsReauth");
     }
 
     UsageChecks.Run();

@@ -10,7 +10,7 @@ struct SettingsScreen: View {
     @AppStorage(PaceMilestone.underTenPercent.settingKey) private var underTenPercent = false
     @AppStorage(PaceMilestone.healthyToClose.settingKey) private var healthyToClose = false
     @AppStorage(PaceMilestone.closeToRunningOut.settingKey) private var closeToRunningOut = false
-    @AppStorage(QuotaNotificationEvaluator.credentialExpirySettingKey) private var credentialExpiry = false
+    @AppStorage(CredentialExpiryNotification.settingKey) private var credentialExpiry = false
     @State private var launchAtLogin = LaunchAtLoginSetting()
     @State private var commandLineTool = CommandLineToolInstaller()
     @State private var notificationsDenied = false

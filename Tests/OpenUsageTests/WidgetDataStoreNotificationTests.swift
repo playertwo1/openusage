@@ -10,6 +10,7 @@ final class WidgetDataStoreNotificationTests: XCTestCase {
 
     private final class Recorder {
         var posts: [(String, String, String, String)] = []
+        var withdrawn: [[String]] = []
     }
 
     private static let provider = Provider(id: "test", kind: .cursor)
@@ -253,26 +254,26 @@ final class WidgetDataStoreNotificationTests: XCTestCase {
         XCTAssertEqual(recorder.posts.count, 2, "failed delivery should retry on the next tick")
     }
 
-    func testRefreshFailureClassifiesSignInExpiredAsAuthExpired() {
+    func testSignInExpiredMapsToAuthExpiredWithRefusedBackoff() {
         let failure = RefreshFailure(error: ProviderError.signInExpired(.claude))
         XCTAssertEqual(failure.kind, .authExpired)
 
-        let rateLimited = RefreshFailure(error: ProviderError.rateLimited(retryAfter: 60))
-        XCTAssertEqual(rateLimited.kind, .rateLimited(retryAfter: 60))
-
-        let unreachable = RefreshFailure(error: ProviderError.connectionFailed)
-        XCTAssertEqual(unreachable.kind, .unreachable)
+        let authBackoff = RefreshBackoff.after(failure, previous: nil, now: base)
+        let refusedBackoff = RefreshBackoff.after(
+            RefreshFailure(message: failure.message, kind: .refused), previous: nil, now: base)
+        XCTAssertEqual(authBackoff, refusedBackoff)
     }
 
-    func testCredentialExpiryAlertIsOptInPrivacySafeDeduplicatedAndWithdrawnOnRecovery() async {
-        let provider = Provider(id: "claude@work", kind: .claude, accountLabel: "Secret Work Account")
+    func testCredentialExpiryDeduplicatesUsesPrivacySafeCopyAndWithdrawsOnRecovery() async {
+        let settings = isolatedDefaults()
+        let provider = Provider(id: "claude@aaaa", kind: .claude, accountLabel: "alice@secret.example")
         let descriptor = WidgetDescriptor(
             provider: provider,
             key: "session",
             metricLabel: "Session",
             sample: WidgetData(title: "Session", kind: .percent, used: 10, limit: 100)
         )
-        let okSnapshot = ProviderSnapshot(
+        let freshSnapshot = ProviderSnapshot(
             providerID: provider.id,
             displayName: provider.displayName,
             lines: [
@@ -281,72 +282,82 @@ final class WidgetDataStoreNotificationTests: XCTestCase {
                     resetsAt: resetsAt, periodDurationMs: Int(week * 1000))
             ]
         )
-        let runtime = StubRuntime(provider: provider, descriptors: [descriptor], snapshot: okSnapshot)
-        runtime.answer = { _ in .failure(RefreshFailure(error: ProviderError.signInExpired(.claude))) }
+        let runtime = StubRuntime(provider: provider, descriptors: [descriptor], snapshot: freshSnapshot)
         let store = WidgetDataStore.forTesting([runtime], defaults: isolatedDefaults())
 
-        var posted: [(id: String, title: String, subtitle: String, body: String)] = []
-        var withdrawn: [[String]] = []
+        let recorder = Recorder()
         let evaluator = QuotaNotificationEvaluator(
-            postDeterministic: { id, title, subtitle, body in
-                posted.append((id, title, subtitle, body))
+            postWithIdentifier: { id, title, subtitle, body in
+                recorder.posts.append((id, title, subtitle, body))
                 return true
             },
-            withdraw: { ids in
-                withdrawn.append(ids)
+            withdraw: { identifiers in
+                recorder.withdrawn.append(identifiers)
             }
         )
 
-        // 1. Auth failure marks provider expired, but opt-in toggle is off -> no notification, edge preserved.
-        await store.refreshAll(force: true)
-        XCTAssertEqual(store.authExpiredProviderIDs, [provider.id])
-        await evaluator.evaluateCredentialExpiry(
-            expiredProviderIDs: store.authExpiredProviderIDs,
-            isEnabled: false,
-            providerDisplayName: { _ in provider.displayName }
-        )
-        XCTAssertTrue(posted.isEmpty)
+        func evaluateExpiry() async {
+            await evaluator.evaluateCredentialExpiry(
+                providers: [provider],
+                authExpiredIDs: store.authExpiredProviderIDs,
+                isEnabled: settings.bool(forKey: CredentialExpiryNotification.settingKey)
+            )
+        }
 
-        // 2. Enabling toggle posts once with privacy-safe provider name only (no accountLabel).
-        await evaluator.evaluateCredentialExpiry(
-            expiredProviderIDs: store.authExpiredProviderIDs,
-            isEnabled: true,
-            providerDisplayName: { _ in provider.displayName }
-        )
-        XCTAssertEqual(posted.count, 1)
-        XCTAssertEqual(posted[0].id, QuotaNotificationEvaluator.credentialExpiryNotificationID(for: provider.id))
-        XCTAssertEqual(posted[0].title, "Sign-In Expired")
-        XCTAssertEqual(posted[0].subtitle, "Claude")
-        XCTAssertFalse(posted[0].subtitle.contains("Secret Work Account"))
-        XCTAssertFalse(posted[0].body.contains("Secret Work Account"))
-
-        // 3. Repeated evaluation while still expired does not duplicate.
-        await evaluator.evaluateCredentialExpiry(
-            expiredProviderIDs: store.authExpiredProviderIDs,
-            isEnabled: true,
-            providerDisplayName: { _ in provider.displayName }
-        )
-        XCTAssertEqual(posted.count, 1)
-
-        // 4. Successful refresh clears expired state and withdraws the delivered notification.
-        runtime.answer = { _ in .success(okSnapshot) }
-        await store.refreshAll(force: true)
-        XCTAssertTrue(store.authExpiredProviderIDs.isEmpty)
-        await evaluator.evaluateCredentialExpiry(
-            expiredProviderIDs: store.authExpiredProviderIDs,
-            isEnabled: true,
-            providerDisplayName: { _ in provider.displayName }
-        )
-        XCTAssertEqual(withdrawn, [[QuotaNotificationEvaluator.credentialExpiryNotificationID(for: provider.id)]])
-
-        // 5. Subsequent expiry can notify again after recovery.
+        // Toggle defaults to false: authExpired failure must not post or consume the episode.
         runtime.answer = { _ in .failure(RefreshFailure(error: ProviderError.signInExpired(.claude))) }
         await store.refreshAll(force: true)
-        await evaluator.evaluateCredentialExpiry(
-            expiredProviderIDs: store.authExpiredProviderIDs,
-            isEnabled: true,
-            providerDisplayName: { _ in provider.displayName }
+        XCTAssertEqual(store.authExpiredProviderIDs, [provider.id])
+        await evaluateExpiry()
+        XCTAssertTrue(recorder.posts.isEmpty, "opt-in toggle off must suppress credential expiry notification")
+
+        // Turning the toggle on fires once with deterministic ID and provider display name only.
+        settings.set(true, forKey: CredentialExpiryNotification.settingKey)
+        await evaluateExpiry()
+        XCTAssertEqual(recorder.posts.count, 1)
+        XCTAssertEqual(recorder.posts.first?.0, CredentialExpiryNotification.identifier(for: provider.id))
+        XCTAssertEqual(recorder.posts.first?.1, CredentialExpiryNotification.title)
+        XCTAssertEqual(recorder.posts.first?.2, "Claude")
+        XCTAssertFalse(recorder.posts.first?.2.contains("alice") ?? true)
+        XCTAssertFalse(recorder.posts.first?.3.contains("alice") ?? true)
+
+        // Repeated authExpired and transient errors neither duplicate nor reset the active episode.
+        await store.refreshAll(force: true)
+        await evaluateExpiry()
+        XCTAssertEqual(recorder.posts.count, 1)
+
+        runtime.answer = { _ in .failure(RefreshFailure(error: ProviderError.connectionFailed)) }
+        await store.refreshAll(force: true)
+        await evaluateExpiry()
+        XCTAssertEqual(store.authExpiredProviderIDs, [provider.id])
+        XCTAssertTrue(recorder.withdrawn.isEmpty, "transient offline error must not clear or withdraw active episode")
+
+        runtime.answer = { _ in .failure(RefreshFailure(error: ProviderError.rateLimited(retryAfter: 0))) }
+        await store.refreshAll(force: true)
+        await evaluateExpiry()
+        XCTAssertEqual(store.authExpiredProviderIDs, [provider.id])
+        XCTAssertTrue(recorder.withdrawn.isEmpty, "rate-limit error must not clear or withdraw active episode")
+
+        // Fresh fetch clears episode and withdraws delivered notification.
+        runtime.answer = { _ in .success(freshSnapshot) }
+        await store.refreshAll(force: true)
+        XCTAssertTrue(store.authExpiredProviderIDs.isEmpty)
+        await evaluateExpiry()
+        XCTAssertEqual(recorder.withdrawn, [[CredentialExpiryNotification.identifier(for: provider.id)]])
+
+        // Next expiry episode fires once again, and removing the account withdraws it.
+        runtime.answer = { _ in .failure(RefreshFailure(error: ProviderError.signInExpired(.claude))) }
+        await store.refreshAll(force: true)
+        await evaluateExpiry()
+        XCTAssertEqual(recorder.posts.count, 2)
+
+        evaluator.pruneCredentialExpiry(activeProviderIDs: [])
+        XCTAssertEqual(
+            recorder.withdrawn,
+            [
+                [CredentialExpiryNotification.identifier(for: provider.id)],
+                [CredentialExpiryNotification.identifier(for: provider.id)],
+            ]
         )
-        XCTAssertEqual(posted.count, 2)
     }
 }

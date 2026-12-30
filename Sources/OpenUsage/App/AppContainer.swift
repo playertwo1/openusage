@@ -100,6 +100,7 @@ final class AppContainer {
     func refreshNow() async {
         dataStore.recordUserInteraction()
         await dataStore.refreshAll(force: true)
+        await evaluateCredentialExpiryNotifications()
         didRunHourlyForPass = false
         wakeRefreshLoop()
     }
@@ -163,12 +164,16 @@ final class AppContainer {
             now: Date(),
             providerName: { [layout] id in layout.provider(id: id)?.fullName ?? id }
         )
-        await quotaNotifications.evaluateCredentialExpiry(
-            expiredProviderIDs: dataStore.authExpiredProviderIDs,
-            isEnabled: defaults.bool(forKey: QuotaNotificationEvaluator.credentialExpirySettingKey),
-            providerDisplayName: { [layout] id in layout.provider(id: id)?.displayName ?? id }
-        )
+        await evaluateCredentialExpiryNotifications()
         telemetry.tick()
+    }
+
+    private func evaluateCredentialExpiryNotifications() async {
+        await quotaNotifications.evaluateCredentialExpiry(
+            providers: providers.map(\.provider),
+            authExpiredIDs: dataStore.authExpiredProviderIDs,
+            isEnabled: defaults.bool(forKey: CredentialExpiryNotification.settingKey)
+        )
     }
 
     private func wakeRefreshLoop() {
@@ -230,6 +235,7 @@ final class AppContainer {
             popover.customizeProviderID = nil
         }
         dataStore.apply(providers: providers, registry: registry)
+        quotaNotifications.pruneCredentialExpiry(activeProviderIDs: Set(providers.map(\.provider.id)))
         for id in providers.map(\.provider.id) where !previousIDs.contains(id) {
             Task { await dataStore.refresh(providerID: id, force: true) }
         }
