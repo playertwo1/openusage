@@ -220,13 +220,13 @@ public sealed class MiniWidgetView : C.UserControl
         }
         var vertical = display.MiniVertical;
         var panel = new C.StackPanel { Orientation = vertical ? C.Orientation.Vertical : C.Orientation.Horizontal };
-        var grip = new C.Button { Content = PresentationTheme.Icon("Minus", 12), Width = 20, Height = 24, MinHeight = 0, Padding = new W.Thickness(0) };
+        var grip = new C.Button { Content = PresentationTheme.Icon("Minus", 12), Width = 18, Height = 24, MinHeight = 0, Padding = new W.Thickness(0) };
         grip.SetResourceReference(StyleProperty, "IconButton");
         var collapseName = AppStrings.Get("Mini.CollapseA11y", display);
         A.AutomationProperties.SetName(grip, collapseName);
         grip.ToolTip = collapseName;
         grip.Click += (_, _) => CollapseRequested?.Invoke();
-        grip.Margin = vertical ? new W.Thickness(0, 0, 0, 4) : new W.Thickness(0, 0, 6, 0); panel.Children.Add(grip);
+        grip.Margin = vertical ? new W.Thickness(0, 0, 0, 3) : new W.Thickness(0, 0, 5, 0); panel.Children.Add(grip);
         for (var i = 0; i < rows.Count; i++)
         {
             if (i > 0) panel.Children.Add(CellDivider(vertical));
@@ -238,7 +238,7 @@ public sealed class MiniWidgetView : C.UserControl
             CornerRadius = new W.CornerRadius(16),
             BorderThickness = new W.Thickness(1),
             Cursor = W.Input.Cursors.Arrow,
-            Padding = new W.Thickness(10, 7, 10, 7),
+            Padding = new W.Thickness(8, 5, 8, 5),
             Child = panel
         };
         pill.SetResourceReference(C.Border.BackgroundProperty, "Surface");
@@ -359,7 +359,7 @@ public sealed class MiniWidgetView : C.UserControl
         {
             Width = vertical ? double.NaN : 1,
             Height = vertical ? 1 : double.NaN,
-            Margin = vertical ? new W.Thickness(0, 4, 0, 5) : new W.Thickness(6, 2, 7, 2)
+            Margin = vertical ? new W.Thickness(0, 4, 0, 4) : new W.Thickness(5, 2, 5, 2)
         };
         line.SetResourceReference(C.Border.BackgroundProperty, "MiniDivider");
         return line;
@@ -439,7 +439,7 @@ public sealed class MiniWidgetView : C.UserControl
 
     private static W.UIElement Cell(MiniRow row, DisplayPreferences display, bool vertical)
     {
-        var cell = new C.Grid { Width = 142, Margin = new W.Thickness(0) };
+        var cell = new C.Grid { Width = 140, Margin = new W.Thickness(0) };
         var stack = new C.StackPanel();
         var ordinal = row.IsUnified ? "" : new string(row.Short.Where(char.IsDigit).ToArray());
         var titleText = row.IsUnified
@@ -455,7 +455,7 @@ public sealed class MiniWidgetView : C.UserControl
         icon.Margin = new W.Thickness(0, 0, 5, 0);
         if (row.IsStale && !row.HasError) icon.Opacity = 0.7;
         heading.Children.Add(icon);
-        heading.Children.Add(MiniParts.Text(titleText, 10.5, "Foreground", true));
+        heading.Children.Add(MiniParts.Text(titleText, 10, "Foreground", true));
         headingRow.Children.Add(heading);
 
         if (row.HasUsageMetrics && row.HasAnyHealthIssue)
@@ -516,7 +516,7 @@ public sealed class MiniWidgetView : C.UserControl
 
     private static W.UIElement Window(Metric? metric, DisplayPreferences display, string caption, string tone, string severity, bool dimmed = false, WeeklyPace? pace = null)
     {
-        var row = new C.Grid { Margin = new W.Thickness(0, 3.5, 0, 0), Opacity = dimmed ? 0.58 : 1 };
+        var row = new C.Grid { Margin = new W.Thickness(0, 3, 0, 0), Opacity = dimmed ? 0.58 : 1 };
         row.ColumnDefinitions.Add(new() { Width = new W.GridLength(37) });
         row.ColumnDefinitions.Add(new() { Width = new W.GridLength(1, W.GridUnitType.Star) });
         row.ColumnDefinitions.Add(new() { Width = new W.GridLength(34) });
