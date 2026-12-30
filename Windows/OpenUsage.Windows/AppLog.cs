@@ -33,6 +33,8 @@ internal static class AppLog
     }
     public static string Friendly(Exception error, DisplayPreferences? display = null) => error switch
     {
+        ProviderException { MessageKey: { Length: > 0 } key, MessageArgs: { Length: > 0 } args } => AppStrings.Format(key, display, args),
+        ProviderException { MessageKey: { Length: > 0 } key } => AppStrings.Get(key, display),
         ProviderException => error.Message,
         HttpRequestException => AppStrings.Get("Error.HttpRequest", display),
         OperationCanceledException => AppStrings.Get("Error.Timeout", display),

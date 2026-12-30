@@ -49,6 +49,8 @@ public sealed class DisplayPreferences
     public const int DefaultCriticalLeft = 15;
     public const int DefaultWorkStartHour = 9;
     public const int DefaultWorkEndHour = 17;
+    public const uint DefaultGlobalShortcutModifiers = 0x0003u; // MOD_ALT | MOD_CONTROL
+    public const uint DefaultGlobalShortcutKey = 0x55u; // VK_U
     public static readonly int[] WarningOptions = [20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70];
     public static readonly int[] CriticalOptions = [5, 10, 15, 20, 25];
     public static readonly int[] WorkStartHourOptions = [.. Enumerable.Range(0, 24)];
@@ -59,6 +61,9 @@ public sealed class DisplayPreferences
     public bool ExcludeWeekends { get; set; } = true;
     public int WorkStartHour { get; set; } = DefaultWorkStartHour;
     public int WorkEndHour { get; set; } = DefaultWorkEndHour;
+    public bool GlobalShortcutEnabled { get; set; } = true;
+    public uint GlobalShortcutModifiers { get; set; } = DefaultGlobalShortcutModifiers;
+    public uint GlobalShortcutKey { get; set; } = DefaultGlobalShortcutKey;
     public bool MiniWidget { get; set; }
     public bool MiniCollapsed { get; set; }
     public bool MiniVertical { get; set; }
@@ -69,6 +74,10 @@ public sealed class DisplayPreferences
     public double MiniX { get; set; } = -1;
     public double MiniY { get; set; } = -1;
     [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsDefaultGlobalShortcut => GlobalShortcutEnabled
+        && GlobalShortcutModifiers == DefaultGlobalShortcutModifiers
+        && GlobalShortcutKey == DefaultGlobalShortcutKey;
+    [System.Text.Json.Serialization.JsonIgnore]
     public bool IsValid => Enum.IsDefined(Theme) && Enum.IsDefined(Density) && Enum.IsDefined(Layout)
         && Enum.IsDefined(Usage) && Enum.IsDefined(Reset) && Enum.IsDefined(Language)
         && Enum.IsDefined(RefreshInterval) && TextSize is 100 or 110 or 125
@@ -77,7 +86,82 @@ public sealed class DisplayPreferences
         && CriticalLeft < WarningLeft
         && WorkStartHour is >= 0 and <= 23
         && WorkEndHour is >= 1 and <= 24
-        && WorkStartHour < WorkEndHour;
+        && WorkStartHour < WorkEndHour
+        && ((!GlobalShortcutEnabled && GlobalShortcutModifiers == 0 && GlobalShortcutKey == 0)
+            || IsValidGlobalShortcut(GlobalShortcutModifiers, GlobalShortcutKey));
+
+    public static bool IsValidGlobalShortcut(uint modifiers, uint key)
+        => modifiers != 0 && (modifiers & ~0x000Fu) == 0 && IsAllowedGlobalShortcutKey(key);
+
+    private static bool IsAllowedGlobalShortcutKey(uint key) => key switch
+    {
+        >= 0x30 and <= 0x39 => true, // 0-9
+        >= 0x41 and <= 0x5A => true, // A-Z
+        >= 0x60 and <= 0x6F => true, // Numpad
+        >= 0x70 and <= 0x87 => true, // F1-F24
+        0x20 => true, // Space
+        >= 0x21 and <= 0x28 => true, // PageUp..Down
+        0x2D or 0x2E => true, // Insert, Delete
+        >= 0xBA and <= 0xC0 => true, // OEM punctuation
+        >= 0xDB and <= 0xDF => true, // OEM brackets/quotes
+        0xE2 => true, // OEM 102
+        _ => false
+    };
+
+    public static string[] GlobalShortcutTokens(uint modifiers, uint key)
+    {
+        var tokens = new List<string>(5);
+        if ((modifiers & 0x0002u) != 0) tokens.Add("Ctrl");
+        if ((modifiers & 0x0001u) != 0) tokens.Add("Alt");
+        if ((modifiers & 0x0004u) != 0) tokens.Add("Shift");
+        if ((modifiers & 0x0008u) != 0) tokens.Add("Win");
+        tokens.Add(FormatVirtualKey(key));
+        return [.. tokens];
+    }
+
+    private static string FormatVirtualKey(uint key) => key switch
+    {
+        >= 0x41 and <= 0x5A => ((char)key).ToString(),
+        >= 0x30 and <= 0x39 => ((char)key).ToString(),
+        >= 0x70 and <= 0x87 => $"F{key - 0x6F}",
+        >= 0x60 and <= 0x69 => $"Num{key - 0x60}",
+        0x6A => "Num*",
+        0x6B => "Num+",
+        0x6D => "Num-",
+        0x6E => "Num.",
+        0x6F => "Num/",
+        0x20 => "Space",
+        0x21 => "PgUp",
+        0x22 => "PgDn",
+        0x23 => "End",
+        0x24 => "Home",
+        0x25 => "Left",
+        0x26 => "Up",
+        0x27 => "Right",
+        0x28 => "Down",
+        0x2D => "Ins",
+        0x2E => "Del",
+        0xBA => ";",
+        0xBB => "=",
+        0xBC => ",",
+        0xBD => "-",
+        0xBE => ".",
+        0xBF => "/",
+        0xC0 => "`",
+        0xDB => "[",
+        0xDC => "\\",
+        0xDD => "]",
+        0xDE => "'",
+        0xE2 => "\\",
+        _ => $"0x{key:X2}"
+    };
+
+    public void ResetGlobalShortcut()
+    {
+        GlobalShortcutEnabled = true;
+        GlobalShortcutModifiers = DefaultGlobalShortcutModifiers;
+        GlobalShortcutKey = DefaultGlobalShortcutKey;
+    }
 
     public TimeSpan? PrimaryRefreshInterval(TimeSpan? adaptiveInterval = null) => PrimaryRefreshInterval(RefreshInterval, adaptiveInterval);
 

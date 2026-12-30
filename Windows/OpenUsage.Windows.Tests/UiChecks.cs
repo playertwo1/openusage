@@ -452,6 +452,7 @@ public static class UiChecks
         CheckAmbientHealthAndFlyoutRecovery(directory);
         CheckMiniWidgetKeyboardErrorsAndSizing(directory, renderPath);
         CheckSecretFieldCopyableCodesAndSettingsGuards(directory, renderPath);
+        CheckAnimationsCompanionInPlaceAndShortcutSettings(directory);
     }
 
     private static void CheckReauthenticationAndInlineRecovery(string directory, string? renderPath)
@@ -2957,6 +2958,105 @@ public static class UiChecks
         btShell.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
         Check(contentChangedAfterUnload == 0 && btToggle.IsEnabled && btHint.Visibility == Visibility.Collapsed,
             "Unloading Settings Before BluetoothAvailabilityRequested Resolves Must Not Mutate Controls Or Fire ContentChanged");
+    }
+
+    private static void CheckAnimationsCompanionInPlaceAndShortcutSettings(string directory)
+    {
+        // 1. Reduced-motion hook: toggling a switch with ClientAreaAnimation=false must not throw and must keep clean state.
+        var previousReader = PresentationTheme.ClientAreaAnimationReader;
+        try
+        {
+            PresentationTheme.ClientAreaAnimationReader = () => false;
+            var motionStore = new AccountStore(Path.Combine(directory, "reduced-motion"));
+            motionStore.Edit(s => { s.Display.Language = AppLanguage.En; s.Display.Theme = ColorTheme.Light; });
+            var motionShell = new ShellView(motionStore, false);
+            motionShell.Navigate("Settings", SettingsTab.General);
+            Render(motionShell, 440, 700, null);
+            var expiryToggle = Descendants(motionShell).OfType<C.CheckBox>()
+                .Single(c => AutomationProperties.GetName(c) == "Credential Expiry Alerts");
+            Check(expiryToggle.IsChecked == false && !motionStore.State.CredentialExpiryAlerts,
+                "Credential Expiry Alerts Toggle Must Default To Off");
+            expiryToggle.IsChecked = true;
+            Check(motionStore.State.CredentialExpiryAlerts, "Toggling Credential Expiry Alerts Must Persist Opt-In");
+        }
+        finally
+        {
+            PresentationTheme.ClientAreaAnimationReader = previousReader;
+        }
+
+        // 2. General Settings global shortcut recorder: Clear/Disable, Reset, and SetShortcutConflict(true) inline warning.
+        var shortcutStore = new AccountStore(Path.Combine(directory, "shortcut-settings"));
+        shortcutStore.Edit(s => { s.Display.Language = AppLanguage.En; s.Display.Theme = ColorTheme.Light; });
+        var shortcutShell = new ShellView(shortcutStore, false);
+        var recordingEvents = new List<bool>();
+        shortcutShell.ShortcutRecordingChanged += isRecording => recordingEvents.Add(isRecording);
+        shortcutShell.Navigate("Settings", SettingsTab.General);
+        Render(shortcutShell, 440, 700, null);
+
+        var recorderButton = Descendants(shortcutShell).OfType<C.Button>()
+            .Single(b => Equals(b.Tag, "GlobalShortcutRecorder"));
+        var disableButton = Descendants(shortcutShell).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == "Disable Global Shortcut");
+        var resetButton = Descendants(shortcutShell).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == "Reset Global Shortcut to Default");
+        Check(disableButton.IsEnabled && !resetButton.IsEnabled,
+            "Default Global Shortcut Must Enable Disable And Disable Reset");
+
+        Click(disableButton);
+        Check(!shortcutStore.State.Display.GlobalShortcutEnabled && !disableButton.IsEnabled && resetButton.IsEnabled,
+            "Disabling Global Shortcut Must Persist And Enable Reset");
+
+        Click(resetButton);
+        Check(shortcutStore.State.Display.GlobalShortcutEnabled && shortcutStore.State.Display.IsDefaultGlobalShortcut
+            && disableButton.IsEnabled && !resetButton.IsEnabled,
+            "Resetting Global Shortcut Must Restore Default Ctrl+Alt+U");
+
+        shortcutShell.SetShortcutConflict(true);
+        Render(shortcutShell, 440, 700, null);
+        Check(Descendants(shortcutShell).OfType<C.TextBlock>().Any(t =>
+            t.Visibility == Visibility.Visible && t.Text == AppStrings.Get("Settings.GlobalShortcut.Conflict", AppLanguage.En)),
+            "SetShortcutConflict(true) Must Show Inline Conflict Warning");
+
+        Click(recorderButton);
+        Check(recordingEvents.Count == 1 && recordingEvents[0], "Clicking Recorder Must Enter Recording Mode");
+        shortcutShell.Navigate("Overview");
+        Check(recordingEvents.Count == 2 && !recordingEvents[1], "Leaving Settings Must Cancel Active Shortcut Recording");
+
+        // 3. Companion settings in-place sync: preserves active pairing code across unrelated toggles and shows unified Revoke for Bluetooth-only devices.
+        var compStore = new AccountStore(Path.Combine(directory, "companion-inplace"));
+        var bleOnly = new CompanionDevice("dev-ble-only", "hash-ble-only", DateTimeOffset.UtcNow, "bluetooth", "Pixel 9 BLE");
+        compStore.Edit(s =>
+        {
+            s.Display.Language = AppLanguage.En;
+            s.Companion.Enabled = false;
+            s.Companion.LanEnabled = false;
+            s.Companion.BluetoothEnabled = true;
+            s.Companion.PairedDevices.Add(bleOnly);
+        });
+        var compShell = new ShellView(compStore, false);
+        compShell.CompanionRevokeRequested = () => compStore.Edit(s => s.Companion.PairedDevices.Clear());
+        compShell.CompanionRevokeDeviceRequested = id => compStore.Edit(s => s.Companion.PairedDevices.RemoveAll(d => d.Id == id));
+        compShell.BluetoothPairRequested = () => ("654321", DateTimeOffset.UtcNow.AddMinutes(3));
+        compShell.ConfirmRequested = (_, _) => true;
+        compShell.Navigate("Settings", SettingsTab.Companion);
+        Render(compShell, 440, 700, null);
+
+        Check(Descendants(compShell).OfType<C.Button>().Any(b => AutomationProperties.GetName(b) == "Revoke (1)" && b.IsEnabled),
+            "Unified Paired Devices Bulk Revoke Must Be Available For Bluetooth-Only Devices When HTTPS Is Disabled");
+        var generateBtCode = Descendants(compShell).OfType<C.Button>()
+            .Single(b => Equals(b.Content, AppStrings.Get("Settings.Companion.GenerateCode", AppLanguage.En)));
+        Click(generateBtCode);
+        Render(compShell, 440, 700, null);
+        Check(Descendants(compShell).OfType<C.TextBlock>().Any(t => t.Text == "654321"),
+            "Bluetooth Pairing Code Must Render After Generation");
+
+        // Toggling LAN sync must update in place without wiping the active Bluetooth pairing code.
+        var lanToggle = Descendants(compShell).OfType<C.CheckBox>()
+            .Single(c => AutomationProperties.GetName(c) == AppStrings.Get("Settings.Companion.LanEnabled", AppLanguage.En));
+        lanToggle.IsChecked = true;
+        Render(compShell, 440, 700, null);
+        Check(compStore.State.Companion.LanEnabled && Descendants(compShell).OfType<C.TextBlock>().Any(t => t.Text == "654321"),
+            "Toggling LAN Sync Must Synchronize Companion Settings In Place Without Losing Active Bluetooth Pairing Code");
     }
 
     private static void Render(FrameworkElement element, double width, double height, string? path)

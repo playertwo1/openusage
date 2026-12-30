@@ -48,6 +48,8 @@ public sealed class MainForm : Form
     private bool pendingTimerRestart;
     private bool exiting;
     private bool hotkeyRegistered;
+    private bool hotkeyConflict;
+    private bool shortcutRecording;
     private MiniWidgetForm? mini;
     private readonly bool background;
     private bool pendingRender;
@@ -71,6 +73,8 @@ public sealed class MainForm : Form
     internal ConcurrentDictionary<Guid, AccountStatus> Statuses => statuses;
     internal UpdateUiState UpdateUiState => updateUiState;
     internal ShellView Shell => shell;
+    internal bool HotkeyRegistered => hotkeyRegistered;
+    internal bool HotkeyConflict => hotkeyConflict;
 
     public MainForm(
         AccountStore store,
@@ -94,9 +98,9 @@ public sealed class MainForm : Form
         activeEffectiveRefreshInterval = CurrentEffectiveRefreshInterval();
         lastCacheAccountState = CaptureCacheAccountState();
         statusText = AppStrings.RefreshStatusText(store.State.Display, activeEffectiveRefreshInterval);
-        usage = new UsageService(api); login = new ProviderLogin(api);
+        usage = new UsageService(api); login = new ProviderLogin(api, () => store.State.Display);
         renderScheduler = new CoalescedRenderScheduler(Render);
-        refreshCoordinator = new AccountRefreshCoordinator(store, usage, login, statuses, lifetime.Token, Notify, renderScheduler.RequestRender, clock: this.clock, onCacheWrite: WriteLimitsCache, effectiveRefreshInterval: CurrentEffectiveRefreshInterval);
+        refreshCoordinator = new AccountRefreshCoordinator(store, usage, login, statuses, lifetime.Token, Notify, renderScheduler.RequestRender, clock: this.clock, onCacheWrite: WriteLimitsCache, effectiveRefreshInterval: CurrentEffectiveRefreshInterval, onAuthError: NotifyAuthError);
         resetClaims = new ResetClaimService(api, usage, login, store);
         Func<IReadOnlyDictionary<Guid, AccountStatus>> statusSnapshot = () => statuses.ToDictionary(
             kv => kv.Key,
@@ -124,11 +128,17 @@ public sealed class MainForm : Form
         {
             var intervalChanged = store.State.Display.RefreshInterval != activeRefreshInterval
                 || CurrentEffectiveRefreshInterval() != activeEffectiveRefreshInterval;
+            SyncGlobalShortcut();
             statusText = IdleStatusText();
             SyncRefreshTimers();
             ApplyAppearance();
             if (intervalChanged) ScheduleLimitsCacheWrite();
             Render();
+        };
+        shell.ShortcutRecordingChanged += recording =>
+        {
+            shortcutRecording = recording;
+            SyncGlobalShortcut();
         };
         shell.CompanionChanged += SyncCompanion;
         shell.CompanionPairRequested = () => companionBridge.StartPairing();
@@ -352,6 +362,7 @@ public sealed class MainForm : Form
         {
             store.Remove(account.Id);
             usage.ForgetAccount(account.Id);
+            alertTracker.ClearAccount(account.Id);
             refreshCoordinator.CancelAccount(account.Id);
             statuses.TryRemove(account.Id, out _);
             lastCacheAccountState = CaptureCacheAccountState();
@@ -466,6 +477,14 @@ public sealed class MainForm : Form
         {
             if (mini is not null && store.State.Display.MiniWidget) mini.ShowAlert(account.Kind, alert.Title, alert.Body, alert.Severity);
             else tray.ShowBalloonTip(8000, alert.Title, alert.Body, alert.Critical ? ToolTipIcon.Warning : ToolTipIcon.Info);
+        }
+    }
+    private void NotifyAuthError(Account account)
+    {
+        if (alertTracker.EvaluateCredentialExpiry(store, account) is { } alert)
+        {
+            if (mini is not null && store.State.Display.MiniWidget) mini.ShowAlert(account.Kind, alert.Title, alert.Body, alert.Severity);
+            else tray.ShowBalloonTip(8000, alert.Title, alert.Body, ToolTipIcon.Warning);
         }
     }
     internal static int AlertLevel(double remaining) => UsageAlertTracker.AlertLevel(remaining);
@@ -726,11 +745,32 @@ public sealed class MainForm : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        hotkeyRegistered = WindowsIntegration.RegisterHotKey(Handle, 1, 0x4003, (uint)Keys.U);
-        statusText = IdleStatusText();
+        SyncGlobalShortcut();
         WindowsIntegration.RoundWindow(Handle);
         if (Interlocked.Exchange(ref pendingThemeRefresh, 0) != 0)
             ApplySystemThemeRefresh();
+    }
+    internal void SyncGlobalShortcut()
+    {
+        if (IsDisposed || !IsHandleCreated) return;
+        if (hotkeyRegistered)
+        {
+            WindowsIntegration.HotKeyUnregistrar(Handle, 1);
+            hotkeyRegistered = false;
+        }
+        var display = store.State.Display;
+        if (shortcutRecording || !display.GlobalShortcutEnabled
+            || !DisplayPreferences.IsValidGlobalShortcut(display.GlobalShortcutModifiers, display.GlobalShortcutKey))
+        {
+            hotkeyConflict = false;
+        }
+        else
+        {
+            hotkeyRegistered = WindowsIntegration.HotKeyRegistrar(Handle, 1, display.GlobalShortcutModifiers | 0x4000u, display.GlobalShortcutKey);
+            hotkeyConflict = !hotkeyRegistered;
+        }
+        shell.SetShortcutConflict(hotkeyConflict);
+        statusText = IdleStatusText();
     }
     protected override void WndProc(ref Message m)
     {
@@ -1156,9 +1196,9 @@ public sealed class MainForm : Form
             shell.SetUpdateState(next);
     }
 
-    private string IdleStatusText() => hotkeyRegistered
-        ? AppStrings.RefreshStatusText(store.State.Display, CurrentEffectiveRefreshInterval())
-        : AppStrings.Get("Status.ShortcutInUse", store.State.Display);
+    private string IdleStatusText() => hotkeyConflict
+        ? AppStrings.Get("Status.ShortcutInUse", store.State.Display)
+        : AppStrings.RefreshStatusText(store.State.Display, CurrentEffectiveRefreshInterval());
     private void ShowError(Exception error) => MessageBox.Show(this, AppLog.Friendly(error, store.State.Display), "OpenUsage", MessageBoxButtons.OK, MessageBoxIcon.Error);
     protected override void Dispose(bool disposing)
     {
@@ -1174,7 +1214,7 @@ public sealed class MainForm : Form
             lifetime.Cancel(); timer.Stop(); timer.Dispose(); secondaryTimer.Stop(); secondaryTimer.Dispose();
             updateTimer.Stop(); updateTimer.Dispose();
             if (ownsUpdateService) updateService.Dispose();
-            if (hotkeyRegistered) WindowsIntegration.UnregisterHotKey(Handle, 1);
+            if (hotkeyRegistered) WindowsIntegration.HotKeyUnregistrar(Handle, 1);
             mini?.Dispose();
             tray.Visible = false; tray.Dispose(); dynamicTrayIcon?.Dispose(); dynamicTrayIcon = null; trayMenu.Dispose(); lifetime.Dispose();
         }

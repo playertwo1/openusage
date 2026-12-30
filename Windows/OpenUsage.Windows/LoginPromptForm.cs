@@ -21,7 +21,10 @@ internal sealed class LoginPromptForm : Form
         MaximizeBox = false; MinimizeBox = false; StartPosition = FormStartPosition.CenterParent;
         var content = new C.StackPanel { Margin = new W.Thickness(24) };
         var title = DialogSurface.Text(S("LoginPrompt.Heading"), 20); title.FontWeight = W.FontWeights.SemiBold; content.Children.Add(title);
-        content.Children.Add(DialogSurface.Text(prompt.Message, 12, true));
+        var promptText = prompt.MessageKey is { Length: > 0 } messageKey
+            ? (prompt.MessageArgs is { Length: > 0 } args ? AppStrings.Format(messageKey, this.display, args) : AppStrings.Get(messageKey, this.display))
+            : prompt.Message;
+        content.Children.Add(DialogSurface.Text(promptText, 12, true));
         if (prompt.Code is not null)
         {
             var code = new C.TextBox { Text = prompt.Code, IsReadOnly = true, FontSize = 24, FontWeight = W.FontWeights.SemiBold, Margin = new W.Thickness(0, 8, 0, 10) };

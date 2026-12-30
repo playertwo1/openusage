@@ -163,6 +163,11 @@ final class AppContainer {
             now: Date(),
             providerName: { [layout] id in layout.provider(id: id)?.fullName ?? id }
         )
+        await quotaNotifications.evaluateCredentialExpiry(
+            expiredProviderIDs: dataStore.authExpiredProviderIDs,
+            isEnabled: defaults.bool(forKey: QuotaNotificationEvaluator.credentialExpirySettingKey),
+            providerDisplayName: { [layout] id in layout.provider(id: id)?.displayName ?? id }
+        )
         telemetry.tick()
     }
 

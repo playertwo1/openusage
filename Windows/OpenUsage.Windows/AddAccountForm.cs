@@ -24,7 +24,7 @@ internal sealed class AddAccountForm : Form
 
     public AddAccountForm(AccountStore store, Api api)
     {
-        this.store = store; this.api = api; login = new ProviderLogin(api);
+        this.store = store; this.api = api; login = new ProviderLogin(api, () => store.State.Display);
         var display = store.State.Display;
         string S(string key) => AppStrings.Get(key, display);
         Text = S("AddAccount.Title"); AutoScaleMode = AutoScaleMode.Dpi;

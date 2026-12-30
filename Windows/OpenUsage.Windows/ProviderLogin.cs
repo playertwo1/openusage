@@ -8,7 +8,7 @@ using System.Text.Json.Nodes;
 
 namespace OpenUsage.Windows;
 
-public sealed partial class ProviderLogin(Api api)
+public sealed partial class ProviderLogin(Api api, Func<DisplayPreferences>? displayProvider = null)
 {
     // Cursor's JWT is also its refresh token; renew before a week-long sleep can expire it.
     // Amp's WorkOS access tokens expire 5 minutes after issuance, so use a 1-minute lead time.
@@ -54,12 +54,12 @@ public sealed partial class ProviderLogin(Api api)
                 ProviderKind.Copilot or ProviderKind.Grok => await DeviceSignInAsync(kind, prompt, timeout.Token),
                 ProviderKind.OpenCode => await OpenCodeSignInAsync(prompt, timeout.Token),
                 ProviderKind.Amp => await AmpAsync(prompt, timeout.Token),
-                _ => throw new ProviderException("This Provider Requires An API Key.")
+                _ => throw new ProviderException("This provider requires an API key.", messageKey: "Error.Login.RequiresApiKey")
             };
         }
         catch (OperationCanceledException) when (timeout.IsCancellationRequested && !ct.IsCancellationRequested)
         {
-            throw new ProviderException("Sign-In Timed Out. Please Try Again.");
+            throw new ProviderException("Sign-in timed out. Please try again.", messageKey: "Error.Login.TimedOut");
         }
     }
 
@@ -106,9 +106,9 @@ public sealed partial class ProviderLogin(Api api)
         }
         catch (ProviderException error) when (IsInvalidGrantError(error))
         {
-            throw new ProviderException("Your Sign-In Has Expired. Sign In Again.", error.StatusCode, requiresReauth: true) { ResponseBody = error.ResponseBody };
+            throw new ProviderException("Your sign-in has expired. Sign in again.", error.StatusCode, requiresReauth: true, messageKey: "Error.Login.SessionExpired") { ResponseBody = error.ResponseBody };
         }
-        if (data["shouldLogout"].Bool() == true) throw new ProviderException("Your Sign-In Has Expired. Sign In Again.", requiresReauth: true);
+        if (data["shouldLogout"].Bool() == true) throw new ProviderException("Your sign-in has expired. Sign in again.", requiresReauth: true, messageKey: "Error.Login.SessionExpired");
         var token = Token(data, credential);
         if (kind == ProviderKind.Cursor)
             token = token with { RefreshToken = data["refresh_token"].Text() ?? token.AccessToken, ExpiresAt = Jwt(token.AccessToken)?["exp"].Date() };
@@ -143,10 +143,11 @@ public sealed partial class ProviderLogin(Api api)
         try
         {
             callback = new LoopbackLogin(state, kind == ProviderKind.Codex ? 1455 : kind == ProviderKind.Antigravity ? 51121 : 0,
-                kind == ProviderKind.Codex ? "/auth/callback" : kind == ProviderKind.Antigravity ? "/oauth-callback" : "/callback");
+                kind == ProviderKind.Codex ? "/auth/callback" : kind == ProviderKind.Antigravity ? "/oauth-callback" : "/callback",
+                displayProvider?.Invoke());
         }
         catch (SocketException) when (kind == ProviderKind.Codex) { return await CodexDeviceSignInAsync(prompt, ct); }
-        catch (SocketException) { throw new ProviderException("The Local Sign-In Port Is In Use. Close Other Sign-In Windows And Try Again."); }
+        catch (SocketException) { throw new ProviderException("The local sign-in port is in use. Close other sign-in windows and try again.", messageKey: "Error.Login.PortInUse"); }
         using (callback)
         {
             var client = kind == ProviderKind.Claude ? ClaudeClient : kind == ProviderKind.Codex ? CodexClient : GoogleClient;
@@ -169,7 +170,7 @@ public sealed partial class ProviderLogin(Api api)
             }
             if (kind == ProviderKind.Antigravity) { query["access_type"] = "offline"; query["prompt"] = "consent"; }
             using var waiting = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            var input = prompt(new LoginPrompt("Complete Sign-In In Your Browser. You Can Also Paste The Full Callback URL Or Code#State.", QueryUrl(url, query), AcceptsPastedCode: true), waiting.Token);
+            var input = prompt(new LoginPrompt("Complete sign-in in your browser. You can also paste the full callback URL or code#state.", QueryUrl(url, query), AcceptsPastedCode: true, MessageKey: "LoginPrompt.BrowserInstruction"), waiting.Token);
             var received = callback.WaitForCodeAsync(waiting.Token);
             string code;
             try
@@ -274,7 +275,7 @@ public sealed partial class ProviderLogin(Api api)
             var parts = field.Split('=', 2);
             var key = Uri.UnescapeDataString(parts[0].Replace('+', ' '));
             if (!values.TryAdd(key, parts.Length == 2 ? Uri.UnescapeDataString(parts[1].Replace('+', ' ')) : ""))
-                throw new ProviderException("The Sign-In Response Contains Duplicate Fields.");
+                throw new ProviderException("The sign-in response contains duplicate fields.", messageKey: "Error.Login.DuplicateFields");
         }
         return values;
     }
@@ -290,8 +291,8 @@ public sealed partial class ProviderLogin(Api api)
         {
             var parts = text.Split('#', 2); code = parts[0]; receivedState = parts.Length > 1 ? parts[1] : null;
         }
-        if (string.IsNullOrWhiteSpace(code)) throw new ProviderException("The Authorization Code Is Missing.");
-        if (receivedState != state) throw new ProviderException("The Sign-In Response Did Not Match This Request.");
+        if (string.IsNullOrWhiteSpace(code)) throw new ProviderException("The authorization code is missing.", messageKey: "Error.Login.MissingCode");
+        if (receivedState != state) throw new ProviderException("The sign-in response did not match this request.", messageKey: "Error.Login.StateMismatch");
         return code;
     }
 }

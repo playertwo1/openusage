@@ -181,6 +181,37 @@ public static class LocalizationChecks
             && !AppStrings.Get("Settings.Companion.BluetoothInstruction", enDisplay).Contains("Adicionar por Bluetooth", StringComparison.Ordinal),
             "English Bluetooth pairing instruction must not leak Portuguese text");
 
+        // 5e. Structured provider error localization, loopback HTML, global shortcut, and credential expiry strings.
+        var structuredError = new ProviderException("Sign-in expired. Please sign in again.", 401, requiresReauth: true, messageKey: "Error.Login.SessionExpired");
+        Check(AppLog.Friendly(structuredError, enDisplay) == AppStrings.Get("Error.Login.SessionExpired", enDisplay),
+            "AppLog.Friendly must resolve structured MessageKey in English");
+        Check(AppLog.Friendly(structuredError, ptDisplay) == AppStrings.Get("Error.Login.SessionExpired", ptDisplay)
+            && AppLog.Friendly(structuredError, ptDisplay) != AppLog.Friendly(structuredError, enDisplay),
+            "AppLog.Friendly must resolve structured MessageKey in pt-BR");
+        var parameterizedError = new ProviderException("HTTP 503", 503, messageKey: "Error.HttpStatus", messageArgs: [503]);
+        Check(AppLog.Friendly(parameterizedError, ptDisplay) == AppStrings.Format("Error.HttpStatus", ptDisplay, 503),
+            "AppLog.Friendly must format structured MessageArgs in pt-BR");
+        Check(LoopbackLogin.BuildCallbackHtml("Loopback.Complete", ptDisplay).Contains("lang=\"pt-BR\"", StringComparison.Ordinal)
+            && LoopbackLogin.BuildCallbackHtml("Loopback.Complete", enDisplay).Contains("lang=\"en\"", StringComparison.Ordinal),
+            "LoopbackLogin.BuildCallbackHtml must emit matching lang attribute for pt-BR and en");
+        foreach (var key in new[]
+        {
+            "Settings.GlobalShortcut.Recording",
+            "Settings.GlobalShortcut.RecordingHint",
+            "Settings.GlobalShortcut.ModifierRequired",
+            "Settings.GlobalShortcut.Conflict",
+            "Settings.CredentialExpiryAlerts",
+            "Settings.CredentialExpiryAlerts.Hint",
+            "Alert.CredentialExpiryOAuth",
+            "Alert.CredentialExpiryApiKey"
+        })
+        {
+            var enVal = AppStrings.Get(key, enDisplay);
+            var ptVal = AppStrings.Get(key, ptDisplay);
+            Check(!string.IsNullOrWhiteSpace(enVal) && !string.IsNullOrWhiteSpace(ptVal) && enVal != ptVal,
+                $"{key} must have distinct non-empty en and pt-BR translations");
+        }
+
         // 6. UI Settings check on STA thread: language options, pt-BR copy, and LaunchAtSignIn untouched.
         Exception? failure = null;
         var thread = new Thread(() =>

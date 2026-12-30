@@ -609,6 +609,96 @@ try
             "Transient Offline Error Must Retry And Succeed Without Setting Account Error");
     }
 
+    // Global shortcut preferences: defaults, validation, tokens, reset, and persistence.
+    {
+        var shortcutPrefs = new DisplayPreferences();
+        Check(shortcutPrefs.GlobalShortcutEnabled && shortcutPrefs.IsDefaultGlobalShortcut && shortcutPrefs.IsValid,
+            "Global Shortcut Must Default To Enabled Ctrl+Alt+U");
+        Check(DisplayPreferences.GlobalShortcutTokens(shortcutPrefs.GlobalShortcutModifiers, shortcutPrefs.GlobalShortcutKey).SequenceEqual(["Ctrl", "Alt", "U"]),
+            "Default Global Shortcut Tokens Must Be Ctrl, Alt, U");
+        Check(!DisplayPreferences.IsValidGlobalShortcut(0, 0x55), "Bare Key Without Modifier Must Be Rejected");
+        Check(!DisplayPreferences.IsValidGlobalShortcut(0x0002, 0x11), "Bare Modifier Key Must Be Rejected");
+        Check(DisplayPreferences.IsValidGlobalShortcut(0x0002 | 0x0004, 0x70)
+            && DisplayPreferences.GlobalShortcutTokens(0x0002 | 0x0004, 0x70).SequenceEqual(["Ctrl", "Shift", "F1"]),
+            "Ctrl+Shift+F1 Must Be Valid And Tokenized");
+        store.Edit(s =>
+        {
+            s.Display.GlobalShortcutEnabled = true;
+            s.Display.GlobalShortcutModifiers = 0x0002 | 0x0004;
+            s.Display.GlobalShortcutKey = 0x4F; // O
+        });
+        var reloadedShortcut = new AccountStore(directory).State.Display;
+        Check(reloadedShortcut.GlobalShortcutEnabled && reloadedShortcut.GlobalShortcutModifiers == (0x0002 | 0x0004) && reloadedShortcut.GlobalShortcutKey == 0x4F && !reloadedShortcut.IsDefaultGlobalShortcut,
+            "Custom Global Shortcut Must Persist Across Restarts");
+        reloadedShortcut.ResetGlobalShortcut();
+        Check(reloadedShortcut.IsDefaultGlobalShortcut && reloadedShortcut.GlobalShortcutEnabled, "ResetGlobalShortcut Must Restore Default Ctrl+Alt+U");
+        store.Edit(s => s.Display.ResetGlobalShortcut());
+    }
+
+    // Credential expiry alerts: opt-in default, privacy-safe copy, deduplication, recovery reset, paused suppression, and onAuthError callback.
+    {
+        var expiryDir = Path.Combine(directory, "credential-expiry-alerts");
+        var expiryStore = new AccountStore(expiryDir);
+        Check(!expiryStore.State.CredentialExpiryAlerts, "CredentialExpiryAlerts Must Default To False (Opt-In)");
+        var oauthAcct = new Account(Guid.NewGuid(), ProviderKind.Claude, "SecretAlias@corp.example", new Credential("secret-oauth-token"));
+        var apiKeyAcct = new Account(Guid.NewGuid(), ProviderKind.OpenRouter, "PrivateKeyAlias", new Credential("sk-or-secret"));
+        expiryStore.Add(oauthAcct);
+        expiryStore.Add(apiKeyAcct);
+        expiryStore.Edit(s => s.Display.Language = AppLanguage.En);
+
+        var expiryTracker = new UsageAlertTracker();
+        Check(expiryTracker.EvaluateCredentialExpiry(expiryStore, oauthAcct) is null,
+            "Credential Expiry Alert Must Not Fire While Opt-In Toggle Is Disabled");
+
+        expiryStore.Edit(s => s.CredentialExpiryAlerts = true);
+        Check(new AccountStore(expiryDir).State.CredentialExpiryAlerts, "CredentialExpiryAlerts Preference Must Persist");
+
+        var oauthAlert = expiryTracker.EvaluateCredentialExpiry(expiryStore, oauthAcct);
+        Check(oauthAlert is not null && oauthAlert.Severity == UsageAlertSeverity.Warning && !oauthAlert.Critical,
+            "OAuth Credential Expiry Alert Must Fire With Warning Severity When Enabled");
+        Check(oauthAlert!.Title == ProviderKind.Claude.Name()
+            && !oauthAlert.Title.Contains("SecretAlias", StringComparison.OrdinalIgnoreCase)
+            && !oauthAlert.Body.Contains("SecretAlias", StringComparison.OrdinalIgnoreCase)
+            && !oauthAlert.Body.Contains("secret-oauth-token", StringComparison.OrdinalIgnoreCase),
+            "Credential Expiry Alert Must Be Privacy-Safe And Omit Account Labels And Tokens");
+        Check(expiryTracker.EvaluateCredentialExpiry(expiryStore, oauthAcct) is null,
+            "Credential Expiry Alert Must Deduplicate Consecutive Auth Failures");
+        expiryTracker.Evaluate(expiryStore, oauthAcct, new UsageSnapshot("Max", [new("Session", 10)]), DateTimeOffset.UtcNow);
+        Check(expiryTracker.EvaluateCredentialExpiry(expiryStore, oauthAcct) is not null,
+            "Credential Expiry Alert Must Re-Fire After Recovery");
+
+        var apiKeyAlert = expiryTracker.EvaluateCredentialExpiry(expiryStore, apiKeyAcct);
+        Check(apiKeyAlert is not null && apiKeyAlert.Title == ProviderKind.OpenRouter.Name()
+            && apiKeyAlert.Body == AppStrings.Get("Alert.CredentialExpiryApiKey", expiryStore.State.Display),
+            "API-Key Provider Must Use API-Key Expiry Copy");
+
+        expiryTracker.ClearAccount(apiKeyAcct.Id);
+        Check(expiryTracker.EvaluateCredentialExpiry(expiryStore, apiKeyAcct) is not null,
+            "ClearAccount Must Reset Credential Expiry Deduplication State");
+
+        expiryStore.Edit(s => s.Disabled.Add(oauthAcct.Id));
+        expiryTracker.ClearAccount(oauthAcct.Id);
+        Check(expiryTracker.EvaluateCredentialExpiry(expiryStore, oauthAcct) is null,
+            "Paused Account Must Not Fire Credential Expiry Alerts");
+
+        // AccountRefreshCoordinator invokes onAuthError when primary refresh fails with NeedsReauth.
+        var authDir = Path.Combine(directory, "auth-error-callback");
+        var authStore = new AccountStore(authDir);
+        var authAcct = new Account(Guid.NewGuid(), ProviderKind.OpenRouter, "Callback Test", new Credential("sk-or-invalid"));
+        authStore.Add(authAcct);
+        var authErrorCount = 0;
+        using var authApi = new Api(new LambdaHandler(_ =>
+            new HttpResponseMessage(System.Net.HttpStatusCode.Unauthorized) { Content = new StringContent("""{"error":"unauthorized"}""") }));
+        var authStatuses = new System.Collections.Concurrent.ConcurrentDictionary<Guid, AccountStatus>();
+        using var authCts = new CancellationTokenSource();
+        var authCoord = new AccountRefreshCoordinator(authStore, new UsageService(authApi), new ProviderLogin(authApi),
+            authStatuses, authCts.Token, (_, _) => { }, () => { },
+            onAuthError: acct => { if (acct.Id == authAcct.Id) authErrorCount++; });
+        authCoord.RefreshAsync(force: true).GetAwaiter().GetResult();
+        Check(authErrorCount == 1 && authStatuses[authAcct.Id].NeedsReauth,
+            "AccountRefreshCoordinator Must Invoke onAuthError Callback On 401/NeedsReauth");
+    }
+
     UsageChecks.Run();
     CursorUnifiedChecks.Run();
     OpenCodeChecks.Run();

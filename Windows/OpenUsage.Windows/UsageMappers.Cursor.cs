@@ -9,7 +9,7 @@ public static partial class UsageMappers
         bool isMerged = false, JsonNode? complatCredits = null, JsonNode? usageStatus = null)
     {
         Object(usage);
-        if (F(usage, "enabled").Bool() == false) throw new ProviderException("No Active Cursor Subscription.");
+        if (F(usage, "enabled").Bool() == false) throw new ProviderException("No active Cursor subscription.", messageKey: "Error.Usage.CursorNoSubscription");
         var unified = isMerged || F(planInfo, "isMerged").Bool() == true;
         var planName = F(F(planInfo, "planInfo"), "planName").Text()?.Trim();
         var membership = (F(summary, "membershipType").Text() ?? F(stripe, "membershipType").Text())?.Trim().ToLowerInvariant();

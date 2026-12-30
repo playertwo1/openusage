@@ -18,6 +18,19 @@ public sealed partial class ShellView
         string F(string key, params object[] args) => AppStrings.Format(key, display, args);
 
         var companionGroup = Group(page, S("Settings.Group.AndroidCompanion"));
+
+        static Border SectionSeparator()
+        {
+            var separator = new Border { Height = 1 };
+            separator.SetResourceReference(Border.BackgroundProperty, "Border");
+            return separator;
+        }
+
+        Action syncCompanionState = () => { };
+        Action clearBluetoothCode = () => { };
+        Action clearTailscalePairing = () => { };
+        Action refreshAdvancedDetails = () => { };
+
         WpfCheckBox? localBridgeToggle = null;
         var revertingLocalBridge = false;
         localBridgeToggle = Toggle(S("Settings.Companion.LocalBridge"), store.State.Companion.Enabled, value =>
@@ -48,8 +61,9 @@ public sealed partial class ShellView
                     if (value) state.Companion.EnsureHostId();
                     if (!value && !state.Companion.LanEnabled) state.Companion.PairedDevices.RemoveAll(d => string.Equals(d.Channel, "https", StringComparison.OrdinalIgnoreCase));
                 });
+                if (!value) clearTailscalePairing();
                 CompanionChanged?.Invoke();
-                Navigate("Settings");
+                syncCompanionState();
             }
             catch (Exception error) { HandleSettingsError("CompanionToggle", error, "Settings"); }
         });
@@ -67,8 +81,9 @@ public sealed partial class ShellView
                     state.Companion.BluetoothEnabled = value;
                     if (value) state.Companion.EnsureHostId();
                 });
+                if (!value) clearBluetoothCode();
                 BluetoothCompanionChanged?.Invoke();
-                Navigate("Settings");
+                syncCompanionState();
             }
             catch (Exception error) { HandleSettingsError("BluetoothCompanionToggle", error, "Settings"); }
         });
@@ -77,29 +92,23 @@ public sealed partial class ShellView
         bluetoothHint.Margin = new Thickness(0, 2, 0, 6);
         companionGroup.Children.Add(bluetoothHint);
 
-        var hasPairedDevices = store.State.Companion.PairedDevices.Count > 0;
         var lanToggle = Toggle(S("Settings.Companion.Lan"), store.State.Companion.LanEnabled, value =>
         {
             try
             {
                 store.Edit(state => state.Companion.LanEnabled = value);
                 CompanionChanged?.Invoke();
-                Navigate("Settings");
+                syncCompanionState();
             }
             catch (Exception error) { HandleSettingsError("LanCompanionToggle", error, "Settings"); }
         });
         var lanRow = Row(
             companionGroup,
             S("Settings.Companion.Lan"),
-            hasPairedDevices ? S("Settings.Companion.Lan.Hint") : S("Settings.Companion.Lan.NeedsPairingHint"),
+            store.State.Companion.PairedDevices.Count > 0 ? S("Settings.Companion.Lan.Hint") : S("Settings.Companion.Lan.NeedsPairingHint"),
             lanToggle);
-        if (!hasPairedDevices)
-        {
-            lanToggle.IsEnabled = false;
-            lanRow.IsEnabled = false;
-            if (lanRow.Children.Count > 0 && lanRow.Children[0] is UIElement labels)
-                labels.Opacity = 0.72;
-        }
+        var lanLabels = lanRow.Children.Count > 0 ? lanRow.Children[0] as StackPanel : null;
+        var lanHintText = lanLabels is { Children.Count: > 1 } ? lanLabels.Children[1] as TextBlock : null;
 
         if (BluetoothAvailabilityRequested is not null)
         {
@@ -123,8 +132,12 @@ public sealed partial class ShellView
             }, pageToken, TaskContinuationOptions.None, TaskScheduler.Default);
         }
 
-        if (store.State.Companion.Enabled || store.State.Companion.BluetoothEnabled || (store.State.Companion.LanEnabled && hasPairedDevices))
+        // Persistent container: Shared Accounts
+        var sharedAccountsSection = new StackPanel { Visibility = Visibility.Collapsed };
+        if (store.State.Accounts.Count > 0)
         {
+            sharedAccountsSection.Children.Add(SectionSeparator());
+            var sharedRows = new StackPanel();
             foreach (var account in store.State.Accounts)
             {
                 var accountId = account.Id;
@@ -144,333 +157,428 @@ public sealed partial class ShellView
                         ErrorRequested(AppLog.Friendly(error, store.State.Display), "OpenUsage");
                     }
                 });
-                Row(companionGroup, F("Settings.Companion.ShareProvider", account.Kind.Name()), account.Label, shareToggle);
+                Row(sharedRows, F("Settings.Companion.ShareProvider", account.Kind.Name()), account.Label, shareToggle);
             }
+            sharedAccountsSection.Children.Add(sharedRows);
+        }
+        companionGroup.Children.Add(sharedAccountsSection);
+
+        // Persistent container: Bluetooth Pairing
+        var bluetoothSection = new StackPanel { Visibility = Visibility.Collapsed };
+        var bleCodeStrip = CreatePairingCodeStrip(
+            display,
+            pageToken,
+            S("Settings.Companion.BluetoothInstruction"),
+            S("Settings.Companion.BluetoothCodeA11y"),
+            "CompanionCopyBluetoothCode");
+        clearBluetoothCode = bleCodeStrip.Clear;
+        var bleActions = new WrapPanel { Orientation = WpfOrientation.Horizontal };
+        bleActions.Children.Add(Button(S("Settings.Companion.GenerateBluetoothCode"), "QuietButton", () =>
+        {
+            if (BluetoothPairRequested is null || pageToken.IsCancellationRequested) return;
+            var (code, expires) = BluetoothPairRequested();
+            bleCodeStrip.Show(code, F("Settings.Companion.BluetoothCodeActive", code, expires.ToLocalTime().ToString("HH:mm", culture)));
+            ContentChanged?.Invoke();
+        }));
+        bluetoothSection.Children.Add(SectionSeparator());
+        var bleRows = new StackPanel();
+        Row(bleRows, S("Settings.Companion.PairViaBluetooth"), S("Settings.Companion.PairViaBluetooth.Hint"), bleActions);
+        bleRows.Children.Add(bleCodeStrip.Root);
+        bluetoothSection.Children.Add(bleRows);
+        companionGroup.Children.Add(bluetoothSection);
+
+        // Persistent container: Tailscale HTTPS and Pairing
+        var tailscaleSection = new StackPanel { Visibility = Visibility.Collapsed };
+        string? discoveredServeUrl = null;
+        var serveStatusStarted = false;
+        var serveHint = Text(S("Settings.Companion.CheckingServe"), 11);
+        serveHint.TextWrapping = TextWrapping.Wrap;
+        serveHint.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+        serveHint.Margin = new Thickness(0, 2, 0, 8);
+
+        var serveActions = new WrapPanel { Orientation = WpfOrientation.Horizontal };
+        var copyServeLabel = S("Settings.Companion.CopyUrl");
+        var copyServeGeneration = 0;
+        System.Windows.Controls.Button? copyServeButton = null;
+        copyServeButton = Button(copyServeLabel, "QuietButton", () =>
+        {
+            if (discoveredServeUrl is null) return;
+            if (WindowsIntegration.TryCopyToClipboard(discoveredServeUrl, "CompanionCopyUrl", out _))
+            {
+                var generation = ++copyServeGeneration;
+                var copiedLabel = S("Common.Copied");
+                copyServeButton!.Content = copiedLabel;
+                AutomationProperties.SetName(copyServeButton, copiedLabel);
+                _ = ResetCopyServeFeedbackAsync(generation);
+            }
+            else
+            {
+                ErrorRequested(S("Error.Clipboard"), "OpenUsage");
+            }
+        });
+        copyServeButton.IsEnabled = false;
+        serveActions.Children.Add(copyServeButton);
+
+        async Task ResetCopyServeFeedbackAsync(int generation)
+        {
+            try { await Task.Delay(1800, pageToken); }
+            catch (OperationCanceledException) { return; }
+            void Restore()
+            {
+                if (pageToken.IsCancellationRequested || copyServeGeneration != generation || copyServeButton is null) return;
+                copyServeButton.Content = copyServeLabel;
+                AutomationProperties.SetName(copyServeButton, copyServeLabel);
+            }
+            if (Dispatcher.CheckAccess()) Restore();
+            else _ = Dispatcher.BeginInvoke(Restore);
         }
 
-        if (store.State.Companion.BluetoothEnabled)
+        var exposeServeButton = Button(S("Settings.Companion.EnableHttps"), "QuietButton", () => { });
+        exposeServeButton.Margin = new Thickness(6, 0, 0, 0);
+        exposeServeButton.Visibility = Visibility.Collapsed;
+        serveActions.Children.Add(exposeServeButton);
+
+        var qrImage = new WpfImage
         {
-            var bleCodeStrip = CreatePairingCodeStrip(
-                display,
-                pageToken,
-                S("Settings.Companion.BluetoothInstruction"),
-                S("Settings.Companion.BluetoothCodeA11y"),
-                "CompanionCopyBluetoothCode");
-            var bleActions = new WrapPanel { Orientation = WpfOrientation.Horizontal };
-            bleActions.Children.Add(Button(S("Settings.Companion.GenerateBluetoothCode"), "QuietButton", () =>
+            Width = 152,
+            Height = 152,
+            Stretch = Stretch.Uniform,
+            SnapsToDevicePixels = true,
+        };
+        AutomationProperties.SetName(qrImage, S("Settings.Companion.PairingQrA11y"));
+        RenderOptions.SetBitmapScalingMode(qrImage, BitmapScalingMode.NearestNeighbor);
+        var qrCard = new Border
+        {
+            Background = WpfBrushes.White,
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(8),
+            HorizontalAlignment = WpfHorizontalAlignment.Center,
+            Margin = new Thickness(0, 4, 0, 10),
+            Visibility = Visibility.Collapsed,
+            Child = qrImage,
+        };
+
+        void ShowPairingQr(string? url, string code, string? serveError = null)
+        {
+            if (string.IsNullOrWhiteSpace(url))
             {
-                if (BluetoothPairRequested is null || pageToken.IsCancellationRequested) return;
-                var (code, expires) = BluetoothPairRequested();
-                bleCodeStrip.Show(code, F("Settings.Companion.BluetoothCodeActive", code, expires.ToLocalTime().ToString("HH:mm", culture)));
+                qrCard.Visibility = Visibility.Collapsed;
+                qrImage.Source = null;
+                if (!string.IsNullOrWhiteSpace(serveError))
+                {
+                    serveHint.Text = F("Settings.Companion.ServeRunHint", serveError);
+                }
                 ContentChanged?.Invoke();
-            }));
-            Row(companionGroup, S("Settings.Companion.PairViaBluetooth"), S("Settings.Companion.PairViaBluetooth.Hint"), bleActions);
-            companionGroup.Children.Add(bleCodeStrip.Root);
+                return;
+            }
+
+            var payload = TailscaleBridgeHelper.BuildPairingPayload(url, code);
+            qrImage.Source = QrCodeEncoder.Encode(payload).ToBitmapSource(modulePixels: 4, quietModules: 2);
+            qrCard.Visibility = Visibility.Visible;
+            ContentChanged?.Invoke();
         }
 
-        if (store.State.Companion.Enabled)
+        void UpdateServeUi(string? url, string? error = null)
         {
-            string? discoveredServeUrl = null;
-            var serveHint = Text(S("Settings.Companion.CheckingServe"), 11);
-            serveHint.TextWrapping = TextWrapping.Wrap;
-            serveHint.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-            serveHint.Margin = new Thickness(0, 2, 0, 8);
-
-            var serveActions = new WrapPanel { Orientation = WpfOrientation.Horizontal };
-            var copyServeLabel = S("Settings.Companion.CopyUrl");
-            var copyServeGeneration = 0;
-            System.Windows.Controls.Button? copyServeButton = null;
-            copyServeButton = Button(copyServeLabel, "QuietButton", () =>
+            discoveredServeUrl = url;
+            if (!string.IsNullOrWhiteSpace(url))
             {
-                if (discoveredServeUrl is null) return;
-                if (WindowsIntegration.TryCopyToClipboard(discoveredServeUrl, "CompanionCopyUrl", out _))
-                {
-                    var generation = ++copyServeGeneration;
-                    var copiedLabel = S("Common.Copied");
-                    copyServeButton!.Content = copiedLabel;
-                    AutomationProperties.SetName(copyServeButton, copiedLabel);
-                    _ = ResetCopyServeFeedbackAsync(generation);
-                }
-                else
-                {
-                    ErrorRequested(S("Error.Clipboard"), "OpenUsage");
-                }
-            });
-            copyServeButton.IsEnabled = false;
-            serveActions.Children.Add(copyServeButton);
-
-            async Task ResetCopyServeFeedbackAsync(int generation)
-            {
-                try { await Task.Delay(1800, pageToken); }
-                catch (OperationCanceledException) { return; }
-                void Restore()
-                {
-                    if (pageToken.IsCancellationRequested || copyServeGeneration != generation || copyServeButton is null) return;
-                    copyServeButton.Content = copyServeLabel;
-                    AutomationProperties.SetName(copyServeButton, copyServeLabel);
-                }
-                if (Dispatcher.CheckAccess()) Restore();
-                else _ = Dispatcher.BeginInvoke(Restore);
+                serveHint.Text = url;
+                copyServeButton.IsEnabled = true;
+                exposeServeButton.Visibility = Visibility.Collapsed;
             }
-
-            var exposeServeButton = Button(S("Settings.Companion.EnableHttps"), "QuietButton", () => { });
-            exposeServeButton.Margin = new Thickness(6, 0, 0, 0);
-            exposeServeButton.Visibility = Visibility.Collapsed;
-            serveActions.Children.Add(exposeServeButton);
-
-            Row(companionGroup, S("Settings.Companion.TailscaleHttps"), S("Settings.Companion.TailscaleHttps.Hint"), serveActions);
-            companionGroup.Children.Add(serveHint);
-
-            var qrImage = new WpfImage
+            else
             {
-                Width = 152,
-                Height = 152,
-                Stretch = Stretch.Uniform,
-                SnapsToDevicePixels = true,
-            };
-            AutomationProperties.SetName(qrImage, S("Settings.Companion.PairingQrA11y"));
-            RenderOptions.SetBitmapScalingMode(qrImage, BitmapScalingMode.NearestNeighbor);
-            var qrCard = new Border
-            {
-                Background = WpfBrushes.White,
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(8),
-                HorizontalAlignment = WpfHorizontalAlignment.Center,
-                Margin = new Thickness(0, 4, 0, 10),
-                Visibility = Visibility.Collapsed,
-                Child = qrImage,
-            };
-
-            void ShowPairingQr(string? url, string code, string? serveError = null)
-            {
-                if (string.IsNullOrWhiteSpace(url))
-                {
-                    qrCard.Visibility = Visibility.Collapsed;
-                    qrImage.Source = null;
-                    if (!string.IsNullOrWhiteSpace(serveError))
-                    {
-                        serveHint.Text = F("Settings.Companion.ServeRunHint", serveError);
-                    }
-                    ContentChanged?.Invoke();
-                    return;
-                }
-
-                var payload = TailscaleBridgeHelper.BuildPairingPayload(url, code);
-                qrImage.Source = QrCodeEncoder.Encode(payload).ToBitmapSource(modulePixels: 4, quietModules: 2);
-                qrCard.Visibility = Visibility.Visible;
-                ContentChanged?.Invoke();
+                serveHint.Text = string.IsNullOrWhiteSpace(error)
+                    ? S("Settings.Companion.NotExposedHint")
+                    : error;
+                copyServeButton.IsEnabled = false;
+                exposeServeButton.Visibility = Visibility.Visible;
             }
+            ContentChanged?.Invoke();
+        }
 
-            void UpdateServeUi(string? url, string? error = null)
+        void OnUiThread(Action action)
+        {
+            if (pageToken.IsCancellationRequested) return;
+            if (Dispatcher.CheckAccess()) action();
+            else _ = Dispatcher.BeginInvoke(() => { if (!pageToken.IsCancellationRequested) action(); });
+        }
+
+        var port = store.State.Companion.Port;
+        var pairGeneration = 0;
+        Task<(bool Ok, string? Url, string? Error)>? inFlightServeTask = null;
+
+        Task<(bool Ok, string? Url, string? Error)> RunEnsureServeAsync()
+        {
+            if (inFlightServeTask is not null && !inFlightServeTask.IsCompleted)
+                return inFlightServeTask;
+
+            Task<(bool Ok, string? Url, string? Error)> current = null!;
+            async Task<(bool Ok, string? Url, string? Error)> ExecuteAsync()
             {
-                discoveredServeUrl = url;
-                if (!string.IsNullOrWhiteSpace(url))
-                {
-                    serveHint.Text = url;
-                    copyServeButton.IsEnabled = true;
-                    exposeServeButton.Visibility = Visibility.Collapsed;
-                }
-                else
-                {
-                    serveHint.Text = string.IsNullOrWhiteSpace(error)
-                        ? S("Settings.Companion.NotExposedHint")
-                        : error;
-                    copyServeButton.IsEnabled = false;
-                    exposeServeButton.Visibility = Visibility.Visible;
-                }
-                ContentChanged?.Invoke();
-            }
-
-            void OnUiThread(Action action)
-            {
-                if (pageToken.IsCancellationRequested) return;
-                if (Dispatcher.CheckAccess()) action();
-                else _ = Dispatcher.BeginInvoke(() => { if (!pageToken.IsCancellationRequested) action(); });
-            }
-
-            var port = store.State.Companion.Port;
-            var pairGeneration = 0;
-            Task<(bool Ok, string? Url, string? Error)>? inFlightServeTask = null;
-
-            Task<(bool Ok, string? Url, string? Error)> RunEnsureServeAsync()
-            {
-                if (inFlightServeTask is not null && !inFlightServeTask.IsCompleted)
-                    return inFlightServeTask;
-
-                Task<(bool Ok, string? Url, string? Error)> current = null!;
-                async Task<(bool Ok, string? Url, string? Error)> ExecuteAsync()
-                {
-                    exposeServeButton.IsEnabled = false;
-                    try
-                    {
-                        return await EnsureServeHttpsUrlAsync(port, pageToken);
-                    }
-                    finally
-                    {
-                        void Restore()
-                        {
-                            if (ReferenceEquals(inFlightServeTask, current)) inFlightServeTask = null;
-                            exposeServeButton.IsEnabled = true;
-                        }
-                        if (Dispatcher.CheckAccess()) Restore();
-                        else _ = Dispatcher.BeginInvoke(Restore);
-                    }
-                }
-
-                current = ExecuteAsync();
-                inFlightServeTask = current;
-                return current;
-            }
-
-            exposeServeButton.Click += async (_, _) =>
-            {
-                if (pageToken.IsCancellationRequested) return;
-                serveHint.Text = S("Settings.Companion.ConfiguringServe");
+                exposeServeButton.IsEnabled = false;
                 try
                 {
-                    var result = await RunEnsureServeAsync();
-                    OnUiThread(() => UpdateServeUi(result.Url, result.Error));
+                    return await EnsureServeHttpsUrlAsync(port, pageToken);
                 }
-                catch (OperationCanceledException) when (pageToken.IsCancellationRequested) { }
-                catch (Exception error)
+                finally
                 {
-                    AppLog.Error("TailscaleServeEnable", error);
-                    var friendly = AppLog.Friendly(error, store.State.Display);
-                    OnUiThread(() => UpdateServeUi(null, friendly));
-                }
-            };
-
-            async Task LoadServeStatusAsync()
-            {
-                try
-                {
-                    var url = await FindServeHttpsUrlAsync(port, pageToken);
-                    OnUiThread(() =>
+                    void Restore()
                     {
-                        if (string.IsNullOrWhiteSpace(discoveredServeUrl) || !string.IsNullOrWhiteSpace(url))
-                            UpdateServeUi(url);
-                    });
-                }
-                catch (OperationCanceledException) when (pageToken.IsCancellationRequested) { }
-                catch (Exception error)
-                {
-                    AppLog.Error("TailscaleServeStatus", error);
-                    var friendly = AppLog.Friendly(error, store.State.Display);
-                    OnUiThread(() =>
-                    {
-                        if (string.IsNullOrWhiteSpace(discoveredServeUrl))
-                            UpdateServeUi(null, friendly);
-                    });
+                        if (ReferenceEquals(inFlightServeTask, current)) inFlightServeTask = null;
+                        exposeServeButton.IsEnabled = true;
+                    }
+                    if (Dispatcher.CheckAccess()) Restore();
+                    else _ = Dispatcher.BeginInvoke(Restore);
                 }
             }
-            _ = LoadServeStatusAsync();
 
-            var pairCodeStrip = CreatePairingCodeStrip(
-                display,
-                pageToken,
-                S("Settings.Companion.PairInstruction"),
-                S("Settings.Companion.PairingCodeA11y"),
-                "CompanionCopyPairingCode");
+            current = ExecuteAsync();
+            inFlightServeTask = current;
+            return current;
+        }
 
-            async Task PreparePairingQrAsync(int generation, string code, string expiresTime)
+        exposeServeButton.Click += async (_, _) =>
+        {
+            if (pageToken.IsCancellationRequested) return;
+            serveHint.Text = S("Settings.Companion.ConfiguringServe");
+            try
             {
-                try
+                var result = await RunEnsureServeAsync();
+                OnUiThread(() => UpdateServeUi(result.Url, result.Error));
+            }
+            catch (OperationCanceledException) when (pageToken.IsCancellationRequested) { }
+            catch (Exception error)
+            {
+                AppLog.Error("TailscaleServeEnable", error);
+                var friendly = AppLog.Friendly(error, store.State.Display);
+                OnUiThread(() => UpdateServeUi(null, friendly));
+            }
+        };
+
+        async Task LoadServeStatusAsync()
+        {
+            try
+            {
+                var url = await FindServeHttpsUrlAsync(port, pageToken);
+                OnUiThread(() =>
                 {
-                    var result = await RunEnsureServeAsync();
-                    OnUiThread(() =>
-                    {
-                        if (pairGeneration != generation) return;
-                        UpdateServeUi(result.Url, result.Error);
-                        pairCodeStrip.Show(code, !string.IsNullOrWhiteSpace(result.Url)
-                            ? F("Settings.Companion.CodeWithQr", code, expiresTime)
-                            : F("Settings.Companion.CodeOnly", code, expiresTime));
-                        ShowPairingQr(result.Url, code, result.Error);
-                    });
-                }
-                catch (OperationCanceledException) when (pageToken.IsCancellationRequested) { }
-                catch (Exception error)
+                    if (string.IsNullOrWhiteSpace(discoveredServeUrl) || !string.IsNullOrWhiteSpace(url))
+                        UpdateServeUi(url);
+                });
+            }
+            catch (OperationCanceledException) when (pageToken.IsCancellationRequested) { }
+            catch (Exception error)
+            {
+                AppLog.Error("TailscaleServeStatus", error);
+                var friendly = AppLog.Friendly(error, store.State.Display);
+                OnUiThread(() =>
                 {
-                    AppLog.Error("TailscaleServePair", error);
-                    var friendly = AppLog.Friendly(error, store.State.Display);
-                    OnUiThread(() =>
-                    {
-                        if (pairGeneration != generation) return;
+                    if (string.IsNullOrWhiteSpace(discoveredServeUrl))
                         UpdateServeUi(null, friendly);
-                        pairCodeStrip.Show(code, F("Settings.Companion.CodeOnly", code, expiresTime));
-                        ShowPairingQr(null, code, friendly);
-                    });
-                }
+                });
             }
-
-            var pairActions = new WrapPanel { Orientation = WpfOrientation.Horizontal };
-            var generate = Button(S("Settings.Companion.GenerateCode"), "QuietButton", () =>
-            {
-                if (CompanionPairRequested is null || pageToken.IsCancellationRequested) return;
-                var generation = ++pairGeneration;
-                var (code, expires) = CompanionPairRequested();
-                var expiresTime = expires.ToLocalTime().ToString("HH:mm", culture);
-                if (!string.IsNullOrWhiteSpace(discoveredServeUrl))
-                {
-                    pairCodeStrip.Show(code, F("Settings.Companion.CodeWithQr", code, expiresTime));
-                    ShowPairingQr(discoveredServeUrl, code);
-                    return;
-                }
-
-                qrCard.Visibility = Visibility.Collapsed;
-                qrImage.Source = null;
-                pairCodeStrip.Show(code, F("Settings.Companion.CodePreparingQr", code, expiresTime));
-                ContentChanged?.Invoke();
-                _ = PreparePairingQrAsync(generation, code, expiresTime);
-            });
-            pairActions.Children.Add(generate);
-            var revoke = Button(F("Settings.Companion.RevokeCount", store.State.Companion.PairedDevices.Count), "QuietButton", () =>
-            {
-                var count = store.State.Companion.PairedDevices.Count;
-                if (count == 0) return;
-                var message = count == 1
-                    ? S("Settings.Companion.RevokeAll.ConfirmSingle")
-                    : F("Settings.Companion.RevokeAll.ConfirmPlural", count);
-                if (!ConfirmRequested(message, S("Settings.Companion.RevokeAll.Title"))) return;
-                qrCard.Visibility = Visibility.Collapsed;
-                qrImage.Source = null;
-                CompanionRevokeRequested?.Invoke();
-                Navigate("Settings");
-            });
-            revoke.IsEnabled = store.State.Companion.PairedDevices.Count > 0;
-            revoke.Margin = new Thickness(6, 0, 0, 0);
-            pairActions.Children.Add(revoke);
-            Row(companionGroup, S("Settings.Companion.PairAndroid"), S("Settings.Companion.PairAndroid.Hint"), pairActions);
-            companionGroup.Children.Add(pairCodeStrip.Root);
-            companionGroup.Children.Add(qrCard);
         }
 
-        if ((store.State.Companion.Enabled || store.State.Companion.BluetoothEnabled || store.State.Companion.LanEnabled) && hasPairedDevices)
+        var pairCodeStrip = CreatePairingCodeStrip(
+            display,
+            pageToken,
+            S("Settings.Companion.PairInstruction"),
+            S("Settings.Companion.PairingCodeA11y"),
+            "CompanionCopyPairingCode");
+
+        clearTailscalePairing = () =>
         {
-            foreach (var device in store.State.Companion.PairedDevices.ToList())
+            pairGeneration++;
+            pairCodeStrip.Clear();
+            qrCard.Visibility = Visibility.Collapsed;
+            qrImage.Source = null;
+        };
+
+        async Task PreparePairingQrAsync(int generation, string code, string expiresTime)
+        {
+            try
             {
+                var result = await RunEnsureServeAsync();
+                OnUiThread(() =>
+                {
+                    if (pairGeneration != generation) return;
+                    UpdateServeUi(result.Url, result.Error);
+                    pairCodeStrip.Show(code, !string.IsNullOrWhiteSpace(result.Url)
+                        ? F("Settings.Companion.CodeWithQr", code, expiresTime)
+                        : F("Settings.Companion.CodeOnly", code, expiresTime));
+                    ShowPairingQr(result.Url, code, result.Error);
+                });
+            }
+            catch (OperationCanceledException) when (pageToken.IsCancellationRequested) { }
+            catch (Exception error)
+            {
+                AppLog.Error("TailscaleServePair", error);
+                var friendly = AppLog.Friendly(error, store.State.Display);
+                OnUiThread(() =>
+                {
+                    if (pairGeneration != generation) return;
+                    UpdateServeUi(null, friendly);
+                    pairCodeStrip.Show(code, F("Settings.Companion.CodeOnly", code, expiresTime));
+                    ShowPairingQr(null, code, friendly);
+                });
+            }
+        }
+
+        var pairActions = new WrapPanel { Orientation = WpfOrientation.Horizontal };
+        var generate = Button(S("Settings.Companion.GenerateCode"), "QuietButton", () =>
+        {
+            if (CompanionPairRequested is null || pageToken.IsCancellationRequested) return;
+            var generation = ++pairGeneration;
+            var (code, expires) = CompanionPairRequested();
+            var expiresTime = expires.ToLocalTime().ToString("HH:mm", culture);
+            if (!string.IsNullOrWhiteSpace(discoveredServeUrl))
+            {
+                pairCodeStrip.Show(code, F("Settings.Companion.CodeWithQr", code, expiresTime));
+                ShowPairingQr(discoveredServeUrl, code);
+                return;
+            }
+
+            qrCard.Visibility = Visibility.Collapsed;
+            qrImage.Source = null;
+            pairCodeStrip.Show(code, F("Settings.Companion.CodePreparingQr", code, expiresTime));
+            ContentChanged?.Invoke();
+            _ = PreparePairingQrAsync(generation, code, expiresTime);
+        });
+        pairActions.Children.Add(generate);
+
+        tailscaleSection.Children.Add(SectionSeparator());
+        var tailscaleRows = new StackPanel();
+        Row(tailscaleRows, S("Settings.Companion.TailscaleHttps"), S("Settings.Companion.TailscaleHttps.Hint"), serveActions);
+        tailscaleRows.Children.Add(serveHint);
+        Row(tailscaleRows, S("Settings.Companion.PairAndroid"), S("Settings.Companion.PairAndroid.Hint"), pairActions);
+        tailscaleRows.Children.Add(pairCodeStrip.Root);
+        tailscaleRows.Children.Add(qrCard);
+        tailscaleSection.Children.Add(tailscaleRows);
+        companionGroup.Children.Add(tailscaleSection);
+
+        // Persistent container: Paired Devices (unified header with bulk Revoke ({0}) for all channels)
+        var pairedDevicesSection = new StackPanel { Visibility = Visibility.Collapsed };
+        var pairedDevicesList = new StackPanel();
+        System.Windows.Controls.Button? bulkRevokeButton = null;
+        bulkRevokeButton = Button(F("Settings.Companion.RevokeCount", store.State.Companion.PairedDevices.Count), "QuietButton", () =>
+        {
+            var count = store.State.Companion.PairedDevices.Count;
+            if (count == 0) return;
+            var message = count == 1
+                ? S("Settings.Companion.RevokeAll.ConfirmSingle")
+                : F("Settings.Companion.RevokeAll.ConfirmPlural", count);
+            if (!ConfirmRequested(message, S("Settings.Companion.RevokeAll.Title"))) return;
+            var hadFocus = bulkRevokeButton!.IsKeyboardFocusWithin;
+            clearBluetoothCode();
+            clearTailscalePairing();
+            CompanionRevokeRequested?.Invoke();
+            syncCompanionState();
+            if (hadFocus) localBridgeToggle.Focus();
+        });
+        pairedDevicesSection.Children.Add(SectionSeparator());
+        var pairedHeaderRows = new StackPanel();
+        Row(pairedHeaderRows, S("Settings.Companion.PairedDevices"), S("Settings.Companion.PairedDevices.Hint"), bulkRevokeButton);
+        pairedDevicesSection.Children.Add(pairedHeaderRows);
+        pairedDevicesSection.Children.Add(pairedDevicesList);
+        companionGroup.Children.Add(pairedDevicesSection);
+
+        refreshAdvancedDetails = AddCompanionAdvancedDetails(page, display);
+
+        void RebuildPairedDevices(int? preferredFocusIndex = null)
+        {
+            pairedDevicesList.Children.Clear();
+            var devices = store.State.Companion.PairedDevices.ToList();
+            var revokeButtons = new List<System.Windows.Controls.Button>(devices.Count);
+            for (var index = 0; index < devices.Count; index++)
+            {
+                var device = devices[index];
+                var rowIndex = index;
                 var label = string.IsNullOrWhiteSpace(device.Label) ? device.Id : $"{device.Label} ({device.Id})";
                 var channelLabel = string.Equals(device.Channel, "bluetooth", StringComparison.OrdinalIgnoreCase)
                     ? S("Settings.Companion.Channel.Bluetooth")
                     : S("Settings.Companion.Channel.TailscaleHttps");
                 var deviceId = device.Id;
-                var revokeDeviceButton = Button(S("Settings.Companion.Revoke"), "QuietButton", () =>
+                System.Windows.Controls.Button? revokeDeviceButton = null;
+                revokeDeviceButton = Button(S("Settings.Companion.Revoke"), "QuietButton", () =>
                 {
                     if (!ConfirmRequested(F("Settings.Companion.RevokeDevice.Confirm", label), S("Settings.Companion.RevokeDevice.Title"))) return;
+                    var hadFocus = revokeDeviceButton!.IsKeyboardFocusWithin;
                     CompanionRevokeDeviceRequested?.Invoke(deviceId);
-                    Navigate("Settings");
+                    SyncCompanionStateInternal(hadFocus ? rowIndex : null);
                 });
                 AutomationProperties.SetName(revokeDeviceButton, F("Settings.Companion.RevokeDeviceA11y", label));
-                Row(companionGroup, label, F("Settings.Companion.PairedAt", channelLabel, device.PairedAt.ToLocalTime().ToString("dd/MM HH:mm", culture)), revokeDeviceButton);
+                pairedDevicesList.Children.Add(SectionSeparator());
+                var singleDeviceRow = new StackPanel();
+                Row(singleDeviceRow, label, F("Settings.Companion.PairedAt", channelLabel, device.PairedAt.ToLocalTime().ToString("dd/MM HH:mm", culture)), revokeDeviceButton);
+                pairedDevicesList.Children.Add(singleDeviceRow);
+                revokeButtons.Add(revokeDeviceButton);
+            }
+
+            if (preferredFocusIndex is int targetIndex)
+            {
+                if (revokeButtons.Count > 0)
+                {
+                    var nextIndex = Math.Min(targetIndex, revokeButtons.Count - 1);
+                    revokeButtons[nextIndex].Focus();
+                }
+                else if (pairedDevicesSection.Visibility == Visibility.Visible && bulkRevokeButton.IsEnabled)
+                {
+                    bulkRevokeButton.Focus();
+                }
+                else
+                {
+                    localBridgeToggle.Focus();
+                }
             }
         }
 
-        AddCompanionAdvancedDetails(page, display);
+        void SyncCompanionStateInternal(int? revokedFocusIndex)
+        {
+            var companion = store.State.Companion;
+            var hasPairedDevices = companion.PairedDevices.Count > 0;
+
+            lanToggle.IsEnabled = hasPairedDevices;
+            lanRow.IsEnabled = hasPairedDevices;
+            if (lanLabels is not null) lanLabels.Opacity = hasPairedDevices ? 1.0 : 0.72;
+            if (lanHintText is not null)
+                lanHintText.Text = hasPairedDevices ? S("Settings.Companion.Lan.Hint") : S("Settings.Companion.Lan.NeedsPairingHint");
+
+            var showSharedAccounts = store.State.Accounts.Count > 0
+                && (companion.Enabled || companion.BluetoothEnabled || (companion.LanEnabled && hasPairedDevices));
+            sharedAccountsSection.Visibility = showSharedAccounts ? Visibility.Visible : Visibility.Collapsed;
+
+            bluetoothSection.Visibility = companion.BluetoothEnabled ? Visibility.Visible : Visibility.Collapsed;
+
+            tailscaleSection.Visibility = companion.Enabled ? Visibility.Visible : Visibility.Collapsed;
+            if (companion.Enabled && !serveStatusStarted && string.IsNullOrWhiteSpace(discoveredServeUrl))
+            {
+                serveStatusStarted = true;
+                _ = LoadServeStatusAsync();
+            }
+
+            var showPairedDevices = (companion.Enabled || companion.BluetoothEnabled || companion.LanEnabled) && hasPairedDevices;
+            pairedDevicesSection.Visibility = showPairedDevices ? Visibility.Visible : Visibility.Collapsed;
+            var revokeLabel = F("Settings.Companion.RevokeCount", companion.PairedDevices.Count);
+            bulkRevokeButton.Content = revokeLabel;
+            AutomationProperties.SetName(bulkRevokeButton, revokeLabel);
+            bulkRevokeButton.IsEnabled = hasPairedDevices;
+
+            RebuildPairedDevices(revokedFocusIndex);
+            refreshAdvancedDetails();
+            ContentChanged?.Invoke();
+        }
+
+        syncCompanionState = () => SyncCompanionStateInternal(null);
+        SyncCompanionStateInternal(null);
     }
 
-    private sealed class PairingCodeStrip(Border root, Action<string, string> updateCode)
+    private sealed class PairingCodeStrip(Border root, Action<string, string> updateCode, Action clearCode)
     {
         public Border Root { get; } = root;
         public void Show(string code, string statusMessage) => updateCode(code, statusMessage);
+        public void Clear() => clearCode();
     }
 
     private PairingCodeStrip CreatePairingCodeStrip(
@@ -577,31 +685,50 @@ public sealed partial class ShellView
             Child = rowGrid
         };
 
-        return new PairingCodeStrip(card, (code, statusMessage) =>
-        {
-            var codeChanged = !string.Equals(activeCode, code, StringComparison.Ordinal);
-            activeCode = code;
-            card.SetResourceReference(Border.BackgroundProperty, "Raised");
-            card.SetResourceReference(Border.BorderBrushProperty, "Border");
-            card.BorderThickness = new Thickness(1);
-            card.Padding = new Thickness(12, 8, 12, 8);
-            codeBox.Text = code;
-            codeBox.Visibility = Visibility.Visible;
-            copyButton.Visibility = Visibility.Visible;
-            if (codeChanged)
+        return new PairingCodeStrip(
+            card,
+            (code, statusMessage) =>
             {
+                var codeChanged = !string.Equals(activeCode, code, StringComparison.Ordinal);
+                activeCode = code;
+                card.SetResourceReference(Border.BackgroundProperty, "Raised");
+                card.SetResourceReference(Border.BorderBrushProperty, "Border");
+                card.BorderThickness = new Thickness(1);
+                card.Padding = new Thickness(12, 8, 12, 8);
+                codeBox.Text = code;
+                codeBox.Visibility = Visibility.Visible;
+                copyButton.Visibility = Visibility.Visible;
+                if (codeChanged)
+                {
+                    copyGeneration++;
+                    copyButton.Content = copyLabel;
+                    AutomationProperties.SetName(copyButton, copyLabel);
+                }
+                copyErrorText.Text = "";
+                copyErrorText.Visibility = Visibility.Collapsed;
+                statusText.Text = statusMessage;
+                DialogSurface.Announce(statusText, AutomationLiveSetting.Polite);
+            },
+            () =>
+            {
+                activeCode = null;
                 copyGeneration++;
+                card.Background = WpfBrushes.Transparent;
+                card.ClearValue(Border.BorderBrushProperty);
+                card.BorderThickness = new Thickness(0);
+                card.Padding = new Thickness(0);
+                codeBox.Text = "";
+                codeBox.Visibility = Visibility.Collapsed;
+                copyButton.Visibility = Visibility.Collapsed;
                 copyButton.Content = copyLabel;
                 AutomationProperties.SetName(copyButton, copyLabel);
-            }
-            copyErrorText.Text = "";
-            copyErrorText.Visibility = Visibility.Collapsed;
-            statusText.Text = statusMessage;
-            DialogSurface.Announce(statusText, AutomationLiveSetting.Polite);
-        });
+                copyErrorText.Text = "";
+                copyErrorText.Visibility = Visibility.Collapsed;
+                statusText.Text = instructionText;
+            });
     }
 
-    private void AddCompanionAdvancedDetails(StackPanel page, DisplayPreferences display)
+    private Action AddCompanionAdvancedDetails(StackPanel page, DisplayPreferences display)
     {
         string S(string key) => AppStrings.Get(key, display);
         string F(string key, params object[] args) => AppStrings.Format(key, display, args);
@@ -622,31 +749,38 @@ public sealed partial class ShellView
         var advancedExpanded = false;
         var advancedLabel = S("Settings.Companion.AdvancedDetails");
         System.Windows.Controls.Button? advancedToggle = null;
+
+        void RenderAdvancedLines()
+        {
+            advancedDetailsList.Children.Clear();
+            if (!advancedExpanded) return;
+            var hostIdValue = string.IsNullOrWhiteSpace(store.State.Companion.HostId)
+                ? S("Settings.Companion.Advanced.HostIdPending")
+                : store.State.Companion.HostId;
+            string[] lines =
+            [
+                F("Settings.Companion.Advanced.Loopback", store.State.Companion.Port),
+                S("Settings.Companion.Advanced.Bluetooth"),
+                F("Settings.Companion.Advanced.Lan", LanCompanionServer.Port),
+                F("Settings.Companion.Advanced.HostId", hostIdValue),
+                F("Settings.Companion.Advanced.TailscaleCommand", store.State.Companion.Port),
+            ];
+            for (var i = 0; i < lines.Length; i++)
+            {
+                var line = Text(lines[i], 11);
+                line.TextWrapping = TextWrapping.Wrap;
+                line.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+                if (i > 0) line.Margin = new Thickness(0, 4, 0, 0);
+                advancedDetailsList.Children.Add(line);
+            }
+        }
+
         advancedToggle = Button(advancedLabel, "QuietButton", () =>
         {
             advancedExpanded = !advancedExpanded;
-            advancedDetailsList.Children.Clear();
+            RenderAdvancedLines();
             if (advancedExpanded)
             {
-                var hostIdValue = string.IsNullOrWhiteSpace(store.State.Companion.HostId)
-                    ? S("Settings.Companion.Advanced.HostIdPending")
-                    : store.State.Companion.HostId;
-                string[] lines =
-                [
-                    F("Settings.Companion.Advanced.Loopback", store.State.Companion.Port),
-                    S("Settings.Companion.Advanced.Bluetooth"),
-                    F("Settings.Companion.Advanced.Lan", LanCompanionServer.Port),
-                    F("Settings.Companion.Advanced.HostId", hostIdValue),
-                    F("Settings.Companion.Advanced.TailscaleCommand", store.State.Companion.Port),
-                ];
-                for (var i = 0; i < lines.Length; i++)
-                {
-                    var line = Text(lines[i], 11);
-                    line.TextWrapping = TextWrapping.Wrap;
-                    line.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-                    if (i > 0) line.Margin = new Thickness(0, 4, 0, 0);
-                    advancedDetailsList.Children.Add(line);
-                }
                 advancedDetailsCard.Visibility = Visibility.Visible;
                 AutomationProperties.SetItemStatus(advancedToggle!, "Expanded");
             }
@@ -665,5 +799,7 @@ public sealed partial class ShellView
 
         page.Children.Add(advancedToggle);
         page.Children.Add(advancedDetailsCard);
+
+        return RenderAdvancedLines;
     }
 }

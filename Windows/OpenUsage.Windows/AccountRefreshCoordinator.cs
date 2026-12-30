@@ -12,6 +12,7 @@ internal sealed class AccountRefreshCoordinator
     private readonly ConcurrentDictionary<Guid, SemaphoreSlim> renewLocks = new();
     private readonly CancellationToken lifetimeToken;
     private readonly Action<Account, UsageSnapshot> onNotify;
+    private readonly Action<Account>? onAuthError;
     private readonly Action onRender;
     private readonly Func<DateTimeOffset> clock;
     private readonly TimeSpan primaryTimeout;
@@ -33,7 +34,8 @@ internal sealed class AccountRefreshCoordinator
         TimeSpan? secondaryTimeout = null,
         Action? onCacheWrite = null,
         TimeSpan? offlineRetryDelay = null,
-        Func<TimeSpan?>? effectiveRefreshInterval = null)
+        Func<TimeSpan?>? effectiveRefreshInterval = null,
+        Action<Account>? onAuthError = null)
     {
         this.store = store;
         this.usage = usage;
@@ -41,6 +43,7 @@ internal sealed class AccountRefreshCoordinator
         this.statuses = statuses;
         this.lifetimeToken = lifetimeToken;
         this.onNotify = onNotify;
+        this.onAuthError = onAuthError;
         this.onRender = onRender;
         this.clock = clock ?? (() => DateTimeOffset.UtcNow);
         this.primaryTimeout = primaryTimeout ?? TimeSpan.FromMinutes(2);
@@ -112,7 +115,7 @@ internal sealed class AccountRefreshCoordinator
         if (candidates.Length == 0) return;
         var tasks = new Task<bool>[candidates.Length];
         for (var i = 0; i < candidates.Length; i++)
-            tasks[i] = RefreshSecondaryAccountAsync(candidates[i]);
+            tasks[i] = RefreshSecondaryAccountAsync(candidates[i], uiContext);
         var updated = await Task.WhenAll(tasks).ConfigureAwait(false);
         if (onCacheWrite is not null && !lifetimeToken.IsCancellationRequested && updated.Any(changed => changed))
         {
@@ -206,6 +209,8 @@ internal sealed class AccountRefreshCoordinator
             state.Error = MainForm.ErrorMessage(account, error, store.State.Display);
             state.NeedsReauth = MainForm.IsReauthError(error);
             if (error is ProviderException { StatusCode: 429 } limited) SaveBackoff(account, state, limited);
+            if (state.NeedsReauth && onAuthError is not null && store.State.Accounts.Any(a => a.Id == account.Id) && store.IsEnabled(account.Id))
+                await InvokeOnContextAsync(uiContext, () => onAuthError(account), lifetimeToken).ConfigureAwait(false);
         }
         finally
         {
@@ -218,7 +223,7 @@ internal sealed class AccountRefreshCoordinator
         }
     }
 
-    private async Task<bool> RefreshSecondaryAccountAsync(Account original)
+    private async Task<bool> RefreshSecondaryAccountAsync(Account original, SynchronizationContext? uiContext)
     {
         if (lifetimeToken.IsCancellationRequested) return false;
         var account = store.State.Accounts.FirstOrDefault(a => a.Id == original.Id);
@@ -259,6 +264,8 @@ internal sealed class AccountRefreshCoordinator
             state.Error = MainForm.ErrorMessage(account, error, store.State.Display);
             state.NeedsReauth = MainForm.IsReauthError(error);
             if (error is ProviderException { StatusCode: 429 } limited) SaveBackoff(account, state, limited);
+            if (state.NeedsReauth && onAuthError is not null && store.State.Accounts.Any(a => a.Id == account.Id) && store.IsEnabled(account.Id))
+                await InvokeOnContextAsync(uiContext, () => onAuthError(account), lifetimeToken).ConfigureAwait(false);
             return false;
         }
         finally

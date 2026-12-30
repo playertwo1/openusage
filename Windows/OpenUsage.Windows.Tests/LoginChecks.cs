@@ -184,16 +184,16 @@ public static class LoginChecks
             }
             catch (ProviderException error)
             {
-                Check(error.Message == "Device Sign-In Expired. Please Try Again.", "expired_token message mismatch: " + error.Message);
+                Check(error.MessageKey == "Error.Login.DeviceExpired", "expired_token message key mismatch: " + error.MessageKey);
             }
         }
 
         // Provider-specific access_denied messages for Copilot, OpenCode, and Amp.
-        foreach (var (kind, startPath, expectedDenied) in new[]
+        foreach (var (kind, startPath, expectedDeniedKey) in new[]
         {
-            (ProviderKind.Copilot, "/login/device/code", "Device Sign-In Was Denied."),
-            (ProviderKind.OpenCode, "/console/auth/device/code", "OpenCode Device Sign-In Was Denied."),
-            (ProviderKind.Amp, "/user_management/authorize/device", "Amp Device Sign-In Was Denied.")
+            (ProviderKind.Copilot, "/login/device/code", "Error.Login.DeviceDenied"),
+            (ProviderKind.OpenCode, "/console/auth/device/code", "Error.Login.OpenCodeDeviceDenied"),
+            (ProviderKind.Amp, "/user_management/authorize/device", "Error.Login.AmpDeviceDenied")
         })
         {
             using var deniedApi = new Api(new ReplyHandler(request =>
@@ -211,7 +211,7 @@ public static class LoginChecks
             }
             catch (ProviderException error)
             {
-                Check(error.Message == expectedDenied, $"{kind} access_denied message mismatch: {error.Message}");
+                Check(error.MessageKey == expectedDeniedKey, $"{kind} access_denied message key mismatch: {error.MessageKey}");
             }
         }
 
@@ -249,7 +249,7 @@ public static class LoginChecks
             }
             catch (ProviderException error)
             {
-                Check(error.Message == "Amp Device Sign-In Was Denied.", "Amp missing expires_in must default to 300 and proceed to polling");
+                Check(error.MessageKey == "Error.Login.AmpDeviceDenied", "Amp missing expires_in must default to 300 and proceed to polling");
             }
         }
     }
@@ -393,6 +393,16 @@ public static class LoginChecks
         var accepted = await RequestAsync(port, "/callback?code=accepted%2Bcode&state=expected-state", timeout.Token);
         Check(accepted.StartsWith("HTTP/1.1 200") && !accepted.Contains("Location:"), "callback fixed completion page");
         Check(await pending == "accepted+code", "callback accepts fragmented request");
+
+        // pt-BR callback HTML uses lang="pt-BR" and localized completion text.
+        using var ptCallback = new LoopbackLogin("pt-state", display: new DisplayPreferences { Language = AppLanguage.PtBr });
+        var ptPending = ptCallback.WaitForCodeAsync(timeout.Token);
+        var ptPort = new Uri(ptCallback.RedirectUri).Port;
+        var ptAccepted = await RequestAsync(ptPort, "/callback?code=pt-code&state=pt-state", timeout.Token);
+        Check(ptAccepted.Contains("lang=\"pt-BR\"", StringComparison.Ordinal)
+            && ptAccepted.Contains(AppStrings.Get("Loopback.Complete", AppLanguage.PtBr), StringComparison.Ordinal),
+            "pt-BR callback page must include lang=\"pt-BR\" and localized completion copy");
+        Check(await ptPending == "pt-code", "pt-BR callback accepts authorization code");
     }
     private static async Task<string> RequestAsync(int port, string target, CancellationToken ct)
     {

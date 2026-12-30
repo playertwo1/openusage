@@ -45,6 +45,7 @@ public sealed partial class ShellView : WpfUserControl
     public event Action? ExitRequested;
     public event Action? OpenDataRequested;
     public event Action<bool>? LaunchAtLoginChanged;
+    public event Action<bool>? ShortcutRecordingChanged;
 
     private readonly AccountStore store;
     private bool launchAtLogin;
@@ -67,10 +68,18 @@ public sealed partial class ShellView : WpfUserControl
     private string? appearance;
     private string? localizedChromeSignature;
     private bool pendingLayoutFit;
+    private bool shortcutConflict;
     private Action? syncSettingsDisplayState;
+    private Action? syncSettingsShortcutState;
     private Action? unloadSettingsPage;
 
     internal SettingsTab CurrentSettingsTab => currentSettingsTab;
+
+    internal void SetShortcutConflict(bool conflict)
+    {
+        shortcutConflict = conflict;
+        syncSettingsShortcutState?.Invoke();
+    }
 
     public double MeasureContentHeight(double width)
     {
@@ -200,6 +209,7 @@ public sealed partial class ShellView : WpfUserControl
             unloadSettingsPage?.Invoke();
             settingsScroll = null;
             syncSettingsDisplayState = null;
+            syncSettingsShortcutState = null;
             syncSettingsUpdateState = null;
             pageHost.Content = Accounts;
             Accounts.Render(store, statuses, lastEffectiveInterval);
@@ -209,6 +219,7 @@ public sealed partial class ShellView : WpfUserControl
             unloadSettingsPage?.Invoke();
             settingsScroll = null;
             syncSettingsDisplayState = null;
+            syncSettingsShortcutState = null;
             syncSettingsUpdateState = null;
             if (overviewPage is null)
             {

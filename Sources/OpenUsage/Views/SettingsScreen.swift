@@ -10,9 +10,12 @@ struct SettingsScreen: View {
     @AppStorage(PaceMilestone.underTenPercent.settingKey) private var underTenPercent = false
     @AppStorage(PaceMilestone.healthyToClose.settingKey) private var healthyToClose = false
     @AppStorage(PaceMilestone.closeToRunningOut.settingKey) private var closeToRunningOut = false
+    @AppStorage(QuotaNotificationEvaluator.credentialExpirySettingKey) private var credentialExpiry = false
     @State private var launchAtLogin = LaunchAtLoginSetting()
     @State private var commandLineTool = CommandLineToolInstaller()
     @State private var notificationsDenied = false
+    @State private var isRecordingShortcut = false
+    @State private var shortcutValidationError: String?
     @State private var scrollPosition = ScrollPosition(edge: .top)
 
     var body: some View {
@@ -30,15 +33,31 @@ struct SettingsScreen: View {
                         ForEach(RefreshMode.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
                     LabeledContent("Global Shortcut") {
-                        ShortcutRecorderField(name: .togglePopover, isVisible: popover.screen == .settings)
+                        ShortcutRecorderField(
+                            name: .togglePopover,
+                            isVisible: popover.screen == .settings,
+                            onRecordingChange: { isRecordingShortcut = $0 },
+                            onValidationError: { shortcutValidationError = $0 }
+                        )
                     }
                 } header: {
                     Text("General")
                 } footer: {
-                    if let errorMessage = launchAtLogin.errorMessage {
-                        Text(errorMessage)
-                            .font(.footnote)
-                            .foregroundStyle(Theme.notice)
+                    if launchAtLogin.errorMessage != nil || shortcutValidationError != nil || isRecordingShortcut {
+                        VStack(alignment: .leading, spacing: 4) {
+                            if let errorMessage = launchAtLogin.errorMessage {
+                                Text(errorMessage)
+                                    .foregroundStyle(Theme.notice)
+                            }
+                            if let shortcutValidationError {
+                                Text(shortcutValidationError)
+                                    .foregroundStyle(Theme.notice)
+                            } else if isRecordingShortcut {
+                                Text(ShortcutRecorderField.recordingHintMessage)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .font(.footnote)
                     }
                 }
                 Section("Appearance") {
@@ -64,7 +83,9 @@ struct SettingsScreen: View {
                 scrollPosition.scrollTo(edge: .top)
                 launchAtLogin.refreshStatus()
                 commandLineTool.refreshStatus()
-                if underTenPercent || healthyToClose || closeToRunningOut { checkNotificationPermission() }
+                if underTenPercent || healthyToClose || closeToRunningOut || credentialExpiry {
+                    checkNotificationPermission()
+                }
             }
         }
     }
@@ -86,6 +107,7 @@ struct SettingsScreen: View {
             notificationToggle("Under 10% Remaining", isOn: $underTenPercent)
             notificationToggle("Healthy Pace Changes", isOn: $healthyToClose)
             notificationToggle("Near-Limit Pace Changes", isOn: $closeToRunningOut)
+            notificationToggle("Credential Expiry", isOn: $credentialExpiry)
         } header: {
             Text("Notifications")
         } footer: {

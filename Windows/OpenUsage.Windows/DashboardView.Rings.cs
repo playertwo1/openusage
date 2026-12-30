@@ -11,6 +11,7 @@ namespace OpenUsage.Windows;
 public sealed partial class DashboardView
 {
     private Guid? expanded;
+    private Guid? pendingExpandAnimation;
     private bool expansionInitialized;
 
     private bool IsOverviewVisible(Account account, Metric metric)
@@ -37,38 +38,45 @@ public sealed partial class DashboardView
 
     private void RenderList(IReadOnlyDictionary<Guid, AccountStatus> statuses, DateTimeOffset now, IReadOnlyDictionary<Guid, WeeklyPace?> paces, TimeSpan? effectiveInterval = null)
     {
-        EnsureExpansionInitialized(statuses);
-        var rows = new List<W.UIElement>();
-        var entries = AmbientProjection.EnumerateAccountEntries(store, statuses, display, IsOverviewVisible, now, out var enabledCount, effectiveInterval);
-        foreach (var entry in entries)
+        try
         {
-            if (entry.Unified is UnifiedAccountGroup group)
+            EnsureExpansionInitialized(statuses);
+            var rows = new List<W.UIElement>();
+            var entries = AmbientProjection.EnumerateAccountEntries(store, statuses, display, IsOverviewVisible, now, out var enabledCount, effectiveInterval);
+            foreach (var entry in entries)
             {
-                if (!display.FavoritesOnly || group.Metrics.Count > 0) rows.Add(UnifiedItem(group, now));
-                continue;
+                if (entry.Unified is UnifiedAccountGroup group)
+                {
+                    if (!display.FavoritesOnly || group.Metrics.Count > 0) rows.Add(UnifiedItem(group, now));
+                    continue;
+                }
+                var account = entry.Single!;
+                var status = statuses.GetValueOrDefault(account.Id);
+                if (!IsAccountVisible(account, status)) continue;
+                rows.Add(ListItem(account, status, now, paces.GetValueOrDefault(account.Id), effectiveInterval));
             }
-            var account = entry.Single!;
-            var status = statuses.GetValueOrDefault(account.Id);
-            if (!IsAccountVisible(account, status)) continue;
-            rows.Add(ListItem(account, status, now, paces.GetValueOrDefault(account.Id), effectiveInterval));
+            if (rows.Count == 0)
+            {
+                var kind = store.State.Accounts.Count == 0
+                    ? EmptyKind.First
+                    : enabledCount == 0
+                        ? EmptyKind.AllPaused
+                        : EmptyKind.Favorites;
+                Empty(kind);
+                return;
+            }
+            var list = new C.StackPanel();
+            for (var i = 0; i < rows.Count; i++)
+            {
+                if (i != 0) list.Children.Add(Line());
+                list.Children.Add(rows[i]);
+            }
+            groups.Children.Add(SurfaceCard(list, AppStrings.Get("Dashboard.A11y.AccountsGroup", display)));
         }
-        if (rows.Count == 0)
+        finally
         {
-            var kind = store.State.Accounts.Count == 0
-                ? EmptyKind.First
-                : enabledCount == 0
-                    ? EmptyKind.AllPaused
-                    : EmptyKind.Favorites;
-            Empty(kind);
-            return;
+            pendingExpandAnimation = null;
         }
-        var list = new C.StackPanel();
-        for (var i = 0; i < rows.Count; i++)
-        {
-            if (i != 0) list.Children.Add(Line());
-            list.Children.Add(rows[i]);
-        }
-        groups.Children.Add(SurfaceCard(list, AppStrings.Get("Dashboard.A11y.AccountsGroup", display)));
     }
 
     private W.UIElement ListItem(Account account, AccountStatus? status, DateTimeOffset now, WeeklyPace? pace, TimeSpan? effectiveInterval = null)
@@ -88,7 +96,7 @@ public sealed partial class DashboardView
         head.SetResourceReference(StyleProperty, "HeaderButton");
         A.AutomationProperties.SetName(head, $"{account.Kind.Name()} {shown}");
         A.AutomationProperties.SetItemStatus(head, AppStrings.Get(open ? "Mini.Flyout.Expanded" : "Mini.Flyout.Collapsed", display));
-        head.Click += (_, _) => { expanded = open ? null : account.Id; LayoutChanged?.Invoke(); };
+        head.Click += (_, _) => { expanded = open ? null : account.Id; pendingExpandAnimation = expanded; LayoutChanged?.Invoke(); };
         item.Margin = new W.Thickness(12, 0, 12, 12);
         item.Children.Add(head);
         AddMetricRows(item, session, weekly, now, pace);
@@ -120,7 +128,7 @@ public sealed partial class DashboardView
             }
             if (pace?.RunsOut == true) item.Children.Add(Text(AppStrings.Get("Dashboard.WeeklyAbovePace", display), 11, "Warning"));
         }
-        if (open) item.Children.Add(Details(pace));
+        if (open) item.Children.Add(Details(pace, animate: pendingExpandAnimation == account.Id));
         return item;
     }
 
@@ -377,7 +385,7 @@ public sealed partial class DashboardView
         return badge;
     }
 
-    private W.UIElement Details(WeeklyPace? pace)
+    private W.UIElement Details(WeeklyPace? pace, bool animate)
     {
         var panel = new C.Grid { Margin = new W.Thickness(0, 10, 0, 10) };
         panel.RowDefinitions.Add(new() { Height = W.GridLength.Auto });
@@ -404,7 +412,7 @@ public sealed partial class DashboardView
             state.Margin = new W.Thickness(0, 0, 0, 4); C.Grid.SetRow(state, 2); panel.Children.Add(state);
         }
         else panel.Children.Add(Text(AppStrings.Get("Dashboard.NoWeeklyWindow", display), 11, "Muted"));
-        if (IsLoaded && W.SystemParameters.ClientAreaAnimation)
+        if (animate && IsLoaded && PresentationTheme.ClientAreaAnimationReader())
         {
             var ease = new MA.CubicEase { EasingMode = MA.EasingMode.EaseOut };
             var shift = new M.TranslateTransform(0, -4);

@@ -1,9 +1,11 @@
 using Microsoft.Win32;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Documents;
 using System.Windows.Markup;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using Brush = System.Windows.Media.Brush;
 using Brushes = System.Windows.Media.Brushes;
 using Color = System.Windows.Media.Color;
@@ -44,6 +46,7 @@ public static partial class PresentationTheme
     private static bool? cachedSystemDark;
 
     internal static Func<bool> SystemDarkReader { get; set; } = ReadSystemDarkFromRegistry;
+    internal static Func<bool> ClientAreaAnimationReader { get; set; } = static () => SystemParameters.ClientAreaAnimation;
     internal static int RegistryReadCount { get; private set; }
     internal static int XamlParseCount { get; private set; }
     internal static int SystemThemeVersion { get; private set; }
@@ -144,9 +147,27 @@ public static partial class PresentationTheme
                 resources[key] = brush;
             }
         }
+        if (resources["Switch"] is Style switchStyle)
+        {
+            switchStyle.Setters.Add(new EventSetter(ToggleButton.CheckedEvent, new RoutedEventHandler(OnSwitchToggled)));
+            switchStyle.Setters.Add(new EventSetter(ToggleButton.UncheckedEvent, new RoutedEventHandler(OnSwitchToggled)));
+        }
         foreach (var value in resources.Values)
             if (value is Style style) style.Seal();
         return resources;
+    }
+
+    private static void OnSwitchToggled(object sender, RoutedEventArgs e)
+    {
+        if (sender is not System.Windows.Controls.CheckBox toggle || !toggle.IsLoaded || !ClientAreaAnimationReader()) return;
+        if (toggle.Template?.FindName("thumbShift", toggle) is not TranslateTransform thumbShift) return;
+        var checkedState = toggle.IsChecked == true;
+        var animation = new DoubleAnimation(checkedState ? 0d : 12d, checkedState ? 12d : 0d, TimeSpan.FromMilliseconds(130))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            FillBehavior = FillBehavior.Stop
+        };
+        thumbShift.BeginAnimation(TranslateTransform.XProperty, animation);
     }
 
     public static void Apply(FrameworkElement root, DisplayPreferences display)
@@ -323,20 +344,7 @@ public static partial class PresentationTheme
                 <Trigger Property="HasContent" Value="False"><Setter TargetName="content" Property="Visibility" Value="Collapsed" /></Trigger>
                 <Trigger Property="IsChecked" Value="True">
                   <Setter TargetName="track" Property="Background" Value="{DynamicResource Accent}" />
-                  <Trigger.EnterActions>
-                    <BeginStoryboard><Storyboard>
-                      <DoubleAnimation Storyboard.TargetName="thumbShift" Storyboard.TargetProperty="X" To="12" Duration="0:0:0.13">
-                        <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                      </DoubleAnimation>
-                    </Storyboard></BeginStoryboard>
-                  </Trigger.EnterActions>
-                  <Trigger.ExitActions>
-                    <BeginStoryboard><Storyboard>
-                      <DoubleAnimation Storyboard.TargetName="thumbShift" Storyboard.TargetProperty="X" To="0" Duration="0:0:0.13">
-                        <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                      </DoubleAnimation>
-                    </Storyboard></BeginStoryboard>
-                  </Trigger.ExitActions>
+                  <Setter TargetName="thumbShift" Property="X" Value="12" />
                 </Trigger>
                 <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="track" Property="Opacity" Value="0.86" /></Trigger>
                 <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45" /></Trigger>

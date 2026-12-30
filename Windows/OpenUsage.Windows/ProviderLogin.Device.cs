@@ -15,7 +15,7 @@ public sealed partial class ProviderLogin
             body: new Dictionary<string, string> { ["client_id"] = client, ["scope"] = copilot ? "read:user" : "openid profile email offline_access grok-cli:access api:access" }, ct: ct);
         var verification = Required(start, "verification_uri");
         if (!Uri.TryCreate(verification, UriKind.Absolute, out var uri) || uri.Scheme != "https") throw Json.Invalid();
-        var data = await PollDeviceCodeAsync(start, client, tokenUrl, verification, "Device Sign-In Was Denied.", prompt, ct);
+        var data = await PollDeviceCodeAsync(start, client, tokenUrl, verification, "Device sign-in was denied.", "Error.Login.DeviceDenied", prompt, ct);
         var credential = Token(data);
         if (copilot)
         {
@@ -41,7 +41,7 @@ public sealed partial class ProviderLogin
             if (!string.IsNullOrWhiteSpace(candidate) && Uri.TryCreate(new Uri(startUrl), candidate, out var resolved) && resolved.Scheme == "https" && !string.IsNullOrEmpty(resolved.Host))
             { verification = resolved; break; }
         if (verification is null) throw Json.Invalid();
-        var data = await PollDeviceCodeAsync(start, OpenCodeClient, OpenCodeTokenUrl, verification.AbsoluteUri, "OpenCode Device Sign-In Was Denied.", prompt, ct);
+        var data = await PollDeviceCodeAsync(start, OpenCodeClient, OpenCodeTokenUrl, verification.AbsoluteUri, "OpenCode device sign-in was denied.", "Error.Login.OpenCodeDeviceDenied", prompt, ct);
         var org = Required(data, "org_id");
         var credential = Token(data);
         var user = await api.GetAsync("https://opencode.ai/console/api/user", credential.AccessToken, new() { ["x-org-id"] = org }, ct);
@@ -58,6 +58,7 @@ public sealed partial class ProviderLogin
         string tokenUrl,
         string verificationUrl,
         string deniedMessage,
+        string deniedMessageKey,
         Func<LoginPrompt, CancellationToken, Task<string?>> prompt,
         CancellationToken ct,
         double? defaultExpirySeconds = null)
@@ -69,7 +70,7 @@ public sealed partial class ProviderLogin
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(expiry.Value));
         var interval = PollInterval(start["interval"].Number(), 5);
-        return await PromptDuringAsync(new LoginPrompt("Enter This Code In Your Browser To Sign In.", verificationUrl, userCode), prompt, async token =>
+        return await PromptDuringAsync(new LoginPrompt("Enter this code in your browser to sign in.", verificationUrl, userCode, MessageKey: "LoginPrompt.DeviceCodeInstruction"), prompt, async token =>
         {
             while (true)
             {
@@ -85,9 +86,9 @@ public sealed partial class ProviderLogin
                 {
                     case "authorization_pending": break;
                     case "slow_down": interval += 5; break;
-                    case "expired_token": throw new ProviderException("Device Sign-In Expired. Please Try Again.");
-                    case "access_denied": throw new ProviderException(deniedMessage);
-                    default: throw new ProviderException("Device Sign-In Failed. Please Try Again.");
+                    case "expired_token": throw new ProviderException("Device sign-in expired. Please try again.", messageKey: "Error.Login.DeviceExpired");
+                    case "access_denied": throw new ProviderException(deniedMessage, messageKey: deniedMessageKey);
+                    default: throw new ProviderException("Device sign-in failed. Please try again.", messageKey: "Error.Login.DeviceFailed");
                 }
             }
         }, timeout.Token);
@@ -106,7 +107,7 @@ public sealed partial class ProviderLogin
         });
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromMinutes(5));
-        var data = await PromptDuringAsync(new LoginPrompt("Complete Cursor Sign-In In Your Browser.", url), prompt, async token =>
+        var data = await PromptDuringAsync(new LoginPrompt("Complete Cursor sign-in in your browser.", url, MessageKey: "LoginPrompt.CursorInstruction"), prompt, async token =>
         {
             while (true)
             {
@@ -120,7 +121,7 @@ public sealed partial class ProviderLogin
                 if (response is JsonObject { Count: 0 }) continue;
                 if (!string.IsNullOrWhiteSpace(response["accessToken"].Text()) && !string.IsNullOrWhiteSpace(response["refreshToken"].Text())) return response;
                 // Cursor's pending poll is HTTP 202; Api preserves its status for an empty body.
-                throw new ProviderException("Cursor Sign-In Failed. Please Try Again.");
+                throw new ProviderException("Cursor sign-in failed. Please try again.", messageKey: "Error.Login.CursorFailed");
             }
         }, timeout.Token);
         var access = Required(data, "accessToken");
@@ -135,7 +136,7 @@ public sealed partial class ProviderLogin
         var deviceId = Required(start, "device_auth_id");
         var userCode = Required(start, "user_code");
         var interval = PollInterval(start["interval"].Number(), 5);
-        var response = await PromptDuringAsync(new LoginPrompt("Enter This Code In Your Browser To Sign In.", "https://auth.openai.com/codex/device", userCode), prompt, async token =>
+        var response = await PromptDuringAsync(new LoginPrompt("Enter this code in your browser to sign in.", "https://auth.openai.com/codex/device", userCode, MessageKey: "LoginPrompt.DeviceCodeInstruction"), prompt, async token =>
         {
             while (true)
             {
@@ -152,8 +153,8 @@ public sealed partial class ProviderLogin
                 {
                     case "deviceauth_authorization_pending": break;
                     case "slow_down": interval += 5; break;
-                    case "expired_token": throw new ProviderException("Device Sign-In Expired. Please Try Again.");
-                    default: throw new ProviderException("Device Sign-In Failed. Please Try Again.");
+                    case "expired_token": throw new ProviderException("Device sign-in expired. Please try again.", messageKey: "Error.Login.DeviceExpired");
+                    default: throw new ProviderException("Device sign-in failed. Please try again.", messageKey: "Error.Login.DeviceFailed");
                 }
             }
         }, ct);

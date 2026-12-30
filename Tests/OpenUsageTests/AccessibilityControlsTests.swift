@@ -152,6 +152,52 @@ final class AccessibilityControlsTests: XCTestCase {
         XCTAssertNil(DashboardMetricRow.paceAccessibilityValue(for: bar, paceTooltip: ""))
         XCTAssertNil(DashboardMetricRow.paceAccessibilityValue(for: value, paceTooltip: "~92% used at reset"))
     }
+
+    func testShortcutRecorderAccessibilityValueAndHintReflectState() {
+        XCTAssertEqual(
+            ShortcutRecorderField.accessibilityValue(isRecording: false, shortcutDescription: nil, validationError: nil),
+            "Not set"
+        )
+        XCTAssertEqual(
+            ShortcutRecorderField.accessibilityValue(
+                isRecording: false, shortcutDescription: "⌘⇧U", validationError: nil),
+            "⌘⇧U"
+        )
+        XCTAssertEqual(
+            ShortcutRecorderField.accessibilityValue(isRecording: true, shortcutDescription: "⌘⇧U", validationError: nil),
+            "Recording"
+        )
+        XCTAssertEqual(
+            ShortcutRecorderField.accessibilityValue(
+                isRecording: true,
+                shortcutDescription: nil,
+                validationError: ShortcutRecorderField.modifierRequiredMessage
+            ),
+            ShortcutRecorderField.modifierRequiredMessage
+        )
+        XCTAssertEqual(
+            ShortcutRecorderField.accessibilityHint(isRecording: false),
+            "Activate to record a global shortcut"
+        )
+        XCTAssertEqual(
+            ShortcutRecorderField.accessibilityHint(isRecording: true),
+            "Press a key combination with Command, Option, or Control, Delete to clear, or Escape to cancel"
+        )
+    }
+
+    func testShortcutRecorderControlVisibilityAndBorderKind() {
+        XCTAssertFalse(ShortcutRecorderField.showsCancelButton(isRecording: false))
+        XCTAssertTrue(ShortcutRecorderField.showsCancelButton(isRecording: true))
+
+        XCTAssertFalse(ShortcutRecorderField.showsClearButton(isRecording: false, hasShortcut: false))
+        XCTAssertTrue(ShortcutRecorderField.showsClearButton(isRecording: false, hasShortcut: true))
+        XCTAssertFalse(ShortcutRecorderField.showsClearButton(isRecording: true, hasShortcut: true))
+
+        XCTAssertEqual(ShortcutRecorderField.borderKind(isRecording: false, hasError: false), .standard)
+        XCTAssertEqual(ShortcutRecorderField.borderKind(isRecording: true, hasError: false), .recording)
+        XCTAssertEqual(ShortcutRecorderField.borderKind(isRecording: true, hasError: true), .error)
+        XCTAssertEqual(ShortcutRecorderField.borderKind(isRecording: false, hasError: true), .error)
+    }
 }
 
 private final class FocusableTestView: NSView {
