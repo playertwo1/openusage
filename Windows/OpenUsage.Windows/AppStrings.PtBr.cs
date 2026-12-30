@@ -200,6 +200,7 @@ public static partial class AppStrings
         ["Settings.Companion.CodePreparingQr"] = "Código: {0} (expira às {1}) — preparando QR…",
         ["Settings.Companion.CodeOnly"] = "Código: {0} (expira às {1})",
         ["Settings.Companion.RevokeCount"] = "Revogar ({0})",
+        ["Settings.Companion.PairedDevices"] = "Dispositivos pareados",
         ["Settings.Companion.PairAndroid"] = "Parear Android",
         ["Settings.Companion.PairAndroid.Hint"] = "Código único de 5 minutos e QR para sincronização remota pelo Tailscale",
         ["Settings.Companion.PairInstruction"] = "Clique em Gerar código para mostrar o código de pareamento e o QR.",

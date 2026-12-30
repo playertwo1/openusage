@@ -157,6 +157,7 @@ public sealed partial class ShellView : WpfUserControl
 
     internal int RenderCount { get; private set; }
     internal int LocalizedChromeUpdateCount { get; private set; }
+    internal int SettingsPageBuildCount { get; private set; }
 
     internal void InvalidateSignatures()
     {
@@ -305,6 +306,7 @@ public sealed partial class ShellView : WpfUserControl
 
     private void SetSettingsPage(bool preserveScroll)
     {
+        SettingsPageBuildCount++;
         var offset = preserveScroll && settingsScroll is not null ? settingsScroll.VerticalOffset : 0;
         unloadSettingsPage?.Invoke();
         pageHost.Content = SettingsPage(offset);

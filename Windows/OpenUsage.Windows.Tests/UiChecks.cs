@@ -453,6 +453,7 @@ public static class UiChecks
         CheckMiniWidgetKeyboardErrorsAndSizing(directory, renderPath);
         CheckSecretFieldCopyableCodesAndSettingsGuards(directory, renderPath);
         CheckSwitchAndPaceAnimationGating(directory);
+        CheckCompanionInPlaceSyncAndUnifiedRevoke(directory, renderPath);
     }
 
     private static void CheckReauthenticationAndInlineRecovery(string directory, string? renderPath)
@@ -3163,6 +3164,203 @@ public static class UiChecks
             WindowsIntegration.RegisterHotKeyHandler = originalRegister;
             WindowsIntegration.UnregisterHotKeyHandler = originalUnregister;
         }
+    }
+
+    private static void CheckCompanionInPlaceSyncAndUnifiedRevoke(string directory, string? renderPath)
+    {
+        var fixedExpires = new DateTimeOffset(2026, 12, 30, 14, 35, 0, TimeSpan.Zero);
+
+        static void WaitUntil(System.Windows.Threading.Dispatcher dispatcher, Func<bool> condition, string failureMessage)
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(3);
+            while (DateTime.UtcNow < deadline)
+            {
+                var frame = new System.Windows.Threading.DispatcherFrame();
+                dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() => frame.Continue = false));
+                System.Windows.Threading.Dispatcher.PushFrame(frame);
+                if (condition()) return;
+                Thread.Sleep(10);
+            }
+            Check(condition(), failureMessage);
+        }
+
+        static bool IsEffectivelyVisible(DependencyObject node, DependencyObject root)
+        {
+            for (var current = node; current is not null; current = VisualTreeHelper.GetParent(current))
+            {
+                if (current is UIElement ui && ui.Visibility != Visibility.Visible) return false;
+                if (ReferenceEquals(current, root)) break;
+            }
+            return true;
+        }
+
+        // 1. Lazy Serve discovery, in-place toggles preserving Tailscale code/QR/Serve URL/Advanced details/HostId/focus, and no SetSettingsPage or pageCts cancel.
+        var syncStore = new AccountStore(Path.Combine(directory, "companion-inplace-sync"));
+        syncStore.Add(new Account(Guid.NewGuid(), ProviderKind.Claude, "Work", new Credential("fixture-only")));
+        syncStore.Edit(s =>
+        {
+            s.Display.Language = AppLanguage.En;
+            s.Display.Theme = ColorTheme.Dark;
+            s.Companion.Enabled = false;
+            s.Companion.BluetoothEnabled = false;
+            s.Companion.LanEnabled = false;
+            s.Companion.HostId = "";
+            s.Companion.PairedDevices.Clear();
+            s.Companion.PairedDevices.Add(new CompanionDevice("dev-ts-1", "hash-ts-1", DateTimeOffset.UtcNow, "https", "Pixel 9"));
+            s.Companion.PairedDevices.Add(new CompanionDevice("dev-bt-1", "hash-bt-1", DateTimeOffset.UtcNow, "bluetooth", "Galaxy S24"));
+        });
+
+        var serveStatusCalls = 0;
+        CancellationToken? capturedPageToken = null;
+        var syncShell = new ShellView(syncStore, false)
+        {
+            FindServeHttpsUrlAsync = (_, ct) =>
+            {
+                serveStatusCalls++;
+                capturedPageToken = ct;
+                return Task.FromResult<string?>("https://workstation-01.tailnet.ts.net:8443");
+            },
+            CompanionPairRequested = () => ("482916", fixedExpires),
+            BluetoothPairRequested = () => ("739104", fixedExpires),
+            CompanionRevokeRequested = () => syncStore.Edit(s => s.Companion.PairedDevices.Clear()),
+            CompanionRevokeDeviceRequested = id => syncStore.Edit(s => s.Companion.PairedDevices.RemoveAll(d => d.Id == id)),
+            ConfirmRequested = (_, _) => true,
+        };
+
+        syncShell.Navigate("Settings", SettingsTab.Companion);
+        Render(syncShell, 540, 900, null);
+        var initialBuildCount = syncShell.SettingsPageBuildCount;
+        var initialScroll = Descendants(syncShell).OfType<C.ScrollViewer>().First();
+        Check(serveStatusCalls == 0, "Opening Companion Tab With Local Bridge Off Must Not Start Tailscale Serve Check");
+
+        var localBridgeToggle = Descendants(syncShell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Remote Sync via Tailscale");
+        var bluetoothToggle = Descendants(syncShell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Share via Bluetooth");
+        var lanToggle = Descendants(syncShell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Share on Same Wi-Fi");
+        var advancedToggle = Descendants(syncShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Advanced details");
+
+        // Expand Advanced details while HostId is still pending.
+        Click(advancedToggle);
+        Render(syncShell, 540, 900, null);
+        Check(AutomationProperties.GetItemStatus(advancedToggle) == "Expanded", "Advanced Details Must Expand Before Channel Toggles");
+        Check(Descendants(syncShell).OfType<C.TextBlock>().Any(t => IsEffectivelyVisible(t, syncShell) && t.Text.Contains(AppStrings.Get("Settings.Companion.Advanced.HostIdPending", syncStore.State.Display), StringComparison.Ordinal)),
+            "Expanded Advanced Details Must Show Pending Host ID Before Enabling Pairing");
+
+        // Enable Local Bridge: triggers lazy Serve check, refreshes HostId in place, keeps Advanced expanded, and does not rebuild Settings page.
+        localBridgeToggle.IsChecked = true;
+        Render(syncShell, 540, 900, null);
+        Check(syncShell.SettingsPageBuildCount == initialBuildCount, "Enabling Local Bridge Must Not Invoke SetSettingsPage");
+        Check(ReferenceEquals(initialScroll, Descendants(syncShell).OfType<C.ScrollViewer>().First()), "Enabling Local Bridge Must Preserve ScrollViewer Instance");
+        Check(serveStatusCalls == 1 && capturedPageToken is { IsCancellationRequested: false }, "Enabling Local Bridge Must Start Lazy Serve Status Check Without Cancelling Page Token");
+        WaitUntil(syncShell.Dispatcher,
+            () => Descendants(syncShell).OfType<C.TextBlock>().Any(t => IsEffectivelyVisible(t, syncShell) && t.Text == "https://workstation-01.tailnet.ts.net:8443"),
+            "Lazy Serve Status Discovery Must Populate Tailscale Remote Address");
+        Check(AutomationProperties.GetItemStatus(advancedToggle) == "Expanded", "Enabling Local Bridge Must Keep Advanced Details Expanded");
+        Check(!string.IsNullOrWhiteSpace(syncStore.State.Companion.HostId)
+            && Descendants(syncShell).OfType<C.TextBlock>().Any(t => IsEffectivelyVisible(t, syncShell) && t.Text.Contains(syncStore.State.Companion.HostId!, StringComparison.Ordinal)),
+            "Enabling Local Bridge Must Refresh Host ID Line In Place While Advanced Details Is Expanded");
+
+        // Generate Tailscale code + QR, then toggle Bluetooth: Tailscale code, QR, Serve URL, and Advanced details stay intact without restarting Serve check.
+        Click(Descendants(syncShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Generate Code"));
+        Render(syncShell, 540, 900, null);
+        var pairCodeBox = Descendants(syncShell).OfType<C.TextBox>().Single(t => AutomationProperties.GetName(t) == "Android Pairing Code");
+        var qrImage = Descendants(syncShell).OfType<C.Image>().Single(i => AutomationProperties.GetName(i) == "Android pairing QR code");
+        var qrCard = (C.Border)qrImage.Parent;
+        Check(pairCodeBox.Text == "482916" && IsEffectivelyVisible(pairCodeBox, syncShell) && qrCard.Visibility == Visibility.Visible && qrImage.Source is not null,
+            "Generate Code Must Show Tailscale Pairing Code And QR Card");
+
+        bluetoothToggle.IsChecked = true;
+        Render(syncShell, 540, 900, null);
+        Check(syncShell.SettingsPageBuildCount == initialBuildCount, "Toggling Bluetooth Must Not Invoke SetSettingsPage");
+        Check(capturedPageToken is { IsCancellationRequested: false }, "Toggling Bluetooth Must Not Cancel Page CancellationToken");
+        Check(serveStatusCalls == 1, "Toggling Bluetooth Must Not Restart Tailscale Serve Check");
+        Check(pairCodeBox.Text == "482916" && IsEffectivelyVisible(pairCodeBox, syncShell) && qrCard.Visibility == Visibility.Visible && qrImage.Source is not null,
+            "Toggling Bluetooth Must Keep Active Tailscale Code And QR Card Visible");
+        Check(AutomationProperties.GetItemStatus(advancedToggle) == "Expanded", "Toggling Bluetooth Must Keep Advanced Details Expanded");
+
+        // Generate Bluetooth code, then toggle LAN: both codes and Advanced details remain intact.
+        Click(Descendants(syncShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Generate Bluetooth Code"));
+        Render(syncShell, 540, 900, Variant(renderPath, "companion-inplace-sync"));
+        var bleCodeBox = Descendants(syncShell).OfType<C.TextBox>().Single(t => AutomationProperties.GetName(t) == "Bluetooth Pairing Code");
+        Check(bleCodeBox.Text == "739104" && IsEffectivelyVisible(bleCodeBox, syncShell), "Generate Bluetooth Code Must Show Active Bluetooth Code");
+
+        lanToggle.IsChecked = true;
+        Render(syncShell, 540, 900, null);
+        Check(syncShell.SettingsPageBuildCount == initialBuildCount && capturedPageToken is { IsCancellationRequested: false },
+            "Toggling LAN Must Not Invoke SetSettingsPage Or Cancel Page Token");
+        Check(serveStatusCalls == 1, "Toggling LAN Must Not Restart Tailscale Serve Check");
+        Check(bleCodeBox.Text == "739104" && IsEffectivelyVisible(bleCodeBox, syncShell) && pairCodeBox.Text == "482916" && qrCard.Visibility == Visibility.Visible,
+            "Toggling LAN Must Preserve Active Bluetooth Code, Tailscale Code, And QR Card");
+
+        // Disabling Local Bridge clears only Tailscale code/QR while preserving Bluetooth code; re-enabling uses cached Serve URL without restarting check.
+        localBridgeToggle.IsChecked = false;
+        Render(syncShell, 540, 900, null);
+        Check(pairCodeBox.Visibility == Visibility.Collapsed && qrCard.Visibility == Visibility.Collapsed && qrImage.Source is null,
+            "Disabling Local Bridge Must Clear Tailscale Pairing Code And QR Card");
+        Check(bleCodeBox.Text == "739104" && IsEffectivelyVisible(bleCodeBox, syncShell),
+            "Disabling Local Bridge Must Keep Active Bluetooth Code Visible");
+        localBridgeToggle.IsChecked = true;
+        Render(syncShell, 540, 900, null);
+        Check(serveStatusCalls == 1, "Re-Enabling Local Bridge With Cached Serve URL Must Not Restart Serve Check");
+
+        // 2. Bluetooth-only setup with two paired devices: unified bulk Revoke (2) -> Revoke (1), Bluetooth code & Advanced details preserved, last device disables LAN in place.
+        var btOnlyStore = new AccountStore(Path.Combine(directory, "companion-bt-only-revoke"));
+        btOnlyStore.Edit(s =>
+        {
+            s.Display.Language = AppLanguage.En;
+            s.Display.Theme = ColorTheme.Dark;
+            s.Companion.Enabled = false;
+            s.Companion.BluetoothEnabled = true;
+            s.Companion.LanEnabled = true;
+            s.Companion.PairedDevices.Clear();
+            s.Companion.PairedDevices.Add(new CompanionDevice("bt-1", "hash-bt-1", DateTimeOffset.UtcNow, "bluetooth", "Pixel 9"));
+            s.Companion.PairedDevices.Add(new CompanionDevice("bt-2", "hash-bt-2", DateTimeOffset.UtcNow, "bluetooth", "Galaxy S24"));
+        });
+        var btOnlyShell = new ShellView(btOnlyStore, false)
+        {
+            BluetoothPairRequested = () => ("551209", fixedExpires),
+            CompanionRevokeRequested = () => btOnlyStore.Edit(s => s.Companion.PairedDevices.Clear()),
+            CompanionRevokeDeviceRequested = id => btOnlyStore.Edit(s => s.Companion.PairedDevices.RemoveAll(d => d.Id == id)),
+            ConfirmRequested = (_, _) => true,
+        };
+        btOnlyShell.Navigate("Settings", SettingsTab.Companion);
+        Render(btOnlyShell, 540, 900, null);
+        var btOnlyBuildCount = btOnlyShell.SettingsPageBuildCount;
+
+        var btOnlyAdvanced = Descendants(btOnlyShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Advanced details");
+        Click(btOnlyAdvanced);
+        Click(Descendants(btOnlyShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Generate Bluetooth Code"));
+        Render(btOnlyShell, 540, 900, null);
+
+        var btOnlyBulkRevoke = Descendants(btOnlyShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Revoke (2)");
+        Check(IsEffectivelyVisible(btOnlyBulkRevoke, btOnlyShell) && btOnlyBulkRevoke.IsEnabled,
+            "Bluetooth-Only Setup With Two Paired Devices Must Show Enabled Bulk Revoke (2) Button");
+        var btOnlyLanToggle = Descendants(btOnlyShell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Share on Same Wi-Fi");
+        Check(btOnlyLanToggle.IsEnabled, "Share On Same Wi-Fi Toggle Must Start Enabled When Paired Devices Exist");
+
+        // Revoke first device: updates in place to Revoke (1), keeps Bluetooth code & Advanced details expanded.
+        var firstRevokeBtn = Descendants(btOnlyShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Revoke Pixel 9 (bt-1)");
+        Click(firstRevokeBtn);
+        Render(btOnlyShell, 540, 900, null);
+        Check(btOnlyShell.SettingsPageBuildCount == btOnlyBuildCount, "Single-Device Revoke Must Not Invoke SetSettingsPage");
+        Check(AutomationProperties.GetName(btOnlyBulkRevoke) == "Revoke (1)" && Equals(btOnlyBulkRevoke.Content, "Revoke (1)") && btOnlyBulkRevoke.IsEnabled,
+            "Revoking One Device Must Update Bulk Revoke Count To Revoke (1) In Place");
+        var btOnlyCodeBox = Descendants(btOnlyShell).OfType<C.TextBox>().Single(t => AutomationProperties.GetName(t) == "Bluetooth Pairing Code");
+        Check(btOnlyCodeBox.Text == "551209" && IsEffectivelyVisible(btOnlyCodeBox, btOnlyShell),
+            "Single-Device Revoke Must Keep Active Bluetooth Code Visible");
+        Check(AutomationProperties.GetItemStatus(btOnlyAdvanced) == "Expanded",
+            "Single-Device Revoke Must Keep Advanced Details Expanded");
+
+        // Revoke last device: disables Share on Same Wi-Fi and switches hint to needs-pairing message in place.
+        var secondRevokeBtn = Descendants(btOnlyShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Revoke Galaxy S24 (bt-2)");
+        Click(secondRevokeBtn);
+        Render(btOnlyShell, 540, 900, null);
+        Check(btOnlyShell.SettingsPageBuildCount == btOnlyBuildCount, "Revoking Last Device Must Not Invoke SetSettingsPage");
+        Check(!btOnlyLanToggle.IsEnabled, "Revoking Last Paired Device Must Disable Share On Same Wi-Fi Toggle In Place");
+        Check(Descendants(btOnlyShell).OfType<C.TextBlock>().Any(t => IsEffectivelyVisible(t, btOnlyShell)
+            && t.Text == AppStrings.Get("Settings.Companion.Lan.NeedsPairingHint", btOnlyStore.State.Display)),
+            "Revoking Last Paired Device Must Switch Share On Same Wi-Fi Hint To Needs-Pairing Message In Place");
+        Check(!btOnlyBulkRevoke.IsEnabled && AutomationProperties.GetName(btOnlyBulkRevoke) == "Revoke (0)",
+            "Revoking Last Paired Device Must Disable Bulk Revoke And Reset Count To Revoke (0)");
     }
 
     private static void CheckSwitchAndPaceAnimationGating(string directory)

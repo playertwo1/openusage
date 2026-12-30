@@ -123,6 +123,12 @@ public static class BluetoothCompanionChecks
         Check(JsonNode.Parse(expReply.ControlPayload)!["error"]!.GetValue<string>() == "code_expired", "Expired BLE code rejected");
         now = now.AddMinutes(-6);
 
+        // Cancelling pairing (used by "revoke all") rejects the pending code while Bluetooth stays on
+        var (cancelledCode, _) = ble.StartPairing();
+        ble.CancelPairing();
+        var cancelReply = await ble.HandleControlWriteAsync(secureSession, Encoding.UTF8.GetBytes($"{{\"op\":\"pair\",\"code\":\"{cancelledCode}\"}}"));
+        Check(JsonNode.Parse(cancelReply.ControlPayload)!["error"]!.GetValue<string>() == "code_expired", "Cancelled BLE code rejected");
+
         // Pair via HTTP and BLE -> MUST return identical HostId
         using var http = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
         var (httpCode, _) = httpBridge.StartPairing();

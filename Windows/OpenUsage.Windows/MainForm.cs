@@ -147,6 +147,9 @@ public sealed class MainForm : Form
         shell.CompanionPairRequested = () => companionBridge.StartPairing();
         shell.CompanionRevokeRequested = () =>
         {
+            // A code issued before "revoke all" must not let anyone pair again afterwards.
+            companionBridge.CancelPairing();
+            bluetoothCompanion.CancelPairing();
             store.Edit(state => state.Companion.PairedDevices.Clear());
             companionBridge.Sync();
             SyncLanCompanion();

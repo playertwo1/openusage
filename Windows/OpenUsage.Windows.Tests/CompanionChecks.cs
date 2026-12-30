@@ -111,6 +111,13 @@ public static class CompanionChecks
         var afterStopJson = JsonNode.Parse(await afterStop.Content.ReadAsStringAsync())!;
         Check(afterStop.StatusCode == HttpStatusCode.Unauthorized && afterStopJson["error"]!.GetValue<string>() == "code_expired", "Stopping bridge clears pending pairing code");
 
+        // Cancelling pairing (used by "revoke all") rejects the pending code while the bridge keeps running
+        var (cancelledCode, _) = bridge.StartPairing();
+        bridge.CancelPairing();
+        var afterCancel = await http.PostAsync("/companion/v1/pair", new StringContent($"{{\"code\":\"{cancelledCode}\"}}", Encoding.UTF8, "application/json"));
+        var afterCancelJson = JsonNode.Parse(await afterCancel.Content.ReadAsStringAsync())!;
+        Check(afterCancel.StatusCode == HttpStatusCode.Unauthorized && afterCancelJson["error"]!.GetValue<string>() == "code_expired", "Cancelling pairing clears the pending code without stopping the bridge");
+
         // Expired code check
         var (expiredCode, _) = bridge.StartPairing();
         now = now.AddMinutes(6);
