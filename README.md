@@ -11,7 +11,7 @@
 Session limits, weekly usage, pace projections, and reset times — in your system tray, docked on your desktop, on your phone over Wi-Fi / Bluetooth / Tailscale, or standalone directly on Android.
 
 <p>
-  <a href="https://github.com/playertwo1/openusage/releases/tag/windows-v0.2.22"><img src="https://img.shields.io/badge/Windows-v0.2.22-a33bef?style=flat-square&logo=windows&logoColor=white" alt="Windows v0.2.22"></a>
+  <a href="https://github.com/playertwo1/openusage/releases/tag/windows-v0.2.23"><img src="https://img.shields.io/badge/Windows-v0.2.23-a33bef?style=flat-square&logo=windows&logoColor=white" alt="Windows v0.2.23"></a>
   <a href="https://github.com/playertwo1/openusage/releases/tag/android-companion-v0.2.15"><img src="https://img.shields.io/badge/Android_Companion-v0.2.15-00a6da?style=flat-square&logo=android&logoColor=white" alt="Android Companion v0.2.15"></a>
   <a href="https://github.com/playertwo1/openusage/releases/tag/android-mobile-v0.1.16"><img src="https://img.shields.io/badge/Android_Mobile-v0.1.16-3ddc84?style=flat-square&logo=android&logoColor=white" alt="Android Mobile v0.1.16"></a>
   <a href="https://github.com/playertwo1/openusage/actions/workflows/pr-ci.yml"><img src="https://github.com/playertwo1/openusage/actions/workflows/pr-ci.yml/badge.svg?style=flat-square" alt="PR CI"></a>
@@ -44,6 +44,8 @@ OpenUsage brings together a native **Windows** desktop app (C# / .NET 10 WinForm
 
 ## What's New
 
+- **Windows `v0.2.23`** — [Release notes](https://github.com/playertwo1/openusage/releases/tag/windows-v0.2.23)
+  - **Mini Widget flyout fix:** no longer counts as having keyboard focus after it closes while another app is in the foreground.
 - **Windows `v0.2.22`** — [Release notes](https://github.com/playertwo1/openusage/releases/tag/windows-v0.2.22)
   - **Calmer collapsed Mini Widget dock:** replaces red/yellow warning cues with soft per-provider micro-rings, multi-account pips, and an ice-blue status ring for pending sign-in or refresh errors.
   - **Refined expanded Mini Widget and hover flyout:** elevated dark surfaces, visible reset countdowns in healthy cells, roomier flyout rows with concentric rings, upgraded weekly pace chart sub-card, and an inline Refresh button.
@@ -84,11 +86,11 @@ OpenUsage brings together a native **Windows** desktop app (C# / .NET 10 WinForm
 
 ## Get Started
 
-| | Windows (`v0.2.22`) | Android Companion (`v0.2.15`) | Android Mobile — Standalone (`v0.1.16`) |
+| | Windows (`v0.2.23`) | Android Companion (`v0.2.15`) | Android Mobile — Standalone (`v0.1.16`) |
 |---|---|---|---|
-| **Download** | [Installer x64](https://github.com/playertwo1/openusage/releases/download/windows-v0.2.22/OpenUsage-Setup-x64-v0.2.22.exe) · [Portable x64](https://github.com/playertwo1/openusage/releases/download/windows-v0.2.22/OpenUsage-Windows-x64-v0.2.22.zip) · [Portable arm64](https://github.com/playertwo1/openusage/releases/download/windows-v0.2.22/OpenUsage-Windows-arm64-v0.2.22.zip) | [Signed APK](https://github.com/playertwo1/openusage/releases/download/android-companion-v0.2.15/openusage-companion-v0.2.15.apk) | [Signed APK](https://github.com/playertwo1/openusage/releases/download/android-mobile-v0.1.16/openusage-mobile-v0.1.16.apk) |
+| **Download** | [Installer x64](https://github.com/playertwo1/openusage/releases/download/windows-v0.2.23/OpenUsage-Setup-x64-v0.2.23.exe) · [Portable x64](https://github.com/playertwo1/openusage/releases/download/windows-v0.2.23/OpenUsage-Windows-x64-v0.2.23.zip) · [Portable arm64](https://github.com/playertwo1/openusage/releases/download/windows-v0.2.23/OpenUsage-Windows-arm64-v0.2.23.zip) | [Signed APK](https://github.com/playertwo1/openusage/releases/download/android-companion-v0.2.15/openusage-companion-v0.2.15.apk) | [Signed APK](https://github.com/playertwo1/openusage/releases/download/android-mobile-v0.1.16/openusage-mobile-v0.1.16.apk) |
 | **Requirements** | Windows 10 or 11 (x64 / arm64) | Android 10+ (API 29+) | Android 10+ (API 29+) |
-| **Install** | Run `OpenUsage-Setup-x64-v0.2.22.exe` (per-user, no admin) with Start menu entry, uninstaller, and launch at sign-in — or extract either portable `.zip`. No separate .NET runtime needed. | Install the signed APK and pair with OpenUsage Windows via QR Code, Bluetooth, or pairing code. | Install the signed APK alongside Companion (`com.openusage.mobile`) and sign in directly to each provider. No PC required. |
+| **Install** | Run `OpenUsage-Setup-x64-v0.2.23.exe` (per-user, no admin) with Start menu entry, uninstaller, and launch at sign-in — or extract either portable `.zip`. No separate .NET runtime needed. | Install the signed APK and pair with OpenUsage Windows via QR Code, Bluetooth, or pairing code. | Install the signed APK alongside Companion (`com.openusage.mobile`) and sign in directly to each provider. No PC required. |
 | **Updates** | Automatic and manual GitHub Releases checks with SHA-256 verification and silent Inno Setup upgrades. | Install the newer signed APK over the existing app (preserves keystore & paired hosts). | Install the newer signed APK over the existing app (preserves keystore & accounts). |
 | **Guide** | [Windows documentation](docs/windows.md) | [Android Companion contract](docs/android-companion/contract/) | [Android Mobile documentation](docs/android-mobile.md) |
 
