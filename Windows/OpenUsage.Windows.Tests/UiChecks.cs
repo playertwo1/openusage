@@ -3001,9 +3001,9 @@ public static class UiChecks
         var recorderButton = Descendants(shortcutShell).OfType<C.Button>()
             .Single(b => Equals(b.Tag, "GlobalShortcutRecorder"));
         var disableButton = Descendants(shortcutShell).OfType<C.Button>()
-            .Single(b => AutomationProperties.GetName(b) == "Disable Global Shortcut");
+            .Single(b => AutomationProperties.GetName(b) == AppStrings.Get("Settings.GlobalShortcut.DisableA11y", AppLanguage.En));
         var resetButton = Descendants(shortcutShell).OfType<C.Button>()
-            .Single(b => AutomationProperties.GetName(b) == "Reset Global Shortcut to Default");
+            .Single(b => AutomationProperties.GetName(b) == AppStrings.Get("Settings.GlobalShortcut.ResetA11y", AppLanguage.En));
         Check(disableButton.IsEnabled && !resetButton.IsEnabled,
             "Default Global Shortcut Must Enable Disable And Disable Reset");
 
@@ -3049,18 +3049,19 @@ public static class UiChecks
         Check(Descendants(compShell).OfType<C.Button>().Any(b => AutomationProperties.GetName(b) == "Revoke (1)" && b.IsEnabled),
             "Unified Paired Devices Bulk Revoke Must Be Available For Bluetooth-Only Devices When HTTPS Is Disabled");
         var generateBtCode = Descendants(compShell).OfType<C.Button>()
-            .Single(b => Equals(b.Content, AppStrings.Get("Settings.Companion.GenerateCode", AppLanguage.En)));
+            .Single(b => Equals(b.Content, AppStrings.Get("Settings.Companion.GenerateBluetoothCode", AppLanguage.En)));
         Click(generateBtCode);
         Render(compShell, 440, 700, null);
-        Check(Descendants(compShell).OfType<C.TextBlock>().Any(t => t.Text == "654321"),
+        Check(Descendants(compShell).OfType<C.TextBox>().Any(t => t.Visibility == Visibility.Visible && t.Text == "654321"),
             "Bluetooth Pairing Code Must Render After Generation");
 
         // Toggling LAN sync must update in place without wiping the active Bluetooth pairing code.
         var lanToggle = Descendants(compShell).OfType<C.CheckBox>()
-            .Single(c => AutomationProperties.GetName(c) == AppStrings.Get("Settings.Companion.LanEnabled", AppLanguage.En));
+            .Single(c => AutomationProperties.GetName(c) == AppStrings.Get("Settings.Companion.Lan", AppLanguage.En));
         lanToggle.IsChecked = true;
         Render(compShell, 440, 700, null);
-        Check(compStore.State.Companion.LanEnabled && Descendants(compShell).OfType<C.TextBlock>().Any(t => t.Text == "654321"),
+        Check(compStore.State.Companion.LanEnabled
+            && Descendants(compShell).OfType<C.TextBox>().Any(t => t.Visibility == Visibility.Visible && t.Text == "654321"),
             "Toggling LAN Sync Must Synchronize Companion Settings In Place Without Losing Active Bluetooth Pairing Code");
     }
 
