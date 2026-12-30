@@ -1,11 +1,17 @@
 using Microsoft.Win32;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using System.Windows.Documents;
 using System.Windows.Markup;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
+using Binding = System.Windows.Data.Binding;
 using Brush = System.Windows.Media.Brush;
 using Brushes = System.Windows.Media.Brushes;
+using CheckBox = System.Windows.Controls.CheckBox;
 using Color = System.Windows.Media.Color;
 using Control = System.Windows.Controls.Control;
 using FontFamily = System.Windows.Media.FontFamily;
@@ -44,6 +50,7 @@ public static partial class PresentationTheme
     private static bool? cachedSystemDark;
 
     internal static Func<bool> SystemDarkReader { get; set; } = ReadSystemDarkFromRegistry;
+    internal static Func<bool> ClientAreaAnimationReader { get; set; } = () => SystemParameters.ClientAreaAnimation;
     internal static int RegistryReadCount { get; private set; }
     internal static int XamlParseCount { get; private set; }
     internal static int SystemThemeVersion { get; private set; }
@@ -144,9 +151,35 @@ public static partial class PresentationTheme
                 resources[key] = brush;
             }
         }
+        if (resources["Switch"] is Style switchStyle)
+        {
+            switchStyle.Setters.Add(new EventSetter(ToggleButton.CheckedEvent, new RoutedEventHandler(OnSwitchToggled)));
+            switchStyle.Setters.Add(new EventSetter(ToggleButton.UncheckedEvent, new RoutedEventHandler(OnSwitchToggled)));
+        }
         foreach (var value in resources.Values)
             if (value is Style style) style.Seal();
         return resources;
+    }
+
+    private static void OnSwitchToggled(object sender, RoutedEventArgs e)
+    {
+        if (sender is not CheckBox toggle || !toggle.IsLoaded) return;
+        if (toggle.Template?.FindName("thumbShift", toggle) is not TranslateTransform thumbShift) return;
+        if (!ClientAreaAnimationReader())
+        {
+            if (thumbShift.HasAnimatedProperties)
+                thumbShift.BeginAnimation(TranslateTransform.XProperty, null);
+            return;
+        }
+        var isChecked = toggle.IsChecked == true;
+        var from = thumbShift.HasAnimatedProperties ? thumbShift.X : isChecked ? 0d : 12d;
+        var to = isChecked ? 12d : 0d;
+        var animation = new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(130))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            FillBehavior = FillBehavior.Stop
+        };
+        thumbShift.BeginAnimation(TranslateTransform.XProperty, animation);
     }
 
     public static void Apply(FrameworkElement root, DisplayPreferences display)
@@ -169,7 +202,9 @@ public static partial class PresentationTheme
 
     private const string Styles = """
         <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                            xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+                            xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                            xmlns:local="clr-namespace:OpenUsage.Windows;assembly=OpenUsage">
+          <local:SwitchThumbOffsetConverter x:Key="SwitchThumbOffset" />
           <Style TargetType="TextBlock">
             <Setter Property="TextOptions.TextFormattingMode" Value="Display" />
           </Style>
@@ -314,7 +349,7 @@ public static partial class PresentationTheme
                 <Border x:Name="track" Grid.Column="1" Width="28" Height="16" CornerRadius="8" Background="{DynamicResource Track}" VerticalAlignment="Center">
                   <Ellipse x:Name="thumb" Width="12" Height="12" Fill="White" HorizontalAlignment="Left" Margin="2,0,0,0">
                     <Ellipse.RenderTransform>
-                      <TranslateTransform x:Name="thumbShift" X="0" />
+                      <TranslateTransform x:Name="thumbShift" X="{Binding IsChecked, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource SwitchThumbOffset}}" />
                     </Ellipse.RenderTransform>
                   </Ellipse>
                 </Border>
@@ -323,20 +358,6 @@ public static partial class PresentationTheme
                 <Trigger Property="HasContent" Value="False"><Setter TargetName="content" Property="Visibility" Value="Collapsed" /></Trigger>
                 <Trigger Property="IsChecked" Value="True">
                   <Setter TargetName="track" Property="Background" Value="{DynamicResource Accent}" />
-                  <Trigger.EnterActions>
-                    <BeginStoryboard><Storyboard>
-                      <DoubleAnimation Storyboard.TargetName="thumbShift" Storyboard.TargetProperty="X" To="12" Duration="0:0:0.13">
-                        <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                      </DoubleAnimation>
-                    </Storyboard></BeginStoryboard>
-                  </Trigger.EnterActions>
-                  <Trigger.ExitActions>
-                    <BeginStoryboard><Storyboard>
-                      <DoubleAnimation Storyboard.TargetName="thumbShift" Storyboard.TargetProperty="X" To="0" Duration="0:0:0.13">
-                        <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                      </DoubleAnimation>
-                    </Storyboard></BeginStoryboard>
-                  </Trigger.ExitActions>
                 </Trigger>
                 <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="track" Property="Opacity" Value="0.86" /></Trigger>
                 <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45" /></Trigger>
@@ -426,4 +447,13 @@ public static partial class PresentationTheme
           </Style>
         </ResourceDictionary>
         """;
+}
+
+public sealed class SwitchThumbOffsetConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+        => value is true ? 12d : 0d;
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
+        => Binding.DoNothing;
 }

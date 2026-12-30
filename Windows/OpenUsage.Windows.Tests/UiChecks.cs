@@ -452,6 +452,7 @@ public static class UiChecks
         CheckAmbientHealthAndFlyoutRecovery(directory);
         CheckMiniWidgetKeyboardErrorsAndSizing(directory, renderPath);
         CheckSecretFieldCopyableCodesAndSettingsGuards(directory, renderPath);
+        CheckSwitchAndPaceAnimationGating(directory);
     }
 
     private static void CheckReauthenticationAndInlineRecovery(string directory, string? renderPath)
@@ -2957,6 +2958,169 @@ public static class UiChecks
         btShell.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
         Check(contentChangedAfterUnload == 0 && btToggle.IsEnabled && btHint.Visibility == Visibility.Collapsed,
             "Unloading Settings Before BluetoothAvailabilityRequested Resolves Must Not Mutate Controls Or Fire ContentChanged");
+    }
+
+    private static void CheckSwitchAndPaceAnimationGating(string directory)
+    {
+        var originalAnimationReader = PresentationTheme.ClientAreaAnimationReader;
+        try
+        {
+            var animDir = Path.Combine(directory, "animation-gating");
+            var animStore = new AccountStore(animDir);
+            var codex = new Account(Guid.NewGuid(), ProviderKind.Codex, "Personal", new Credential("fixture-only"));
+            animStore.Add(codex);
+            animStore.Edit(s =>
+            {
+                s.Display.Theme = ColorTheme.Light;
+                s.Display.Usage = UsageDisplay.Used;
+                s.Display.Language = AppLanguage.En;
+            });
+            var baseNow = new DateTimeOffset(2026, 12, 26, 12, 0, 0, TimeSpan.Zero);
+            var currentNow = baseNow;
+            var snapshot = new UsageSnapshot("Pro", [
+                new("Session", 23, ResetsAt: baseNow.AddHours(3)),
+                new("Weekly", 64, ResetsAt: baseNow.AddDays(4))
+            ]);
+            var statuses = new Dictionary<Guid, AccountStatus>
+            {
+                [codex.Id] = new() { Snapshot = snapshot, FetchedAt = baseNow }
+            };
+            animStore.Edit(s => s.History[codex.Id] = [
+                new(baseNow.AddDays(-3), 10),
+                new(baseNow.AddDays(-2), 28),
+                new(baseNow.AddDays(-1), 46),
+                new(baseNow.AddHours(-1), 64)
+            ]);
+
+            static TranslateTransform SwitchThumb(C.CheckBox toggle)
+            {
+                toggle.ApplyTemplate();
+                var shift = toggle.Template?.FindName("thumbShift", toggle) as TranslateTransform;
+                Check(shift is not null, "Switch Template Must Expose thumbShift TranslateTransform");
+                return shift!;
+            }
+
+            static C.Grid FindWeeklyPacePanel(DashboardView dashboard)
+                => Descendants(dashboard).OfType<C.Grid>().Single(g =>
+                    g.Children.OfType<C.StackPanel>().Any(sp =>
+                        sp.Children.OfType<C.TextBlock>().Any(t => t.Text == "Weekly Pace")));
+
+            // 1. Newly built and minute-tick rebuilt checked switches rest at X=12 immediately without animating.
+            PresentationTheme.ClientAreaAnimationReader = () => true;
+            var shell = new ShellView(animStore, false);
+            shell.Dashboard.LayoutChanged += () => shell.Dashboard.Render(animStore, statuses, currentNow);
+            using (var source = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("Switch And Pace Animation Fixture") { Width = 440, Height = 700 })
+            {
+                RootVisual = shell
+            })
+            {
+                shell.Navigate("Accounts");
+                shell.Accounts.Render(animStore, statuses, currentNow);
+                Render(shell, 440, 700, null);
+                shell.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Loaded);
+                Check(shell.IsLoaded && shell.Accounts.IsLoaded, "Hosted ShellView And Accounts View Must Be Loaded");
+
+                var initialSwitch = Descendants(shell.Accounts).OfType<C.CheckBox>()
+                    .First(c => AutomationProperties.GetName(c).EndsWith(" On Dashboard"));
+                var initialThumb = SwitchThumb(initialSwitch);
+                Check(initialSwitch.IsChecked == true && initialThumb.X == 12 && !initialThumb.HasAnimatedProperties,
+                    "Newly Built Checked Switch Must Rest At X=12 Immediately Without Animating");
+
+                currentNow = baseNow.AddMinutes(1);
+                var accountsRebuilt = shell.Accounts.Render(animStore, statuses, currentNow);
+                Check(accountsRebuilt, "Minute Tick Must Rebuild Accounts View");
+                Render(shell, 440, 700, null);
+                var rebuiltSwitch = Descendants(shell.Accounts).OfType<C.CheckBox>()
+                    .First(c => AutomationProperties.GetName(c).EndsWith(" On Dashboard"));
+                var rebuiltThumb = SwitchThumb(rebuiltSwitch);
+                Check(rebuiltSwitch.IsChecked == true && rebuiltThumb.X == 12 && !rebuiltThumb.HasAnimatedProperties,
+                    "Minute-Tick Rebuilt Checked Switch Must Stay At X=12 Without Replaying Motion");
+
+                // 2. Weekly Pace Details animates only on user expansion when ClientAreaAnimation is enabled, never on initial load or minute-tick rebuilds.
+                shell.Navigate("Overview");
+                shell.Dashboard.Render(animStore, statuses, currentNow);
+                Render(shell, 440, 700, null);
+                shell.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Loaded);
+                Check(shell.Dashboard.IsLoaded, "Hosted Overview Dashboard Must Be Loaded");
+
+                var initialDetails = FindWeeklyPacePanel(shell.Dashboard);
+                Check(!initialDetails.HasAnimatedProperties && initialDetails.RenderTransform is not TranslateTransform,
+                    "Initial Auto-Expanded Weekly Pace Panel Must Not Animate");
+
+                var header = Descendants(shell.Dashboard).OfType<C.Button>()
+                    .Single(b => AutomationProperties.GetName(b) == "ChatGPT Personal");
+                Click(header);
+                shell.UpdateLayout();
+                Check(!Descendants(shell.Dashboard).OfType<C.TextBlock>().Any(t => t.Text == "Weekly Pace"),
+                    "Clicking Expanded Overview Row Must Collapse Weekly Pace Panel");
+
+                header = Descendants(shell.Dashboard).OfType<C.Button>()
+                    .Single(b => AutomationProperties.GetName(b) == "ChatGPT Personal");
+                Click(header);
+                shell.UpdateLayout();
+                var expandedDetails = FindWeeklyPacePanel(shell.Dashboard);
+                Check(expandedDetails.HasAnimatedProperties
+                    && expandedDetails.RenderTransform is TranslateTransform expandShift
+                    && expandShift.HasAnimatedProperties,
+                    "User Expansion Must Animate Weekly Pace Panel When ClientAreaAnimation Is Enabled");
+
+                currentNow = baseNow.AddMinutes(2);
+                var overviewRebuilt = shell.Dashboard.Render(animStore, statuses, currentNow);
+                Check(overviewRebuilt, "Minute Tick Must Rebuild Overview Dashboard");
+                shell.UpdateLayout();
+                var rebuiltDetails = FindWeeklyPacePanel(shell.Dashboard);
+                Check(!rebuiltDetails.HasAnimatedProperties && rebuiltDetails.RenderTransform is not TranslateTransform,
+                    "Minute-Tick Rebuild Must Not Replay Weekly Pace Entrance Animation");
+
+                PresentationTheme.ClientAreaAnimationReader = () => false;
+                header = Descendants(shell.Dashboard).OfType<C.Button>()
+                    .Single(b => AutomationProperties.GetName(b) == "ChatGPT Personal");
+                Click(header);
+                shell.UpdateLayout();
+                header = Descendants(shell.Dashboard).OfType<C.Button>()
+                    .Single(b => AutomationProperties.GetName(b) == "ChatGPT Personal");
+                Click(header);
+                shell.UpdateLayout();
+                var reducedMotionDetails = FindWeeklyPacePanel(shell.Dashboard);
+                Check(!reducedMotionDetails.HasAnimatedProperties && reducedMotionDetails.RenderTransform is not TranslateTransform,
+                    "User Expansion Must Skip Weekly Pace Animation When Reduced Motion Is Active");
+            }
+
+            // 3. Interactive loaded Switch toggles animate when enabled and skip motion when reduced motion is active.
+            var switchHost = new C.StackPanel();
+            PresentationTheme.Apply(switchHost, animStore.State.Display);
+            var interactiveSwitch = new C.CheckBox { IsChecked = false };
+            interactiveSwitch.SetResourceReference(FrameworkElement.StyleProperty, "Switch");
+            switchHost.Children.Add(interactiveSwitch);
+            using (var switchSource = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("Interactive Switch Fixture") { Width = 120, Height = 60 })
+            {
+                RootVisual = switchHost
+            })
+            {
+                Render(switchHost, 120, 60, null);
+                switchHost.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Loaded);
+                Check(interactiveSwitch.IsLoaded, "Hosted Switch Must Be Loaded Before Interactive Toggle Checks");
+                var thumb = SwitchThumb(interactiveSwitch);
+                Check(thumb.X == 0 && !thumb.HasAnimatedProperties, "Unchecked Switch Must Start At X=0 Without Animating");
+
+                PresentationTheme.ClientAreaAnimationReader = () => true;
+                interactiveSwitch.IsChecked = true;
+                Check(thumb.HasAnimatedProperties, "Interactive Switch Toggle Must Animate When ClientAreaAnimation Is Enabled");
+
+                PresentationTheme.ClientAreaAnimationReader = () => false;
+                interactiveSwitch.IsChecked = false;
+                Check(!thumb.HasAnimatedProperties && thumb.X == 0,
+                    "Interactive Switch Toggle Off Must Skip Motion And Snap To X=0 When Reduced Motion Is Active");
+
+                interactiveSwitch.IsChecked = true;
+                Check(!thumb.HasAnimatedProperties && thumb.X == 12,
+                    "Interactive Switch Toggle On Must Skip Motion And Snap To X=12 When Reduced Motion Is Active");
+            }
+        }
+        finally
+        {
+            PresentationTheme.ClientAreaAnimationReader = originalAnimationReader;
+        }
     }
 
     private static void Render(FrameworkElement element, double width, double height, string? path)
