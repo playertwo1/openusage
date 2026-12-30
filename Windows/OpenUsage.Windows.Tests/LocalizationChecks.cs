@@ -161,7 +161,16 @@ public static class LocalizationChecks
             "Settings.Orientation.Hint",
             "Settings.AlwaysOnTop.Hint",
             "Settings.LockPosition.Hint",
-            "Settings.Companion.PairingQrA11y"
+            "Settings.Companion.PairingQrA11y",
+            "Settings.GlobalShortcut.Disabled",
+            "Settings.GlobalShortcut.DisabledA11y",
+            "Settings.GlobalShortcut.Recording",
+            "Settings.GlobalShortcut.RecordingA11y",
+            "Settings.GlobalShortcut.Disable",
+            "Settings.GlobalShortcut.DisableA11y",
+            "Settings.GlobalShortcut.Reset",
+            "Settings.GlobalShortcut.ResetA11y",
+            "Settings.GlobalShortcut.Invalid"
         })
         {
             var enValue = AppStrings.Get(key, enDisplay);
@@ -169,6 +178,14 @@ public static class LocalizationChecks
             Check(!string.IsNullOrWhiteSpace(enValue) && !string.IsNullOrWhiteSpace(ptValue) && enValue != ptValue,
                 $"{key} must have distinct non-empty en and pt-BR translations");
         }
+        Check(AppStrings.Format("Settings.GlobalShortcut.CurrentA11y", enDisplay, "Ctrl Shift K") == "Global Shortcut Ctrl Shift K",
+            "English global shortcut accessible label must format key combination");
+        Check(AppStrings.Format("Settings.GlobalShortcut.CurrentA11y", ptDisplay, "Ctrl Shift K") == "Atalho global Ctrl Shift K",
+            "Portuguese global shortcut accessible label must format key combination");
+        Check(AppStrings.Format("Settings.GlobalShortcut.Conflict", enDisplay, "Ctrl+Alt+U").Contains("Ctrl+Alt+U", StringComparison.Ordinal),
+            "English global shortcut conflict notice must include formatted shortcut");
+        Check(AppStrings.Format("Settings.GlobalShortcut.Conflict", ptDisplay, "Ctrl+Alt+U").Contains("Ctrl+Alt+U", StringComparison.Ordinal),
+            "Portuguese global shortcut conflict notice must include formatted shortcut");
         Check(AppStrings.Format("Settings.Companion.RevokeDeviceA11y", enDisplay, "Pixel 9") == "Revoke Pixel 9",
             "English paired-device Revoke accessible name must include device label");
         Check(AppStrings.Format("Settings.Companion.RevokeDeviceA11y", ptDisplay, "Pixel 9") == "Revogar Pixel 9",
@@ -197,8 +214,8 @@ public static class LocalizationChecks
         foreach (var key in new[]
         {
             "Settings.GlobalShortcut.Recording",
-            "Settings.GlobalShortcut.RecordingHint",
-            "Settings.GlobalShortcut.ModifierRequired",
+            "Settings.GlobalShortcut.RecordingA11y",
+            "Settings.GlobalShortcut.Invalid",
             "Settings.GlobalShortcut.Conflict",
             "Settings.CredentialExpiryAlerts",
             "Settings.CredentialExpiryAlerts.Hint",

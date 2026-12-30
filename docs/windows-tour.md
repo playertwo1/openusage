@@ -43,7 +43,7 @@ Settings is a short list in three groups.
 
 - **Appearance:** theme (System, Light or Dark), text size (100%, 110% or 125%) and optional soft transparency. Transparency affects the whole panel, without desktop blur, and is disabled in high contrast.
 - **Usage Display:** show usage as used or remaining, reset times as a countdown or a date and time, favorites only, and hide account names. Hiding names applies to Overview, the tray, the tray tooltip and notifications. Accounts still shows them so you can manage them.
-- **General:** launch at sign-in, low usage alerts (a notification when a limit passes 90%), the global shortcut Ctrl+Alt+U, and the mini widget options below. **Mini Widget Style** switches between the expanded panel and the provider icon notch.
+- **General:** launch at sign-in, low usage alerts (a notification when a limit passes 90%), the customizable global shortcut (defaults to Ctrl+Alt+U), and the mini widget options below. **Mini Widget Style** switches between the expanded panel and the provider icon notch.
 
 ### Mini widget
 

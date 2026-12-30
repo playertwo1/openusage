@@ -60,8 +60,8 @@ internal static partial class WindowsIntegration
     /// <summary>No entry means enabled; otherwise an odd first byte (03, 07) means the user disabled it.</summary>
     public static bool IsStartupApproved(byte[]? value) => value is not { Length: > 0 } || (value[0] & 1) == 0;
     internal static Action<string> ClipboardTextWriter { get; set; } = System.Windows.Clipboard.SetText;
-    internal static Func<IntPtr, int, uint, uint, bool> HotKeyRegistrar { get; set; } = RegisterHotKey;
-    internal static Func<IntPtr, int, bool> HotKeyUnregistrar { get; set; } = UnregisterHotKey;
+    internal static Func<IntPtr, int, uint, uint, bool> RegisterHotKeyHandler { get; set; } = RegisterHotKey;
+    internal static Func<IntPtr, int, bool> UnregisterHotKeyHandler { get; set; } = UnregisterHotKey;
 
     internal static bool TryCopyToClipboard(string text, string operation, out Exception? error)
     {

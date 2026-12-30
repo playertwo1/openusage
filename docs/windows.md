@@ -97,11 +97,11 @@ cancels its active refresh and discards late responses.
 
 ## Windows Integration And Storage
 
-Closing the window leaves the tray icon running. Click it or press **Ctrl+Alt+U** to toggle the panel.
+Closing the window leaves the tray icon running. Click it or press your global shortcut (defaults to **Ctrl+Alt+U**, customizable or disabled in **Settings → General**) to toggle the panel.
 Click the header's OpenUsage mark to hide only the panel. The executable, taskbar and
 desktop shortcut use the embedded OpenUsage icon. Use **Exit OpenUsage** to end the process.
-Right-click the icon and choose **Exit** to quit. If the shortcut is in use by another app, use the
-tray icon. **Settings → General → Launch At Sign-In** starts OpenUsage hidden in the tray when you
+Right-click the icon and choose **Exit** to quit. If the shortcut is in use by another app, open
+**Settings → General** to record a different shortcut or disable it, or use the tray icon. **Settings → General → Launch At Sign-In** starts OpenUsage hidden in the tray when you
 sign in to Windows. It shows as off when the entry is disabled in Windows Settings → Apps → Startup
 (or Task Manager), and turning it on clears that disabled state. Settings also controls low-usage alerts: one each time the 5h or weekly window falls to 50%, 40%, 30%, 20% and 10% remaining, with the weekly alert saying whether you are on pace to last the week. The alert appears as a bubble beside the mini widget (a tray notification if the widget is off) and disappears after eight seconds; click it to open the panel.
 

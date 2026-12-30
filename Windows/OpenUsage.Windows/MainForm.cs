@@ -46,10 +46,11 @@ public sealed class MainForm : Form
     private UpdateUiState updateUiState;
     private bool reauthenticating;
     private bool pendingTimerRestart;
+    private const int GlobalShortcutHotKeyId = 1;
     private bool exiting;
-    private bool hotkeyRegistered;
-    private bool hotkeyConflict;
-    private bool shortcutRecording;
+    private (uint Modifiers, uint Key)? registeredHotkey;
+    private bool hotkeyPaused;
+    private bool hotkeyRegistered => registeredHotkey is not null;
     private MiniWidgetForm? mini;
     private readonly bool background;
     private bool pendingRender;
@@ -73,8 +74,9 @@ public sealed class MainForm : Form
     internal ConcurrentDictionary<Guid, AccountStatus> Statuses => statuses;
     internal UpdateUiState UpdateUiState => updateUiState;
     internal ShellView Shell => shell;
-    internal bool HotkeyRegistered => hotkeyRegistered;
-    internal bool HotkeyConflict => hotkeyConflict;
+    internal bool IsGlobalShortcutRegistered => hotkeyRegistered;
+    internal bool IsGlobalShortcutConflict => store.State.Display.GlobalShortcutEnabled && !hotkeyPaused && !hotkeyRegistered;
+    internal string CurrentStatusText => statusText;
 
     public MainForm(
         AccountStore store,
@@ -129,7 +131,6 @@ public sealed class MainForm : Form
             var intervalChanged = store.State.Display.RefreshInterval != activeRefreshInterval
                 || CurrentEffectiveRefreshInterval() != activeEffectiveRefreshInterval;
             SyncGlobalShortcut();
-            statusText = IdleStatusText();
             SyncRefreshTimers();
             ApplyAppearance();
             if (intervalChanged) ScheduleLimitsCacheWrite();
@@ -137,8 +138,10 @@ public sealed class MainForm : Form
         };
         shell.ShortcutRecordingChanged += recording =>
         {
-            shortcutRecording = recording;
+            if (hotkeyPaused == recording) return;
+            hotkeyPaused = recording;
             SyncGlobalShortcut();
+            if (!recording) Render();
         };
         shell.CompanionChanged += SyncCompanion;
         shell.CompanionPairRequested = () => companionBridge.StartPairing();
@@ -750,26 +753,33 @@ public sealed class MainForm : Form
         if (Interlocked.Exchange(ref pendingThemeRefresh, 0) != 0)
             ApplySystemThemeRefresh();
     }
-    internal void SyncGlobalShortcut()
+    private void SyncGlobalShortcut()
     {
         if (IsDisposed || !IsHandleCreated) return;
-        if (hotkeyRegistered)
-        {
-            WindowsIntegration.HotKeyUnregistrar(Handle, 1);
-            hotkeyRegistered = false;
-        }
         var display = store.State.Display;
-        if (shortcutRecording || !display.GlobalShortcutEnabled
-            || !DisplayPreferences.IsValidGlobalShortcut(display.GlobalShortcutModifiers, display.GlobalShortcutKey))
+        var shouldRegister = !hotkeyPaused
+            && display.GlobalShortcutEnabled
+            && GlobalShortcut.IsValid(display.GlobalShortcutModifiers, display.GlobalShortcutKey);
+        if (shouldRegister && registeredHotkey == (display.GlobalShortcutModifiers, display.GlobalShortcutKey))
         {
-            hotkeyConflict = false;
+            shell.SetGlobalShortcutConflict(false);
+            statusText = IdleStatusText();
+            return;
         }
-        else
+        if (registeredHotkey is not null)
         {
-            hotkeyRegistered = WindowsIntegration.HotKeyRegistrar(Handle, 1, display.GlobalShortcutModifiers | 0x4000u, display.GlobalShortcutKey);
-            hotkeyConflict = !hotkeyRegistered;
+            WindowsIntegration.UnregisterHotKeyHandler(Handle, GlobalShortcutHotKeyId);
+            registeredHotkey = null;
         }
-        shell.SetShortcutConflict(hotkeyConflict);
+        if (shouldRegister && WindowsIntegration.RegisterHotKeyHandler(
+            Handle,
+            GlobalShortcutHotKeyId,
+            display.GlobalShortcutModifiers | GlobalShortcut.ModNoRepeat,
+            display.GlobalShortcutKey))
+        {
+            registeredHotkey = (display.GlobalShortcutModifiers, display.GlobalShortcutKey);
+        }
+        shell.SetGlobalShortcutConflict(IsGlobalShortcutConflict);
         statusText = IdleStatusText();
     }
     protected override void WndProc(ref Message m)
@@ -1196,7 +1206,7 @@ public sealed class MainForm : Form
             shell.SetUpdateState(next);
     }
 
-    private string IdleStatusText() => hotkeyConflict
+    private string IdleStatusText() => IsGlobalShortcutConflict
         ? AppStrings.Get("Status.ShortcutInUse", store.State.Display)
         : AppStrings.RefreshStatusText(store.State.Display, CurrentEffectiveRefreshInterval());
     private void ShowError(Exception error) => MessageBox.Show(this, AppLog.Friendly(error, store.State.Display), "OpenUsage", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -1214,7 +1224,11 @@ public sealed class MainForm : Form
             lifetime.Cancel(); timer.Stop(); timer.Dispose(); secondaryTimer.Stop(); secondaryTimer.Dispose();
             updateTimer.Stop(); updateTimer.Dispose();
             if (ownsUpdateService) updateService.Dispose();
-            if (hotkeyRegistered) WindowsIntegration.HotKeyUnregistrar(Handle, 1);
+            if (registeredHotkey is not null)
+            {
+                WindowsIntegration.UnregisterHotKeyHandler(Handle, GlobalShortcutHotKeyId);
+                registeredHotkey = null;
+            }
             mini?.Dispose();
             tray.Visible = false; tray.Dispose(); dynamicTrayIcon?.Dispose(); dynamicTrayIcon = null; trayMenu.Dispose(); lifetime.Dispose();
         }

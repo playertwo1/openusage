@@ -35,8 +35,8 @@ public sealed partial class ShellView
         var pageUnloaded = false;
         Action? pageSyncDisplayState = null;
         Action? pageSyncShortcutState = null;
-        Action? pageCancelShortcutRecording = null;
         Action? pageSyncUpdateState = null;
+        Action? pageStopShortcutRecording = null;
         syncSettingsDisplayState = null;
         syncSettingsShortcutState = null;
         syncSettingsUpdateState = null;
@@ -45,7 +45,6 @@ public sealed partial class ShellView
         {
             if (pageUnloaded) return;
             pageUnloaded = true;
-            pageCancelShortcutRecording?.Invoke();
             if (ReferenceEquals(unloadSettingsPage, unloadPage))
                 unloadSettingsPage = null;
             if (pageSyncDisplayState is not null && ReferenceEquals(syncSettingsDisplayState, pageSyncDisplayState))
@@ -54,6 +53,7 @@ public sealed partial class ShellView
                 syncSettingsShortcutState = null;
             if (pageSyncUpdateState is not null && ReferenceEquals(syncSettingsUpdateState, pageSyncUpdateState))
                 syncSettingsUpdateState = null;
+            pageStopShortcutRecording?.Invoke();
             pageCts.Cancel();
             pageCts.Dispose();
         };
@@ -63,7 +63,7 @@ public sealed partial class ShellView
         switch (currentSettingsTab)
         {
             case SettingsTab.General:
-                (pageSyncShortcutState, pageCancelShortcutRecording) = BuildGeneralSettingsTab(page, display);
+                (pageSyncShortcutState, pageStopShortcutRecording) = BuildGeneralSettingsTab(page, display);
                 syncSettingsShortcutState = pageSyncShortcutState;
                 break;
             case SettingsTab.Display:
@@ -122,7 +122,7 @@ public sealed partial class ShellView
         return frame;
     }
 
-    private (Action SyncShortcutState, Action CancelRecording) BuildGeneralSettingsTab(StackPanel page, DisplayPreferences display)
+    private (Action SyncShortcut, Action StopRecording) BuildGeneralSettingsTab(StackPanel page, DisplayPreferences display)
     {
         string S(string key) => AppStrings.Get(key, display);
         string F(string key, params object[] args) => AppStrings.Format(key, display, args);
@@ -171,56 +171,58 @@ public sealed partial class ShellView
             catch (Exception error) { HandleSettingsError("CredentialExpiryAlerts", error, "Settings"); }
         }));
 
-        var recording = false;
-        string? shortcutValidationError = null;
+        var isRecording = false;
+        string? invalidShortcutMessage = null;
         var shortcutControls = new StackPanel { Orientation = WpfOrientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         var recordButton = new WpfButton
         {
             VerticalAlignment = VerticalAlignment.Center,
-            Padding = new Thickness(8, 3, 8, 3),
-            Tag = "GlobalShortcutRecorder"
+            Padding = new Thickness(8, 4, 8, 4),
+            MinHeight = 28,
+            BorderThickness = new Thickness(1)
         };
         recordButton.SetResourceReference(StyleProperty, "QuietButton");
         var disableButton = Button(S("Settings.GlobalShortcut.Disable"), "QuietButton", () => { });
-        disableButton.Margin = new Thickness(6, 0, 0, 0);
+        disableButton.FontSize = 11;
         disableButton.Padding = new Thickness(8, 3, 8, 3);
+        disableButton.MinHeight = 26;
+        disableButton.Margin = new Thickness(6, 0, 0, 0);
         AutomationProperties.SetName(disableButton, S("Settings.GlobalShortcut.DisableA11y"));
+
         var resetButton = Button(S("Settings.GlobalShortcut.Reset"), "QuietButton", () => { });
-        resetButton.Margin = new Thickness(6, 0, 0, 0);
+        resetButton.FontSize = 11;
         resetButton.Padding = new Thickness(8, 3, 8, 3);
+        resetButton.MinHeight = 26;
+        resetButton.Margin = new Thickness(4, 0, 0, 0);
         AutomationProperties.SetName(resetButton, S("Settings.GlobalShortcut.ResetA11y"));
+
         shortcutControls.Children.Add(recordButton);
         shortcutControls.Children.Add(disableButton);
         shortcutControls.Children.Add(resetButton);
 
         var shortcutNotice = Text("", 11);
         shortcutNotice.TextWrapping = TextWrapping.Wrap;
-        shortcutNotice.Margin = new Thickness(0, 0, 0, 10);
+        shortcutNotice.SetResourceReference(TextBlock.ForegroundProperty, "Warning");
+        shortcutNotice.Margin = new Thickness(0, 0, 0, 8);
         shortcutNotice.Visibility = Visibility.Collapsed;
         AutomationProperties.SetLiveSetting(shortcutNotice, AutomationLiveSetting.Polite);
 
         void SyncShortcutUi()
         {
             var current = store.State.Display;
-            if (recording)
+            if (isRecording)
             {
                 var recordingLabel = Text(S("Settings.GlobalShortcut.Recording"), 11, FontWeights.Medium);
                 recordingLabel.SetResourceReference(TextBlock.ForegroundProperty, "Accent");
                 recordButton.Content = recordingLabel;
-                AutomationProperties.SetName(recordButton, S("Settings.GlobalShortcut.A11yRecording"));
+                recordButton.SetResourceReference(WpfButton.BackgroundProperty, "AccentSoft");
+                recordButton.SetResourceReference(WpfButton.BorderBrushProperty, "Accent");
+                AutomationProperties.SetName(recordButton, S("Settings.GlobalShortcut.RecordingA11y"));
             }
-            else if (!current.GlobalShortcutEnabled)
+            else if (current.GlobalShortcutEnabled)
             {
-                var disabledLabel = Text(S("Settings.GlobalShortcut.Disabled"), 11);
-                disabledLabel.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
-                recordButton.Content = disabledLabel;
-                AutomationProperties.SetName(recordButton, S("Settings.GlobalShortcut.A11yDisabled"));
-            }
-            else
-            {
-                var tokens = DisplayPreferences.GlobalShortcutTokens(current.GlobalShortcutModifiers, current.GlobalShortcutKey);
                 var caps = new StackPanel { Orientation = WpfOrientation.Horizontal };
-                foreach (var token in tokens)
+                foreach (var key in GlobalShortcut.FormatKeycaps(current.GlobalShortcutModifiers, current.GlobalShortcutKey))
                 {
                     var cap = new Border
                     {
@@ -228,35 +230,45 @@ public sealed partial class ShellView
                         Padding = new Thickness(6, 1, 6, 1),
                         Margin = new Thickness(caps.Children.Count == 0 ? 0 : 4, 0, 0, 0),
                         BorderThickness = new Thickness(0, 0, 0, 1),
-                        Child = Text(token, 11, FontWeights.Medium)
+                        Child = Text(key, 11, FontWeights.Medium)
                     };
                     cap.SetResourceReference(Border.BackgroundProperty, "Track");
                     cap.SetResourceReference(Border.BorderBrushProperty, "Border");
                     caps.Children.Add(cap);
                 }
                 recordButton.Content = caps;
-                AutomationProperties.SetName(recordButton, F("Settings.GlobalShortcut.A11yAssigned", string.Join(" ", tokens)));
+                recordButton.ClearValue(WpfButton.BackgroundProperty);
+                if (globalShortcutConflict)
+                    recordButton.SetResourceReference(WpfButton.BorderBrushProperty, "Warning");
+                else
+                    recordButton.SetResourceReference(WpfButton.BorderBrushProperty, "Border");
+                AutomationProperties.SetName(
+                    recordButton,
+                    F("Settings.GlobalShortcut.CurrentA11y", GlobalShortcut.FormatAccessible(current.GlobalShortcutModifiers, current.GlobalShortcutKey)));
+            }
+            else
+            {
+                var disabledLabel = Text(S("Settings.GlobalShortcut.Disabled"), 11, FontWeights.Medium);
+                disabledLabel.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+                recordButton.Content = disabledLabel;
+                recordButton.ClearValue(WpfButton.BackgroundProperty);
+                recordButton.SetResourceReference(WpfButton.BorderBrushProperty, "Border");
+                AutomationProperties.SetName(recordButton, S("Settings.GlobalShortcut.DisabledA11y"));
             }
 
             disableButton.IsEnabled = current.GlobalShortcutEnabled;
             resetButton.IsEnabled = !current.IsDefaultGlobalShortcut;
 
-            if (!string.IsNullOrEmpty(shortcutValidationError))
+            if (isRecording && invalidShortcutMessage is not null)
             {
-                shortcutNotice.Text = shortcutValidationError;
-                shortcutNotice.SetResourceReference(TextBlock.ForegroundProperty, "Warning");
+                shortcutNotice.Text = invalidShortcutMessage;
                 shortcutNotice.Visibility = Visibility.Visible;
             }
-            else if (shortcutConflict && !recording && current.GlobalShortcutEnabled)
+            else if (!isRecording && current.GlobalShortcutEnabled && globalShortcutConflict)
             {
-                shortcutNotice.Text = S("Settings.GlobalShortcut.Conflict");
-                shortcutNotice.SetResourceReference(TextBlock.ForegroundProperty, "Warning");
-                shortcutNotice.Visibility = Visibility.Visible;
-            }
-            else if (recording)
-            {
-                shortcutNotice.Text = S("Settings.GlobalShortcut.RecordingHint");
-                shortcutNotice.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+                shortcutNotice.Text = F(
+                    "Settings.GlobalShortcut.Conflict",
+                    GlobalShortcut.FormatDisplay(current.GlobalShortcutModifiers, current.GlobalShortcutKey));
                 shortcutNotice.Visibility = Visibility.Visible;
             }
             else
@@ -266,87 +278,75 @@ public sealed partial class ShellView
             }
         }
 
-        void SetRecording(bool next)
+        void StartRecording()
         {
-            if (recording == next) return;
-            recording = next;
-            if (!recording) shortcutValidationError = null;
-            ShortcutRecordingChanged?.Invoke(recording);
+            if (isRecording) return;
+            isRecording = true;
+            invalidShortcutMessage = null;
+            recordButton.Focus();
+            ShortcutRecordingChanged?.Invoke(true);
             SyncShortcutUi();
-            ContentChanged?.Invoke();
+        }
+
+        void StopRecording()
+        {
+            if (!isRecording) return;
+            isRecording = false;
+            invalidShortcutMessage = null;
+            ShortcutRecordingChanged?.Invoke(false);
+            SyncShortcutUi();
         }
 
         recordButton.Click += (_, _) =>
         {
-            shortcutValidationError = null;
-            if (recording) SetRecording(false);
-            else
-            {
-                SetRecording(true);
-                recordButton.Focus();
-            }
+            if (isRecording) StopRecording();
+            else StartRecording();
         };
-        recordButton.LostKeyboardFocus += (_, _) =>
-        {
-            if (recording) SetRecording(false);
-        };
+        recordButton.LostKeyboardFocus += (_, _) => StopRecording();
         recordButton.PreviewKeyDown += (_, e) =>
         {
-            if (!recording) return;
+            if (!isRecording) return;
+            var actualKey = e.Key == Key.System ? e.SystemKey : e.Key;
+            var modifiers = KeyboardModifiersReader();
+            if (actualKey == Key.Escape && modifiers == ModifierKeys.None)
+            {
+                e.Handled = true;
+                StopRecording();
+                return;
+            }
+            if (GlobalShortcut.IsModifierKey(actualKey))
+            {
+                e.Handled = true;
+                return;
+            }
             e.Handled = true;
-            var key = e.Key == Key.System ? e.SystemKey : e.Key;
-            if (key == Key.Escape)
+            if (!GlobalShortcut.TryFromWpfKey(actualKey, modifiers, out var win32Modifiers, out var win32Key))
             {
-                SetRecording(false);
-                return;
-            }
-            if (key is Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt
-                or Key.LeftShift or Key.RightShift or Key.LWin or Key.RWin)
-                return;
-
-            var mods = Keyboard.Modifiers;
-            uint winMods = 0;
-            if ((mods & ModifierKeys.Alt) != 0) winMods |= 0x0001u;
-            if ((mods & ModifierKeys.Control) != 0) winMods |= 0x0002u;
-            if ((mods & ModifierKeys.Shift) != 0) winMods |= 0x0004u;
-            if ((mods & ModifierKeys.Windows) != 0) winMods |= 0x0008u;
-            var vk = (uint)KeyInterop.VirtualKeyFromKey(key);
-
-            if (!DisplayPreferences.IsValidGlobalShortcut(winMods, vk))
-            {
-                shortcutValidationError = S("Settings.GlobalShortcut.ModifierRequired");
+                invalidShortcutMessage = S("Settings.GlobalShortcut.Invalid");
                 SyncShortcutUi();
-                ContentChanged?.Invoke();
                 return;
             }
-
-            shortcutValidationError = null;
-            recording = false;
-            ShortcutRecordingChanged?.Invoke(false);
+            invalidShortcutMessage = null;
             EditDisplay(d =>
             {
                 d.GlobalShortcutEnabled = true;
-                d.GlobalShortcutModifiers = winMods;
-                d.GlobalShortcutKey = vk;
+                d.GlobalShortcutModifiers = win32Modifiers;
+                d.GlobalShortcutKey = win32Key;
             });
-            SyncShortcutUi();
-            ContentChanged?.Invoke();
+            StopRecording();
         };
+
         disableButton.Click += (_, _) =>
         {
-            shortcutValidationError = null;
-            if (recording) SetRecording(false);
+            StopRecording();
             EditDisplay(d => d.GlobalShortcutEnabled = false);
             SyncShortcutUi();
-            ContentChanged?.Invoke();
         };
         resetButton.Click += (_, _) =>
         {
-            shortcutValidationError = null;
-            if (recording) SetRecording(false);
+            StopRecording();
             EditDisplay(d => d.ResetGlobalShortcut());
             SyncShortcutUi();
-            ContentChanged?.Invoke();
         };
 
         Row(general, S("Settings.GlobalShortcut"), S("Settings.GlobalShortcut.Hint"), shortcutControls);
@@ -364,7 +364,7 @@ public sealed partial class ShellView
         exit.Margin = new Thickness(6, 0, 0, 0);
         actions.Children.Add(exit);
         page.Children.Add(actions);
-        return (SyncShortcutUi, () => { if (recording) SetRecording(false); });
+        return (SyncShortcutUi, StopRecording);
     }
 
     private Action BuildDisplaySettingsTab(StackPanel page, DisplayPreferences display)

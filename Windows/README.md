@@ -31,7 +31,7 @@ uninstaller in Settings → Apps, and starts OpenUsage at sign-in. The portable 
 still runs without installing, but Windows may ask for confirmation at every sign-in when a downloaded
 portable copy launches at sign-in; use the installer to avoid that. Windows 10 or 11; no separate .NET installation needed.
 
-Ctrl+Alt+U opens the panel. Details: [Windows guide](../docs/windows.md) and [tour](../docs/windows-tour.md).
+Ctrl+Alt+U opens the panel by default (customizable or disabled in Settings). Details: [Windows guide](../docs/windows.md) and [tour](../docs/windows-tour.md).
 
 ## Build from source
 

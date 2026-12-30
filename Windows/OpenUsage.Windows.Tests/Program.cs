@@ -109,6 +109,64 @@ try
     }
     store.Edit(s => s.Display.RefreshInterval = RefreshInterval.FiveMinutes);
 
+    // Global shortcut preferences: defaults, validation, formatting, WPF key mapping, persistence, and legacy upgrade.
+    var defaultShortcut = new DisplayPreferences();
+    Check(defaultShortcut.GlobalShortcutEnabled
+        && defaultShortcut.GlobalShortcutModifiers == GlobalShortcut.DefaultModifiers
+        && defaultShortcut.GlobalShortcutKey == GlobalShortcut.DefaultKey
+        && defaultShortcut.IsDefaultGlobalShortcut
+        && defaultShortcut.IsValid,
+        "Global Shortcut Must Default To Enabled Ctrl+Alt+U");
+    Check(GlobalShortcut.FormatKeycaps(GlobalShortcut.DefaultModifiers, GlobalShortcut.DefaultKey).SequenceEqual(["Ctrl", "Alt", "U"]),
+        "Default Global Shortcut Keycaps Must Be Ctrl Alt U");
+    Check(GlobalShortcut.FormatDisplay(GlobalShortcut.ModControl | GlobalShortcut.ModShift, (uint)Keys.K) == "Ctrl+Shift+K",
+        "FormatDisplay Must Join Keycaps With Plus");
+    Check(GlobalShortcut.FormatAccessible(GlobalShortcut.ModWin, (uint)Keys.D5) == "Win 5",
+        "FormatAccessible Must Format Digit Keys Cleanly");
+    Check(GlobalShortcut.IsValid(GlobalShortcut.ModControl | GlobalShortcut.ModShift, (uint)Keys.F9),
+        "Modifier Plus Function Key Must Be Valid");
+    Check(!GlobalShortcut.IsValid(GlobalShortcut.ModShift, (uint)Keys.K), "Shift Plus Letter Must Be Rejected So Typing Is Not Captured");
+    Check(!GlobalShortcut.IsValid(0, (uint)Keys.U), "Bare Key Without Modifier Must Be Rejected");
+    Check(!GlobalShortcut.IsValid(0x100, (uint)Keys.U), "Unknown Modifier Bits Must Be Rejected");
+    Check(!GlobalShortcut.IsValid(GlobalShortcut.ModControl, (uint)Keys.ControlKey), "Modifier-Only Virtual Key Must Be Rejected");
+    Check(!GlobalShortcut.IsValid(GlobalShortcut.ModAlt, (uint)Keys.Menu), "Alt Virtual Key Must Be Rejected");
+    Check(!GlobalShortcut.IsValid(GlobalShortcut.ModControl, (uint)Keys.Escape), "Escape Must Be Rejected As Hotkey");
+    Check(!GlobalShortcut.IsValid(GlobalShortcut.ModAlt, (uint)Keys.Tab), "Tab Must Be Rejected As Hotkey");
+    Check(!GlobalShortcut.IsValid(GlobalShortcut.ModControl | GlobalShortcut.ModAlt, (uint)Keys.Delete), "Ctrl+Alt+Delete Must Be Rejected");
+    Check(!GlobalShortcut.IsValid(GlobalShortcut.ModAlt, (uint)Keys.F4), "Alt+F4 Must Be Rejected");
+    Check(!GlobalShortcut.IsValid(GlobalShortcut.ModWin, (uint)Keys.L), "Win+L Must Be Rejected");
+    Check(!new DisplayPreferences { GlobalShortcutEnabled = true, GlobalShortcutModifiers = 0, GlobalShortcutKey = (uint)Keys.U }.IsValid,
+        "DisplayPreferences Must Reject Enabled Shortcut Without Modifiers");
+    Check(!new DisplayPreferences { GlobalShortcutEnabled = true, GlobalShortcutModifiers = GlobalShortcut.ModControl, GlobalShortcutKey = (uint)Keys.ControlKey }.IsValid,
+        "DisplayPreferences Must Reject Enabled Modifier-Only Shortcut");
+    Check(new DisplayPreferences { GlobalShortcutEnabled = false, GlobalShortcutModifiers = 0, GlobalShortcutKey = 0 }.IsValid,
+        "DisplayPreferences Must Allow Disabled Shortcut Regardless Of Key Fields");
+    Check(GlobalShortcut.TryFromWpfKey(System.Windows.Input.Key.K, System.Windows.Input.ModifierKeys.Control | System.Windows.Input.ModifierKeys.Shift, out var wpfMods, out var wpfKey)
+        && wpfMods == (GlobalShortcut.ModControl | GlobalShortcut.ModShift) && wpfKey == (uint)Keys.K,
+        "TryFromWpfKey Must Convert Valid WPF Key And Modifiers");
+    Check(!GlobalShortcut.TryFromWpfKey(System.Windows.Input.Key.K, System.Windows.Input.ModifierKeys.None, out _, out _),
+        "TryFromWpfKey Must Reject Bare Key");
+    Check(!GlobalShortcut.TryFromWpfKey(System.Windows.Input.Key.F4, System.Windows.Input.ModifierKeys.Alt, out _, out _),
+        "TryFromWpfKey Must Reject Reserved Alt+F4");
+    store.Edit(s =>
+    {
+        s.Display.GlobalShortcutEnabled = true;
+        s.Display.GlobalShortcutModifiers = GlobalShortcut.ModControl | GlobalShortcut.ModShift;
+        s.Display.GlobalShortcutKey = (uint)Keys.K;
+    });
+    var reloadedShortcut = new AccountStore(directory).State.Display;
+    Check(reloadedShortcut.GlobalShortcutEnabled
+        && reloadedShortcut.GlobalShortcutModifiers == (GlobalShortcut.ModControl | GlobalShortcut.ModShift)
+        && reloadedShortcut.GlobalShortcutKey == (uint)Keys.K
+        && !reloadedShortcut.IsDefaultGlobalShortcut,
+        "Custom Global Shortcut Must Persist Across Restarts");
+    store.Edit(s => s.Display.GlobalShortcutEnabled = false);
+    Check(!new AccountStore(directory).State.Display.GlobalShortcutEnabled,
+        "Disabled Global Shortcut Must Persist Across Restarts");
+    store.Edit(s => s.Display.ResetGlobalShortcut());
+    Check(new AccountStore(directory).State.Display.IsDefaultGlobalShortcut,
+        "ResetGlobalShortcut Must Restore Default Ctrl+Alt+U Across Restarts");
+
     // Work schedule preferences: defaults, clamping, validation, and persistence.
     var sched = new DisplayPreferences();
     Check(!sched.WorkScheduleEnabled && sched.ExcludeWeekends && sched.WorkStartHour == 9 && sched.WorkEndHour == 17 && sched.IsValid,
@@ -454,7 +512,7 @@ try
     });
     File.WriteAllBytes(Path.Combine(directory, "accounts.dat"), ProtectedData.Protect(legacyWithDisplay, null, DataProtectionScope.CurrentUser));
     var upgradedDisplay = new AccountStore(directory);
-    Check(upgradedDisplay.State.Display.IsValid && upgradedDisplay.State.Display.RefreshInterval == RefreshInterval.Adaptive && upgradedDisplay.State.Display.Theme == ColorTheme.Dark, "Existing Account Files Without RefreshInterval Must Default To Adaptive");
+    Check(upgradedDisplay.State.Display.IsValid && upgradedDisplay.State.Display.RefreshInterval == RefreshInterval.Adaptive && upgradedDisplay.State.Display.Theme == ColorTheme.Dark && upgradedDisplay.State.Display.IsDefaultGlobalShortcut, "Existing Account Files Without RefreshInterval Or GlobalShortcut Must Acquire Defaults");
     var legacyWithFixedInterval = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
     {
         Schema = 1,
@@ -614,12 +672,12 @@ try
         var shortcutPrefs = new DisplayPreferences();
         Check(shortcutPrefs.GlobalShortcutEnabled && shortcutPrefs.IsDefaultGlobalShortcut && shortcutPrefs.IsValid,
             "Global Shortcut Must Default To Enabled Ctrl+Alt+U");
-        Check(DisplayPreferences.GlobalShortcutTokens(shortcutPrefs.GlobalShortcutModifiers, shortcutPrefs.GlobalShortcutKey).SequenceEqual(["Ctrl", "Alt", "U"]),
+        Check(GlobalShortcut.FormatKeycaps(shortcutPrefs.GlobalShortcutModifiers, shortcutPrefs.GlobalShortcutKey).SequenceEqual(["Ctrl", "Alt", "U"]),
             "Default Global Shortcut Tokens Must Be Ctrl, Alt, U");
-        Check(!DisplayPreferences.IsValidGlobalShortcut(0, 0x55), "Bare Key Without Modifier Must Be Rejected");
-        Check(!DisplayPreferences.IsValidGlobalShortcut(0x0002, 0x11), "Bare Modifier Key Must Be Rejected");
-        Check(DisplayPreferences.IsValidGlobalShortcut(0x0002 | 0x0004, 0x70)
-            && DisplayPreferences.GlobalShortcutTokens(0x0002 | 0x0004, 0x70).SequenceEqual(["Ctrl", "Shift", "F1"]),
+        Check(!GlobalShortcut.IsValid(0, 0x55), "Bare Key Without Modifier Must Be Rejected");
+        Check(!GlobalShortcut.IsValid(0x0002, 0x11), "Bare Modifier Key Must Be Rejected");
+        Check(GlobalShortcut.IsValid(0x0002 | 0x0004, 0x70)
+            && GlobalShortcut.FormatKeycaps(0x0002 | 0x0004, 0x70).SequenceEqual(["Ctrl", "Shift", "F1"]),
             "Ctrl+Shift+F1 Must Be Valid And Tokenized");
         store.Edit(s =>
         {
@@ -627,11 +685,11 @@ try
             s.Display.GlobalShortcutModifiers = 0x0002 | 0x0004;
             s.Display.GlobalShortcutKey = 0x4F; // O
         });
-        var reloadedShortcut = new AccountStore(directory).State.Display;
-        Check(reloadedShortcut.GlobalShortcutEnabled && reloadedShortcut.GlobalShortcutModifiers == (0x0002 | 0x0004) && reloadedShortcut.GlobalShortcutKey == 0x4F && !reloadedShortcut.IsDefaultGlobalShortcut,
+        var reloadedCustomShortcut = new AccountStore(directory).State.Display;
+        Check(reloadedCustomShortcut.GlobalShortcutEnabled && reloadedCustomShortcut.GlobalShortcutModifiers == (0x0002 | 0x0004) && reloadedCustomShortcut.GlobalShortcutKey == 0x4F && !reloadedCustomShortcut.IsDefaultGlobalShortcut,
             "Custom Global Shortcut Must Persist Across Restarts");
-        reloadedShortcut.ResetGlobalShortcut();
-        Check(reloadedShortcut.IsDefaultGlobalShortcut && reloadedShortcut.GlobalShortcutEnabled, "ResetGlobalShortcut Must Restore Default Ctrl+Alt+U");
+        reloadedCustomShortcut.ResetGlobalShortcut();
+        Check(reloadedCustomShortcut.IsDefaultGlobalShortcut && reloadedCustomShortcut.GlobalShortcutEnabled, "ResetGlobalShortcut Must Restore Default Ctrl+Alt+U");
         store.Edit(s => s.Display.ResetGlobalShortcut());
     }
 
