@@ -41,6 +41,20 @@ jobs:
       - name: Regression Checks
         shell: pwsh
         run: ./script/windows.ps1 test
+      - name: Render UI Screenshots
+        shell: pwsh
+        run: |
+          $outDir = Join-Path $PWD 'dist\screenshots'
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          $testExe = Join-Path $PWD 'Windows\OpenUsage.Windows.Tests\bin\Release\net10.0-windows10.0.19041.0\OpenUsage.Windows.Tests.exe'
+          & $testExe --render (Join-Path $outDir 'overview.png')
+          if ($LASTEXITCODE -ne 0) { throw "Screenshot render failed (Exit $LASTEXITCODE)." }
+          Get-ChildItem -Path $outDir -Filter '*.png'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: OpenUsage-Windows-Screenshots
+          path: dist/screenshots/*.png
+          if-no-files-found: error
       - name: Build Portable Application
         shell: pwsh
         run: ./script/windows.ps1 publish
