@@ -17,7 +17,7 @@ struct RefreshBackoff: Equatable {
             return RefreshBackoff(
                 failures: failures, retryAt: now + RefreshSetting.failureBackoffBase, providerAsked: false,
                 message: failure.message)
-        case .refused:
+        case .refused, .authExpired:
             return RefreshBackoff(
                 failures: failures + 1, retryAt: now + delay(failures: failures + 1), providerAsked: false,
                 message: failure.message)

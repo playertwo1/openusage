@@ -10,6 +10,7 @@ struct SettingsScreen: View {
     @AppStorage(PaceMilestone.underTenPercent.settingKey) private var underTenPercent = false
     @AppStorage(PaceMilestone.healthyToClose.settingKey) private var healthyToClose = false
     @AppStorage(PaceMilestone.closeToRunningOut.settingKey) private var closeToRunningOut = false
+    @AppStorage(CredentialExpiryNotification.settingKey) private var credentialExpiry = false
     @State private var launchAtLogin = LaunchAtLoginSetting()
     @State private var commandLineTool = CommandLineToolInstaller()
     @State private var notificationsDenied = false
@@ -64,7 +65,9 @@ struct SettingsScreen: View {
                 scrollPosition.scrollTo(edge: .top)
                 launchAtLogin.refreshStatus()
                 commandLineTool.refreshStatus()
-                if underTenPercent || healthyToClose || closeToRunningOut { checkNotificationPermission() }
+                if underTenPercent || healthyToClose || closeToRunningOut || credentialExpiry {
+                    checkNotificationPermission()
+                }
             }
         }
     }
@@ -86,6 +89,7 @@ struct SettingsScreen: View {
             notificationToggle("Under 10% Remaining", isOn: $underTenPercent)
             notificationToggle("Healthy Pace Changes", isOn: $healthyToClose)
             notificationToggle("Near-Limit Pace Changes", isOn: $closeToRunningOut)
+            notificationToggle("Credential Expiry", isOn: $credentialExpiry)
         } header: {
             Text("Notifications")
         } footer: {

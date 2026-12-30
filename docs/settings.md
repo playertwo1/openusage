@@ -26,7 +26,7 @@ survives relaunch.
 
 ## Notifications
 
-Three independent triggers, all off by default. Turning the first one on asks macOS for notification
+Four independent triggers, all off by default. Turning the first one on asks macOS for notification
 permission. While macOS has notifications off for OpenUsage, a footer under the switches says so and
 links to System Settings.
 
@@ -35,8 +35,9 @@ links to System Settings.
 | Under 10% Remaining | The first time a metric with a limit drops under 10% left in its period. |
 | Healthy Pace Changes | When a metric's pace worsens from on course to close to the limit. |
 | Near-Limit Pace Changes | When a metric's pace worsens from close to the limit to running out. |
+| Credential Expiry | Once per account when a refresh fails because sign-in expired, naming only the provider and clearing after a fresh fetch. |
 
-Each notification names the trigger, the provider, and the metric, and fires once per metric per reset window.
+Quota notifications name the trigger, the provider, and the metric, and fire once per metric per reset window. Credential expiry notifications name only the provider and are withdrawn automatically after recovery.
 
 ## Privacy
 

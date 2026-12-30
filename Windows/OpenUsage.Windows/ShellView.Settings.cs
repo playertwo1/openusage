@@ -165,6 +165,12 @@ public sealed partial class ShellView
             try { store.Edit(state => state.UnusedQuotaAlerts = value); }
             catch (Exception error) { HandleSettingsError("UnusedQuotaAlerts", error, "Settings"); }
         }));
+        Row(general, S("Settings.CredentialExpiryAlerts"), S("Settings.CredentialExpiryAlerts.Hint"), Toggle(S("Settings.CredentialExpiryAlerts"), store.State.CredentialExpiryAlerts, value =>
+        {
+            try { store.Edit(state => state.CredentialExpiryAlerts = value); }
+            catch (Exception error) { HandleSettingsError("CredentialExpiryAlerts", error, "Settings"); }
+        }));
+
         var isRecording = false;
         string? invalidShortcutMessage = null;
         var shortcutControls = new StackPanel { Orientation = WpfOrientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };

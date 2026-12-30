@@ -37,6 +37,7 @@ public sealed class UsageAlertTracker
 
     private readonly Dictionary<string, (int Level, DateTimeOffset? ResetAt, double Remaining)> notified = [];
     private readonly Dictionary<string, (UnusedQuotaStage Stage, DateTimeOffset ResetAt)> unusedQuotaNotified = [];
+    private readonly HashSet<Guid> credentialExpiryNotified = [];
 
     public static int[] Milestones(DisplayPreferences display)
     {
@@ -53,10 +54,33 @@ public sealed class UsageAlertTracker
         return milestones.Cast<int?>().FirstOrDefault(t => remaining <= t) ?? 100;
     }
 
+    public UsageAlert? EvaluateCredentialExpiry(AccountStore store, Account account)
+    {
+        if (!store.IsEnabled(account.Id) || !store.State.CredentialExpiryAlerts) return null;
+        if (!credentialExpiryNotified.Add(account.Id)) return null;
+        var display = store.State.Display;
+        var title = account.Kind.Name();
+        var body = AppStrings.Get(
+            account.Kind.UsesApiKey(account.Credential) ? "Alert.CredentialExpiryApiKeyBody" : "Alert.CredentialExpiryOAuthBody",
+            display);
+        return new UsageAlert(title, body, UsageAlertSeverity.Warning);
+    }
+
+    public void ForgetAccount(Guid accountId)
+    {
+        credentialExpiryNotified.Remove(accountId);
+        var prefix = $"{accountId:N}/";
+        foreach (var key in notified.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).ToArray())
+            notified.Remove(key);
+        foreach (var key in unusedQuotaNotified.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).ToArray())
+            unusedQuotaNotified.Remove(key);
+    }
+
     public List<UsageAlert> Evaluate(AccountStore store, Account account, UsageSnapshot snapshot, DateTimeOffset now)
     {
         var alerts = new List<UsageAlert>();
         if (!store.IsEnabled(account.Id)) return alerts;
+        credentialExpiryNotified.Remove(account.Id);
         var display = store.State.Display;
         foreach (var (metric, weekly) in new[]
         {

@@ -26,6 +26,7 @@ final class WidgetDataStore {
     private(set) var powerState: AdaptiveRefreshPolicy.PowerState
 
     private(set) var backoffs: [String: RefreshBackoff] = [:]
+    private(set) var authExpiredProviderIDs: Set<String> = []
 
     var refreshMode: RefreshMode {
         didSet {
@@ -153,6 +154,7 @@ final class WidgetDataStore {
         snapshots = next
         if removed { cache.save(next) }
         backoffs = backoffs.filter { ids.contains($0.key) }
+        authExpiredProviderIDs = authExpiredProviderIDs.intersection(ids)
     }
 
     func refreshAll(force: Bool = false) async {
@@ -252,6 +254,7 @@ final class WidgetDataStore {
         case .success(let refreshed): snapshot = refreshed
         }
         if backoffs[providerID] != nil { backoffs[providerID] = nil }
+        authExpiredProviderIDs.remove(providerID)
         snapshots[providerID] = snapshot
         cache.save(snapshots)
         AppLog.info(.refresh, "\(providerID) ok (\(durationMs)ms)")
@@ -300,6 +303,9 @@ final class WidgetDataStore {
     {
         let backoff = RefreshBackoff.after(failure, previous: backoffs[providerID], now: now())
         backoffs[providerID] = backoff
+        if failure.kind == .authExpired {
+            authExpiredProviderIDs.insert(providerID)
+        }
         let wait = Int(backoff.retryAt.timeIntervalSince(now()))
         AppLog.warn(.refresh, "\(providerID) failed: \(failure.message) Next try in \(wait)s.")
         onRefreshOutcome?(kind, .failed, force)
