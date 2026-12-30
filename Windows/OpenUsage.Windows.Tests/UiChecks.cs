@@ -2958,6 +2958,211 @@ public static class UiChecks
         btShell.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
         Check(contentChangedAfterUnload == 0 && btToggle.IsEnabled && btHint.Visibility == Visibility.Collapsed,
             "Unloading Settings Before BluetoothAvailabilityRequested Resolves Must Not Mutate Controls Or Fire ContentChanged");
+
+        CheckGlobalShortcutUi(directory, renderPath);
+    }
+
+    private sealed class TestPresentationSource : PresentationSource
+    {
+        protected override CompositionTarget GetCompositionTargetCore() => null!;
+        public override Visual RootVisual { get; set; } = null!;
+        public override bool IsDisposed => false;
+    }
+
+    private static void PressShortcutKey(UIElement target, System.Windows.Input.Key key)
+    {
+        var source = PresentationSource.FromVisual(target) ?? new TestPresentationSource { RootVisual = target };
+        var args = new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, source, 0, key)
+        {
+            RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent
+        };
+        target.RaiseEvent(args);
+    }
+
+    private static void CheckGlobalShortcutUi(string directory, string? renderPath)
+    {
+        // 1. Standalone ShellView interactive recorder: default keycaps, modifier-only, bare key rejection, Escape cancel,
+        //    custom recording, inline conflict notice, Disable, Reset, and leaving Settings while recording.
+        var shortcutDir = Path.Combine(directory, "global-shortcut-ui");
+        var shortcutStore = new AccountStore(shortcutDir);
+        shortcutStore.Edit(s => s.Display.Language = AppLanguage.En);
+        var recordingEvents = new List<bool>();
+        var currentModifiers = System.Windows.Input.ModifierKeys.None;
+        var shell = new ShellView(shortcutStore, false)
+        {
+            KeyboardModifiersReader = () => currentModifiers
+        };
+        shell.ShortcutRecordingChanged += recording => recordingEvents.Add(recording);
+        shell.Navigate("Settings", SettingsTab.General);
+        Render(shell, 440, 760, Variant(renderPath, "settings-global-shortcut"));
+
+        var display = shortcutStore.State.Display;
+        var recordButton = Descendants(shell).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == AppStrings.Format("Settings.GlobalShortcut.CurrentA11y", display, "Ctrl Alt U"));
+        var disableButton = Descendants(shell).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == AppStrings.Get("Settings.GlobalShortcut.DisableA11y", display));
+        var resetButton = Descendants(shell).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == AppStrings.Get("Settings.GlobalShortcut.ResetA11y", display));
+        Check(disableButton.IsEnabled && !resetButton.IsEnabled,
+            "Default Global Shortcut Must Enable Disable Button And Disable Reset Button");
+        Check(Descendants(recordButton).OfType<C.TextBlock>().Select(t => t.Text).SequenceEqual(["Ctrl", "Alt", "U"]),
+            "Default Global Shortcut Recorder Must Render Ctrl Alt U Keycaps");
+
+        // Click to record -> modifier-only ignored -> bare key rejected with inline notice -> Escape cancels.
+        Click(recordButton);
+        Check(recordingEvents.SequenceEqual([true]), "Clicking Recorder Button Must Emit ShortcutRecordingChanged(true)");
+        Check(AutomationProperties.GetName(recordButton) == AppStrings.Get("Settings.GlobalShortcut.RecordingA11y", display),
+            "Active Recorder Must Expose Recording Accessible Name");
+
+        currentModifiers = System.Windows.Input.ModifierKeys.Control;
+        PressShortcutKey(recordButton, System.Windows.Input.Key.LeftCtrl);
+        Check(recordingEvents.SequenceEqual([true]) && shortcutStore.State.Display.IsDefaultGlobalShortcut,
+            "Modifier-Only Key Press Must Stay In Recording Mode Without Mutating Shortcut");
+
+        currentModifiers = System.Windows.Input.ModifierKeys.None;
+        PressShortcutKey(recordButton, System.Windows.Input.Key.K);
+        Check(recordingEvents.SequenceEqual([true]) && shortcutStore.State.Display.IsDefaultGlobalShortcut,
+            "Bare Key Press Must Be Rejected While Recording");
+        Check(Descendants(shell).OfType<C.TextBlock>().Any(t => t.Visibility == Visibility.Visible && t.Text == AppStrings.Get("Settings.GlobalShortcut.Invalid", display)),
+            "Bare Key Press Must Display Inline Validation Notice");
+
+        PressShortcutKey(recordButton, System.Windows.Input.Key.Tab);
+        Check(recordingEvents.SequenceEqual([true]) && shortcutStore.State.Display.IsDefaultGlobalShortcut,
+            "Bare Tab Must Be Rejected While Recording");
+
+        PressShortcutKey(recordButton, System.Windows.Input.Key.Escape);
+        Check(recordingEvents.SequenceEqual([true, false]), "Bare Escape Must Cancel Recording And Emit ShortcutRecordingChanged(false)");
+        Check(shortcutStore.State.Display.IsDefaultGlobalShortcut, "Cancelling Recording Must Preserve Previous Shortcut");
+        Check(!Descendants(shell).OfType<C.TextBlock>().Any(t => t.Visibility == Visibility.Visible && t.Text == AppStrings.Get("Settings.GlobalShortcut.Invalid", display)),
+            "Cancelling Recording Must Clear Inline Validation Notice");
+
+        // Record Ctrl+Shift+K.
+        Click(recordButton);
+        currentModifiers = System.Windows.Input.ModifierKeys.Control | System.Windows.Input.ModifierKeys.Shift;
+        PressShortcutKey(recordButton, System.Windows.Input.Key.K);
+        Check(shortcutStore.State.Display.GlobalShortcutEnabled
+            && shortcutStore.State.Display.GlobalShortcutModifiers == (GlobalShortcut.ModControl | GlobalShortcut.ModShift)
+            && shortcutStore.State.Display.GlobalShortcutKey == (uint)Keys.K,
+            "Recording Ctrl+Shift+K Must Persist Custom Shortcut");
+        shell.UpdateLayout();
+        Check(Descendants(recordButton).OfType<C.TextBlock>().Select(t => t.Text).SequenceEqual(["Ctrl", "Shift", "K"]),
+            "Recorder Button Must Render Updated Ctrl Shift K Keycaps");
+        Check(resetButton.IsEnabled && disableButton.IsEnabled, "Custom Shortcut Must Enable Both Disable And Reset Buttons");
+
+        // Conflict notice appears when MainForm reports conflict, and clears when disabled.
+        shell.SetGlobalShortcutConflict(true);
+        var expectedConflict = AppStrings.Format("Settings.GlobalShortcut.Conflict", shortcutStore.State.Display, "Ctrl+Shift+K");
+        Check(Descendants(shell).OfType<C.TextBlock>().Any(t => t.Visibility == Visibility.Visible && t.Text == expectedConflict),
+            "Shortcut Conflict State Must Render Inline Warning With Current Combination");
+
+        Click(disableButton);
+        Check(!shortcutStore.State.Display.GlobalShortcutEnabled && !disableButton.IsEnabled && resetButton.IsEnabled,
+            "Clicking Disable Must Disable Global Shortcut And Update Button States");
+        Check(!Descendants(shell).OfType<C.TextBlock>().Any(t => t.Visibility == Visibility.Visible && t.Text == expectedConflict),
+            "Disabling Global Shortcut Must Hide Inline Conflict Warning");
+
+        Click(resetButton);
+        Check(shortcutStore.State.Display.IsDefaultGlobalShortcut && !resetButton.IsEnabled && disableButton.IsEnabled,
+            "Clicking Reset Must Restore Default Ctrl+Alt+U Shortcut");
+
+        // Leaving Settings while recording must cancel recording and restore the hotkey.
+        recordingEvents.Clear();
+        Click(recordButton);
+        Check(recordingEvents.SequenceEqual([true]), "Starting Second Recording Must Emit True");
+        shell.Navigate("Overview");
+        Check(recordingEvents.SequenceEqual([true, false]), "Navigating Away From Settings Must Cancel Recording And Emit False");
+
+        // 2. MainForm Win32 hotkey integration: initial registration, conflict status, recording pause/restore,
+        //    live re-registration on change, and disable mode without conflict status.
+        var originalRegister = WindowsIntegration.RegisterHotKeyHandler;
+        var originalUnregister = WindowsIntegration.UnregisterHotKeyHandler;
+        try
+        {
+            var registeredCalls = new List<(int Id, uint Modifiers, uint Key)>();
+            var unregisteredCalls = new List<int>();
+            var shouldSucceed = true;
+            WindowsIntegration.RegisterHotKeyHandler = (_, id, modifiers, key) =>
+            {
+                registeredCalls.Add((id, modifiers, key));
+                return shouldSucceed;
+            };
+            WindowsIntegration.UnregisterHotKeyHandler = (_, id) =>
+            {
+                unregisteredCalls.Add(id);
+                return true;
+            };
+
+            var formStore = new AccountStore(Path.Combine(directory, "global-shortcut-form"));
+            formStore.Edit(s => s.Display.Language = AppLanguage.En);
+            using var api = new Api();
+            using var form = new MainForm(formStore, api);
+            form.Show();
+            form.Shell.KeyboardModifiersReader = () => currentModifiers;
+            Check(form.IsGlobalShortcutRegistered && !form.IsGlobalShortcutConflict,
+                "MainForm Must Register Default Global Shortcut On Handle Creation");
+            Check(registeredCalls.Count == 1
+                && registeredCalls[0] == (1, GlobalShortcut.DefaultModifiers | GlobalShortcut.ModNoRepeat, GlobalShortcut.DefaultKey),
+                "Initial Registration Must Use Hotkey ID 1 With MOD_NOREPEAT And Ctrl+Alt+U");
+            Check(form.CurrentStatusText != AppStrings.Get("Status.ShortcutInUse", formStore.State.Display),
+                "Successful Registration Must Not Show ShortcutInUse Status");
+
+            // Open Settings -> start recording -> pauses hotkey without conflict -> Escape restores it.
+            form.Shell.Navigate("Settings", SettingsTab.General);
+            Render(form.Shell, 440, 760, null);
+            var formRecord = Descendants(form.Shell).OfType<C.Button>()
+                .Single(b => AutomationProperties.GetName(b) == AppStrings.Format("Settings.GlobalShortcut.CurrentA11y", formStore.State.Display, "Ctrl Alt U"));
+            var formDisable = Descendants(form.Shell).OfType<C.Button>()
+                .Single(b => AutomationProperties.GetName(b) == AppStrings.Get("Settings.GlobalShortcut.DisableA11y", formStore.State.Display));
+            var formReset = Descendants(form.Shell).OfType<C.Button>()
+                .Single(b => AutomationProperties.GetName(b) == AppStrings.Get("Settings.GlobalShortcut.ResetA11y", formStore.State.Display));
+
+            Click(formRecord);
+            Check(!form.IsGlobalShortcutRegistered && !form.IsGlobalShortcutConflict && unregisteredCalls.Count == 1,
+                "Recording Must Pause Active Hotkey Without Triggering Conflict Status");
+            currentModifiers = System.Windows.Input.ModifierKeys.None;
+            PressShortcutKey(formRecord, System.Windows.Input.Key.Escape);
+            Check(form.IsGlobalShortcutRegistered && registeredCalls.Count == 2
+                && registeredCalls[^1] == (1, GlobalShortcut.DefaultModifiers | GlobalShortcut.ModNoRepeat, GlobalShortcut.DefaultKey),
+                "Cancelling Recording Must Restore Previous Hotkey Registration");
+
+            // Record Ctrl+Shift+K with conflict -> sets ShortcutInUse status and inline Settings warning.
+            shouldSucceed = false;
+            Click(formRecord);
+            currentModifiers = System.Windows.Input.ModifierKeys.Control | System.Windows.Input.ModifierKeys.Shift;
+            PressShortcutKey(formRecord, System.Windows.Input.Key.K);
+            Check(!form.IsGlobalShortcutRegistered && form.IsGlobalShortcutConflict,
+                "Failed RegisterHotKey Must Flag Global Shortcut Conflict");
+            Check(registeredCalls[^1] == (1, GlobalShortcut.ModControl | GlobalShortcut.ModShift | GlobalShortcut.ModNoRepeat, (uint)Keys.K),
+                "Live Re-Registration Must Attempt New Shortcut With MOD_NOREPEAT");
+            Check(form.CurrentStatusText == AppStrings.Get("Status.ShortcutInUse", formStore.State.Display),
+                "Conflict Must Show Status.ShortcutInUse In Footer");
+            var formConflictText = AppStrings.Format("Settings.GlobalShortcut.Conflict", formStore.State.Display, "Ctrl+Shift+K");
+            Check(Descendants(form.Shell).OfType<C.TextBlock>().Any(t => t.Visibility == Visibility.Visible && t.Text == formConflictText),
+                "MainForm Conflict Must Propagate Inline Warning To Settings");
+
+            // Disabling clears conflict status and does not attempt registration.
+            var registerCountBeforeDisable = registeredCalls.Count;
+            Click(formDisable);
+            Check(!formStore.State.Display.GlobalShortcutEnabled
+                && !form.IsGlobalShortcutRegistered
+                && !form.IsGlobalShortcutConflict
+                && registeredCalls.Count == registerCountBeforeDisable,
+                "Disabling Global Shortcut Must Not Attempt Registration Or Show Conflict");
+            Check(form.CurrentStatusText != AppStrings.Get("Status.ShortcutInUse", formStore.State.Display),
+                "Disabled Global Shortcut Must Show Normal Refresh Status Instead Of ShortcutInUse");
+
+            // Resetting with registration succeeding re-registers default Ctrl+Alt+U.
+            shouldSucceed = true;
+            Click(formReset);
+            Check(form.IsGlobalShortcutRegistered && !form.IsGlobalShortcutConflict
+                && registeredCalls[^1] == (1, GlobalShortcut.DefaultModifiers | GlobalShortcut.ModNoRepeat, GlobalShortcut.DefaultKey),
+                "Resetting Global Shortcut Must Re-Register Default Ctrl+Alt+U");
+        }
+        finally
+        {
+            WindowsIntegration.RegisterHotKeyHandler = originalRegister;
+            WindowsIntegration.UnregisterHotKeyHandler = originalUnregister;
+        }
     }
 
     private static void CheckSwitchAndPaceAnimationGating(string directory)

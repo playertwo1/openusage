@@ -1,6 +1,8 @@
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
+using WpfButton = System.Windows.Controls.Button;
 using WpfCheckBox = System.Windows.Controls.CheckBox;
 using WpfComboBox = System.Windows.Controls.ComboBox;
 using WpfHorizontalAlignment = System.Windows.HorizontalAlignment;
@@ -32,8 +34,11 @@ public sealed partial class ShellView
         var pageToken = pageCts.Token;
         var pageUnloaded = false;
         Action? pageSyncDisplayState = null;
+        Action? pageSyncShortcutState = null;
         Action? pageSyncUpdateState = null;
+        Action? pageStopShortcutRecording = null;
         syncSettingsDisplayState = null;
+        syncSettingsShortcutState = null;
         syncSettingsUpdateState = null;
         Action? unloadPage = null;
         unloadPage = () =>
@@ -44,8 +49,11 @@ public sealed partial class ShellView
                 unloadSettingsPage = null;
             if (pageSyncDisplayState is not null && ReferenceEquals(syncSettingsDisplayState, pageSyncDisplayState))
                 syncSettingsDisplayState = null;
+            if (pageSyncShortcutState is not null && ReferenceEquals(syncSettingsShortcutState, pageSyncShortcutState))
+                syncSettingsShortcutState = null;
             if (pageSyncUpdateState is not null && ReferenceEquals(syncSettingsUpdateState, pageSyncUpdateState))
                 syncSettingsUpdateState = null;
+            pageStopShortcutRecording?.Invoke();
             pageCts.Cancel();
             pageCts.Dispose();
         };
@@ -55,7 +63,8 @@ public sealed partial class ShellView
         switch (currentSettingsTab)
         {
             case SettingsTab.General:
-                BuildGeneralSettingsTab(page, display);
+                (pageSyncShortcutState, pageStopShortcutRecording) = BuildGeneralSettingsTab(page, display);
+                syncSettingsShortcutState = pageSyncShortcutState;
                 break;
             case SettingsTab.Display:
                 pageSyncDisplayState = BuildDisplaySettingsTab(page, display);
@@ -113,9 +122,10 @@ public sealed partial class ShellView
         return frame;
     }
 
-    private void BuildGeneralSettingsTab(StackPanel page, DisplayPreferences display)
+    private (Action SyncShortcut, Action StopRecording) BuildGeneralSettingsTab(StackPanel page, DisplayPreferences display)
     {
         string S(string key) => AppStrings.Get(key, display);
+        string F(string key, params object[] args) => AppStrings.Format(key, display, args);
 
         var appearance = Group(page, S("Settings.Group.Appearance"));
         Row(appearance, S("Settings.SoftTransparency"), S("Settings.SoftTransparency.Hint"), Toggle(S("Settings.SoftTransparency"), display.SoftTransparency,
@@ -155,14 +165,187 @@ public sealed partial class ShellView
             try { store.Edit(state => state.UnusedQuotaAlerts = value); }
             catch (Exception error) { HandleSettingsError("UnusedQuotaAlerts", error, "Settings"); }
         }));
-        var shortcut = new StackPanel { Orientation = WpfOrientation.Horizontal };
-        foreach (var key in new[] { "Ctrl", "Alt", "U" })
+        var isRecording = false;
+        string? invalidShortcutMessage = null;
+        var shortcutControls = new StackPanel { Orientation = WpfOrientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var recordButton = new WpfButton
         {
-            var cap = new Border { CornerRadius = new CornerRadius(4), Padding = new Thickness(6, 1, 6, 1), Margin = new Thickness(shortcut.Children.Count == 0 ? 0 : 4, 0, 0, 0), BorderThickness = new Thickness(0, 0, 0, 1), Child = Text(key, 11, FontWeights.Medium) };
-            cap.SetResourceReference(Border.BackgroundProperty, "Track"); cap.SetResourceReference(Border.BorderBrushProperty, "Border"); shortcut.Children.Add(cap);
+            VerticalAlignment = VerticalAlignment.Center,
+            Padding = new Thickness(8, 4, 8, 4),
+            MinHeight = 28,
+            BorderThickness = new Thickness(1)
+        };
+        recordButton.SetResourceReference(StyleProperty, "QuietButton");
+        var disableButton = Button(S("Settings.GlobalShortcut.Disable"), "QuietButton", () => { });
+        disableButton.FontSize = 11;
+        disableButton.Padding = new Thickness(8, 3, 8, 3);
+        disableButton.MinHeight = 26;
+        disableButton.Margin = new Thickness(6, 0, 0, 0);
+        AutomationProperties.SetName(disableButton, S("Settings.GlobalShortcut.DisableA11y"));
+
+        var resetButton = Button(S("Settings.GlobalShortcut.Reset"), "QuietButton", () => { });
+        resetButton.FontSize = 11;
+        resetButton.Padding = new Thickness(8, 3, 8, 3);
+        resetButton.MinHeight = 26;
+        resetButton.Margin = new Thickness(4, 0, 0, 0);
+        AutomationProperties.SetName(resetButton, S("Settings.GlobalShortcut.ResetA11y"));
+
+        shortcutControls.Children.Add(recordButton);
+        shortcutControls.Children.Add(disableButton);
+        shortcutControls.Children.Add(resetButton);
+
+        var shortcutNotice = Text("", 11);
+        shortcutNotice.TextWrapping = TextWrapping.Wrap;
+        shortcutNotice.SetResourceReference(TextBlock.ForegroundProperty, "Warning");
+        shortcutNotice.Margin = new Thickness(0, 0, 0, 8);
+        shortcutNotice.Visibility = Visibility.Collapsed;
+        AutomationProperties.SetLiveSetting(shortcutNotice, AutomationLiveSetting.Polite);
+
+        void SyncShortcutUi()
+        {
+            var current = store.State.Display;
+            if (isRecording)
+            {
+                var recordingLabel = Text(S("Settings.GlobalShortcut.Recording"), 11, FontWeights.Medium);
+                recordingLabel.SetResourceReference(TextBlock.ForegroundProperty, "Accent");
+                recordButton.Content = recordingLabel;
+                recordButton.SetResourceReference(WpfButton.BackgroundProperty, "AccentSoft");
+                recordButton.SetResourceReference(WpfButton.BorderBrushProperty, "Accent");
+                AutomationProperties.SetName(recordButton, S("Settings.GlobalShortcut.RecordingA11y"));
+            }
+            else if (current.GlobalShortcutEnabled)
+            {
+                var caps = new StackPanel { Orientation = WpfOrientation.Horizontal };
+                foreach (var key in GlobalShortcut.FormatKeycaps(current.GlobalShortcutModifiers, current.GlobalShortcutKey))
+                {
+                    var cap = new Border
+                    {
+                        CornerRadius = new CornerRadius(4),
+                        Padding = new Thickness(6, 1, 6, 1),
+                        Margin = new Thickness(caps.Children.Count == 0 ? 0 : 4, 0, 0, 0),
+                        BorderThickness = new Thickness(0, 0, 0, 1),
+                        Child = Text(key, 11, FontWeights.Medium)
+                    };
+                    cap.SetResourceReference(Border.BackgroundProperty, "Track");
+                    cap.SetResourceReference(Border.BorderBrushProperty, "Border");
+                    caps.Children.Add(cap);
+                }
+                recordButton.Content = caps;
+                recordButton.ClearValue(WpfButton.BackgroundProperty);
+                if (globalShortcutConflict)
+                    recordButton.SetResourceReference(WpfButton.BorderBrushProperty, "Warning");
+                else
+                    recordButton.SetResourceReference(WpfButton.BorderBrushProperty, "Border");
+                AutomationProperties.SetName(
+                    recordButton,
+                    F("Settings.GlobalShortcut.CurrentA11y", GlobalShortcut.FormatAccessible(current.GlobalShortcutModifiers, current.GlobalShortcutKey)));
+            }
+            else
+            {
+                var disabledLabel = Text(S("Settings.GlobalShortcut.Disabled"), 11, FontWeights.Medium);
+                disabledLabel.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+                recordButton.Content = disabledLabel;
+                recordButton.ClearValue(WpfButton.BackgroundProperty);
+                recordButton.SetResourceReference(WpfButton.BorderBrushProperty, "Border");
+                AutomationProperties.SetName(recordButton, S("Settings.GlobalShortcut.DisabledA11y"));
+            }
+
+            disableButton.IsEnabled = current.GlobalShortcutEnabled;
+            resetButton.IsEnabled = !current.IsDefaultGlobalShortcut;
+
+            if (isRecording && invalidShortcutMessage is not null)
+            {
+                shortcutNotice.Text = invalidShortcutMessage;
+                shortcutNotice.Visibility = Visibility.Visible;
+            }
+            else if (!isRecording && current.GlobalShortcutEnabled && globalShortcutConflict)
+            {
+                shortcutNotice.Text = F(
+                    "Settings.GlobalShortcut.Conflict",
+                    GlobalShortcut.FormatDisplay(current.GlobalShortcutModifiers, current.GlobalShortcutKey));
+                shortcutNotice.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                shortcutNotice.Text = "";
+                shortcutNotice.Visibility = Visibility.Collapsed;
+            }
         }
-        AutomationProperties.SetName(shortcut, S("Settings.GlobalShortcut.A11y"));
-        Row(general, S("Settings.GlobalShortcut"), S("Settings.GlobalShortcut.Hint"), shortcut);
+
+        void StartRecording()
+        {
+            if (isRecording) return;
+            isRecording = true;
+            invalidShortcutMessage = null;
+            recordButton.Focus();
+            ShortcutRecordingChanged?.Invoke(true);
+            SyncShortcutUi();
+        }
+
+        void StopRecording()
+        {
+            if (!isRecording) return;
+            isRecording = false;
+            invalidShortcutMessage = null;
+            ShortcutRecordingChanged?.Invoke(false);
+            SyncShortcutUi();
+        }
+
+        recordButton.Click += (_, _) =>
+        {
+            if (isRecording) StopRecording();
+            else StartRecording();
+        };
+        recordButton.LostKeyboardFocus += (_, _) => StopRecording();
+        recordButton.PreviewKeyDown += (_, e) =>
+        {
+            if (!isRecording) return;
+            var actualKey = e.Key == Key.System ? e.SystemKey : e.Key;
+            var modifiers = KeyboardModifiersReader();
+            if (actualKey == Key.Escape && modifiers == ModifierKeys.None)
+            {
+                e.Handled = true;
+                StopRecording();
+                return;
+            }
+            if (GlobalShortcut.IsModifierKey(actualKey))
+            {
+                e.Handled = true;
+                return;
+            }
+            e.Handled = true;
+            if (!GlobalShortcut.TryFromWpfKey(actualKey, modifiers, out var win32Modifiers, out var win32Key))
+            {
+                invalidShortcutMessage = S("Settings.GlobalShortcut.Invalid");
+                SyncShortcutUi();
+                return;
+            }
+            invalidShortcutMessage = null;
+            EditDisplay(d =>
+            {
+                d.GlobalShortcutEnabled = true;
+                d.GlobalShortcutModifiers = win32Modifiers;
+                d.GlobalShortcutKey = win32Key;
+            });
+            StopRecording();
+        };
+
+        disableButton.Click += (_, _) =>
+        {
+            StopRecording();
+            EditDisplay(d => d.GlobalShortcutEnabled = false);
+            SyncShortcutUi();
+        };
+        resetButton.Click += (_, _) =>
+        {
+            StopRecording();
+            EditDisplay(d => d.ResetGlobalShortcut());
+            SyncShortcutUi();
+        };
+
+        Row(general, S("Settings.GlobalShortcut"), S("Settings.GlobalShortcut.Hint"), shortcutControls);
+        general.Children.Add(shortcutNotice);
+        SyncShortcutUi();
 
         var privacy = Text(S("Settings.Privacy"), 11);
         privacy.TextWrapping = TextWrapping.Wrap;
@@ -175,6 +358,7 @@ public sealed partial class ShellView
         exit.Margin = new Thickness(6, 0, 0, 0);
         actions.Children.Add(exit);
         page.Children.Add(actions);
+        return (SyncShortcutUi, StopRecording);
     }
 
     private Action BuildDisplaySettingsTab(StackPanel page, DisplayPreferences display)
