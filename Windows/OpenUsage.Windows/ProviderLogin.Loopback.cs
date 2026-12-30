@@ -60,8 +60,8 @@ internal sealed class LoopbackLogin : IDisposable
                 }
                 if (values.ContainsKey("error"))
                 {
-                    await ReplyAsync(stream, 400, "Loopback.AuthDenied", ct);
-                    throw new ProviderException("Authorization was denied in the browser.", messageKey: "Error.Login.BrowserDenied");
+                    await ReplyAsync(stream, 400, "Loopback.Denied", ct);
+                    throw ProviderException.Localized("Error.Login.BrowserDenied");
                 }
                 var code = ProviderLogin.ParseAuthorizationCode(uri.AbsoluteUri, state);
                 await ReplyAsync(stream, 200, "Loopback.Complete", ct);
@@ -73,15 +73,14 @@ internal sealed class LoopbackLogin : IDisposable
             }
         }
     }
-    internal static string BuildCallbackHtml(string messageKey, DisplayPreferences? display)
-    {
-        var lang = AppStrings.ResolveLanguage(display?.Language ?? AppLanguage.Auto);
-        var message = AppStrings.Get(messageKey, display);
-        return $"<!doctype html><html lang=\"{lang}\"><meta charset=\"utf-8\"><title>OpenUsage</title><p>{message}</p></html>";
-    }
     private async Task ReplyAsync(NetworkStream stream, int status, string messageKey, CancellationToken ct)
     {
-        var body = Encoding.UTF8.GetBytes(BuildCallbackHtml(messageKey, display));
+        var lang = AppStrings.ResolveLanguage(display?.Language ?? AppLanguage.Auto);
+        var message = AppStrings.Get(messageKey, display)
+            .Replace("&", "&amp;", StringComparison.Ordinal)
+            .Replace("<", "&lt;", StringComparison.Ordinal)
+            .Replace(">", "&gt;", StringComparison.Ordinal);
+        var body = Encoding.UTF8.GetBytes($"<!doctype html><html lang=\"{lang}\"><meta charset=\"utf-8\"><title>OpenUsage</title><p>{message}</p></html>");
         var header = Encoding.ASCII.GetBytes($"HTTP/1.1 {status} {(status == 200 ? "OK" : "Error")}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {body.Length}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n");
         try { await stream.WriteAsync(header, ct); await stream.WriteAsync(body, ct); }
         catch (IOException) { /* A closed browser tab does not discard an accepted code. */ }

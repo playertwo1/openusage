@@ -100,7 +100,7 @@ public sealed class MainForm : Form
         activeEffectiveRefreshInterval = CurrentEffectiveRefreshInterval();
         lastCacheAccountState = CaptureCacheAccountState();
         statusText = AppStrings.RefreshStatusText(store.State.Display, activeEffectiveRefreshInterval);
-        usage = new UsageService(api); login = new ProviderLogin(api, () => store.State.Display);
+        usage = new UsageService(api); login = new ProviderLogin(api);
         renderScheduler = new CoalescedRenderScheduler(Render);
         refreshCoordinator = new AccountRefreshCoordinator(store, usage, login, statuses, lifetime.Token, Notify, renderScheduler.RequestRender, clock: this.clock, onCacheWrite: WriteLimitsCache, effectiveRefreshInterval: CurrentEffectiveRefreshInterval, onAuthError: NotifyCredentialExpiry);
         resetClaims = new ResetClaimService(api, usage, login, store);

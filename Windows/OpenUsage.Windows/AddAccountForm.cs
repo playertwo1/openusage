@@ -24,7 +24,7 @@ internal sealed class AddAccountForm : Form
 
     public AddAccountForm(AccountStore store, Api api)
     {
-        this.store = store; this.api = api; login = new ProviderLogin(api, () => store.State.Display);
+        this.store = store; this.api = api; login = new ProviderLogin(api);
         var display = store.State.Display;
         string S(string key) => AppStrings.Get(key, display);
         Text = S("AddAccount.Title"); AutoScaleMode = AutoScaleMode.Dpi;
@@ -100,7 +100,7 @@ internal sealed class AddAccountForm : Form
                 var body = await UsageMappers.CapyBalanceBodyAsync(api, new Credential(trimmedKey), signingIn.Token);
                 capyName = CapyUsage.OrganizationName(body) ?? "Capy";
             }
-            var result = usesKey ? new LoginResult(capyName ?? kind.Name() + " Account", new Credential(trimmedKey)) : await login.SignInAsync(kind, (prompt, ct) => LoginPromptForm.PromptAsync(this, prompt, store.State.Display, ct), signingIn.Token);
+            var result = usesKey ? new LoginResult(capyName ?? kind.Name() + " Account", new Credential(trimmedKey)) : await login.SignInAsync(kind, (prompt, ct) => LoginPromptForm.PromptAsync(this, prompt, store.State.Display, ct), signingIn.Token, store.State.Display);
             signingIn.Token.ThrowIfCancellationRequested();
             var name = string.IsNullOrWhiteSpace(label.Text) ? result.Label : label.Text.Trim();
             store.Add(new Account(Guid.NewGuid(), kind, name, result.Credential));

@@ -41,7 +41,7 @@ public sealed class UsageService(Api api, Func<DateTimeOffset>? clock = null, Ti
     public async Task<UsageSnapshot> FetchAsync(ProviderKind kind, Credential credential, CancellationToken ct = default, bool force = false, Guid? accountId = null)
     {
         var token = credential.AccessToken;
-        if (string.IsNullOrWhiteSpace(token)) throw new ProviderException("Sign in to this account again.", requiresReauth: true, messageKey: "Error.Usage.SignInAgain");
+        if (string.IsNullOrWhiteSpace(token)) throw ProviderException.Localized("Error.Usage.SignInAgain");
         return kind switch
         {
             ProviderKind.Claude => await Claude(credential, force, ct, accountId),
@@ -63,7 +63,7 @@ public sealed class UsageService(Api api, Func<DateTimeOffset>? clock = null, Ti
             ProviderKind.OpenCode => await OpenCode(credential, ct, accountId),
             ProviderKind.OpenRouter => await OpenRouter(token, ct),
             ProviderKind.Zai => await Zai(credential, ct, accountId),
-            _ => throw new ProviderException("This provider is not supported.", messageKey: "Error.Usage.UnsupportedProvider")
+            _ => throw ProviderException.Localized("Error.Usage.UnsupportedProvider")
         };
     }
 
@@ -89,8 +89,8 @@ public sealed class UsageService(Api api, Func<DateTimeOffset>? clock = null, Ti
         {
             planCts?.Cancel();
             if (error.StatusCode == 403 && UsageMappers.OpenCodeErrorType(error.ResponseBody) == "EntitlementError")
-                throw new ProviderException("No OpenCode Go subscription on this account.", 403, messageKey: "Error.Usage.OpenCodeNoSubscription");
-            if (!console) throw new ProviderException("OpenCode rejected the API key. Replace it to keep your settings.", error.StatusCode, requiresReauth: true, messageKey: "Error.Usage.OpenCodeRejectedKey");
+                throw ProviderException.Localized("Error.Usage.OpenCodeNoSubscription", 403);
+            if (!console) throw ProviderException.Localized("Error.Usage.OpenCodeApiKeyRejected", error.StatusCode, requiresReauth: true);
             throw;
         }
         catch
@@ -268,7 +268,7 @@ public sealed class UsageService(Api api, Func<DateTimeOffset>? clock = null, Ti
     {
         var key = ClaudeKey(credential, accountId);
         if (claudeBackoff.TryGetValue(key, out var until) && until > Now())
-            throw new ProviderException("Claude is rate limiting this account. Waiting before trying again.", 429, until, messageKey: "Error.Usage.ClaudeRateLimited");
+            throw ProviderException.Localized("Error.Usage.ClaudeRateLimited", 429, until);
         try { return await request(); }
         catch (ProviderException error) when (error.StatusCode == 429)
         {
@@ -304,7 +304,7 @@ public sealed class UsageService(Api api, Func<DateTimeOffset>? clock = null, Ti
     {
         ProviderKind.Claude => api.GetAsync(ClaudeResetGrantsUrl, credential.AccessToken, ClaudeHeaders, ct),
         ProviderKind.Codex => api.GetAsync(CodexResetCreditsUrl, credential.AccessToken, CodexResetHeaders(credential), ct),
-        _ => throw new ProviderException("This provider has no resets.", messageKey: "Error.Usage.NoResets")
+        _ => throw ProviderException.Localized("Error.Usage.NoResets")
     };
 
     /// <summary>The live, unexpired resets of an account, read fresh (no cache) for the check before a claim.</summary>

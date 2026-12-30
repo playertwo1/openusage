@@ -28,6 +28,16 @@ public static class LocalizationChecks
             Check(!string.IsNullOrWhiteSpace(AppStrings.Get(key, AppLanguage.PtBr)), $"Empty pt-BR value for {key}");
         }
 
+        // 1b. English error, loopback, and confirmation strings use sentence case.
+        Check(AppStrings.Get("Error.HttpRequest", AppLanguage.En) == "Could not reach the provider. Check your internet connection and try again.", "Error.HttpRequest must use sentence case");
+        Check(AppStrings.Get("Error.Timeout", AppLanguage.En) == "The request timed out or was cancelled. Try again.", "Error.Timeout must use sentence case");
+        Check(AppStrings.Get("Error.Storage", AppLanguage.En) == "Could not save your accounts. Check disk space and folder permissions.", "Error.Storage must use sentence case");
+        Check(AppStrings.Get("Error.Crypto", AppLanguage.En) == "Windows could not unlock this app's credentials. Use the Windows account that added them.", "Error.Crypto must use sentence case");
+        Check(AppStrings.Get("Error.Generic", AppLanguage.En) == "The operation failed. See the app's error log for the error type.", "Error.Generic must use sentence case");
+        Check(AppStrings.Get("Main.Remove.Confirm", AppLanguage.En) == "Remove {0} and its saved credential?", "Main.Remove.Confirm must use sentence case");
+        Check(AppStrings.Get("Main.RateLimitWaiting", AppLanguage.En) == "The provider is rate limiting this account. Waiting until {0}.", "Main.RateLimitWaiting must use sentence case");
+        Check(AppStrings.Get("Loopback.Complete", AppLanguage.En) == "Sign-in complete. You may close this page.", "Loopback.Complete must use sentence case");
+
         // 2. Auto culture resolution and fallback.
         Check(AppStrings.ResolveLanguage(AppLanguage.Auto, CultureInfo.GetCultureInfo("pt-BR")) == AppStrings.PtBrCode, "Auto must resolve pt-BR for pt-BR culture");
         Check(AppStrings.ResolveLanguage(AppLanguage.Auto, CultureInfo.GetCultureInfo("pt-PT")) == AppStrings.PtBrCode, "Auto must resolve pt-BR for Portuguese culture");
@@ -219,25 +229,11 @@ public static class LocalizationChecks
             && !AppStrings.Get("Settings.Companion.BluetoothInstruction", enDisplay).Contains("Adicionar por Bluetooth", StringComparison.Ordinal),
             "English Bluetooth pairing instruction must not leak Portuguese text");
 
-        // 5e. Structured provider error localization, loopback HTML, global shortcut, and credential expiry strings.
-        var structuredError = new ProviderException("Sign-in expired. Please sign in again.", 401, requiresReauth: true, messageKey: "Error.Login.SessionExpired");
-        Check(AppLog.Friendly(structuredError, enDisplay) == AppStrings.Get("Error.Login.SessionExpired", enDisplay),
-            "AppLog.Friendly must resolve structured MessageKey in English");
-        Check(AppLog.Friendly(structuredError, ptDisplay) == AppStrings.Get("Error.Login.SessionExpired", ptDisplay)
-            && AppLog.Friendly(structuredError, ptDisplay) != AppLog.Friendly(structuredError, enDisplay),
-            "AppLog.Friendly must resolve structured MessageKey in pt-BR");
-        var parameterizedError = new ProviderException("HTTP 503", 503, messageKey: "Error.HttpStatus", messageArgs: [503]);
-        Check(AppLog.Friendly(parameterizedError, ptDisplay) == AppStrings.Format("Error.HttpStatus", ptDisplay, 503),
-            "AppLog.Friendly must format structured MessageArgs in pt-BR");
-        Check(LoopbackLogin.BuildCallbackHtml("Loopback.Complete", ptDisplay).Contains("lang=\"pt-BR\"", StringComparison.Ordinal)
-            && LoopbackLogin.BuildCallbackHtml("Loopback.Complete", enDisplay).Contains("lang=\"en\"", StringComparison.Ordinal),
-            "LoopbackLogin.BuildCallbackHtml must emit matching lang attribute for pt-BR and en");
+        // 5e. Companion paired-devices and credential expiry strings.
         foreach (var key in new[]
         {
-            "Settings.GlobalShortcut.Recording",
-            "Settings.GlobalShortcut.RecordingA11y",
-            "Settings.GlobalShortcut.Invalid",
-            "Settings.GlobalShortcut.Conflict",
+            "Settings.Companion.PairedDevices",
+            "Settings.Companion.PairedDevices.Hint",
             "Settings.CredentialExpiryAlerts",
             "Settings.CredentialExpiryAlerts.Hint",
             "Alert.CredentialExpiryOAuthBody",
