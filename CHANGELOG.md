@@ -38,6 +38,16 @@ shows only what each provider's API reports for the accounts you sign in to.
 - Notifications, menu-bar stars, keyboard shortcuts, Launch at Login, and the appearance settings.
 - The `openusage` command, which now prints what the app last fetched and nothing computed.
 
+## Windows v0.2.21
+
+### Changed
+- Companion settings update in place. Turning a channel on or off, or revoking one device, no longer
+  reloads the page or clears a pairing code you are still using.
+- Paired devices have their own card, with **Revoke** for all of them even when only Bluetooth is on.
+
+### Fixed
+- Revoking all devices also cancels any pending pairing code.
+
 ## Windows v0.2.20
 
 ### New

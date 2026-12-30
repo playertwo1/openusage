@@ -722,6 +722,32 @@ try
             "Transient Offline Error Must Retry And Succeed Without Setting Account Error");
     }
 
+    // Global shortcut preferences: defaults, validation, tokens, reset, and persistence.
+    {
+        var shortcutPrefs = new DisplayPreferences();
+        Check(shortcutPrefs.GlobalShortcutEnabled && shortcutPrefs.IsDefaultGlobalShortcut && shortcutPrefs.IsValid,
+            "Global Shortcut Must Default To Enabled Ctrl+Alt+U");
+        Check(GlobalShortcut.FormatKeycaps(shortcutPrefs.GlobalShortcutModifiers, shortcutPrefs.GlobalShortcutKey).SequenceEqual(["Ctrl", "Alt", "U"]),
+            "Default Global Shortcut Tokens Must Be Ctrl, Alt, U");
+        Check(!GlobalShortcut.IsValid(0, 0x55), "Bare Key Without Modifier Must Be Rejected");
+        Check(!GlobalShortcut.IsValid(0x0002, 0x11), "Bare Modifier Key Must Be Rejected");
+        Check(GlobalShortcut.IsValid(0x0002 | 0x0004, 0x70)
+            && GlobalShortcut.FormatKeycaps(0x0002 | 0x0004, 0x70).SequenceEqual(["Ctrl", "Shift", "F1"]),
+            "Ctrl+Shift+F1 Must Be Valid And Tokenized");
+        store.Edit(s =>
+        {
+            s.Display.GlobalShortcutEnabled = true;
+            s.Display.GlobalShortcutModifiers = 0x0002 | 0x0004;
+            s.Display.GlobalShortcutKey = 0x4F; // O
+        });
+        var reloadedCustomShortcut = new AccountStore(directory).State.Display;
+        Check(reloadedCustomShortcut.GlobalShortcutEnabled && reloadedCustomShortcut.GlobalShortcutModifiers == (0x0002 | 0x0004) && reloadedCustomShortcut.GlobalShortcutKey == 0x4F && !reloadedCustomShortcut.IsDefaultGlobalShortcut,
+            "Custom Global Shortcut Must Persist Across Restarts");
+        reloadedCustomShortcut.ResetGlobalShortcut();
+        Check(reloadedCustomShortcut.IsDefaultGlobalShortcut && reloadedCustomShortcut.GlobalShortcutEnabled, "ResetGlobalShortcut Must Restore Default Ctrl+Alt+U");
+        store.Edit(s => s.Display.ResetGlobalShortcut());
+    }
+
     UsageChecks.Run();
     CursorUnifiedChecks.Run();
     OpenCodeChecks.Run();
