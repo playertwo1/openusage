@@ -2044,7 +2044,7 @@ public static class UiChecks
             "Expanded Mini Normal And Missing Percentages Must Keep Foreground Brush And Normal Weight");
 
         var barFills = Descendants(expanded).OfType<C.Grid>()
-            .Where(g => g.Height == 4 && g.Children.Count >= 2)
+            .Where(g => g.Height == 5 && g.Children.Count >= 2)
             .Select(g => (C.Border)g.Children[1])
             .ToArray();
         Check(barFills.Count(b => ReferenceEquals(b.Background, expanded.TryFindResource("S5h"))) == 3
