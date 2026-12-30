@@ -125,6 +125,7 @@ try
         "FormatAccessible Must Format Digit Keys Cleanly");
     Check(GlobalShortcut.IsValid(GlobalShortcut.ModControl | GlobalShortcut.ModShift, (uint)Keys.F9),
         "Modifier Plus Function Key Must Be Valid");
+    Check(!GlobalShortcut.IsValid(GlobalShortcut.ModShift, (uint)Keys.K), "Shift Plus Letter Must Be Rejected So Typing Is Not Captured");
     Check(!GlobalShortcut.IsValid(0, (uint)Keys.U), "Bare Key Without Modifier Must Be Rejected");
     Check(!GlobalShortcut.IsValid(0x100, (uint)Keys.U), "Unknown Modifier Bits Must Be Rejected");
     Check(!GlobalShortcut.IsValid(GlobalShortcut.ModControl, (uint)Keys.ControlKey), "Modifier-Only Virtual Key Must Be Rejected");

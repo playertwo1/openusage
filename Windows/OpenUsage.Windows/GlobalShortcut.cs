@@ -21,6 +21,9 @@ public static class GlobalShortcut
 
     public static bool IsReservedCombination(uint modifiers, uint key)
     {
+        // A global Shift+letter or Shift+digit would swallow ordinary typing in every app.
+        if (modifiers == ModShift && (Keys)key is not (>= Keys.F1 and <= Keys.F24))
+            return true;
         if ((modifiers & (ModControl | ModAlt)) == (ModControl | ModAlt) && key == (uint)Keys.Delete)
             return true;
         if (modifiers == ModAlt && key == (uint)Keys.F4)

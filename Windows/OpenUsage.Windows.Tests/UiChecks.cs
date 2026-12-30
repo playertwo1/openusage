@@ -3044,6 +3044,7 @@ public static class UiChecks
             && shortcutStore.State.Display.GlobalShortcutModifiers == (GlobalShortcut.ModControl | GlobalShortcut.ModShift)
             && shortcutStore.State.Display.GlobalShortcutKey == (uint)Keys.K,
             "Recording Ctrl+Shift+K Must Persist Custom Shortcut");
+        shell.UpdateLayout();
         Check(Descendants(recordButton).OfType<C.TextBlock>().Select(t => t.Text).SequenceEqual(["Ctrl", "Shift", "K"]),
             "Recorder Button Must Render Updated Ctrl Shift K Keycaps");
         Check(resetButton.IsEnabled && disableButton.IsEnabled, "Custom Shortcut Must Enable Both Disable And Reset Buttons");
