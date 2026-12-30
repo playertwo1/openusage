@@ -33,19 +33,27 @@ public static partial class PresentationTheme
     private static readonly FontFamily DefaultFont = new("Segoe UI Variable, Segoe UI");
     private static readonly (string Key, string Hex)[] DarkColors =
     [
-        ("Background", "#000000"), ("Surface", "#000000"), ("Raised", "#141414"),
-        ("Foreground", "#F4F4F6"), ("Muted", "#A9ABB5"), ("Border", "#242424"),
+        ("Background", "#0B0C10"), ("Surface", "#101116"), ("Raised", "#181A22"),
+        ("Foreground", "#F4F5F8"), ("Muted", "#9FA4B2"), ("Border", "#2A2D38"),
+        ("MiniDivider", "#232630"), ("MiniRingTrack", "#2B2E3A"),
         ("Accent", "#9A78FF"), ("OnAccent", "#1B0A26"), ("AccentSoft", "#2A1E3B"), ("Warning", "#FF985A"),
-        ("Danger", "#FF453A"), ("Success", "#30D158"), ("Track", "#242424"),
-        ("S5h", "#9A78FF"), ("Swk", "#36D98B"), ("PaceTick", "#F4F4F6")
+        ("Danger", "#FF453A"), ("Success", "#30D158"), ("Track", "#262934"),
+        ("S5h", "#9A78FF"), ("Swk", "#36D98B"), ("PaceTick", "#F4F5F8"),
+        ("CalmRingClaude", "#E5A98F"), ("CalmRingCodex", "#82B8F8"),
+        ("CalmRingAntigravity", "#B39DF3"), ("CalmRingGrok", "#6ED6C9"),
+        ("CalmRingNeutral", "#CBD5E1"), ("CalmStatus", "#93C5FD")
     ];
     private static readonly (string Key, string Hex)[] LightColors =
     [
         ("Background", "#FCFCFD"), ("Surface", "#F2F2F5"), ("Raised", "#FFFFFF"),
         ("Foreground", "#202127"), ("Muted", "#64656D"), ("Border", "#E0E1E6"),
+        ("MiniDivider", "#E2E4EC"), ("MiniRingTrack", "#D8DCE6"),
         ("Accent", "#9B30D0"), ("OnAccent", "#FFFFFF"), ("AccentSoft", "#F3E8FB"), ("Warning", "#945700"),
         ("Danger", "#C73A33"), ("Success", "#1C7842"), ("Track", "#DDE0E5"),
-        ("S5h", "#9B30D0"), ("Swk", "#087F48"), ("PaceTick", "#202127")
+        ("S5h", "#9B30D0"), ("Swk", "#087F48"), ("PaceTick", "#202127"),
+        ("CalmRingClaude", "#C76B45"), ("CalmRingCodex", "#2E74C9"),
+        ("CalmRingAntigravity", "#6F4AD8"), ("CalmRingGrok", "#158F82"),
+        ("CalmRingNeutral", "#526072"), ("CalmStatus", "#2563EB")
     ];
     private static bool? cachedSystemDark;
 
@@ -137,8 +145,8 @@ public static partial class PresentationTheme
         if (mode == ThemeMode.HighContrast)
         {
             foreach (var key in new[] { "Background", "Surface", "Raised", "AccentSoft" }) resources[key] = SystemColors.WindowBrush;
-            foreach (var key in new[] { "Foreground", "Muted", "Border", "Track", "PaceTick" }) resources[key] = SystemColors.WindowTextBrush;
-            foreach (var key in new[] { "Accent", "Success", "Warning", "Danger", "S5h", "Swk" }) resources[key] = SystemColors.HighlightBrush;
+            foreach (var key in new[] { "Foreground", "Muted", "Border", "MiniDivider", "MiniRingTrack", "Track", "PaceTick" }) resources[key] = SystemColors.WindowTextBrush;
+            foreach (var key in new[] { "Accent", "Success", "Warning", "Danger", "S5h", "Swk", "CalmRingClaude", "CalmRingCodex", "CalmRingAntigravity", "CalmRingGrok", "CalmRingNeutral", "CalmStatus" }) resources[key] = SystemColors.HighlightBrush;
             resources["OnAccent"] = SystemColors.HighlightTextBrush;
         }
         else
@@ -282,7 +290,7 @@ public static partial class PresentationTheme
             <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
               <Border x:Name="chrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
                       BorderThickness="{TemplateBinding BorderThickness}"
-                      CornerRadius="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}, TargetNullValue=14, FallbackValue=14}"
+                      CornerRadius="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}, TargetNullValue=16, FallbackValue=16}"
                       Padding="{TemplateBinding Padding}">
                 <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                   VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />

@@ -10,7 +10,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets/OpenUsage.ico</ApplicationIcon>
     <AssemblyName>OpenUsage</AssemblyName>
-    <Version>0.2.21</Version>
+    <Version>0.2.22</Version>
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="Assets/OpenUsage.ico" LogicalName="OpenUsage.AppIcon.ico" />

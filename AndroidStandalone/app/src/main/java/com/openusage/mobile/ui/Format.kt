@@ -69,24 +69,31 @@ fun metricValue(metric: Metric): String {
     }
 }
 
-/** "renova em 2h 10min", "renova em 3d 4h". */
-fun resetText(
+/** "2h 10min", "3d 4h", or "agora". */
+fun resetSpanText(
     resetsAt: Long?,
     now: Long,
 ): String? {
     resetsAt ?: return null
     val minutes = ((resetsAt - now) / 60_000).coerceAtLeast(0)
-    if (minutes < 1) return "renova agora"
+    if (minutes < 1) return "agora"
     val days = minutes / 1440
     val hours = (minutes % 1440) / 60
     val mins = minutes % 60
-    val span =
-        when {
-            days > 0 -> "${days}d ${hours}h"
-            hours > 0 -> "${hours}h ${mins}min"
-            else -> "${mins}min"
-        }
-    return "renova em $span"
+    return when {
+        days > 0 -> "${days}d ${hours}h"
+        hours > 0 -> "${hours}h ${mins}min"
+        else -> "${mins}min"
+    }
+}
+
+/** "renova em 2h 10min", "renova em 3d 4h". */
+fun resetText(
+    resetsAt: Long?,
+    now: Long,
+): String? {
+    val span = resetSpanText(resetsAt, now) ?: return null
+    return if (span == "agora") "renova agora" else "renova em $span"
 }
 
 fun updatedText(

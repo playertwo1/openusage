@@ -6,6 +6,10 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.openusage.mobile.data.MobileThemeMode
 import com.openusage.mobile.ui.MainScreen
 import com.openusage.mobile.ui.MainViewModel
 import com.openusage.mobile.ui.MobileTheme
@@ -19,8 +23,27 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.BLACK),
         )
         super.onCreate(savedInstanceState)
+        val app = application as MobileApp
         setContent {
-            MobileTheme {
+            val themeMode by app.themePreference.mode.collectAsStateWithLifecycle()
+            LaunchedEffect(themeMode) {
+                val light = themeMode == MobileThemeMode.LIGHT
+                enableEdgeToEdge(
+                    statusBarStyle =
+                        if (light) {
+                            SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                        } else {
+                            SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                        },
+                    navigationBarStyle =
+                        if (light) {
+                            SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                        } else {
+                            SystemBarStyle.dark(android.graphics.Color.BLACK)
+                        },
+                )
+            }
+            MobileTheme(mode = themeMode) {
                 MainScreen(viewModel)
             }
         }

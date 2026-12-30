@@ -37,11 +37,11 @@ Its maximum height is the monitor's work area; excess content remains reachable 
 Settings → Appearance → Soft Transparency switches between slight whole-window transparency
 and an opaque panel. High contrast always uses an opaque panel. This effect does not blur the desktop.
 The expanded mini widget uses provider marks and names (numbered for multiple accounts of the same
-provider), with labelled 5h and Week rows, percentages and bars. Hover for account details.
+provider), with labelled 5h and Week rows, percentages, bars, and reset countdowns. Hover for account details and an inline refresh button.
 Dragging the widget within 32 logical pixels of a work-area edge attracts it to that edge with a
 6-pixel margin. Corners attract on both axes, and the saved position is restored per monitor.
 New preferences start with the expanded panel. Choose **Expanded panel** or **Provider icons** in
-Settings → General → Mini Widget Style. The compact pill shows one icon for each provider with
+Settings → General → Mini Widget Style. The compact pill shows one icon with a calm micro-ring (and account pips for multiple accounts) for each provider with
 visible usage. It attaches flush to the top or bottom edge horizontally and to a side edge vertically;
 corners attach on both edges while the pill stays fully visible. Click the pill to expand the mini;
 use the minus button or right-click menu to return to icons. The choice is saved.

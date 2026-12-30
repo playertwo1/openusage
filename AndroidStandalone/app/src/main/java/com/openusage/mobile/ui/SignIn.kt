@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -23,11 +24,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,54 +49,126 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.net.toUri
 import com.openusage.mobile.core.Provider
 import com.openusage.ui.CompanionTokens
-import com.openusage.ui.GroupItemDivider
-import com.openusage.ui.resolveProviderVisual
 import kotlinx.coroutines.delay
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProviderPicker(
     onPick: (Provider) -> Unit,
     onDismiss: () -> Unit,
+    connectedCounts: Map<Provider, Int> = emptyMap(),
 ) {
-    AlertDialog(
-        shape = RoundedCornerShape(CompanionTokens.GroupCornerRadius),
-        containerColor = CompanionTokens.SurfaceGrouped,
+    val palette = LocalMobilePalette.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        title = { Text("Adicionar conta") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                Provider.entries.forEachIndexed { index, provider ->
-                    if (index > 0) GroupItemDivider()
-                    Column(
+        sheetState = sheetState,
+        containerColor = palette.card,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Adicionar conta",
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 20.sp),
+                    color = palette.textPrimary,
+                )
+                Text(
+                    text = "Conecte quantas contas quiser. O login fica criptografado neste aparelho.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textSecondary,
+                )
+            }
+            Spacer(Modifier.height(2.dp))
+            Provider.entries.forEach { provider ->
+                val accent = palette.providerAccent(provider)
+                val connected = connectedCounts[provider] ?: 0
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = palette.cardRaised,
+                    border = BorderStroke(1.dp, palette.border),
+                    modifier =
                         Modifier
                             .fillMaxWidth()
                             .heightIn(min = CompanionTokens.MinTouchTarget)
-                            .clickable(role = Role.Button) { onPick(provider) }
-                            .padding(vertical = 12.dp),
+                            .clickable(role = Role.Button) { onPick(provider) },
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            provider.displayName,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = resolveProviderVisual(provider.name).accentColor,
+                        ProviderBadgeIcon(
+                            provider = provider,
+                            accent = accent,
+                            size = 40.dp,
+                            cornerRadius = 12.dp,
+                            iconPadding = 8.dp,
                         )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = provider.displayName,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp),
+                                    color = palette.textPrimary,
+                                )
+                                if (connected > 0) {
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = accent.copy(alpha = 0.16f),
+                                    ) {
+                                        Text(
+                                            text = "$connected ${if (connected == 1) "conta" else "contas"}",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold),
+                                            color = accent,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = signInHint(provider),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = palette.textSecondary,
+                            )
+                        }
                         Text(
-                            signInHint(provider),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = "›",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.textSecondary,
                         )
                     }
                 }
             }
-        },
-        confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
-    )
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Cancelar", color = palette.textSecondary)
+            }
+        }
+    }
 }
 
 /**
@@ -170,6 +247,7 @@ fun SignInDialog(
     openUrl: ((String) -> Unit)? = null,
     onUseBrowser: (() -> Unit)? = null,
 ) {
+    val palette = LocalMobilePalette.current
     val context = LocalContext.current
     val provider =
         when (state) {
@@ -181,8 +259,8 @@ fun SignInDialog(
         }
     val open: (String) -> Unit = openUrl ?: { openInBrowser(context, it, usesCustomTab(provider)) }
     AlertDialog(
-        shape = RoundedCornerShape(CompanionTokens.GroupCornerRadius),
-        containerColor = CompanionTokens.SurfaceGrouped,
+        shape = RoundedCornerShape(CompanionTokens.GroupCornerRadiusLarge),
+        containerColor = palette.card,
         onDismissRequest = onCancel,
         properties =
             DialogProperties(
@@ -190,7 +268,21 @@ fun SignInDialog(
                 dismissOnBackPress = state is SignInState.Failed,
                 dismissOnClickOutside = state is SignInState.Failed,
             ),
-        title = { Text("Entrar em ${provider.displayName}") },
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                ProviderBadgeIcon(
+                    provider = provider,
+                    accent = palette.providerAccent(provider),
+                    size = 32.dp,
+                    cornerRadius = 10.dp,
+                    iconPadding = 6.dp,
+                )
+                Text("Entrar em ${provider.displayName}", color = palette.textPrimary)
+            }
+        },
         text = {
             Column {
                 SignInContent(
@@ -302,6 +394,8 @@ private fun DeviceStep(
     context: Context,
     open: (String) -> Unit,
 ) {
+    val palette = LocalMobilePalette.current
+    val accent = palette.providerAccent(state.provider)
     var copiedTick by remember(state.userCode) { mutableIntStateOf(0) }
     var showCopied by remember(state.userCode) { mutableStateOf(false) }
     LaunchedEffect(state.userCode, copiedTick) {
@@ -318,14 +412,24 @@ private fun DeviceStep(
     }
 
     Text("Abra a página abaixo, entre na sua conta e digite este código:")
-    SelectionContainer {
-        Text(
-            state.userCode,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Bold,
-            fontSize = 28.sp,
-            modifier = Modifier.fillMaxWidth(),
-        )
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = palette.cardRaised,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.4f)),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        SelectionContainer {
+            Text(
+                text = state.userCode,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                fontSize = 26.sp,
+                letterSpacing = 2.sp,
+                textAlign = TextAlign.Center,
+                color = palette.textPrimary,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp, horizontal = 12.dp),
+            )
+        }
     }
     Button(
         onClick = {
@@ -342,7 +446,7 @@ private fun DeviceStep(
         Text(
             "Código copiado",
             style = MaterialTheme.typography.bodySmall,
-            color = CompanionTokens.ConnectedAccent,
+            color = palette.success,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         )
     }

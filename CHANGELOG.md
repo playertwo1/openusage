@@ -38,6 +38,22 @@ shows only what each provider's API reports for the accounts you sign in to.
 - Notifications, menu-bar stars, keyboard shortcuts, Launch at Login, and the appearance settings.
 - The `openusage` command, which now prints what the app last fetched and nothing computed.
 
+## Windows v0.2.22
+
+### Changed
+- **Mini Widget collapsed dock:** replaced red/yellow warning cues with calm per-provider pastel micro-rings and subtle multi-account pips, plus a calm ice-blue status ring for pending sign-in or refresh errors.
+- **Mini Widget expanded panel, hover flyout, and alerts:** elevated dark surfaces and radii, subtle cell dividers, reset countdowns on healthy cells, roomier flyout rows with concentric quota rings, an elevated weekly pace chart card, and an inline **Refresh** action in the flyout footer.
+
+## Android Mobile v0.1.16
+
+### New
+- **Appearance setting:** switch between **OLED**, **Grafite**, and **Claro** themes in Settings (persisted across launches).
+- **Dashboard overview and filters:** added a live summary strip (connected accounts, lowest quota, earliest reset) and provider filter pills with counts when multiple providers are added.
+
+### Changed
+- **Grouped multi-account cards:** accounts from the same provider share a single elevated grouped card with authentic provider marks, plan badges, visible reset countdowns while collapsed, pace-marked bars, and an upgraded weekly pace chart with projection and verdict pill.
+- **Provider sign-in picker:** upgraded to a Material 3 bottom sheet with provider icons and a highlighted device code card.
+
 ## Windows v0.2.21
 
 ### Changed

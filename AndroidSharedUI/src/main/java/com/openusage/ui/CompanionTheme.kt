@@ -22,7 +22,12 @@ object CompanionTokens {
     val CodexAccent = Color(0xFF79BAFF)
     val ClaudeAccent = Color(0xFFFFA889)
     val AntigravityAccent = Color(0xFFC2A8FD)
+    val GrokAccent = Color(0xFF2DD4BF)
     val NeutralProviderAccent = Color(0xFFD1D1D6)
+
+    val SurfaceCard = Color(0xFF141518)
+    val SurfaceRaised = Color(0xFF1D1F24)
+    val BorderSubtle = Color(0x18FFFFFF)
 
     val WarningAccent = Color(0xFFFFD274)
     val ConnectedAccent = Color(0xFF6BDA93)
@@ -32,6 +37,7 @@ object CompanionTokens {
 
     val ScreenHorizontalPadding = 20.dp
     val GroupCornerRadius = 13.dp
+    val GroupCornerRadiusLarge = 20.dp
     val MinTouchTarget = 48.dp
 }
 
@@ -46,6 +52,7 @@ fun resolveProviderVisual(providerId: String): ProviderVisual =
         "codex" -> ProviderVisual(providerId, "Codex", CompanionTokens.CodexAccent)
         "claude" -> ProviderVisual(providerId, "Claude", CompanionTokens.ClaudeAccent)
         "antigravity" -> ProviderVisual(providerId, "Antigravity", CompanionTokens.AntigravityAccent)
+        "grok" -> ProviderVisual(providerId, "Grok", CompanionTokens.GrokAccent)
         else ->
             ProviderVisual(
                 id = providerId,

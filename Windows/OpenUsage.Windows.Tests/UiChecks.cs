@@ -2044,7 +2044,7 @@ public static class UiChecks
             "Expanded Mini Normal And Missing Percentages Must Keep Foreground Brush And Normal Weight");
 
         var barFills = Descendants(expanded).OfType<C.Grid>()
-            .Where(g => g.Height == 4 && g.Children.Count >= 2)
+            .Where(g => g.Height == 5 && g.Children.Count >= 2)
             .Select(g => (C.Border)g.Children[1])
             .ToArray();
         Check(barFills.Count(b => ReferenceEquals(b.Background, expanded.TryFindResource("S5h"))) == 3
@@ -2150,6 +2150,12 @@ public static class UiChecks
         Check(dangerPillName.StartsWith("Expand Mini Widget") && dangerPillName.EndsWith(". Critical")
             && Equals(dangerPill.ToolTip, dangerPillName),
             "Critical Collapsed Mini Pill Must Keep Expand Prefix And Matching Critical Name And ToolTip");
+
+        var calmRings = Descendants(dangerPill).OfType<System.Windows.Shapes.Path>().Where(p => Equals(p.Tag, "CalmMicroRing")).ToArray();
+        Check(calmRings.Length == 2
+            && calmRings.All(p => !ReferenceEquals(p.Stroke, collapsed.TryFindResource("Danger"))
+                && !ReferenceEquals(p.Stroke, collapsed.TryFindResource("Warning"))),
+            "Collapsed Mini Pill Must Render Calm Provider Micro-Rings Without Alarm Danger Or Warning Brushes");
 
         collapsed.Resources["Danger"] = hcDanger;
         Check(ReferenceEquals(dangerPill.BorderBrush, collapsed.TryFindResource("Border"))
