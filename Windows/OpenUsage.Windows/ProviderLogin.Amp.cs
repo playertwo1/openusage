@@ -19,7 +19,7 @@ public sealed partial class ProviderLogin
         foreach (var candidate in new[] { AmpVerificationPage + "?user_code=" + Uri.EscapeDataString(userCode), start["verification_uri_complete"].Text(), start["verification_uri"].Text() })
             if (Uri.TryCreate(candidate, UriKind.Absolute, out var uri) && uri.Scheme == "https" && !string.IsNullOrEmpty(uri.Host)) { verification = uri.AbsoluteUri; break; }
         if (verification is null) throw Json.Invalid();
-        var data = await PollDeviceCodeAsync(start, AmpClient, AmpAuthenticateUrl, verification, "Amp Device Sign-In Was Denied.", prompt, ct, defaultExpirySeconds: 300);
+        var data = await PollDeviceCodeAsync(start, AmpClient, AmpAuthenticateUrl, verification, "Error.Login.AmpDeviceDenied", prompt, ct, defaultExpirySeconds: 300);
         var credential = Token(data);
         var balance = await AmpUsage.FetchBodyAsync(api, credential, ct);
         var userId = Jwt(credential.AccessToken)?["sub"].Text();
@@ -34,7 +34,7 @@ public sealed partial class ProviderLogin
             body: new { client_id = AmpClient, grant_type = "refresh_token", refresh_token = credential.RefreshToken }, ct: ct, allowOAuthError: true);
         if (string.IsNullOrEmpty(data["access_token"].Text()))
         {
-            if (data["error"].Text() is not null) throw new ProviderException("Your Sign-In Has Expired. Sign In Again.", requiresReauth: true);
+            if (data["error"].Text() is not null) throw ProviderException.Localized("Error.Login.SessionExpired", requiresReauth: true);
             throw Json.Invalid();
         }
         var token = Token(data, credential);

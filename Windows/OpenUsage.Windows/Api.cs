@@ -37,23 +37,23 @@ public sealed class Api : IDisposable
         {
             string? errorBody = null;
             try { errorBody = await response.Content.ReadAsStringAsync(ct); } catch (Exception ex) when (ex is HttpRequestException or IOException) { }
-            throw new ProviderException(response.StatusCode switch
+            var statusCode = (int)response.StatusCode;
+            throw response.StatusCode switch
             {
-                HttpStatusCode.Unauthorized => "Your Sign-In Has Expired. Sign In Again Or Update Your API Key To Keep Your Settings.",
-                HttpStatusCode.Forbidden => "The Provider Denied Access. Check The Account's Plan And Permissions.",
-                HttpStatusCode.TooManyRequests => "The Provider Is Rate Limiting Requests. Try Again Later.",
-                _ => $"The Provider Returned HTTP {(int)response.StatusCode}. Try Again Later."
-            }, (int)response.StatusCode, retryAfterDelay: RetryAfterDelay(response))
-            { ResponseBody = errorBody };
+                HttpStatusCode.Unauthorized => ProviderException.Localized("Error.Provider.Unauthorized", statusCode, retryAfterDelay: RetryAfterDelay(response), responseBody: errorBody),
+                HttpStatusCode.Forbidden => ProviderException.Localized("Error.Provider.Forbidden", statusCode, retryAfterDelay: RetryAfterDelay(response), responseBody: errorBody),
+                HttpStatusCode.TooManyRequests => ProviderException.Localized("Error.Provider.RateLimited", statusCode, retryAfterDelay: RetryAfterDelay(response), responseBody: errorBody),
+                _ => ProviderException.Localized("Error.Provider.HttpStatus", statusCode, retryAfterDelay: RetryAfterDelay(response), responseBody: errorBody, messageArgs: [statusCode])
+            };
         }
         try
         {
             var content = await response.Content.ReadAsStringAsync(ct);
             if (allowOAuthError && response.StatusCode == HttpStatusCode.Accepted && string.IsNullOrWhiteSpace(content)) return new JsonObject();
             return JsonNode.Parse(content)
-                ?? throw new ProviderException("The Provider Returned An Empty Response.", (int)response.StatusCode);
+                ?? throw ProviderException.Localized("Error.Provider.EmptyResponse", (int)response.StatusCode);
         }
-        catch (System.Text.Json.JsonException) { throw new ProviderException("The Provider Returned An Invalid Response.", (int)response.StatusCode); }
+        catch (System.Text.Json.JsonException) { throw ProviderException.Localized("Error.Provider.InvalidResponse", (int)response.StatusCode); }
     }
     private static readonly HashSet<string> TrustedHosts = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -77,13 +77,13 @@ public sealed class Api : IDisposable
     public static void ValidateCredentialUrl(string url)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
-            throw new ProviderException("Refusing to send credentials to an invalid URL.");
+            throw ProviderException.Localized("Error.Provider.InvalidUrl");
         var isHttps = uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
         var isLoopbackHttp = uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) && uri.IsLoopback;
         if (!isHttps && !isLoopbackHttp)
-            throw new ProviderException("Refusing to send credentials over an insecure URL.");
+            throw ProviderException.Localized("Error.Provider.InsecureUrl");
         if (!TrustedHosts.Contains(uri.Host))
-            throw new ProviderException("Refusing to send credentials to an untrusted host.");
+            throw ProviderException.Localized("Error.Provider.UntrustedHost");
     }
 
     private static TimeSpan? RetryAfterDelay(HttpResponseMessage response)
@@ -116,5 +116,5 @@ public static class Json
         }
         return DateTimeOffset.TryParse(node.Text(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var date) ? date : null;
     }
-    public static ProviderException Invalid() => new("The Provider Returned Incomplete Or Unrecognized Usage Data.");
+    public static ProviderException Invalid() => ProviderException.Localized("Error.Provider.InvalidData");
 }

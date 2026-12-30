@@ -72,7 +72,7 @@ public static partial class UsageMappers
             catch (ProviderException ex) when (ex.StatusCode == 503 && attempt < 2) { await Task.Delay(delay, ct); }
             catch (ProviderException ex) when (ex.StatusCode == 403)
             {
-                throw new ProviderException("Capy didn't allow this key to read the organization's usage. Use a key with access to the whole organization.", 403);
+                throw ProviderException.Localized("Error.Usage.CapyOrgKeyRequired", 403);
             }
         }
     }

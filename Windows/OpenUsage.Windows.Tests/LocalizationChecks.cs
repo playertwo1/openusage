@@ -28,6 +28,16 @@ public static class LocalizationChecks
             Check(!string.IsNullOrWhiteSpace(AppStrings.Get(key, AppLanguage.PtBr)), $"Empty pt-BR value for {key}");
         }
 
+        // 1b. English error, loopback, and confirmation strings use sentence case.
+        Check(AppStrings.Get("Error.HttpRequest", AppLanguage.En) == "Could not reach the provider. Check your internet connection and try again.", "Error.HttpRequest must use sentence case");
+        Check(AppStrings.Get("Error.Timeout", AppLanguage.En) == "The request timed out or was cancelled. Try again.", "Error.Timeout must use sentence case");
+        Check(AppStrings.Get("Error.Storage", AppLanguage.En) == "Could not save your accounts. Check disk space and folder permissions.", "Error.Storage must use sentence case");
+        Check(AppStrings.Get("Error.Crypto", AppLanguage.En) == "Windows could not unlock this app's credentials. Use the Windows account that added them.", "Error.Crypto must use sentence case");
+        Check(AppStrings.Get("Error.Generic", AppLanguage.En) == "The operation failed. See the app's error log for the error type.", "Error.Generic must use sentence case");
+        Check(AppStrings.Get("Main.Remove.Confirm", AppLanguage.En) == "Remove {0} and its saved credential?", "Main.Remove.Confirm must use sentence case");
+        Check(AppStrings.Get("Main.RateLimitWaiting", AppLanguage.En) == "The provider is rate limiting this account. Waiting until {0}.", "Main.RateLimitWaiting must use sentence case");
+        Check(AppStrings.Get("Loopback.Complete", AppLanguage.En) == "Sign-in complete. You may close this page.", "Loopback.Complete must use sentence case");
+
         // 2. Auto culture resolution and fallback.
         Check(AppStrings.ResolveLanguage(AppLanguage.Auto, CultureInfo.GetCultureInfo("pt-BR")) == AppStrings.PtBrCode, "Auto must resolve pt-BR for pt-BR culture");
         Check(AppStrings.ResolveLanguage(AppLanguage.Auto, CultureInfo.GetCultureInfo("pt-PT")) == AppStrings.PtBrCode, "Auto must resolve pt-BR for Portuguese culture");
