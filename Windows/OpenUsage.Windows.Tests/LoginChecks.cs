@@ -32,6 +32,7 @@ public static class LoginChecks
         BrowserSignInChecksAsync().GetAwaiter().GetResult();
         DevicePollingChecksAsync().GetAwaiter().GetResult();
         CallbackChecksAsync().GetAwaiter().GetResult();
+        LocalizedErrorAndPromptChecksAsync().GetAwaiter().GetResult();
     }
 
     private static async Task BrowserSignInChecksAsync()
@@ -54,6 +55,7 @@ public static class LoginChecks
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             var login = await new ProviderLogin(api).SignInAsync(ProviderKind.Claude, (value, _) =>
             {
+                Check(value.MessageKey == "LoginPrompt.BrowserMessage", "Claude browser login prompt must set MessageKey");
                 claudeAuthorizeUrl = value.Url;
                 var query = ProviderLogin.Query(new Uri(value.Url!).Query);
                 return Task.FromResult<string?>("fake-code#" + query["state"]);
@@ -184,16 +186,20 @@ public static class LoginChecks
             }
             catch (ProviderException error)
             {
-                Check(error.Message == "Device Sign-In Expired. Please Try Again.", "expired_token message mismatch: " + error.Message);
+                Check(error.MessageKey == "Error.Login.DeviceExpired", "expired_token message key mismatch: " + error.MessageKey);
+                Check(AppLog.Friendly(error, new DisplayPreferences { Language = AppLanguage.En }) == "Device sign-in expired. Please try again.",
+                    "expired_token English message mismatch: " + error.Message);
+                Check(AppLog.Friendly(error, new DisplayPreferences { Language = AppLanguage.PtBr }) == "O login do dispositivo expirou. Tente novamente.",
+                    "expired_token Portuguese message mismatch");
             }
         }
 
         // Provider-specific access_denied messages for Copilot, OpenCode, and Amp.
-        foreach (var (kind, startPath, expectedDenied) in new[]
+        foreach (var (kind, startPath, expectedDeniedKey) in new[]
         {
-            (ProviderKind.Copilot, "/login/device/code", "Device Sign-In Was Denied."),
-            (ProviderKind.OpenCode, "/console/auth/device/code", "OpenCode Device Sign-In Was Denied."),
-            (ProviderKind.Amp, "/user_management/authorize/device", "Amp Device Sign-In Was Denied.")
+            (ProviderKind.Copilot, "/login/device/code", "Error.Login.DeviceDenied"),
+            (ProviderKind.OpenCode, "/console/auth/device/code", "Error.Login.OpenCodeDeviceDenied"),
+            (ProviderKind.Amp, "/user_management/authorize/device", "Error.Login.AmpDeviceDenied")
         })
         {
             using var deniedApi = new Api(new ReplyHandler(request =>
@@ -211,7 +217,11 @@ public static class LoginChecks
             }
             catch (ProviderException error)
             {
-                Check(error.Message == expectedDenied, $"{kind} access_denied message mismatch: {error.Message}");
+                Check(error.MessageKey == expectedDeniedKey, $"{kind} access_denied message key mismatch: {error.MessageKey}");
+                var enText = AppLog.Friendly(error, new DisplayPreferences { Language = AppLanguage.En });
+                var ptText = AppLog.Friendly(error, new DisplayPreferences { Language = AppLanguage.PtBr });
+                Check(enText == AppStrings.Get(expectedDeniedKey, AppLanguage.En) && ptText == AppStrings.Get(expectedDeniedKey, AppLanguage.PtBr) && enText != ptText,
+                    $"{kind} access_denied must localize in en and pt-BR");
             }
         }
 
@@ -249,7 +259,7 @@ public static class LoginChecks
             }
             catch (ProviderException error)
             {
-                Check(error.Message == "Amp Device Sign-In Was Denied.", "Amp missing expires_in must default to 300 and proceed to polling");
+                Check(error.MessageKey == "Error.Login.AmpDeviceDenied", "Amp missing expires_in must default to 300 and proceed to polling");
             }
         }
     }
@@ -382,17 +392,154 @@ public static class LoginChecks
 
     private static async Task CallbackChecksAsync()
     {
+        var enDisplay = new DisplayPreferences { Language = AppLanguage.En };
+        var ptDisplay = new DisplayPreferences { Language = AppLanguage.PtBr };
+
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        using var callback = new LoopbackLogin("expected-state");
+        using var callback = new LoopbackLogin("expected-state", display: enDisplay);
         var pending = callback.WaitForCodeAsync(timeout.Token);
         var port = new Uri(callback.RedirectUri).Port;
         var rejected = await RequestAsync(port, "/callback?code=stolen&state=wrong", timeout.Token);
-        Check(rejected.StartsWith("HTTP/1.1 400") && !pending.IsCompleted, "callback rejects mismatched state");
+        Check(rejected.StartsWith("HTTP/1.1 400") && rejected.Contains("<html lang=\"en\">", StringComparison.Ordinal)
+            && rejected.Contains("Sign-in state did not match.", StringComparison.Ordinal) && !pending.IsCompleted,
+            "callback rejects mismatched state in English");
         var wrongPath = await RequestAsync(port, "/other?code=value&state=expected-state", timeout.Token);
-        Check(wrongPath.StartsWith("HTTP/1.1 404") && !pending.IsCompleted, "callback rejects other paths");
+        Check(wrongPath.StartsWith("HTTP/1.1 404") && wrongPath.Contains("<html lang=\"en\">", StringComparison.Ordinal)
+            && wrongPath.Contains("Callback not found.", StringComparison.Ordinal) && !pending.IsCompleted,
+            "callback rejects other paths in English");
         var accepted = await RequestAsync(port, "/callback?code=accepted%2Bcode&state=expected-state", timeout.Token);
-        Check(accepted.StartsWith("HTTP/1.1 200") && !accepted.Contains("Location:"), "callback fixed completion page");
+        Check(accepted.StartsWith("HTTP/1.1 200") && !accepted.Contains("Location:")
+            && accepted.Contains("Cache-Control: no-store", StringComparison.Ordinal)
+            && accepted.Contains("<html lang=\"en\">", StringComparison.Ordinal)
+            && accepted.Contains("Sign-in complete. You may close this page.", StringComparison.Ordinal),
+            "callback fixed completion page in English");
         Check(await pending == "accepted+code", "callback accepts fragmented request");
+
+        // Portuguese callback renders pt-BR HTML lang attribute and localized messages.
+        using (var ptCallback = new LoopbackLogin("pt-state", display: ptDisplay))
+        {
+            var ptPending = ptCallback.WaitForCodeAsync(timeout.Token);
+            var ptPort = new Uri(ptCallback.RedirectUri).Port;
+            var ptWrongState = await RequestAsync(ptPort, "/callback?code=x&state=bad", timeout.Token);
+            Check(ptWrongState.StartsWith("HTTP/1.1 400")
+                && ptWrongState.Contains("<html lang=\"pt-BR\">", StringComparison.Ordinal)
+                && ptWrongState.Contains("O estado do login não corresponde.", StringComparison.Ordinal)
+                && !ptPending.IsCompleted,
+                "Portuguese callback rejects mismatched state with pt-BR HTML");
+            var ptAccepted = await RequestAsync(ptPort, "/callback?code=ok&state=pt-state", timeout.Token);
+            Check(ptAccepted.StartsWith("HTTP/1.1 200")
+                && ptAccepted.Contains("Cache-Control: no-store", StringComparison.Ordinal)
+                && ptAccepted.Contains("<html lang=\"pt-BR\">", StringComparison.Ordinal)
+                && ptAccepted.Contains("Login concluído. Você pode fechar esta página.", StringComparison.Ordinal),
+                "Portuguese callback completion page must localize in pt-BR");
+            Check(await ptPending == "ok", "Portuguese callback returns accepted code");
+        }
+
+        // Denied authorization callback localizes HTML and throws Error.Login.BrowserDenied.
+        using (var deniedCallback = new LoopbackLogin("deny-state", display: ptDisplay))
+        {
+            var deniedPending = deniedCallback.WaitForCodeAsync(timeout.Token);
+            var deniedPort = new Uri(deniedCallback.RedirectUri).Port;
+            var deniedResponse = await RequestAsync(deniedPort, "/callback?error=access_denied&state=deny-state", timeout.Token);
+            Check(deniedResponse.StartsWith("HTTP/1.1 400")
+                && deniedResponse.Contains("<html lang=\"pt-BR\">", StringComparison.Ordinal)
+                && deniedResponse.Contains("A autorização foi negada.", StringComparison.Ordinal),
+                "Denied callback must render Portuguese denial message");
+            try
+            {
+                await deniedPending;
+                Check(false, "Denied callback must throw ProviderException");
+            }
+            catch (ProviderException error)
+            {
+                Check(error.MessageKey == "Error.Login.BrowserDenied", "Denied callback must set Error.Login.BrowserDenied key");
+                Check(AppLog.Friendly(error, ptDisplay) == "A autorização foi negada no navegador.", "Denied callback error must localize in pt-BR");
+            }
+        }
+    }
+
+    private static async Task LocalizedErrorAndPromptChecksAsync()
+    {
+        var enDisplay = new DisplayPreferences { Language = AppLanguage.En };
+        var ptDisplay = new DisplayPreferences { Language = AppLanguage.PtBr };
+
+        // Full dictionary key parity between English and Portuguese.
+        var missingInPt = AppStrings.EnglishKeys.Except(AppStrings.PortugueseKeys, StringComparer.Ordinal).ToArray();
+        var extraInPt = AppStrings.PortugueseKeys.Except(AppStrings.EnglishKeys, StringComparer.Ordinal).ToArray();
+        Check(missingInPt.Length == 0 && extraInPt.Length == 0,
+            $"AppStrings key parity mismatch: missing=[{string.Join(", ", missingInPt)}] extra=[{string.Join(", ", extraInPt)}]");
+
+        // HTTP status, empty response, and invalid JSON errors localize via AppLog.Friendly.
+        foreach (var (status, expectedKey, expectedEn, expectedPt) in new[]
+        {
+            (HttpStatusCode.Unauthorized, "Error.Provider.Unauthorized",
+                "Your sign-in has expired. Sign in again or update your API key to keep your settings.",
+                "Seu login expirou. Entre novamente ou atualize sua chave de API para manter suas configurações."),
+            (HttpStatusCode.Forbidden, "Error.Provider.Forbidden",
+                "The provider denied access. Check the account's plan and permissions.",
+                "O provedor negou o acesso. Verifique o plano e as permissões da conta."),
+            (HttpStatusCode.TooManyRequests, "Error.Provider.RateLimited",
+                "The provider is rate limiting requests. Try again later.",
+                "O provedor está limitando as requisições. Tente novamente mais tarde."),
+            (HttpStatusCode.InternalServerError, "Error.Provider.HttpStatus",
+                "The provider returned HTTP 500. Try again later.",
+                "O provedor retornou HTTP 500. Tente novamente mais tarde.")
+        })
+        {
+            using var statusApi = new Api(new ReplyHandler(_ => Task.FromResult(new HttpResponseMessage(status))));
+            try
+            {
+                await statusApi.GetAsync("https://api.anthropic.com/usage", "tok");
+                Check(false, $"HTTP {(int)status} must throw ProviderException");
+            }
+            catch (ProviderException error)
+            {
+                Check(error.MessageKey == expectedKey, $"HTTP {(int)status} MessageKey mismatch: {error.MessageKey}");
+                Check(AppLog.Friendly(error, enDisplay) == expectedEn, $"HTTP {(int)status} English mismatch: {AppLog.Friendly(error, enDisplay)}");
+                Check(AppLog.Friendly(error, ptDisplay) == expectedPt, $"HTTP {(int)status} Portuguese mismatch: {AppLog.Friendly(error, ptDisplay)}");
+            }
+        }
+
+        // Empty response and invalid JSON localize in both languages.
+        using (var emptyApi = new Api(new ReplyHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("null") }))))
+        {
+            try { await emptyApi.GetAsync("https://api.anthropic.com/usage", "tok"); Check(false, "null JSON must throw"); }
+            catch (ProviderException error)
+            {
+                Check(error.MessageKey == "Error.Provider.EmptyResponse", "Empty response key mismatch");
+                Check(AppLog.Friendly(error, ptDisplay) == "O provedor retornou uma resposta vazia.", "Empty response pt-BR mismatch");
+            }
+        }
+        using (var badJsonApi = new Api(new ReplyHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{bad") }))))
+        {
+            try { await badJsonApi.GetAsync("https://api.anthropic.com/usage", "tok"); Check(false, "invalid JSON must throw"); }
+            catch (ProviderException error)
+            {
+                Check(error.MessageKey == "Error.Provider.InvalidResponse", "Invalid response key mismatch");
+                Check(AppLog.Friendly(error, ptDisplay) == "O provedor retornou uma resposta inválida.", "Invalid response pt-BR mismatch");
+            }
+        }
+
+        var invalidData = Json.Invalid();
+        Check(invalidData.MessageKey == "Error.Provider.InvalidData"
+            && AppLog.Friendly(invalidData, enDisplay) == "The provider returned incomplete or unrecognized usage data."
+            && AppLog.Friendly(invalidData, ptDisplay) == "O provedor retornou dados de uso incompletos ou não reconhecidos.",
+            "Json.Invalid() must localize in en and pt-BR");
+
+        // Pre-localized UI ProviderException without MessageKey keeps its Message verbatim.
+        var preLocalized = new ProviderException("Mensagem já traduzida.");
+        Check(AppLog.Friendly(preLocalized, ptDisplay) == "Mensagem já traduzida.",
+            "ProviderException without MessageKey must fall back to error.Message");
+
+        // LoginPromptForm.ResolveMessage localizes prompt keys dynamically when DisplayPreferences changes.
+        var browserPrompt = LoginPrompt.Localized("LoginPrompt.BrowserMessage", "https://example.com", acceptsPastedCode: true);
+        Check(LoginPromptForm.ResolveMessage(browserPrompt, enDisplay) == "Complete sign-in in your browser. You can also paste the full callback URL or code#state.",
+            "Browser login prompt must resolve in English");
+        Check(LoginPromptForm.ResolveMessage(browserPrompt, ptDisplay) == "Conclua o login no seu navegador. Você também pode colar a URL completa de retorno ou código#estado.",
+            "Browser login prompt must resolve in Portuguese");
+        var rawPrompt = new LoginPrompt("Custom prompt");
+        Check(LoginPromptForm.ResolveMessage(rawPrompt, ptDisplay) == "Custom prompt",
+            "Raw LoginPrompt without MessageKey must fall back to Message");
     }
     private static async Task<string> RequestAsync(int port, string target, CancellationToken ct)
     {

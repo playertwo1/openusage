@@ -40,8 +40,12 @@ public sealed partial class ProviderLogin(Api api)
     private const string GoogleTokenUrl = "https://oauth2.googleapis.com/token";
     private const string GrokTokenUrl = "https://auth.x.ai/oauth2/token";
 
-    public async Task<LoginResult> SignInAsync(ProviderKind kind,
+    public Task<LoginResult> SignInAsync(ProviderKind kind,
         Func<LoginPrompt, CancellationToken, Task<string?>> prompt, CancellationToken ct)
+        => SignInAsync(kind, prompt, ct, display: null);
+
+    public async Task<LoginResult> SignInAsync(ProviderKind kind,
+        Func<LoginPrompt, CancellationToken, Task<string?>> prompt, CancellationToken ct, DisplayPreferences? display)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromMinutes(15));
@@ -49,17 +53,17 @@ public sealed partial class ProviderLogin(Api api)
         {
             return kind switch
             {
-                ProviderKind.Claude or ProviderKind.Codex or ProviderKind.Antigravity => await BrowserSignInAsync(kind, prompt, timeout.Token),
+                ProviderKind.Claude or ProviderKind.Codex or ProviderKind.Antigravity => await BrowserSignInAsync(kind, prompt, timeout.Token, display),
                 ProviderKind.Cursor => await CursorSignInAsync(prompt, timeout.Token),
                 ProviderKind.Copilot or ProviderKind.Grok => await DeviceSignInAsync(kind, prompt, timeout.Token),
                 ProviderKind.OpenCode => await OpenCodeSignInAsync(prompt, timeout.Token),
                 ProviderKind.Amp => await AmpAsync(prompt, timeout.Token),
-                _ => throw new ProviderException("This Provider Requires An API Key.")
+                _ => throw ProviderException.Localized("Error.Login.RequiresApiKey")
             };
         }
         catch (OperationCanceledException) when (timeout.IsCancellationRequested && !ct.IsCancellationRequested)
         {
-            throw new ProviderException("Sign-In Timed Out. Please Try Again.");
+            throw ProviderException.Localized("Error.Login.TimedOut");
         }
     }
 
@@ -106,9 +110,9 @@ public sealed partial class ProviderLogin(Api api)
         }
         catch (ProviderException error) when (IsInvalidGrantError(error))
         {
-            throw new ProviderException("Your Sign-In Has Expired. Sign In Again.", error.StatusCode, requiresReauth: true) { ResponseBody = error.ResponseBody };
+            throw ProviderException.Localized("Error.Login.SessionExpired", error.StatusCode, requiresReauth: true, responseBody: error.ResponseBody);
         }
-        if (data["shouldLogout"].Bool() == true) throw new ProviderException("Your Sign-In Has Expired. Sign In Again.", requiresReauth: true);
+        if (data["shouldLogout"].Bool() == true) throw ProviderException.Localized("Error.Login.SessionExpired", requiresReauth: true);
         var token = Token(data, credential);
         if (kind == ProviderKind.Cursor)
             token = token with { RefreshToken = data["refresh_token"].Text() ?? token.AccessToken, ExpiresAt = Jwt(token.AccessToken)?["exp"].Date() };
@@ -135,7 +139,7 @@ public sealed partial class ProviderLogin(Api api)
     }
 
     private async Task<LoginResult> BrowserSignInAsync(ProviderKind kind,
-        Func<LoginPrompt, CancellationToken, Task<string?>> prompt, CancellationToken ct)
+        Func<LoginPrompt, CancellationToken, Task<string?>> prompt, CancellationToken ct, DisplayPreferences? display)
     {
         var verifier = Base64Url(RandomNumberGenerator.GetBytes(32));
         var state = Base64Url(RandomNumberGenerator.GetBytes(32));
@@ -143,10 +147,10 @@ public sealed partial class ProviderLogin(Api api)
         try
         {
             callback = new LoopbackLogin(state, kind == ProviderKind.Codex ? 1455 : kind == ProviderKind.Antigravity ? 51121 : 0,
-                kind == ProviderKind.Codex ? "/auth/callback" : kind == ProviderKind.Antigravity ? "/oauth-callback" : "/callback");
+                kind == ProviderKind.Codex ? "/auth/callback" : kind == ProviderKind.Antigravity ? "/oauth-callback" : "/callback", display);
         }
         catch (SocketException) when (kind == ProviderKind.Codex) { return await CodexDeviceSignInAsync(prompt, ct); }
-        catch (SocketException) { throw new ProviderException("The Local Sign-In Port Is In Use. Close Other Sign-In Windows And Try Again."); }
+        catch (SocketException) { throw ProviderException.Localized("Error.Login.PortInUse"); }
         using (callback)
         {
             var client = kind == ProviderKind.Claude ? ClaudeClient : kind == ProviderKind.Codex ? CodexClient : GoogleClient;
@@ -169,7 +173,7 @@ public sealed partial class ProviderLogin(Api api)
             }
             if (kind == ProviderKind.Antigravity) { query["access_type"] = "offline"; query["prompt"] = "consent"; }
             using var waiting = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            var input = prompt(new LoginPrompt("Complete Sign-In In Your Browser. You Can Also Paste The Full Callback URL Or Code#State.", QueryUrl(url, query), AcceptsPastedCode: true), waiting.Token);
+            var input = prompt(LoginPrompt.Localized("LoginPrompt.BrowserMessage", QueryUrl(url, query), acceptsPastedCode: true), waiting.Token);
             var received = callback.WaitForCodeAsync(waiting.Token);
             string code;
             try
@@ -274,7 +278,7 @@ public sealed partial class ProviderLogin(Api api)
             var parts = field.Split('=', 2);
             var key = Uri.UnescapeDataString(parts[0].Replace('+', ' '));
             if (!values.TryAdd(key, parts.Length == 2 ? Uri.UnescapeDataString(parts[1].Replace('+', ' ')) : ""))
-                throw new ProviderException("The Sign-In Response Contains Duplicate Fields.");
+                throw ProviderException.Localized("Error.Login.DuplicateFields");
         }
         return values;
     }
@@ -290,8 +294,8 @@ public sealed partial class ProviderLogin(Api api)
         {
             var parts = text.Split('#', 2); code = parts[0]; receivedState = parts.Length > 1 ? parts[1] : null;
         }
-        if (string.IsNullOrWhiteSpace(code)) throw new ProviderException("The Authorization Code Is Missing.");
-        if (receivedState != state) throw new ProviderException("The Sign-In Response Did Not Match This Request.");
+        if (string.IsNullOrWhiteSpace(code)) throw ProviderException.Localized("Error.Login.MissingCode");
+        if (receivedState != state) throw ProviderException.Localized("Error.Login.StateMismatch");
         return code;
     }
 }
