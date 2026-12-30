@@ -38,6 +38,11 @@ shows only what each provider's API reports for the accounts you sign in to.
 - Notifications, menu-bar stars, keyboard shortcuts, Launch at Login, and the appearance settings.
 - The `openusage` command, which now prints what the app last fetched and nothing computed.
 
+## Windows v0.2.23
+
+### Fixed
+- **Mini Widget flyout:** no longer counts as having keyboard focus after it closes while another app is in the foreground.
+
 ## Windows v0.2.22
 
 ### Changed
