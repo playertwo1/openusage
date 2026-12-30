@@ -38,10 +38,10 @@ public sealed partial class DashboardView
 
     private void RenderList(IReadOnlyDictionary<Guid, AccountStatus> statuses, DateTimeOffset now, IReadOnlyDictionary<Guid, WeeklyPace?> paces, TimeSpan? effectiveInterval = null)
     {
+        EnsureExpansionInitialized(statuses);
+        var rows = new List<W.UIElement>();
         try
         {
-            EnsureExpansionInitialized(statuses);
-            var rows = new List<W.UIElement>();
             var entries = AmbientProjection.EnumerateAccountEntries(store, statuses, display, IsOverviewVisible, now, out var enabledCount, effectiveInterval);
             foreach (var entry in entries)
             {
@@ -96,7 +96,12 @@ public sealed partial class DashboardView
         head.SetResourceReference(StyleProperty, "HeaderButton");
         A.AutomationProperties.SetName(head, $"{account.Kind.Name()} {shown}");
         A.AutomationProperties.SetItemStatus(head, AppStrings.Get(open ? "Mini.Flyout.Expanded" : "Mini.Flyout.Collapsed", display));
-        head.Click += (_, _) => { expanded = open ? null : account.Id; pendingExpandAnimation = expanded; LayoutChanged?.Invoke(); };
+        head.Click += (_, _) =>
+        {
+            expanded = open ? null : account.Id;
+            pendingExpandAnimation = open ? null : account.Id;
+            LayoutChanged?.Invoke();
+        };
         item.Margin = new W.Thickness(12, 0, 12, 12);
         item.Children.Add(head);
         AddMetricRows(item, session, weekly, now, pace);
