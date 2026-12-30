@@ -41,6 +41,15 @@ jobs:
       - name: Regression Checks
         shell: pwsh
         run: ./script/windows.ps1 test
+      - name: Render UI Screenshots
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/screenshots | Out-Null
+          dotnet run --project Windows/OpenUsage.Windows.Tests/OpenUsage.Windows.Tests.csproj --configuration Release --no-build --nologo -- --render dist/screenshots/overview.png
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: OpenUsage-Windows-Screenshots
+          path: dist/screenshots/*.png
       - name: Build Portable Application
         shell: pwsh
         run: ./script/windows.ps1 publish

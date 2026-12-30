@@ -1,14 +1,14 @@
 <div align="center">
 
 <a href="#get-started">
-  <img src="assets/readme/cover.jpg" alt="OpenUsage — Your AI limits. Always in view. Windows, Android, and macOS." width="100%">
+  <img src="assets/readme/cover.jpg" alt="OpenUsage — Your AI limits. Always in view. Windows and Android." width="100%">
 </a>
 
 # OpenUsage
 
-### Your AI limits. One quiet place — on Windows, Android, and macOS.
+### Your AI limits. One quiet place — on Windows and Android.
 
-Session limits, weekly usage, pace projections, and reset times — in your system tray, docked on your desktop, on your phone over Wi-Fi / Bluetooth / Tailscale, or one hover away.
+Session limits, weekly usage, pace projections, and reset times — in your system tray, docked on your desktop, on your phone over Wi-Fi / Bluetooth / Tailscale, or standalone directly on Android.
 
 <p>
   <a href="https://github.com/playertwo1/openusage/releases/tag/windows-v0.2.22"><img src="https://img.shields.io/badge/Windows-v0.2.22-a33bef?style=flat-square&logo=windows&logoColor=white" alt="Windows v0.2.22"></a>
@@ -27,16 +27,18 @@ Session limits, weekly usage, pace projections, and reset times — in your syst
 ## Live UI Showcase
 
 <p align="center">
-  <a href="docs/images/windows/overview-dark.png"><img src="docs/images/windows/overview-dark.png" alt="OpenUsage Windows: AMOLED dark dashboard with demo accounts and expanded weekly pace chart" width="320"></a>
+  <a href="docs/images/windows/overview-dark.png"><img src="docs/images/windows/overview-dark.png" alt="OpenUsage Windows: dark dashboard with demo accounts and expanded weekly pace chart" width="280"></a>
   &nbsp;&nbsp;
-  <a href="docs/images/windows/mini-widget-chart.png"><img src="docs/images/windows/mini-widget-chart.png" alt="OpenUsage Windows: hover flyout with expanded weekly usage chart" width="360"></a>
+  <a href="docs/images/windows/mini-widget-chart.png"><img src="docs/images/windows/mini-widget-chart.png" alt="OpenUsage Windows: hover flyout with expanded weekly usage chart" width="320"></a>
   &nbsp;&nbsp;
-  <a href="Android/app/screenshots/01-cotas-galaxy-s25.png"><img src="Android/app/screenshots/01-cotas-galaxy-s25.png" alt="OpenUsage Android Companion: live quotas screen on Galaxy S25" width="165"></a>
+  <a href="docs/images/android-mobile/01-multi-conta-claude-agy.png"><img src="docs/images/android-mobile/01-multi-conta-claude-agy.png" alt="OpenUsage Android Mobile: multi-account dashboard with grouped provider cards" width="155"></a>
+  &nbsp;&nbsp;
+  <a href="Android/app/screenshots/01-cotas-galaxy-s25.png"><img src="Android/app/screenshots/01-cotas-galaxy-s25.png" alt="OpenUsage Android Companion: live quotas screen on Galaxy S25" width="155"></a>
 </p>
 
-<p align="center"><sub>Real renders of OpenUsage Windows and OpenUsage Android Companion using demonstration data.</sub></p>
+<p align="center"><sub>Real renders of OpenUsage Windows, OpenUsage Android Mobile (Standalone), and OpenUsage Android Companion using demonstration data.</sub></p>
 
-This fork extends [Robin Ebers' OpenUsage](https://github.com/robinebers/openusage) with a native **Windows** desktop edition (C# / .NET 10 WinForms + WPF), a native **Android Companion** app (Kotlin / Jetpack Compose + Glance Widget), a standalone **Android Mobile** app (no PC required), **multi-transport local & remote sync** (Same-Wi-Fi LAN, Bluetooth LE GATT, and Tailscale Serve), and an optional local **Quota Router** MCP server for AI coding agents.
+OpenUsage brings together a native **Windows** desktop app (C# / .NET 10 WinForms + WPF), a native **Android Companion** app (Kotlin / Jetpack Compose + Glance Widget), a standalone **Android Mobile** app (no PC required), **multi-transport local & remote sync** (Same-Wi-Fi LAN, Bluetooth LE GATT, and Tailscale Serve), and an optional local **Quota Router** MCP server for AI coding agents.
 
 ---
 
@@ -82,13 +84,13 @@ This fork extends [Robin Ebers' OpenUsage](https://github.com/robinebers/openusa
 
 ## Get Started
 
-| | Windows (`v0.2.22`) | Android Companion (`v0.2.15`) | Android Mobile — Standalone (`v0.1.16`) | macOS |
-|---|---|---|---|---|
-| **Download** | [Installer x64](https://github.com/playertwo1/openusage/releases/download/windows-v0.2.22/OpenUsage-Setup-x64-v0.2.22.exe) · [Portable x64](https://github.com/playertwo1/openusage/releases/download/windows-v0.2.22/OpenUsage-Windows-x64-v0.2.22.zip) · [Portable arm64](https://github.com/playertwo1/openusage/releases/download/windows-v0.2.22/OpenUsage-Windows-arm64-v0.2.22.zip) | [Signed APK](https://github.com/playertwo1/openusage/releases/download/android-companion-v0.2.15/openusage-companion-v0.2.15.apk) | [Signed APK](https://github.com/playertwo1/openusage/releases/download/android-mobile-v0.1.16/openusage-mobile-v0.1.16.apk) | [Universal DMG](https://github.com/robinebers/openusage/releases/latest) |
-| **Requirements** | Windows 10 or 11 (x64 / arm64) | Android 10+ (API 29+) | Android 10+ (API 29+) | macOS 15 Sequoia or later (Apple Silicon / Intel) |
-| **Install** | Run `OpenUsage-Setup-x64-v0.2.22.exe` (per-user, no admin) with Start menu entry, uninstaller, and launch at sign-in — or extract either portable `.zip`. No separate .NET runtime needed. | Install the signed APK and pair with OpenUsage Windows via QR Code, Bluetooth, or pairing code. | Install the signed APK alongside Companion (`com.openusage.mobile`) and sign in directly to each provider. No PC required. | Open the DMG and drag OpenUsage to Applications (or `brew install --cask openusage`). |
-| **Updates** | Automatic and manual GitHub Releases checks with SHA-256 verification and silent Inno Setup upgrades. | Install the newer signed APK over the existing app (preserves keystore & paired hosts). | Install the newer signed APK over the existing app (preserves keystore & accounts). | Signed, notarized in-app Sparkle updates. |
-| **Guide** | [Windows documentation](docs/windows.md) | [Android Companion contract](docs/android-companion/contract/) | [Android Mobile documentation](docs/android-mobile.md) | [macOS documentation](docs/README.md) |
+| | Windows (`v0.2.22`) | Android Companion (`v0.2.15`) | Android Mobile — Standalone (`v0.1.16`) |
+|---|---|---|---|
+| **Download** | [Installer x64](https://github.com/playertwo1/openusage/releases/download/windows-v0.2.22/OpenUsage-Setup-x64-v0.2.22.exe) · [Portable x64](https://github.com/playertwo1/openusage/releases/download/windows-v0.2.22/OpenUsage-Windows-x64-v0.2.22.zip) · [Portable arm64](https://github.com/playertwo1/openusage/releases/download/windows-v0.2.22/OpenUsage-Windows-arm64-v0.2.22.zip) | [Signed APK](https://github.com/playertwo1/openusage/releases/download/android-companion-v0.2.15/openusage-companion-v0.2.15.apk) | [Signed APK](https://github.com/playertwo1/openusage/releases/download/android-mobile-v0.1.16/openusage-mobile-v0.1.16.apk) |
+| **Requirements** | Windows 10 or 11 (x64 / arm64) | Android 10+ (API 29+) | Android 10+ (API 29+) |
+| **Install** | Run `OpenUsage-Setup-x64-v0.2.22.exe` (per-user, no admin) with Start menu entry, uninstaller, and launch at sign-in — or extract either portable `.zip`. No separate .NET runtime needed. | Install the signed APK and pair with OpenUsage Windows via QR Code, Bluetooth, or pairing code. | Install the signed APK alongside Companion (`com.openusage.mobile`) and sign in directly to each provider. No PC required. |
+| **Updates** | Automatic and manual GitHub Releases checks with SHA-256 verification and silent Inno Setup upgrades. | Install the newer signed APK over the existing app (preserves keystore & paired hosts). | Install the newer signed APK over the existing app (preserves keystore & accounts). |
+| **Guide** | [Windows documentation](docs/windows.md) | [Android Companion contract](docs/android-companion/contract/) | [Android Mobile documentation](docs/android-mobile.md) |
 
 > **Windows Firewall note (Same-Wi-Fi):** The first time you run with companion sharing enabled, allow `OpenUsage.exe` on **Private networks** when Windows Defender Firewall prompts so paired phones can discover the PC on UDP/TCP port `18737`.
 
@@ -306,6 +308,14 @@ Monitor all your PC accounts from your phone — at home over **Same Wi-Fi** or 
 
 [Download OpenUsage Mobile v0.1.16 for Android](https://github.com/playertwo1/openusage/releases/download/android-mobile-v0.1.16/openusage-mobile-v0.1.16.apk).
 
+<p align="center">
+  <a href="docs/images/android-mobile/01-multi-conta-claude-agy.png"><img src="docs/images/android-mobile/01-multi-conta-claude-agy.png" alt="Android Mobile multi-account grouped provider cards with summary strip and filters" width="205"></a>
+  &nbsp;&nbsp;
+  <a href="docs/images/android-mobile/02-grafico-ritmo-semanal.png"><img src="docs/images/android-mobile/02-grafico-ritmo-semanal.png" alt="Android Mobile expanded account card with pace-marked bars and weekly pace chart" width="205"></a>
+  &nbsp;&nbsp;
+  <a href="docs/images/android-mobile/03-login-codigo.png"><img src="docs/images/android-mobile/03-login-codigo.png" alt="Android Mobile device code sign-in dialog" width="205"></a>
+</p>
+
 In **v0.1.16**, the dashboard is redesigned with grouped multi-account provider cards, authentic provider marks, a live summary strip, provider filter pills, visible reset countdowns while collapsed, an upgraded weekly pace chart with verdict pill, a Material 3 sign-in sheet, and **OLED / Grafite / Claro** theme selection in Settings.
 
 Codex and Grok start with a device code. Return to the app to finish sign-in. In Firefox, keep localhost redirects in the browser. Use **Voltar ao OpenUsage Mobile** after authorization or Android Back after approving a device code.
@@ -319,7 +329,7 @@ A separate Android app that needs no PC: you sign in to each provider on the pho
 | **Antigravity** | Google in the browser | Gemini 5h, Gemini, Argon, Claude 5h, Claude Weekly |
 | **Grok** | xAI device code | Weekly, Extra Usage |
 
-Read-only: it asks for the same minimal scopes as the desktop app and never sends prompts. It notifies you when 50%, 40%, 30%, 20% or 10% of a 5-hour or weekly window remains, and one or two days before a weekly renewal; the gear button opens Settings to grant notification permission, choose which alerts to get, and reorder the providers. Sign-ins are encrypted with an Android Keystore key and excluded from backups. See [docs/android-mobile.md](docs/android-mobile.md).
+Read-only: it asks for the same minimal scopes as the desktop app and never sends prompts. It notifies you when 50%, 40%, 30%, 20% or 10% of a 5-hour or weekly window remains, and one or two days before a weekly renewal; the gear button opens Settings to grant notification permission, choose which alerts to get, switch themes (**OLED**, **Grafite**, **Claro**), and reorder providers. Sign-ins are encrypted with an Android Keystore key and excluded from backups. See [docs/android-mobile.md](docs/android-mobile.md).
 
 ---
 
@@ -343,21 +353,6 @@ You add every account explicitly inside OpenUsage. The app **never** discovers a
 | **Windows** | Windows **DPAPI** (`DataProtectionScope.CurrentUser`) in `%LOCALAPPDATA%\OpenUsage.Windows\accounts.dat`. | Direct provider API calls only. Zero telemetry. Tokens and response bodies are never written to `errors.log`. |
 | **Android Companion** | **Android Keystore** (`AES-256-GCM`) stores only the pairing token — never provider credentials. | Read-only `SnapshotV1` over encrypted LAN (`AES-256-GCM`), encrypted BLE GATT, or strict HTTPS (Tailscale). |
 | **Android Mobile (standalone)** | Account list and sign-ins in one **Android Keystore** (`AES-256-GCM`) blob in no-backup storage. | Direct HTTPS calls to each provider only, no redirects followed. Tokens and response bodies are never logged. |
-| **macOS** | App-scoped **macOS Keychain** service; metadata in app preferences. | See [macOS privacy documentation](docs/privacy.md). |
-
----
-
-## OpenUsage for macOS
-
-<p align="center">
-  <a href="assets/screenshot.jpg"><img src="assets/screenshot.jpg" alt="OpenUsage macOS menu-bar popover" width="480"></a>
-</p>
-
-The native Swift 6 menu-bar edition for macOS 15+ lives in `Sources/OpenUsage/`. Install via [Universal DMG](https://github.com/robinebers/openusage/releases/latest) or Homebrew:
-
-```sh
-brew install --cask openusage
-```
 
 ---
 
@@ -390,25 +385,14 @@ cd AndroidStandalone
 ./gradlew :app:assembleDebug  # Debug APK
 ```
 
-### macOS (SwiftPM)
-
-```sh
-swift build
-script/test_quiet.sh
-./script/build_and_run.sh
-```
-
-> Use `script/test_quiet.sh` on a Mac in active use: UI tests host real windows. The dev bundle uses `com.robinebers.openusage.dev`, isolated from the installed app.
-
 ---
 
-## Documentation & Credits
+## Documentation
 
 - **Windows:** [Windows guide](docs/windows.md) · [Visual product tour](docs/windows-tour.md) · [Windows changelog](Windows/CHANGELOG.md) · [Quota Router (MCP)](Windows/OpenUsage.QuotaRouter/README-quota-router.md)
 - **Android:** [Android Companion contract](docs/android-companion/contract/) · [Android Mobile guide](docs/android-mobile.md)
-- **macOS & Core:** [macOS behavior guides](docs/README.md) · [Architecture](docs/architecture.md) · [Adding a provider](docs/adding-a-provider.md) · [Provider details](docs/providers.md)
-- **Project:** [Engineering conventions](AGENTS.md) · [Contributing](CONTRIBUTING.md) · [Security reporting](SECURITY.md)
+- **Providers & Project:** [Provider details](docs/providers.md) · [Engineering conventions](AGENTS.md) · [Contributing](CONTRIBUTING.md) · [Security reporting](SECURITY.md)
 
-The original macOS application was created by [Robin Ebers](https://github.com/robinebers/openusage). This fork adds the native Windows edition, Android Companion app, standalone Android Mobile app, Quota Router MCP, and multi-transport local/remote sync. Licensed under the [MIT License](LICENSE). The OpenUsage name and logo are covered by the [trademark policy](TRADEMARK.md).
+Licensed under the [MIT License](LICENSE).
 
 <sub>All screenshots show real application renders with demonstration accounts. [Windows screenshot source](docs/images/windows/README.md).</sub>
