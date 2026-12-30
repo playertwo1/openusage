@@ -80,10 +80,13 @@ public static class DisabledAccountChecks
         }
 
         // No alerts.
-        store.Edit(s => s.Notifications = true);
+        store.Edit(s => { s.Notifications = true; s.CredentialExpiryAlerts = true; });
         var snapshot = new UsageSnapshot("Pro", [new Metric("Session", 95, ResetsAt: DateTimeOffset.UtcNow.AddHours(1))]);
         Check(new UsageAlertTracker().Evaluate(store, one, snapshot, DateTimeOffset.UtcNow).Count == 0, "Paused account must not alert");
         Check(new UsageAlertTracker().Evaluate(store, two, snapshot, DateTimeOffset.UtcNow).Count > 0, "Enabled account still alerts");
+        var expiryTracker = new UsageAlertTracker();
+        Check(expiryTracker.EvaluateCredentialExpiry(store, one) is null, "Paused account must not emit credential-expiry alerts");
+        Check(expiryTracker.EvaluateCredentialExpiry(store, two) is not null, "Enabled account still emits credential-expiry alerts");
 
         // Limits cache and Companion snapshot omit the paused account.
         var now = DateTimeOffset.UtcNow;

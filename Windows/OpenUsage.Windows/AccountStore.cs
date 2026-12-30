@@ -16,6 +16,7 @@ public sealed class AppState
     public bool Notifications { get; set; }
     public bool ResetNotifications { get; set; }
     public bool UnusedQuotaAlerts { get; set; }
+    public bool CredentialExpiryAlerts { get; set; }
     public DisplayPreferences Display { get; set; } = new();
     public Dictionary<Guid, List<WeekSample>> History { get; set; } = [];
     public CompanionSettings Companion { get; set; } = new();

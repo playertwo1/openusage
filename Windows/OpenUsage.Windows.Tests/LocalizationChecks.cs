@@ -102,6 +102,27 @@ public static class LocalizationChecks
         Check(AppStrings.MetricWindowLabel("Monthly", new DisplayPreferences { Language = AppLanguage.En }) == "Monthly", "English Monthly window label mismatch");
         Check(AppStrings.MetricWindowLabel("Monthly", ptDisplay) == "Mensal", "Portuguese Monthly window label mismatch");
 
+        // 5a0. Credential expiry alert copy in EN and pt-BR (privacy-safe: provider name only).
+        alertStore.Edit(s => { s.UnusedQuotaAlerts = false; s.CredentialExpiryAlerts = true; s.Display.Language = AppLanguage.PtBr; });
+        var ptExpiryAlert = new UsageAlertTracker().EvaluateCredentialExpiry(alertStore, acc);
+        Check(ptExpiryAlert is not null && ptExpiryAlert.Title == "Claude"
+            && ptExpiryAlert.Body == "Seu login expirou. Entre novamente no OpenUsage."
+            && !ptExpiryAlert.Title.Contains("Trabalho", StringComparison.Ordinal),
+            $"pt-BR OAuth credential expiry alert mismatch: {ptExpiryAlert?.Title} | {ptExpiryAlert?.Body}");
+        var apiAcc = new Account(Guid.NewGuid(), ProviderKind.OpenRouter, "Chave Privada", new Credential("sk-or-fixture"));
+        alertStore.Add(apiAcc);
+        var ptApiExpiryAlert = new UsageAlertTracker().EvaluateCredentialExpiry(alertStore, apiAcc);
+        Check(ptApiExpiryAlert is not null && ptApiExpiryAlert.Title == "OpenRouter"
+            && ptApiExpiryAlert.Body == "Sua chave de API foi rejeitada. Atualize sua chave de API no OpenUsage."
+            && !ptApiExpiryAlert.Title.Contains("Chave Privada", StringComparison.Ordinal),
+            $"pt-BR API key credential expiry alert mismatch: {ptApiExpiryAlert?.Title} | {ptApiExpiryAlert?.Body}");
+        alertStore.Edit(s => s.Display.Language = AppLanguage.En);
+        var enExpiryAlert = new UsageAlertTracker().EvaluateCredentialExpiry(alertStore, acc);
+        Check(enExpiryAlert is not null && enExpiryAlert.Title == "Claude"
+            && enExpiryAlert.Body == "Your sign-in has expired. Sign in again in OpenUsage.",
+            $"EN OAuth credential expiry alert mismatch: {enExpiryAlert?.Title} | {enExpiryAlert?.Body}");
+        alertStore.Edit(s => { s.CredentialExpiryAlerts = false; s.Display.Language = AppLanguage.PtBr; });
+
         // 5a. Paused-account empty state, badge, and inline Resume strings in EN and pt-BR.
         var enPausedDisplay = new DisplayPreferences { Language = AppLanguage.En };
         Check(AppStrings.Get("Dashboard.Empty.TitlePaused", enPausedDisplay) == "All Accounts Are Paused", "English all-paused title mismatch");

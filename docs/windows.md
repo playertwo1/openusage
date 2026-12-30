@@ -103,7 +103,7 @@ desktop shortcut use the embedded OpenUsage icon. Use **Exit OpenUsage** to end 
 Right-click the icon and choose **Exit** to quit. If the shortcut is in use by another app, open
 **Settings → General** to record a different shortcut or disable it, or use the tray icon. **Settings → General → Launch At Sign-In** starts OpenUsage hidden in the tray when you
 sign in to Windows. It shows as off when the entry is disabled in Windows Settings → Apps → Startup
-(or Task Manager), and turning it on clears that disabled state. Settings also controls low-usage alerts: one each time the 5h or weekly window falls to 50%, 40%, 30%, 20% and 10% remaining, with the weekly alert saying whether you are on pace to last the week. The alert appears as a bubble beside the mini widget (a tray notification if the widget is off) and disappears after eight seconds; click it to open the panel.
+(or Task Manager), and turning it on clears that disabled state. Settings also controls opt-in desktop alerts: low-usage alerts (50%, 40%, 30%, 20% and 10% remaining in 5h and weekly windows, with weekly pace status), quota reset alerts, unused-quota alerts, and privacy-safe credential-expiry alerts (sent once per expiry episode naming only the provider and cleared after a successful refresh). Alerts appear as a bubble beside the mini widget (a tray notification if the widget is off) and disappear after eight seconds; click to open the panel.
 
 Metadata, preferences and credentials are encrypted together with Windows DPAPI for the current
 Windows user, under `%LOCALAPPDATA%\OpenUsage.Windows\accounts.dat`. Removing an account deletes its

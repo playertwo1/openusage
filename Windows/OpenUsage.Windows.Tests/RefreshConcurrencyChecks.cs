@@ -98,6 +98,7 @@ public static class RefreshConcurrencyChecks
         await WeeklyBatchOffUiThreadAndSingleWriteCheck(Path.Combine(directory, "weekly-batch"));
         await SecondaryRefreshCacheGuardAndOffloadCheck(Path.Combine(directory, "secondary-cache-guard"));
         await RenderCoalescingCheck(Path.Combine(directory, "render-coalesce"));
+        await CredentialExpiryCallbackChecks(Path.Combine(directory, "credential-expiry-callback"));
         await BenchmarkChecks(Path.Combine(directory, "benchmark"));
         await ConcurrentAppLogChecks(Path.Combine(directory, "applog"));
     }
@@ -2248,6 +2249,102 @@ public static class RefreshConcurrencyChecks
                     $"Refresh must use the newer reauthenticated token, saw {usageBearer}");
             });
         }
+    }
+
+    private static async Task CredentialExpiryCallbackChecks(string directory)
+    {
+        // Primary re-auth error invokes onAuthError on UI context; transient 429/500/offline errors do not invoke it
+        // and do not reset an active expiry episode; a fresh snapshot clears the episode; secondary refresh 401 also invokes it.
+        await SingleThreadedContext.RunAsync(async uiThreadId =>
+        {
+            var store = new AccountStore(directory);
+            store.Edit(s => { s.CredentialExpiryAlerts = true; s.Display.Language = AppLanguage.En; });
+            var account = new Account(Guid.NewGuid(), ProviderKind.Claude, "work@private.example", new Credential("claude-tok"));
+            store.Add(account);
+
+            var mode = "401";
+            using var api = new Api(new AsyncHandler((req, _) =>
+            {
+                var path = req.RequestUri!.AbsolutePath;
+                if (path.Contains("profile", StringComparison.OrdinalIgnoreCase))
+                {
+                    return Task.FromResult(mode == "secondary-401"
+                        ? new HttpResponseMessage(HttpStatusCode.Unauthorized)
+                        : Ok(ClaudeProfileFixture));
+                }
+                if (req.RequestUri.PathAndQuery.Contains("cedar_ember", StringComparison.OrdinalIgnoreCase))
+                    return Task.FromResult(Ok(ClaudeGrantsFixture));
+                return mode switch
+                {
+                    "401" => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Unauthorized)),
+                    "429" => Task.FromResult(new HttpResponseMessage(HttpStatusCode.TooManyRequests)),
+                    "500" => Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError)),
+                    "offline" => Task.FromException<HttpResponseMessage>(new HttpRequestException(HttpRequestError.ConnectionError, "offline")),
+                    _ => Task.FromResult(Ok(ClaudeFixture))
+                };
+            }));
+
+            var tracker = new UsageAlertTracker();
+            var emitted = new List<UsageAlert>();
+            var authErrorCalls = 0;
+            var statuses = new ConcurrentDictionary<Guid, AccountStatus>();
+            var now = new DateTimeOffset(2026, 12, 1, 12, 0, 0, TimeSpan.Zero);
+            var coordinator = new AccountRefreshCoordinator(
+                store, new UsageService(api, () => now), new ProviderLogin(api), statuses, CancellationToken.None,
+                (acc, snap) => tracker.Evaluate(store, acc, snap, now),
+                () => { },
+                clock: () => now,
+                offlineRetryDelay: TimeSpan.Zero,
+                onAuthError: acc =>
+                {
+                    Check(Environment.CurrentManagedThreadId == uiThreadId, "onAuthError must run on UI context");
+                    authErrorCalls++;
+                    if (tracker.EvaluateCredentialExpiry(store, acc) is { } alert)
+                        emitted.Add(alert);
+                });
+
+            // 1. Primary 401 -> invokes onAuthError and emits once.
+            await coordinator.RefreshAsync(force: true);
+            Check(authErrorCalls == 1 && emitted.Count == 1 && statuses[account.Id].NeedsReauth,
+                "Primary 401 must invoke onAuthError and emit one credential expiry alert");
+
+            // 2. Repeated primary 401 -> invokes onAuthError, deduplicated by tracker.
+            await coordinator.RefreshAsync(force: true);
+            Check(authErrorCalls == 2 && emitted.Count == 1,
+                "Repeated 401 in same episode must not emit duplicate alert");
+
+            // 3. Transient 500, offline, and 429 must NOT invoke onAuthError and must NOT reset episode.
+            mode = "500";
+            await coordinator.RefreshAsync(force: true);
+            Check(authErrorCalls == 2 && !statuses[account.Id].NeedsReauth, "HTTP 500 must not invoke onAuthError");
+
+            mode = "offline";
+            await coordinator.RefreshAsync(force: true);
+            Check(authErrorCalls == 2 && !statuses[account.Id].NeedsReauth, "Offline error must not invoke onAuthError");
+
+            mode = "429";
+            await coordinator.RefreshAsync(force: true);
+            Check(authErrorCalls == 2 && !statuses[account.Id].NeedsReauth, "HTTP 429 must not invoke onAuthError");
+
+            // Advance past 429 backoff and fail with 401 again -> still same episode (no fresh snapshot yet).
+            now = now.AddHours(2);
+            mode = "401";
+            await coordinator.RefreshAsync(force: true);
+            Check(authErrorCalls == 3 && emitted.Count == 1,
+                "Transient errors must not reset an active credential expiry episode");
+
+            // 4. Fresh primary snapshot clears the episode.
+            mode = "ok";
+            await coordinator.RefreshAsync(force: true);
+            Check(!statuses[account.Id].NeedsReauth, "Fresh snapshot must clear NeedsReauth");
+
+            // 5. Secondary refresh 401 invokes onAuthError on UI context and emits for the new episode.
+            now = now.AddHours(2);
+            mode = "secondary-401";
+            await coordinator.RefreshSecondaryAsync();
+            Check(authErrorCalls == 4 && emitted.Count == 2 && statuses[account.Id].NeedsReauth,
+                "Secondary refresh 401 must invoke onAuthError on UI context and emit alert for new episode");
+        });
     }
 
     private static HttpResponseMessage Ok(string json) =>
