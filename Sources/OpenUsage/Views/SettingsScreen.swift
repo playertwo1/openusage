@@ -15,6 +15,7 @@ struct SettingsScreen: View {
     @State private var commandLineTool = CommandLineToolInstaller()
     @State private var notificationsDenied = false
     @State private var scrollPosition = ScrollPosition(edge: .top)
+    @State private var shortcutFeedback = ShortcutRecorderField.RecordingFeedback()
 
     var body: some View {
         @Bindable var dataStore = dataStore
@@ -31,15 +32,36 @@ struct SettingsScreen: View {
                         ForEach(RefreshMode.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
                     LabeledContent("Global Shortcut") {
-                        ShortcutRecorderField(name: .togglePopover, isVisible: popover.screen == .settings)
+                        ShortcutRecorderField(
+                            name: .togglePopover,
+                            isVisible: popover.popoverShown && popover.screen == .settings
+                        ) {
+                            shortcutFeedback = $0
+                        }
                     }
                 } header: {
                     Text("General")
                 } footer: {
-                    if let errorMessage = launchAtLogin.errorMessage {
-                        Text(errorMessage)
-                            .font(.footnote)
-                            .foregroundStyle(Theme.notice)
+                    if launchAtLogin.errorMessage != nil
+                        || shortcutFeedback.errorMessage != nil
+                        || shortcutFeedback.footerHint != nil
+                    {
+                        VStack(alignment: .leading, spacing: 4) {
+                            if let errorMessage = launchAtLogin.errorMessage {
+                                Text(errorMessage)
+                                    .foregroundStyle(Theme.notice)
+                            }
+                            if let errorMessage = shortcutFeedback.errorMessage {
+                                Text(errorMessage)
+                                    .foregroundStyle(Theme.notice)
+                            }
+                            if let footerHint = shortcutFeedback.footerHint {
+                                Text(footerHint)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .font(.footnote)
+                        .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 Section("Appearance") {

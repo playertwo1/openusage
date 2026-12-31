@@ -152,6 +152,99 @@ final class AccessibilityControlsTests: XCTestCase {
         XCTAssertNil(DashboardMetricRow.paceAccessibilityValue(for: bar, paceTooltip: ""))
         XCTAssertNil(DashboardMetricRow.paceAccessibilityValue(for: value, paceTooltip: "~92% used at reset"))
     }
+
+    func testShortcutRecorderAccessibilityLabelsValuesAndHints() {
+        XCTAssertEqual(ShortcutRecorderField.recorderAccessibilityLabel, "Global Shortcut")
+        XCTAssertEqual(ShortcutRecorderField.cancelButtonAccessibilityLabel, "Cancel Recording")
+
+        XCTAssertEqual(
+            ShortcutRecorderField.accessibilityValue(isRecording: false, shortcutDescription: nil),
+            "Not set"
+        )
+        XCTAssertEqual(
+            ShortcutRecorderField.accessibilityValue(isRecording: false, shortcutDescription: ""),
+            "Not set"
+        )
+        XCTAssertEqual(
+            ShortcutRecorderField.accessibilityValue(isRecording: false, shortcutDescription: "⌘⇧U"),
+            "⌘⇧U"
+        )
+        XCTAssertEqual(
+            ShortcutRecorderField.accessibilityValue(isRecording: true, shortcutDescription: nil),
+            "Recording"
+        )
+        XCTAssertEqual(
+            ShortcutRecorderField.accessibilityValue(isRecording: true, shortcutDescription: "⌘⇧U"),
+            "Recording"
+        )
+
+        XCTAssertEqual(
+            ShortcutRecorderField.accessibilityHint(isRecording: false, hasShortcut: false),
+            "Activate to record a global shortcut."
+        )
+        XCTAssertEqual(
+            ShortcutRecorderField.accessibilityHint(isRecording: false, hasShortcut: true),
+            "Activate to record a new global shortcut."
+        )
+        XCTAssertEqual(
+            ShortcutRecorderField.accessibilityHint(isRecording: true, hasShortcut: false),
+            "Press a key combination with Command, Option, or Control. Press Escape to cancel."
+        )
+        XCTAssertEqual(
+            ShortcutRecorderField.accessibilityHint(isRecording: true, hasShortcut: true),
+            "Press a key combination with Command, Option, or Control. Press Escape to cancel, or Delete to clear."
+        )
+    }
+
+    func testShortcutRecorderFooterHintsValidationCopyAndAnnouncements() {
+        XCTAssertNil(ShortcutRecorderField.footerHint(isRecording: false, hasShortcut: false))
+        XCTAssertNil(ShortcutRecorderField.footerHint(isRecording: false, hasShortcut: true))
+        XCTAssertEqual(
+            ShortcutRecorderField.footerHint(isRecording: true, hasShortcut: false),
+            "Press Escape to cancel."
+        )
+        XCTAssertEqual(
+            ShortcutRecorderField.footerHint(isRecording: true, hasShortcut: true),
+            "Press Escape to cancel, or Delete to clear."
+        )
+        XCTAssertEqual(
+            ShortcutRecorderField.invalidShortcutMessage,
+            "Shortcuts must include Command, Option, or Control."
+        )
+
+        let idle = ShortcutRecorderField.RecordingFeedback(isRecording: false, hasShortcut: true, errorMessage: nil)
+        XCTAssertNil(idle.footerHint)
+
+        let recordingEmpty = ShortcutRecorderField.RecordingFeedback(
+            isRecording: true,
+            hasShortcut: false,
+            errorMessage: ShortcutRecorderField.invalidShortcutMessage
+        )
+        XCTAssertEqual(recordingEmpty.footerHint, "Press Escape to cancel.")
+        XCTAssertEqual(recordingEmpty.errorMessage, "Shortcuts must include Command, Option, or Control.")
+
+        let recordingConfigured = ShortcutRecorderField.RecordingFeedback(
+            isRecording: true,
+            hasShortcut: true,
+            errorMessage: nil
+        )
+        XCTAssertEqual(recordingConfigured.footerHint, "Press Escape to cancel, or Delete to clear.")
+
+        XCTAssertEqual(
+            ShortcutRecorderField.recordingStartedAnnouncement(hasShortcut: false),
+            "Recording global shortcut. Press Escape to cancel."
+        )
+        XCTAssertEqual(
+            ShortcutRecorderField.recordingStartedAnnouncement(hasShortcut: true),
+            "Recording global shortcut. Press Escape to cancel, or Delete to clear."
+        )
+        XCTAssertEqual(
+            ShortcutRecorderField.shortcutSavedAnnouncement(shortcutDescription: "⌘⇧U"),
+            "Global shortcut set to ⌘⇧U."
+        )
+        XCTAssertEqual(ShortcutRecorderField.shortcutClearedAnnouncement, "Global shortcut cleared.")
+        XCTAssertEqual(ShortcutRecorderField.recordingCancelledAnnouncement, "Shortcut recording cancelled.")
+    }
 }
 
 private final class FocusableTestView: NSView {
