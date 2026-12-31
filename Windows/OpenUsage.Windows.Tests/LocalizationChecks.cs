@@ -236,7 +236,19 @@ public static class LocalizationChecks
             "Settings.CredentialExpiryAlerts",
             "Settings.CredentialExpiryAlerts.Hint",
             "Alert.CredentialExpiryOAuthBody",
-            "Alert.CredentialExpiryApiKeyBody"
+            "Alert.CredentialExpiryApiKeyBody",
+            "Settings.LowUsageAlerts.SessionWindow",
+            "Settings.LowUsageAlerts.SessionWindow.Hint",
+            "Settings.LowUsageAlerts.WeeklyWindow",
+            "Settings.LowUsageAlerts.WeeklyWindow.Hint",
+            "Settings.LowUsageAlerts.Thresholds",
+            "Settings.LowUsageAlerts.Thresholds.Hint",
+            "Settings.LowUsageAlerts.CustomThresholds",
+            "Settings.LowUsageAlerts.CustomThresholds.Hint",
+            "Settings.LowUsageAlerts.CustomInputA11y",
+            "Settings.LowUsageAlerts.AddCustom",
+            "Settings.LowUsageAlerts.CustomInvalid",
+            "Settings.LowUsageAlerts.CustomDuplicate"
         })
         {
             var enVal = AppStrings.Get(key, enDisplay);
@@ -244,6 +256,14 @@ public static class LocalizationChecks
             Check(!string.IsNullOrWhiteSpace(enVal) && !string.IsNullOrWhiteSpace(ptVal) && enVal != ptVal,
                 $"{key} must have distinct non-empty en and pt-BR translations");
         }
+        Check(AppStrings.Format("Settings.LowUsageAlerts.ThresholdA11y", enDisplay, 30) == "Alert at 30% remaining",
+            "English threshold accessible name must format percentage");
+        Check(AppStrings.Format("Settings.LowUsageAlerts.ThresholdA11y", ptDisplay, 30) == "Alertar com 30% restante",
+            "Portuguese threshold accessible name must format percentage");
+        Check(AppStrings.Format("Settings.LowUsageAlerts.RemoveCustomA11y", enDisplay, 25) == "Remove 25% threshold",
+            "English custom threshold remove accessible name must format percentage");
+        Check(AppStrings.Format("Settings.LowUsageAlerts.RemoveCustomA11y", ptDisplay, 25) == "Remover limite de 25%",
+            "Portuguese custom threshold remove accessible name must format percentage");
 
         // 6. UI Settings check on STA thread: language options, pt-BR copy, and LaunchAtSignIn untouched.
         Exception? failure = null;

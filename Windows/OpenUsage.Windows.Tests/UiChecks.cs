@@ -454,6 +454,7 @@ public static class UiChecks
         CheckSecretFieldCopyableCodesAndSettingsGuards(directory, renderPath);
         CheckSwitchAndPaceAnimationGating(directory);
         CheckCompanionInPlaceSyncAndUnifiedRevoke(directory, renderPath);
+        CheckLowUsageAlertSettingsUi(directory);
     }
 
     private static void CheckReauthenticationAndInlineRecovery(string directory, string? renderPath)
@@ -3550,6 +3551,120 @@ public static class UiChecks
     }
     private static string? Variant(string? path, string suffix) => path is null ? null : Path.Combine(Path.GetDirectoryName(path)!, Path.GetFileNameWithoutExtension(path) + "-" + suffix + ".png");
     private static void Click(C.Button button) => button.RaiseEvent(new RoutedEventArgs(P.ButtonBase.ClickEvent));
+    private static void CheckLowUsageAlertSettingsUi(string directory)
+    {
+        var alertUiDir = Path.Combine(directory, "low-usage-alert-ui");
+        var store = new AccountStore(alertUiDir);
+        store.Edit(s => { s.Display.Language = AppLanguage.En; s.Notifications = false; });
+        var errors = new List<(string Message, string Title)>();
+        var shell = new ShellView(store, launchAtLogin: false)
+        {
+            ErrorRequested = (message, title) => errors.Add((message, title))
+        };
+        shell.Navigate("Settings", SettingsTab.General);
+        Render(shell, 440, 800, null);
+
+        var masterToggle = Descendants(shell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Low Usage Alerts");
+        var sessionToggle = Descendants(shell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "5h Window Alerts");
+        var weeklyToggle = Descendants(shell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Weekly Window Alerts");
+        var threshold50 = Descendants(shell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Alert at 50% remaining");
+        var customInput = Descendants(shell).OfType<C.TextBox>().Single(t => AutomationProperties.GetName(t) == "Custom alert threshold percentage");
+        var addButton = Descendants(shell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Add");
+
+        FrameworkElement[] directDependents = [sessionToggle, weeklyToggle, threshold50, customInput, addButton];
+        Check(masterToggle.IsEnabled && masterToggle.IsChecked == false, "Low Usage Alerts Master Toggle Must Start Enabled And Off");
+        Check(directDependents.All(c => !c.IsEnabled), "Dependent Low Usage Alert Controls Must Start Disabled When Master Toggle Is Off");
+        Check(sessionToggle.Parent is C.Grid sessionRow && !sessionRow.IsEnabled && sessionRow.Children[0].Opacity < 1.0
+            && weeklyToggle.Parent is C.Grid weeklyRow && !weeklyRow.IsEnabled && weeklyRow.Children[0].Opacity < 1.0,
+            "Dependent Low Usage Alert Rows Must Render Dimmed When Master Toggle Is Off");
+
+        masterToggle.IsChecked = true;
+        Check(store.State.Notifications, "Enabling Low Usage Alerts Must Persist");
+        Check(directDependents.All(c => c.IsEnabled), "Enabling Low Usage Alerts Must Enable Dependent Controls");
+        Check(sessionToggle.Parent is C.Grid enabledSessionRow && enabledSessionRow.IsEnabled && enabledSessionRow.Children[0].Opacity == 1.0
+            && weeklyToggle.Parent is C.Grid enabledWeeklyRow && enabledWeeklyRow.IsEnabled && enabledWeeklyRow.Children[0].Opacity == 1.0,
+            "Enabling Low Usage Alerts Must Unmute Dependent Rows");
+
+        // Window toggles persist.
+        sessionToggle.IsChecked = false;
+        Check(!store.State.NotificationPreferences.SessionWindow && store.State.NotificationPreferences.WeeklyWindow,
+            "Disabling 5h Window Alerts Must Persist");
+        weeklyToggle.IsChecked = false;
+        Check(!store.State.NotificationPreferences.WeeklyWindow, "Disabling Weekly Window Alerts Must Persist");
+        sessionToggle.IsChecked = true;
+        weeklyToggle.IsChecked = true;
+
+        // Built-in threshold button toggles persist and update ItemStatus.
+        Check(AutomationProperties.GetItemStatus(threshold50) == "Selected", "Built-In 50% Threshold Must Start Selected");
+        Click(threshold50);
+        Check(!store.State.NotificationPreferences.BuiltInThresholds.Contains(50) && AutomationProperties.GetItemStatus(threshold50) == "",
+            "Clicking Built-In 50% Threshold Must Deselect And Persist");
+        Click(threshold50);
+        Check(store.State.NotificationPreferences.BuiltInThresholds.Contains(50) && AutomationProperties.GetItemStatus(threshold50) == "Selected",
+            "Clicking Built-In 50% Threshold Again Must Reselect And Persist");
+
+        // Custom threshold validation: invalid, out-of-range, and duplicate of built-in.
+        var invalidMsg = AppStrings.Get("Settings.LowUsageAlerts.CustomInvalid", store.State.Display);
+        var duplicateMsg = AppStrings.Get("Settings.LowUsageAlerts.CustomDuplicate", store.State.Display);
+        foreach (var bad in new[] { "", "abc", "0", "100" })
+        {
+            customInput.Text = bad;
+            Click(addButton);
+            Check(store.State.NotificationPreferences.CustomThresholds.Count == 0
+                && Descendants(shell).OfType<C.TextBlock>().Any(t => t.Visibility == Visibility.Visible && t.Text == invalidMsg),
+                $"Invalid Custom Threshold '{bad}' Must Show Validation Notice Without Persisting");
+        }
+        customInput.Text = "20";
+        Click(addButton);
+        Check(store.State.NotificationPreferences.CustomThresholds.Count == 0
+            && Descendants(shell).OfType<C.TextBlock>().Any(t => t.Visibility == Visibility.Visible && t.Text == duplicateMsg),
+            "Built-In Duplicate Custom Threshold Must Show Duplicate Notice Without Persisting");
+
+        // Adding a valid custom threshold persists and renders removable chip.
+        customInput.Text = "25";
+        Click(addButton);
+        Render(shell, 440, 800, null);
+        Check(store.State.NotificationPreferences.CustomThresholds.SequenceEqual([25]) && customInput.Text == "",
+            "Valid Custom Threshold Must Persist And Clear Input");
+        var remove25 = Descendants(shell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Remove 25% threshold");
+        Check(remove25.IsEnabled, "Custom Threshold Remove Button Must Be Enabled While Master Toggle Is On");
+
+        // Duplicate custom threshold rejected.
+        customInput.Text = "25";
+        Click(addButton);
+        Check(store.State.NotificationPreferences.CustomThresholds.SequenceEqual([25])
+            && Descendants(shell).OfType<C.TextBlock>().Any(t => t.Visibility == Visibility.Visible && t.Text == duplicateMsg),
+            "Duplicate Custom Threshold Must Be Rejected");
+
+        // Turning master toggle off disables dependent controls including custom remove button.
+        masterToggle.IsChecked = false;
+        Check(!store.State.Notifications && directDependents.All(c => !c.IsEnabled) && !remove25.IsEnabled,
+            "Disabling Low Usage Alerts Must Disable Dependent Controls And Custom Remove Buttons");
+        masterToggle.IsChecked = true;
+        Check(remove25.IsEnabled, "Re-Enabling Low Usage Alerts Must Re-Enable Custom Remove Buttons");
+
+        // Removing custom threshold persists and removes chip.
+        Click(remove25);
+        Render(shell, 440, 800, null);
+        Check(store.State.NotificationPreferences.CustomThresholds.Count == 0
+            && !Descendants(shell).OfType<C.Button>().Any(b => AutomationProperties.GetName(b) == "Remove 25% threshold"),
+            "Clicking Remove Must Persist Removal And Remove Custom Threshold Chip");
+
+        // Storage failure on dependent control routes through HandleSettingsError and ErrorRequested.
+        errors.Clear();
+        using (new FileStream(Path.Combine(alertUiDir, "accounts.dat"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            sessionToggle.IsChecked = false;
+        }
+        Render(shell, 440, 800, null);
+        Check(store.State.NotificationPreferences.SessionWindow,
+            "Failed Session Window Toggle Must Preserve Persisted State");
+        Check(errors.Count == 1
+            && errors[0].Title == "OpenUsage"
+            && errors[0].Message == AppStrings.Get("Error.Storage", store.State.Display),
+            "Failed Session Window Toggle Must Route Friendly Storage Error Through ErrorRequested");
+    }
+
     private static void CheckThemeContrast(ColorTheme theme)
     {
         var host = new C.Border();
