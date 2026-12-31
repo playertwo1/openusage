@@ -455,6 +455,7 @@ public static class UiChecks
         CheckSwitchAndPaceAnimationGating(directory);
         CheckCompanionInPlaceSyncAndUnifiedRevoke(directory, renderPath);
         CheckLowUsageAlertSettingsUi(directory);
+        CheckMiniWidgetThemeAutoSizeAndFlyoutRefresh(directory);
     }
 
     private static void CheckReauthenticationAndInlineRecovery(string directory, string? renderPath)
@@ -3531,6 +3532,190 @@ public static class UiChecks
         {
             PresentationTheme.ClientAreaAnimationReader = originalAnimationReader;
         }
+    }
+
+    private static void CheckMiniWidgetThemeAutoSizeAndFlyoutRefresh(string directory)
+    {
+        var themeStore = new AccountStore(Path.Combine(directory, "mini-theme-sizing-refresh"));
+        var claude = new Account(Guid.NewGuid(), ProviderKind.Claude, "Claude", new Credential("tok-c"));
+        var codex = new Account(Guid.NewGuid(), ProviderKind.Codex, "Codex", new Credential("tok-x"));
+        themeStore.Add(claude);
+        themeStore.Add(codex);
+        themeStore.Edit(s =>
+        {
+            s.Display.Theme = ColorTheme.Light;
+            s.Display.Language = AppLanguage.PtBr;
+            s.Display.Usage = UsageDisplay.Used;
+            s.Display.MiniWidget = true;
+            s.Display.MiniCollapsed = false;
+            s.Display.TextSize = 100;
+        });
+
+        var now = DateTimeOffset.UtcNow;
+        var statuses = new Dictionary<Guid, AccountStatus>
+        {
+            [claude.Id] = new()
+            {
+                Snapshot = new("Max", [new("Session", 82, ResetsAt: now.AddHours(2)), new("Weekly", 99.5, ResetsAt: now.AddDays(3))]),
+                FetchedAt = now
+            },
+            [codex.Id] = new()
+            {
+                Snapshot = new("Plus", [new("Session", 100, ResetsAt: now.AddHours(4)), new("Weekly", 64, ResetsAt: now.AddDays(5))]),
+                FetchedAt = now
+            }
+        };
+        var rows = MiniRow.Build(themeStore, statuses, now);
+
+        var lightSurface = System.Windows.Media.Color.FromRgb(0xF2, 0xF2, 0xF5);
+        var darkSurface = System.Windows.Media.Color.FromRgb(0x10, 0x11, 0x16);
+        var lightHost = System.Drawing.Color.FromArgb(0xF2, 0xF2, 0xF5);
+        var darkHost = System.Drawing.Color.FromArgb(0x10, 0x11, 0x16);
+
+        // 1. MiniWidgetView resolves Light and Dark themes and auto-sizes Portuguese Semanal / 100% / 99.5% cells without clipping.
+        var miniView = new MiniWidgetView();
+        miniView.Render(rows, themeStore.State.Display);
+        miniView.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+        Render(miniView, miniView.DesiredSize.Width, miniView.DesiredSize.Height, null);
+
+        var pillBorder = (C.Border)miniView.Content;
+        Check(((SolidColorBrush)pillBorder.Background).Color == lightSurface,
+            "MiniWidgetView Must Resolve Light Theme Surface Brush");
+        Check(((SolidColorBrush)PresentationTheme.Brush(miniView, "MiniDivider")).Color == System.Windows.Media.Color.FromRgb(0xE2, 0xE4, 0xEC),
+            "MiniWidgetView Must Resolve Light Theme MiniDivider Brush");
+
+        var semanalBlocks = Descendants(miniView).OfType<C.TextBlock>().Where(t => t.Text == "Semanal").ToArray();
+        Check(semanalBlocks.Length == 2, "Expanded MiniWidgetView Must Render Localized Portuguese Semanal Captions");
+        foreach (var caption in semanalBlocks)
+        {
+            Check(caption.TextTrimming == TextTrimming.None, "MiniWidgetView Window Caption Must Not Use Ellipsis Trimming");
+            caption.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+            Check(caption.ActualWidth + caption.Margin.Left + caption.Margin.Right + 0.5 >= caption.DesiredSize.Width,
+                "Portuguese Semanal Caption Must Measure And Render Without Clipping");
+            var windowGrid = (C.Grid)caption.Parent;
+            Check(windowGrid.ColumnDefinitions.Count == 3
+                && windowGrid.ColumnDefinitions[0].Width.IsAuto
+                && windowGrid.ColumnDefinitions[0].SharedSizeGroup == "MiniCaption"
+                && windowGrid.ColumnDefinitions[1].MinWidth >= 48
+                && windowGrid.ColumnDefinitions[2].Width.IsAuto
+                && windowGrid.ColumnDefinitions[2].SharedSizeGroup == "MiniValue",
+                "MiniWidgetView Window Row Must Use Shared-Size Auto Columns With Minimum Bar Width");
+            var stack = (C.StackPanel)windowGrid.Parent;
+            Check(C.Grid.GetIsSharedSizeScope(stack), "MiniWidgetView Cell Stack Must Enable IsSharedSizeScope");
+            var cellGrid = (C.Grid)stack.Parent;
+            Check(double.IsNaN(cellGrid.Width) && cellGrid.MinWidth == 140,
+                "MiniWidgetView Cell Must Use MinWidth 140 Instead Of Fixed Width");
+        }
+
+        var hundredBlock = Descendants(miniView).OfType<C.TextBlock>().Single(t => t.Text == "100%");
+        hundredBlock.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+        Check(hundredBlock.TextTrimming == TextTrimming.None
+            && hundredBlock.ActualWidth + hundredBlock.Margin.Left + hundredBlock.Margin.Right + 0.5 >= hundredBlock.DesiredSize.Width,
+            "100% Value Label Must Measure And Render Without Clipping");
+
+        var widthAt100 = miniView.DesiredSize.Width;
+        themeStore.Edit(s => s.Display.TextSize = 125);
+        miniView.Render(rows, themeStore.State.Display);
+        miniView.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
+        Check(miniView.DesiredSize.Width > widthAt100,
+            "Auto-Sized MiniWidgetView Must Expand Cleanly When TextSize Increases");
+
+        themeStore.Edit(s => { s.Display.TextSize = 100; s.Display.Theme = ColorTheme.Dark; });
+        miniView.Render(rows, themeStore.State.Display);
+        Render(miniView, 320, 64, null);
+        pillBorder = (C.Border)miniView.Content;
+        Check(((SolidColorBrush)pillBorder.Background).Color == darkSurface,
+            "MiniWidgetView Must Switch To Dark Theme Surface Brush");
+
+        // 2. MiniWidgetForm, FlyoutForm, ContextMenu, and AlertForm sync Light/Dark themes and host BackColors.
+        themeStore.Edit(s => s.Display.Theme = ColorTheme.Light);
+        var lightSig = MiniWidgetForm.BuildContentSignature(rows, themeStore.State.Display, MiniDockEdges.None, 96);
+        using (var widgetForm = new MiniWidgetForm(themeStore))
+        {
+            widgetForm.Render(statuses, "Fixture", refreshing: false);
+            var host = widgetForm.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single();
+            var formView = (MiniWidgetView)host.Child;
+            var lightMenu = formView.ContextMenu;
+            Check(widgetForm.BackColor == lightHost && host.BackColor == lightHost,
+                "MiniWidgetForm And ElementHost Must Sync Light Surface BackColor");
+
+            widgetForm.ShowAlert(ProviderKind.Claude, "Claude", "5 horas: restam 18%", UsageAlertSeverity.Warning);
+            var lightAlertSurface = (C.Border)widgetForm.AlertView!.Content;
+            Check(widgetForm.AlertBackColor == lightHost && ((SolidColorBrush)lightAlertSurface.Background).Color == lightSurface,
+                "AlertForm Must Sync Light Theme Surface Brush And Host BackColor");
+
+            widgetForm.ShowFlyout();
+            var flyoutSurface = (C.Border)((C.ScrollViewer)widgetForm.FlyoutView.Content).Content;
+            Check(widgetForm.FlyoutBackColor == lightHost && ((SolidColorBrush)flyoutSurface.Background).Color == lightSurface,
+                "FlyoutForm Must Sync Light Theme Surface Brush And Host BackColor");
+
+            themeStore.Edit(s => s.Display.Theme = ColorTheme.Dark);
+            var darkSig = MiniWidgetForm.BuildContentSignature(rows, themeStore.State.Display, MiniDockEdges.None, 96);
+            Check(darkSig != lightSig, "BuildContentSignature Must Include Display.Theme");
+
+            widgetForm.Render(statuses, "Fixture", refreshing: true);
+            Check(!ReferenceEquals(lightMenu, formView.ContextMenu),
+                "MiniWidgetForm Must Rebuild ContextMenu When Theme Changes");
+            Check(widgetForm.BackColor == darkHost && host.BackColor == darkHost,
+                "MiniWidgetForm And ElementHost Must Sync Dark Surface BackColor");
+            Check(widgetForm.FlyoutBackColor == darkHost,
+                "Visible FlyoutForm Must Sync Dark Host BackColor On Render");
+
+            var busyRefreshBtn = Descendants(widgetForm.FlyoutView).OfType<C.Button>()
+                .Single(b => AutomationProperties.GetName(b) == AppStrings.Get("Mini.Menu.RefreshNow", themeStore.State.Display));
+            Check(!busyRefreshBtn.IsEnabled, "Visible Flyout Refresh Button Must Disable When MiniWidgetForm Renders Refreshing");
+
+            widgetForm.ShowFlyout();
+            busyRefreshBtn = Descendants(widgetForm.FlyoutView).OfType<C.Button>()
+                .Single(b => AutomationProperties.GetName(b) == AppStrings.Get("Mini.Menu.RefreshNow", themeStore.State.Display));
+            Check(!busyRefreshBtn.IsEnabled, "Opening Flyout While Refreshing Must Preserve Disabled Refresh Button");
+
+            widgetForm.Render(statuses, "Fixture", refreshing: false);
+            var idleRefreshBtn = Descendants(widgetForm.FlyoutView).OfType<C.Button>()
+                .Single(b => AutomationProperties.GetName(b) == AppStrings.Get("Mini.Menu.RefreshNow", themeStore.State.Display));
+            Check(idleRefreshBtn.IsEnabled, "Flyout Refresh Button Must Re-Enable When Refreshing Completes");
+
+            widgetForm.ShowAlert(ProviderKind.Claude, "Claude", "5 horas: restam 18%", UsageAlertSeverity.Critical);
+            Check(widgetForm.AlertBackColor == darkHost, "AlertForm Must Sync Dark Host BackColor On Theme Switch");
+        }
+
+        // 3. MiniFlyoutView disables refreshBtn with dimmed icon, Footer.Refreshing tooltip, and persists across row expand.
+        themeStore.Edit(s => s.Display.Theme = ColorTheme.Light);
+        var flyout = new MiniFlyoutView();
+        var refreshClicks = 0;
+        flyout.RefreshRequested += () => refreshClicks++;
+        flyout.Render(themeStore, rows, now, "Atualizado", refreshing: true);
+        Render(flyout, 420, 220, null);
+
+        var refreshBtnName = AppStrings.Get("Mini.Menu.RefreshNow", themeStore.State.Display);
+        var refreshingLabel = AppStrings.Get("Footer.Refreshing", themeStore.State.Display);
+        var flyoutRefreshBtn = Descendants(flyout).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == refreshBtnName);
+        Check(!flyoutRefreshBtn.IsEnabled, "MiniFlyoutView Refresh Button Must Be Disabled While Refreshing");
+        Check(((UIElement)flyoutRefreshBtn.Content).Opacity < 1, "MiniFlyoutView Refresh Icon Must Dim While Refreshing");
+        Check(Equals(flyoutRefreshBtn.ToolTip, refreshingLabel) && C.ToolTipService.GetShowOnDisabled(flyoutRefreshBtn),
+            "MiniFlyoutView Refresh Button Must Show Footer.Refreshing Tooltip While Disabled");
+        Click(flyoutRefreshBtn);
+        Check(refreshClicks == 0, "Disabled MiniFlyoutView Refresh Button Must Not Trigger RefreshRequested");
+
+        var expandBtn = Descendants(flyout).OfType<C.Button>()
+            .First(b => AutomationProperties.GetName(b).Contains("Claude", StringComparison.Ordinal));
+        Click(expandBtn);
+        Render(flyout, 420, 320, null);
+        flyoutRefreshBtn = Descendants(flyout).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == refreshBtnName);
+        Check(!flyoutRefreshBtn.IsEnabled, "Expanding A Row In MiniFlyoutView Must Preserve Refreshing State");
+
+        flyout.Render(themeStore, rows, now, "Atualizado", refreshing: false);
+        Render(flyout, 420, 320, null);
+        flyoutRefreshBtn = Descendants(flyout).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == refreshBtnName);
+        Check(flyoutRefreshBtn.IsEnabled && ((UIElement)flyoutRefreshBtn.Content).Opacity == 1,
+            "MiniFlyoutView Refresh Button Must Re-Enable With Full Opacity When Idle");
+        Check(Equals(flyoutRefreshBtn.ToolTip, refreshBtnName),
+            "MiniFlyoutView Refresh Button Must Restore RefreshNow Tooltip When Idle");
+        Click(flyoutRefreshBtn);
+        Check(refreshClicks == 1, "Enabled MiniFlyoutView Refresh Button Must Trigger RefreshRequested");
     }
 
     private static void Render(FrameworkElement element, double width, double height, string? path)

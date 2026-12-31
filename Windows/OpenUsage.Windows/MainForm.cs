@@ -637,12 +637,12 @@ public sealed class MainForm : Form
     private void SyncMini(DateTimeOffset now)
     {
         if (!store.State.Display.MiniWidget) { if (mini is not null) { mini.Dispose(); mini = null; } return; }
-        EnsureMini().Render(statuses, statusText, now);
+        EnsureMini().Render(statuses, statusText, now, refreshing);
     }
     private void SyncMini(AmbientSnapshot projection)
     {
         if (!store.State.Display.MiniWidget) { if (mini is not null) { mini.Dispose(); mini = null; } return; }
-        EnsureMini().Render(projection.Rows, statusText, projection.NewestFetchedAt);
+        EnsureMini().Render(projection.Rows, statusText, projection.NewestFetchedAt, refreshing);
     }
     private MiniWidgetForm EnsureMini()
     {
