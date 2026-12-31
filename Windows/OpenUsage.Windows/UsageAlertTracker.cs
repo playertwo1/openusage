@@ -41,20 +41,32 @@ public sealed class UsageAlertTracker
 
     public static int[] Milestones(DisplayPreferences display, NotificationPreferences? preferences = null)
     {
-        if (preferences is not null && !preferences.UsesDefaultThresholds)
-            return preferences.EffectiveThresholds();
-        if (display.WarningLeft == DisplayPreferences.DefaultWarningLeft
-            && display.CriticalLeft == DisplayPreferences.DefaultCriticalLeft)
-            return [10, 20, 30, 40, 50];
-        return new[] { 10, 20, 30, 40, 50, display.CriticalLeft, display.WarningLeft }
-            .Distinct().OrderBy(x => x).ToArray();
+        if (preferences is null || preferences.HasDefaultThresholds)
+        {
+            if (display.WarningLeft == DisplayPreferences.DefaultWarningLeft
+                && display.CriticalLeft == DisplayPreferences.DefaultCriticalLeft)
+                return [.. NotificationPreferences.DefaultBuiltInThresholds];
+            return NotificationPreferences.DefaultBuiltInThresholds
+                .Concat([display.CriticalLeft, display.WarningLeft])
+                .Distinct()
+                .OrderBy(x => x)
+                .ToArray();
+        }
+
+        return preferences.BuiltInThresholds
+            .Concat(preferences.CustomThresholds)
+            .Distinct()
+            .OrderBy(x => x)
+            .ToArray();
     }
 
     public static int AlertLevel(double remaining, DisplayPreferences? display = null, NotificationPreferences? preferences = null)
     {
-        var milestones = display is null && preferences is null
-            ? NotificationPreferences.DefaultBuiltInThresholds
-            : Milestones(display ?? new DisplayPreferences(), preferences);
+        var milestones = display is null
+            ? preferences is null
+                ? NotificationPreferences.DefaultBuiltInThresholds
+                : preferences.BuiltInThresholds.Concat(preferences.CustomThresholds).Distinct().OrderBy(x => x).ToArray()
+            : Milestones(display, preferences);
         return milestones.Cast<int?>().FirstOrDefault(t => remaining <= t) ?? 100;
     }
 
@@ -86,7 +98,7 @@ public sealed class UsageAlertTracker
         if (!store.IsEnabled(account.Id)) return alerts;
         credentialExpiryNotified.Remove(account.Id);
         var display = store.State.Display;
-        var alertPreferences = store.State.NotificationPreferences;
+        var notificationPrefs = store.State.NotificationPreferences;
         foreach (var (metric, weekly) in new[]
         {
             (MetricPresentation.Window(snapshot.Metrics, false), false),
@@ -96,7 +108,7 @@ public sealed class UsageAlertTracker
             if (metric?.Percent is not double used) continue;
             var remaining = 100 - used;
             var key = AccountStore.MetricKey(account.Id, metric.Label);
-            var level = AlertLevel(remaining, display, alertPreferences);
+            var level = AlertLevel(remaining, display, notificationPrefs);
             var hasPrevious = notified.TryGetValue(key, out var prior);
             // Start a new alert window only once the previous reset has passed and shifted forward,
             // so backward shifts or sliding windows (e.g., OpenCode rolling Session) do not re-fire early.
@@ -118,7 +130,7 @@ public sealed class UsageAlertTracker
                 alerts.Add(new UsageAlert(title, resetText, UsageAlertSeverity.Success));
             }
 
-            var windowEnabled = weekly ? alertPreferences.WeeklyWindow : alertPreferences.SessionWindow;
+            var windowEnabled = weekly ? notificationPrefs.WeeklyWindow : notificationPrefs.SessionWindow;
             if (!store.State.Notifications || !windowEnabled || level >= previous) continue;
             var text = AppStrings.Format("Alert.BodyBase", display, windowLabel, $"{remaining:0}");
             if (weekly && WeeklyPace.From(metric, store.State.History.GetValueOrDefault(account.Id) ?? [], now, display) is { } pace)

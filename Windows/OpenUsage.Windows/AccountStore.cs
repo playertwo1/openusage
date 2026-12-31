@@ -34,6 +34,14 @@ public sealed class NotificationPreferences
     public List<int> CustomThresholds { get; set; } = [];
 
     [System.Text.Json.Serialization.JsonIgnore]
+    public bool HasDefaultThresholds =>
+        BuiltInThresholds is not null
+        && CustomThresholds is not null
+        && CustomThresholds.Count == 0
+        && BuiltInThresholds.Count == DefaultBuiltInThresholds.Length
+        && DefaultBuiltInThresholds.All(BuiltInThresholds.Contains);
+
+    [System.Text.Json.Serialization.JsonIgnore]
     public bool IsValid =>
         BuiltInThresholds is not null
         && CustomThresholds is not null
@@ -41,15 +49,6 @@ public sealed class NotificationPreferences
         && BuiltInThresholds.Distinct().Count() == BuiltInThresholds.Count
         && CustomThresholds.All(t => t is >= 1 and <= 99)
         && CustomThresholds.Distinct().Count() == CustomThresholds.Count;
-
-    [System.Text.Json.Serialization.JsonIgnore]
-    public bool UsesDefaultThresholds =>
-        CustomThresholds.Count == 0
-        && BuiltInThresholds.Count == DefaultBuiltInThresholds.Length
-        && DefaultBuiltInThresholds.All(t => BuiltInThresholds.Contains(t));
-
-    public int[] EffectiveThresholds()
-        => BuiltInThresholds.Concat(CustomThresholds).Distinct().OrderBy(x => x).ToArray();
 }
 
 public sealed class UpdatePreferences

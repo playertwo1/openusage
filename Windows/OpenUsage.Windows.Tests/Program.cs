@@ -303,6 +303,112 @@ try
     var recovered = tracker.Evaluate(alertStore, profileOne, new UsageSnapshot("Pro", [new("Session", 10, ResetsAt: resetB.AddHours(5))]), resetB.AddMinutes(2));
     Check(recovered.Count == 0 && tracker.Evaluate(alertStore, profileOne, new UsageSnapshot("Pro", [new("Session", 76, ResetsAt: resetB.AddHours(5))]), resetB.AddMinutes(3)).Single().Critical, "Recovering Usage Must Reset Deduplication And Fire Critical");
 
+    // Configurable alert thresholds and per-window toggles: defaults, custom thresholds, empty set, window filtering, and validation.
+    var customAlertDir = Path.Combine(directory, "custom-alerts");
+    var customAlertStore = new AccountStore(customAlertDir);
+    var defaultPrefs = customAlertStore.State.NotificationPreferences;
+    Check(defaultPrefs.SessionWindow && defaultPrefs.WeeklyWindow
+        && defaultPrefs.BuiltInThresholds.SequenceEqual(NotificationPreferences.DefaultBuiltInThresholds)
+        && defaultPrefs.CustomThresholds.Count == 0 && defaultPrefs.HasDefaultThresholds && defaultPrefs.IsValid,
+        "NotificationPreferences Must Default To Both Windows Enabled And Built-In 10-50 Milestones");
+    var customAlertAccount = new Account(Guid.NewGuid(), ProviderKind.Claude, "Alerts Work", new Credential("token-custom-alerts"));
+    customAlertStore.Add(customAlertAccount);
+
+    // Non-default Display WarningLeft/CriticalLeft are preserved when NotificationPreferences uses default thresholds.
+    var nonDefaultDisplay = new DisplayPreferences { Language = AppLanguage.En };
+    nonDefaultDisplay.SetWarningLeft(45);
+    nonDefaultDisplay.SetCriticalLeft(25);
+    Check(UsageAlertTracker.Milestones(nonDefaultDisplay, defaultPrefs).SequenceEqual([10, 20, 25, 30, 40, 45, 50]),
+        "Default NotificationPreferences Must Preserve Non-Default Display WarningLeft And CriticalLeft Milestones");
+
+    // Custom thresholds + subset of built-in thresholds.
+    var customPrefs = new NotificationPreferences { BuiltInThresholds = [20, 40], CustomThresholds = [15, 75] };
+    Check(!customPrefs.HasDefaultThresholds && customPrefs.IsValid, "Custom NotificationPreferences Must Be Valid And Non-Default");
+    Check(UsageAlertTracker.Milestones(nonDefaultDisplay, customPrefs).SequenceEqual([15, 20, 40, 75]),
+        "Custom NotificationPreferences Must Combine Enabled Built-In And Custom Thresholds");
+    Check(UsageAlertTracker.AlertLevel(80, nonDefaultDisplay, customPrefs) == 100
+        && UsageAlertTracker.AlertLevel(75, nonDefaultDisplay, customPrefs) == 75
+        && UsageAlertTracker.AlertLevel(50, nonDefaultDisplay, customPrefs) == 75
+        && UsageAlertTracker.AlertLevel(40, nonDefaultDisplay, customPrefs) == 40
+        && UsageAlertTracker.AlertLevel(15, nonDefaultDisplay, customPrefs) == 15,
+        "AlertLevel Must Evaluate Against Combined Built-In And Custom Thresholds");
+
+    // Empty milestone set must return AlertLevel 100 and emit no low-usage alerts without throwing.
+    var emptyPrefs = new NotificationPreferences { BuiltInThresholds = [], CustomThresholds = [] };
+    Check(emptyPrefs.IsValid && UsageAlertTracker.Milestones(nonDefaultDisplay, emptyPrefs).Length == 0,
+        "Empty Milestone Set Must Be Valid And Return No Milestones");
+    Check(UsageAlertTracker.AlertLevel(5, nonDefaultDisplay, emptyPrefs) == 100
+        && UsageAlertTracker.AlertLevel(0, null, emptyPrefs) == 100,
+        "Empty Milestone Set Must Return AlertLevel 100 Without Throwing");
+    customAlertStore.Edit(s =>
+    {
+        s.Notifications = true;
+        s.Display.Language = AppLanguage.En;
+        s.NotificationPreferences.BuiltInThresholds = [];
+        s.NotificationPreferences.CustomThresholds = [];
+    });
+    var emptyTracker = new UsageAlertTracker();
+    var customReset = DateTimeOffset.UtcNow.AddHours(3);
+    Check(emptyTracker.Evaluate(customAlertStore, customAlertAccount, new UsageSnapshot("Max", [new("Session", 95, ResetsAt: customReset), new("Weekly", 95, ResetsAt: customReset.AddDays(3))]), DateTimeOffset.UtcNow).Count == 0,
+        "Empty Milestone Set Must Emit No Low-Usage Alerts");
+
+    // Per-window filtering and custom threshold firing.
+    customAlertStore.Edit(s =>
+    {
+        s.Notifications = true;
+        s.ResetNotifications = true;
+        s.NotificationPreferences.SessionWindow = false;
+        s.NotificationPreferences.WeeklyWindow = true;
+        s.NotificationPreferences.BuiltInThresholds = [20];
+        s.NotificationPreferences.CustomThresholds = [65];
+    });
+    var reloadedCustomPrefs = new AccountStore(customAlertDir).State.NotificationPreferences;
+    Check(!reloadedCustomPrefs.SessionWindow && reloadedCustomPrefs.WeeklyWindow
+        && reloadedCustomPrefs.BuiltInThresholds.SequenceEqual([20])
+        && reloadedCustomPrefs.CustomThresholds.SequenceEqual([65]),
+        "NotificationPreferences Must Persist Across AccountStore Restarts");
+    var windowTracker = new UsageAlertTracker();
+    var windowAlerts = windowTracker.Evaluate(customAlertStore, customAlertAccount, new UsageSnapshot("Max", [new("Session", 35, ResetsAt: customReset), new("Weekly", 35, ResetsAt: customReset.AddDays(3))]), DateTimeOffset.UtcNow);
+    Check(windowAlerts.Count == 1 && windowAlerts[0].Body.StartsWith("Weekly: 65% left", StringComparison.Ordinal),
+        $"SessionWindow=false Must Suppress 5h Low-Usage Alert While Weekly Custom 65% Fires, Got: {string.Join(" | ", windowAlerts.Select(a => a.Body))}");
+    // Flip window toggles: SessionWindow=true, WeeklyWindow=false.
+    customAlertStore.Edit(s =>
+    {
+        s.NotificationPreferences.SessionWindow = true;
+        s.NotificationPreferences.WeeklyWindow = false;
+    });
+    var windowTracker2 = new UsageAlertTracker();
+    var sessionOnlyAlerts = windowTracker2.Evaluate(customAlertStore, customAlertAccount, new UsageSnapshot("Max", [new("Session", 35, ResetsAt: customReset), new("Weekly", 35, ResetsAt: customReset.AddDays(3))]), DateTimeOffset.UtcNow);
+    Check(sessionOnlyAlerts.Count == 1 && sessionOnlyAlerts[0].Body == "Session: 65% left",
+        $"WeeklyWindow=false Must Suppress Weekly Low-Usage Alert While 5h Custom 65% Fires, Got: {string.Join(" | ", sessionOnlyAlerts.Select(a => a.Body))}");
+    // Reset notifications must still fire even when SessionWindow=false.
+    customAlertStore.Edit(s => s.NotificationPreferences.SessionWindow = false);
+    var resetWithWindowOff = new UsageAlertTracker();
+    Check(resetWithWindowOff.Evaluate(customAlertStore, customAlertAccount, new UsageSnapshot("Max", [new("Session", 100, ResetsAt: customReset)]), DateTimeOffset.UtcNow).Count == 0,
+        "Depletion With SessionWindow=false Must Suppress Low-Usage Alert");
+    var resetStillFires = resetWithWindowOff.Evaluate(customAlertStore, customAlertAccount, new UsageSnapshot("Max", [new("Session", 0, ResetsAt: customReset)]), DateTimeOffset.UtcNow);
+    Check(resetStillFires.Count == 1 && resetStillFires[0].Severity == UsageAlertSeverity.Success,
+        "Reset Notifications Must Still Fire When Low-Usage SessionWindow Is Disabled");
+
+    // Invalid threshold rejection in AccountStore.Validate.
+    foreach (var (name, mutate) in new (string, Action<AppState>)[]
+    {
+        ("Invalid Built-In Threshold", s => s.NotificationPreferences.BuiltInThresholds = [15]),
+        ("Duplicate Built-In Threshold", s => s.NotificationPreferences.BuiltInThresholds = [10, 10]),
+        ("Custom Threshold Below 1", s => s.NotificationPreferences.CustomThresholds = [0]),
+        ("Custom Threshold Above 99", s => s.NotificationPreferences.CustomThresholds = [100]),
+        ("Duplicate Custom Threshold", s => s.NotificationPreferences.CustomThresholds = [25, 25]),
+        ("Null NotificationPreferences", s => s.NotificationPreferences = null!)
+    })
+    {
+        try
+        {
+            customAlertStore.Edit(mutate);
+            throw new Exception($"Invalid NotificationPreferences Accepted: {name}");
+        }
+        catch (InvalidDataException) { }
+    }
+
     // Duration formatter: months as "mo", roll into years, drop zero trailing units.
     var fmtStart = DateTimeOffset.Parse("2026-01-01T00:00:00Z");
     Check(MetricPresentation.FormatDuration(fmtStart, fmtStart.AddHours(4)) == "4h", "Duration Drops Zero Trailing Minutes");
@@ -553,6 +659,12 @@ try
     File.WriteAllBytes(Path.Combine(directory, "accounts.dat"), ProtectedData.Protect(legacy, null, DataProtectionScope.CurrentUser));
     var upgraded = new AccountStore(directory);
     Check(upgraded.State.Display.IsValid && upgraded.State.Display.RefreshInterval == RefreshInterval.Adaptive && !upgraded.State.ResetNotifications && upgraded.State.Accounts.Count == store.State.Accounts.Count, "Existing Account Files Must Acquire Display And ResetNotifications Defaults Without Losing Accounts");
+    Check(upgraded.State.NotificationPreferences.IsValid
+        && upgraded.State.NotificationPreferences.SessionWindow
+        && upgraded.State.NotificationPreferences.WeeklyWindow
+        && upgraded.State.NotificationPreferences.BuiltInThresholds.SequenceEqual(NotificationPreferences.DefaultBuiltInThresholds)
+        && upgraded.State.NotificationPreferences.CustomThresholds.Count == 0,
+        "Legacy Account Files Must Acquire Default NotificationPreferences With Both Windows And 10-50 Milestones");
     Check(upgraded.State.Accounts.First(x => x.Id == c.Id).Credential.RefreshToken == "rotated-refresh", "Display Upgrade Must Preserve Saved Tokens");
     var legacyWithDisplay = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
     {
@@ -746,63 +858,6 @@ try
         reloadedCustomShortcut.ResetGlobalShortcut();
         Check(reloadedCustomShortcut.IsDefaultGlobalShortcut && reloadedCustomShortcut.GlobalShortcutEnabled, "ResetGlobalShortcut Must Restore Default Ctrl+Alt+U");
         store.Edit(s => s.Display.ResetGlobalShortcut());
-    }
-
-    // Configurable alert thresholds and window toggles (Solution 3): defaults, per-window filtering, custom thresholds,
-    // empty milestone sets, invalid threshold rejection, persistence, and legacy accounts.dat upgrade.
-    {
-        var notifDir = Path.Combine(directory, "notif-prefs");
-        var notifStore = new AccountStore(notifDir);
-        var defaultPrefs = notifStore.State.NotificationPreferences;
-        Check(defaultPrefs.SessionWindow && defaultPrefs.WeeklyWindow && defaultPrefs.UsesDefaultThresholds && defaultPrefs.IsValid,
-            "NotificationPreferences Must Default To Both Windows And Standard 50/40/30/20/10 Thresholds");
-        var notifAcct = new Account(Guid.NewGuid(), ProviderKind.Claude, "Notif Claude", new Credential("tok-notif"));
-        notifStore.Add(notifAcct);
-        notifStore.Edit(s =>
-        {
-            s.Display.Language = AppLanguage.En;
-            s.Notifications = true;
-            s.NotificationPreferences.SessionWindow = false;
-            s.NotificationPreferences.WeeklyWindow = true;
-            s.NotificationPreferences.BuiltInThresholds = [50, 20];
-            s.NotificationPreferences.CustomThresholds = [35, 15];
-        });
-        var reloadedNotif = new AccountStore(notifDir).State.NotificationPreferences;
-        Check(!reloadedNotif.SessionWindow && reloadedNotif.WeeklyWindow
-            && reloadedNotif.EffectiveThresholds().SequenceEqual([15, 20, 35, 50]),
-            "Custom NotificationPreferences Must Persist Across Restarts");
-
-        var notifTracker = new UsageAlertTracker();
-        var notifNow = DateTimeOffset.Parse("2026-04-10T12:00:00Z");
-        var customAlerts = notifTracker.Evaluate(notifStore, notifAcct,
-            new UsageSnapshot("Max", [new("Session", 80, ResetsAt: notifNow.AddHours(2)), new("Weekly", 66, ResetsAt: notifNow.AddDays(3))]),
-            notifNow);
-        Check(customAlerts.Count == 1 && customAlerts[0].Body.Contains("Weekly", StringComparison.OrdinalIgnoreCase)
-            && !customAlerts[0].Body.Contains("Session", StringComparison.OrdinalIgnoreCase),
-            "Disabled SessionWindow Must Suppress Session Alerts While Firing Custom Weekly Threshold At 34% Left");
-
-        // Empty milestone set must never throw and AlertLevel must return 100.
-        var emptyPrefs = new NotificationPreferences { BuiltInThresholds = [], CustomThresholds = [] };
-        Check(emptyPrefs.IsValid && emptyPrefs.EffectiveThresholds().Length == 0, "Empty Threshold Set Must Be Valid");
-        Check(UsageAlertTracker.AlertLevel(5, new DisplayPreferences(), emptyPrefs) == 100,
-            "Empty Threshold Set Must Return 100 From AlertLevel Without Throwing");
-
-        // Invalid custom thresholds must be rejected by IsValid.
-        Check(!new NotificationPreferences { CustomThresholds = [0] }.IsValid, "0% Custom Threshold Must Be Rejected");
-        Check(!new NotificationPreferences { CustomThresholds = [100] }.IsValid, "100% Custom Threshold Must Be Rejected");
-        Check(!new NotificationPreferences { CustomThresholds = [-5] }.IsValid, "Negative Custom Threshold Must Be Rejected");
-
-        // Legacy accounts.dat without NotificationPreferences must upgrade cleanly with defaults.
-        var legacyNotifDir = Path.Combine(directory, "notif-prefs-legacy");
-        Directory.CreateDirectory(legacyNotifDir);
-        var notifProtected = File.ReadAllBytes(Path.Combine(notifDir, "accounts.dat"));
-        var notifNode = JsonNode.Parse(ProtectedData.Unprotect(notifProtected, null, DataProtectionScope.CurrentUser))!.AsObject();
-        notifNode.Remove("NotificationPreferences");
-        File.WriteAllBytes(Path.Combine(legacyNotifDir, "accounts.dat"),
-            ProtectedData.Protect(Encoding.UTF8.GetBytes(notifNode.ToJsonString()), null, DataProtectionScope.CurrentUser));
-        var upgradedNotif = new AccountStore(legacyNotifDir).State.NotificationPreferences;
-        Check(upgradedNotif.SessionWindow && upgradedNotif.WeeklyWindow && upgradedNotif.UsesDefaultThresholds,
-            "Legacy accounts.dat Without NotificationPreferences Must Upgrade With Defaults");
     }
 
     UsageChecks.Run();

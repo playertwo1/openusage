@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -7,6 +8,7 @@ using WpfCheckBox = System.Windows.Controls.CheckBox;
 using WpfComboBox = System.Windows.Controls.ComboBox;
 using WpfHorizontalAlignment = System.Windows.HorizontalAlignment;
 using WpfOrientation = System.Windows.Controls.Orientation;
+using WpfTextBox = System.Windows.Controls.TextBox;
 
 namespace OpenUsage.Windows;
 
@@ -150,166 +152,171 @@ public sealed partial class ShellView
         Row(general, S("Settings.RefreshInterval"), S("Settings.RefreshInterval.Hint"), Choice(S("Settings.RefreshInterval"), DisplayPreferences.RefreshIntervalOptions, display.RefreshInterval,
             value => EditDisplay(d => d.RefreshInterval = value),
             value => AppStrings.RefreshIntervalOptionLabel(value, display)));
-        var alertPrefs = store.State.NotificationPreferences;
-        var alertErrorNotice = Text("", 11);
-        alertErrorNotice.TextWrapping = TextWrapping.Wrap;
-        alertErrorNotice.SetResourceReference(TextBlock.ForegroundProperty, "Warning");
-        alertErrorNotice.Margin = new Thickness(0, 0, 0, 8);
-        alertErrorNotice.Visibility = Visibility.Collapsed;
-        AutomationProperties.SetLiveSetting(alertErrorNotice, AutomationLiveSetting.Polite);
-
-        var sessionWindowToggle = new WpfCheckBox
+        Action<bool>? syncLowUsageAlertControls = null;
+        Row(general, S("Settings.LowUsageAlerts"), S("Settings.LowUsageAlerts.Hint"), Toggle(S("Settings.LowUsageAlerts"), store.State.Notifications, value =>
         {
-            Content = S("Settings.AlertWindows.Session"),
-            IsChecked = alertPrefs.SessionWindow,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 12, 0)
-        };
-        AutomationProperties.SetName(sessionWindowToggle, S("Settings.AlertWindows.Session"));
-        sessionWindowToggle.Click += (_, _) =>
-        {
-            var isChecked = sessionWindowToggle.IsChecked == true;
-            try { store.Edit(state => state.NotificationPreferences.SessionWindow = isChecked); }
-            catch (Exception error) { HandleSettingsError("AlertWindowSession", error, "Settings"); }
-        };
-
-        var weeklyWindowToggle = new WpfCheckBox
-        {
-            Content = S("Settings.AlertWindows.Weekly"),
-            IsChecked = alertPrefs.WeeklyWindow,
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        AutomationProperties.SetName(weeklyWindowToggle, S("Settings.AlertWindows.Weekly"));
-        weeklyWindowToggle.Click += (_, _) =>
-        {
-            var isChecked = weeklyWindowToggle.IsChecked == true;
-            try { store.Edit(state => state.NotificationPreferences.WeeklyWindow = isChecked); }
-            catch (Exception error) { HandleSettingsError("AlertWindowWeekly", error, "Settings"); }
-        };
-
-        var alertWindowsPanel = new StackPanel { Orientation = WpfOrientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        alertWindowsPanel.Children.Add(sessionWindowToggle);
-        alertWindowsPanel.Children.Add(weeklyWindowToggle);
-
-        var builtInPanel = new WrapPanel { Orientation = WpfOrientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        var builtInCheckBoxes = new List<WpfCheckBox>();
-        foreach (var threshold in NotificationPreferences.DefaultBuiltInThresholds.OrderByDescending(x => x))
-        {
-            var thresholdLabel = F("Settings.AlertThresholds.Percent", threshold);
-            var cb = new WpfCheckBox
+            try
             {
-                Content = thresholdLabel,
-                IsChecked = alertPrefs.BuiltInThresholds.Contains(threshold),
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 2, 10, 2),
-                Tag = threshold
-            };
-            AutomationProperties.SetName(cb, thresholdLabel);
-            cb.Click += (_, _) =>
+                store.Edit(state => state.Notifications = value);
+                syncLowUsageAlertControls?.Invoke(value);
+            }
+            catch (Exception error) { HandleSettingsError("Notifications", error, "Settings"); }
+        }));
+
+        var notificationPrefs = store.State.NotificationPreferences;
+        var sessionWindowToggle = Toggle(S("Settings.LowUsageAlerts.SessionWindow"), notificationPrefs.SessionWindow, value =>
+        {
+            try { store.Edit(state => state.NotificationPreferences.SessionWindow = value); }
+            catch (Exception error) { HandleSettingsError("NotificationSessionWindow", error, "Settings"); }
+        });
+        var weeklyWindowToggle = Toggle(S("Settings.LowUsageAlerts.WeeklyWindow"), notificationPrefs.WeeklyWindow, value =>
+        {
+            try { store.Edit(state => state.NotificationPreferences.WeeklyWindow = value); }
+            catch (Exception error) { HandleSettingsError("NotificationWeeklyWindow", error, "Settings"); }
+        });
+
+        var builtInPanel = new StackPanel { Orientation = WpfOrientation.Horizontal };
+        var builtInButtons = new List<WpfButton>();
+        foreach (var threshold in NotificationPreferences.DefaultBuiltInThresholds.OrderByDescending(t => t))
+        {
+            var value = threshold;
+            WpfButton? thresholdButton = null;
+            thresholdButton = Button($"{value}%", "SegmentButton", () =>
             {
-                var isChecked = cb.IsChecked == true;
+                var currentlyEnabled = store.State.NotificationPreferences.BuiltInThresholds.Contains(value);
                 try
                 {
                     store.Edit(state =>
                     {
-                        var list = state.NotificationPreferences.BuiltInThresholds;
-                        if (isChecked)
+                        if (currentlyEnabled) state.NotificationPreferences.BuiltInThresholds.Remove(value);
+                        else if (!state.NotificationPreferences.BuiltInThresholds.Contains(value))
                         {
-                            if (!list.Contains(threshold)) list.Add(threshold);
+                            state.NotificationPreferences.BuiltInThresholds.Add(value);
+                            state.NotificationPreferences.BuiltInThresholds.Sort();
                         }
-                        else
-                        {
-                            list.Remove(threshold);
-                        }
-                        list.Sort();
                     });
+                    var nowEnabled = store.State.NotificationPreferences.BuiltInThresholds.Contains(value);
+                    thresholdButton!.Tag = nowEnabled ? "selected" : null;
+                    AutomationProperties.SetItemStatus(thresholdButton, nowEnabled ? "Selected" : "");
                 }
-                catch (Exception error) { HandleSettingsError("AlertBuiltInThreshold", error, "Settings"); }
-            };
-            builtInCheckBoxes.Add(cb);
-            builtInPanel.Children.Add(cb);
+                catch (Exception error) { HandleSettingsError("NotificationBuiltInThreshold", error, "Settings"); }
+            });
+            var selected = notificationPrefs.BuiltInThresholds.Contains(value);
+            thresholdButton.Tag = selected ? "selected" : null;
+            AutomationProperties.SetName(thresholdButton, F("Settings.LowUsageAlerts.ThresholdA11y", value));
+            AutomationProperties.SetItemStatus(thresholdButton, selected ? "Selected" : "");
+            thresholdButton.FontSize = 11;
+            thresholdButton.Padding = new Thickness(7, 3, 7, 3);
+            builtInPanel.Children.Add(thresholdButton);
+            builtInButtons.Add(thresholdButton);
         }
+        var builtInFrame = new Border { Child = builtInPanel, CornerRadius = new CornerRadius(7), Padding = new Thickness(2) };
+        builtInFrame.SetResourceReference(Border.BackgroundProperty, "Track");
 
-        var customControls = new StackPanel { Orientation = WpfOrientation.Vertical, HorizontalAlignment = WpfHorizontalAlignment.Right };
-        var customEntryRow = new StackPanel { Orientation = WpfOrientation.Horizontal, HorizontalAlignment = WpfHorizontalAlignment.Right };
-        var customInput = new System.Windows.Controls.TextBox
+        var customEntryPanel = new StackPanel { Orientation = WpfOrientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var customInput = new WpfTextBox
         {
-            Width = 56,
-            MaxLength = 2,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 6, 0),
-            Padding = new Thickness(6, 3, 6, 3)
+            Width = 54,
+            MaxLength = 3,
+            FontSize = 12,
+            Padding = new Thickness(6, 3, 6, 3),
+            VerticalContentAlignment = VerticalAlignment.Center
         };
-        AutomationProperties.SetName(customInput, S("Settings.AlertCustomThresholds.InputA11y"));
-        var customAddButton = Button(S("Settings.AlertCustomThresholds.Add"), "QuietButton", () => { });
+        AutomationProperties.SetName(customInput, S("Settings.LowUsageAlerts.CustomInputA11y"));
+        var customAddButton = Button(S("Settings.LowUsageAlerts.AddCustom"), "QuietButton", () => { });
         customAddButton.FontSize = 11;
         customAddButton.Padding = new Thickness(8, 3, 8, 3);
         customAddButton.MinHeight = 26;
-        customEntryRow.Children.Add(customInput);
-        customEntryRow.Children.Add(customAddButton);
-        var customChipsPanel = new WrapPanel { Orientation = WpfOrientation.Horizontal, HorizontalAlignment = WpfHorizontalAlignment.Right, Margin = new Thickness(0, 6, 0, 0) };
-        customControls.Children.Add(customEntryRow);
-        customControls.Children.Add(customChipsPanel);
+        customAddButton.BorderThickness = new Thickness(1);
+        customAddButton.SetResourceReference(WpfButton.BorderBrushProperty, "Border");
+        customAddButton.Margin = new Thickness(6, 0, 0, 0);
+        customEntryPanel.Children.Add(customInput);
+        customEntryPanel.Children.Add(customAddButton);
 
-        void RebuildCustomChips()
+        var customNotice = Text("", 11);
+        customNotice.TextWrapping = TextWrapping.Wrap;
+        customNotice.SetResourceReference(TextBlock.ForegroundProperty, "Warning");
+        customNotice.Margin = new Thickness(0, 0, 0, 6);
+        customNotice.Visibility = Visibility.Collapsed;
+        AutomationProperties.SetLiveSetting(customNotice, AutomationLiveSetting.Polite);
+
+        var customChipsPanel = new WrapPanel { Orientation = WpfOrientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
+
+        void RenderCustomThresholdChips()
         {
             customChipsPanel.Children.Clear();
             var enabled = store.State.Notifications;
-            foreach (var threshold in store.State.NotificationPreferences.CustomThresholds.OrderByDescending(x => x))
+            var customValues = store.State.NotificationPreferences.CustomThresholds.OrderByDescending(t => t).ToArray();
+            customChipsPanel.Visibility = customValues.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            customChipsPanel.IsEnabled = enabled;
+            customChipsPanel.Opacity = enabled ? 1.0 : 0.55;
+            foreach (var value in customValues)
             {
-                var chipButton = Button($"{F("Settings.AlertThresholds.Percent", threshold)} ×", "QuietButton", () =>
+                var chipValue = value;
+                var chipContent = new StackPanel { Orientation = WpfOrientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                var chipText = Text($"{chipValue}%", 11, FontWeights.Medium);
+                chipText.Margin = new Thickness(0, 0, 4, 0);
+                var removeButton = Button("×", "QuietButton", () =>
                 {
-                    alertErrorNotice.Text = "";
-                    alertErrorNotice.Visibility = Visibility.Collapsed;
                     try
                     {
-                        store.Edit(state => state.NotificationPreferences.CustomThresholds.Remove(threshold));
-                        RebuildCustomChips();
+                        store.Edit(state => state.NotificationPreferences.CustomThresholds.Remove(chipValue));
+                        customNotice.Text = "";
+                        customNotice.Visibility = Visibility.Collapsed;
+                        RenderCustomThresholdChips();
                     }
-                    catch (Exception error) { HandleSettingsError("RemoveCustomThreshold", error, "Settings"); }
+                    catch (Exception error) { HandleSettingsError("NotificationRemoveCustomThreshold", error, "Settings"); }
                 });
-                chipButton.FontSize = 11;
-                chipButton.Padding = new Thickness(7, 2, 7, 2);
-                chipButton.MinHeight = 24;
-                chipButton.Margin = new Thickness(4, 2, 0, 2);
-                chipButton.IsEnabled = enabled;
-                chipButton.Tag = threshold;
-                AutomationProperties.SetName(chipButton, F("Settings.AlertCustomThresholds.RemoveA11y", threshold));
-                customChipsPanel.Children.Add(chipButton);
+                AutomationProperties.SetName(removeButton, F("Settings.LowUsageAlerts.RemoveCustomA11y", chipValue));
+                removeButton.FontSize = 11;
+                removeButton.Padding = new Thickness(4, 0, 4, 0);
+                removeButton.MinHeight = 18;
+                removeButton.IsEnabled = enabled;
+                chipContent.Children.Add(chipText);
+                chipContent.Children.Add(removeButton);
+                var chip = new Border
+                {
+                    Child = chipContent,
+                    CornerRadius = new CornerRadius(6),
+                    Padding = new Thickness(7, 2, 3, 2),
+                    Margin = new Thickness(0, 0, 6, 4),
+                    BorderThickness = new Thickness(1)
+                };
+                chip.SetResourceReference(Border.BackgroundProperty, "Track");
+                chip.SetResourceReference(Border.BorderBrushProperty, "Border");
+                customChipsPanel.Children.Add(chip);
             }
-            customChipsPanel.Visibility = customChipsPanel.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
         void TryAddCustomThreshold()
         {
-            var raw = customInput.Text.Trim();
-            if (!int.TryParse(raw, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var parsed)
-                || parsed is < 1 or > 99)
+            var raw = customInput.Text.Trim().TrimEnd('%').Trim();
+            if (!int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var value) || value is < 1 or > 99)
             {
-                alertErrorNotice.Text = S("Settings.AlertCustomThresholds.Invalid");
-                alertErrorNotice.Visibility = Visibility.Visible;
+                customNotice.Text = S("Settings.LowUsageAlerts.CustomInvalid");
+                customNotice.Visibility = Visibility.Visible;
                 return;
             }
-            var currentPrefs = store.State.NotificationPreferences;
-            if (currentPrefs.CustomThresholds.Contains(parsed) || currentPrefs.BuiltInThresholds.Contains(parsed))
+            var prefs = store.State.NotificationPreferences;
+            if (prefs.CustomThresholds.Contains(value) || NotificationPreferences.DefaultBuiltInThresholds.Contains(value))
             {
-                alertErrorNotice.Text = F("Settings.AlertCustomThresholds.Duplicate", parsed);
-                alertErrorNotice.Visibility = Visibility.Visible;
+                customNotice.Text = S("Settings.LowUsageAlerts.CustomDuplicate");
+                customNotice.Visibility = Visibility.Visible;
                 return;
             }
-            alertErrorNotice.Text = "";
-            alertErrorNotice.Visibility = Visibility.Collapsed;
             try
             {
                 store.Edit(state =>
                 {
-                    state.NotificationPreferences.CustomThresholds.Add(parsed);
+                    state.NotificationPreferences.CustomThresholds.Add(value);
                     state.NotificationPreferences.CustomThresholds.Sort();
                 });
                 customInput.Text = "";
-                RebuildCustomChips();
+                customNotice.Text = "";
+                customNotice.Visibility = Visibility.Collapsed;
+                RenderCustomThresholdChips();
             }
-            catch (Exception error) { HandleSettingsError("AddCustomThreshold", error, "Settings"); }
+            catch (Exception error) { HandleSettingsError("NotificationAddCustomThreshold", error, "Settings"); }
         }
 
         customAddButton.Click += (_, _) => TryAddCustomThreshold();
@@ -322,8 +329,25 @@ public sealed partial class ShellView
             }
         };
 
-        Grid[] lowUsageAlertDependentRows = [];
-        FrameworkElement[] lowUsageAlertDependentControls = [];
+        Grid[] lowUsageAlertDependentRows =
+        [
+            Row(general, S("Settings.LowUsageAlerts.SessionWindow"), S("Settings.LowUsageAlerts.SessionWindow.Hint"), sessionWindowToggle),
+            Row(general, S("Settings.LowUsageAlerts.WeeklyWindow"), S("Settings.LowUsageAlerts.WeeklyWindow.Hint"), weeklyWindowToggle),
+            Row(general, S("Settings.LowUsageAlerts.Thresholds"), S("Settings.LowUsageAlerts.Thresholds.Hint"), builtInFrame),
+            Row(general, S("Settings.LowUsageAlerts.CustomThresholds"), S("Settings.LowUsageAlerts.CustomThresholds.Hint"), customEntryPanel),
+        ];
+        general.Children.Add(customNotice);
+        general.Children.Add(customChipsPanel);
+
+        FrameworkElement[] lowUsageAlertDependentControls =
+        [
+            sessionWindowToggle,
+            weeklyWindowToggle,
+            builtInFrame,
+            .. builtInButtons,
+            customInput,
+            customAddButton
+        ];
 
         void SyncLowUsageAlertControls(bool enabled)
         {
@@ -335,28 +359,15 @@ public sealed partial class ShellView
             }
             foreach (var control in lowUsageAlertDependentControls)
                 control.IsEnabled = enabled;
-            foreach (UIElement chip in customChipsPanel.Children)
-                chip.IsEnabled = enabled;
+            customChipsPanel.IsEnabled = enabled;
+            customChipsPanel.Opacity = enabled ? 1.0 : 0.55;
+            foreach (var chip in customChipsPanel.Children.OfType<Border>())
+                if (chip.Child is StackPanel sp)
+                    foreach (var btn in sp.Children.OfType<WpfButton>())
+                        btn.IsEnabled = enabled;
         }
-
-        Row(general, S("Settings.LowUsageAlerts"), S("Settings.LowUsageAlerts.Hint"), Toggle(S("Settings.LowUsageAlerts"), store.State.Notifications, value =>
-        {
-            try
-            {
-                store.Edit(state => state.Notifications = value);
-                SyncLowUsageAlertControls(value);
-            }
-            catch (Exception error) { HandleSettingsError("Notifications", error, "Settings"); }
-        }));
-        lowUsageAlertDependentRows =
-        [
-            Row(general, S("Settings.AlertWindows"), S("Settings.AlertWindows.Hint"), alertWindowsPanel),
-            Row(general, S("Settings.AlertThresholds"), S("Settings.AlertThresholds.Hint"), builtInPanel),
-            Row(general, S("Settings.AlertCustomThresholds"), S("Settings.AlertCustomThresholds.Hint"), customControls),
-        ];
-        lowUsageAlertDependentControls = [sessionWindowToggle, weeklyWindowToggle, customInput, customAddButton, .. builtInCheckBoxes];
-        general.Children.Add(alertErrorNotice);
-        RebuildCustomChips();
+        syncLowUsageAlertControls = SyncLowUsageAlertControls;
+        RenderCustomThresholdChips();
         SyncLowUsageAlertControls(store.State.Notifications);
         Row(general, S("Settings.ResetNotifications"), S("Settings.ResetNotifications.Hint"), Toggle(S("Settings.ResetNotifications"), store.State.ResetNotifications, value =>
         {

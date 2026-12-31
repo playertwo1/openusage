@@ -51,6 +51,7 @@ public sealed class MainForm : Form
     internal static readonly Guid PowerSavingStatusGuid = new("E00958C0-C213-4ACE-AC77-FECCED2EEEA5");
     internal const uint DeviceNotifyWindowHandle = 0x00000000;
     private bool exiting;
+    private bool disposed;
     private (uint Modifiers, uint Key)? registeredHotkey;
     private IntPtr powerNotificationHandle;
     private int pendingPowerStateRefresh;
@@ -937,7 +938,7 @@ public sealed class MainForm : Form
 
     internal void OnPowerModeChanged(Microsoft.Win32.PowerModes mode)
     {
-        if (IsDisposed || lifetime.IsCancellationRequested) return;
+        if (disposed || IsDisposed || lifetime.IsCancellationRequested) return;
         if (!IsHandleCreated)
         {
             Volatile.Write(ref pendingPowerStateRefresh, 1);
@@ -954,7 +955,7 @@ public sealed class MainForm : Form
 
     internal void HandlePowerStateChanged()
     {
-        if (IsDisposed || lifetime.IsCancellationRequested) return;
+        if (disposed || IsDisposed || lifetime.IsCancellationRequested) return;
         Volatile.Write(ref pendingPowerStateRefresh, 0);
         HandleAdaptiveScheduleChange(triggerRefreshIfStale: false);
     }
@@ -1299,8 +1300,9 @@ public sealed class MainForm : Form
     private void ShowError(Exception error) => MessageBox.Show(this, AppLog.Friendly(error, store.State.Display), "OpenUsage", MessageBoxButtons.OK, MessageBoxIcon.Error);
     protected override void Dispose(bool disposing)
     {
-        if (disposing)
+        if (disposing && !disposed)
         {
+            disposed = true;
             PresentationTheme.SystemThemeChanged -= OnSystemThemeChanged;
             Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerModeChanged;
             renderScheduler.Dispose();
