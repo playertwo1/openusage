@@ -357,18 +357,8 @@ private fun QuotaLine(
     val used = metric.percent ?: return
     val expected = expectedPacePercent(metric, now)
     val resetSpan = resetSpanText(metric.resetsAtMillis, now)
-    val dotFillColor =
-        when {
-            used >= 90 -> palette.danger
-            used >= 80 -> palette.warning
-            else -> accentColor
-        }
-    val valueColor =
-        when {
-            used >= 90 -> palette.danger
-            used >= 80 -> palette.warning
-            else -> palette.textPrimary
-        }
+    val dotFillColor = quotaSeverityColor(used, palette, accentColor)
+    val valueColor = quotaSeverityColor(used, palette, palette.textPrimary)
     val fontScale = LocalDensity.current.fontScale
     BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(end = 12.dp)) {
         val useStackedLayout = maxWidth < 340.dp || fontScale >= 1.3f
@@ -517,18 +507,8 @@ private fun MetricDetail(
     }
 
     val expected = expectedPacePercent(metric, now)
-    val barColor =
-        when {
-            percent >= 90 -> palette.danger
-            percent >= 80 -> palette.warning
-            else -> accentColor
-        }
-    val valueColor =
-        when {
-            percent >= 90 -> palette.danger
-            percent >= 80 -> palette.warning
-            else -> palette.textPrimary
-        }
+    val barColor = quotaSeverityColor(percent, palette, accentColor)
+    val valueColor = quotaSeverityColor(percent, palette, palette.textPrimary)
 
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
         FlowRow(

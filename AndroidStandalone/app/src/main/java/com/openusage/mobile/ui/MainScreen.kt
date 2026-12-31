@@ -81,7 +81,10 @@ fun MainScreen(
     var confirmOverwriteOnAdd by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<Account?>(null) }
     var showingSettings by rememberSaveable { mutableStateOf(false) }
-    var selectedProvider by remember { mutableStateOf<Provider?>(null) }
+    var selectedProviderName by rememberSaveable { mutableStateOf<String?>(null) }
+    var attentionOnly by rememberSaveable { mutableStateOf(false) }
+    val selectedProvider =
+        selectedProviderName?.let { name -> Provider.entries.firstOrNull { it.name == name } }
     val requestAddAccount = {
         if (loadError != null && accounts.isEmpty()) {
             confirmOverwriteOnAdd = true
@@ -113,8 +116,30 @@ fun MainScreen(
     }
     val now by rememberStartedClockMillis(clock = clock)
     val orderedProviders = ProviderOrder.apply(accounts.map { it.provider }, savedOrder)
-    if (selectedProvider != null && selectedProvider !in orderedProviders) {
-        selectedProvider = null
+    val attentionCount = accounts.count { it.needsAttention() }
+    val effectiveSelectedProvider = selectedProvider?.takeIf { it in orderedProviders }
+    val effectiveAttentionOnly = attentionOnly && attentionCount > 0
+    LaunchedEffect(orderedProviders, selectedProviderName) {
+        if (selectedProviderName != null && effectiveSelectedProvider == null) {
+            selectedProviderName = null
+        }
+    }
+    LaunchedEffect(attentionCount) {
+        if (attentionCount == 0 && attentionOnly) {
+            attentionOnly = false
+        }
+    }
+    val dashboardHealth = accounts.dashboardHealth(loadError)
+    val toggleAttentionOnly = {
+        val next = !effectiveAttentionOnly
+        attentionOnly = next
+        if (next) {
+            selectedProviderName = null
+        }
+    }
+    val selectProvider: (Provider?) -> Unit = { provider ->
+        selectedProviderName = provider?.name
+        attentionOnly = false
     }
     val latestUpdatedMillis = accounts.mapNotNull { it.lastUpdatedMillis }.maxOrNull()
     val syncLabel =
@@ -148,12 +173,18 @@ fun MainScreen(
                         onAddAccount = requestAddAccount,
                         onOpenSettings = { showingSettings = true },
                         syncLabel = syncLabel,
+                        health = dashboardHealth,
+                        hasLoadError = loadError != null,
                     )
                 }
 
                 if (accounts.isNotEmpty()) {
                     item(key = "summary-strip") {
-                        HealthSummaryStrip(accounts = accounts)
+                        HealthSummaryStrip(
+                            accounts = accounts,
+                            attentionOnly = effectiveAttentionOnly,
+                            onToggleAttentionOnly = toggleAttentionOnly,
+                        )
                     }
                 }
 
@@ -168,8 +199,10 @@ fun MainScreen(
                         ProviderFilterRow(
                             providers = orderedProviders,
                             accounts = accounts,
-                            selectedProvider = selectedProvider,
-                            onSelect = { selectedProvider = it },
+                            selectedProvider = effectiveSelectedProvider,
+                            onSelect = selectProvider,
+                            attentionOnly = effectiveAttentionOnly,
+                            onToggleAttentionOnly = toggleAttentionOnly,
                         )
                     }
                 }
@@ -204,17 +237,19 @@ fun MainScreen(
                     }
                 }
 
-                val byProvider = accounts.groupBy { it.provider }
+                val visibleAccounts =
+                    if (effectiveAttentionOnly) {
+                        accounts.filter { it.needsAttention() }
+                    } else {
+                        accounts
+                    }
+                val byProvider = visibleAccounts.groupBy { it.provider }
                 val visibleProviders =
-                    selectedProvider?.let { listOf(it) } ?: orderedProviders
+                    effectiveSelectedProvider?.let { listOf(it) } ?: orderedProviders
                 visibleProviders.forEach { provider ->
                     val providerAccounts = byProvider[provider].orEmpty()
                     if (providerAccounts.isEmpty()) return@forEach
-                    val hasCritical =
-                        providerAccounts.any { account ->
-                            account.needsReauth ||
-                                account.lastSnapshot?.metrics?.any { (it.percent ?: 0.0) >= 90.0 } == true
-                        }
+                    val hasCritical = providerAccounts.any { it.isCritical() }
                     item(key = "provider-${provider.name}") {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             ProviderGroupHeader(
