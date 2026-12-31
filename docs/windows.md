@@ -81,6 +81,8 @@ percentages or bounded limits; balances and other unbounded values retain their 
 
 **Accounts** groups accounts by provider. Each account is one list with a row per metric: favorite star, name, bar, value, reset and a Show switch. Right-click a row for move and hide actions.
 
+**History** shows provider-reported usage history on demand for supported providers (OpenRouter, ChatGPT/Codex, Cursor, and Ollama) while keeping daily spend, tokens, and model breakdowns out of Overview, the mini widget, and the tray summary. History is fetched only when you open the History tab, change the selected account, or click Refresh, and is cached in memory per account (evicted on account removal or re-authentication). Missing provider fields render as unavailable rather than zero, and unsupported providers display an explicit unavailable notice.
+
 **Settings** saves theme (system, light or dark), text size (100%, 110%,
 125%), usage and reset format, favorites filtering, account-name privacy, **Priority Limits** (Warning 20%–70% left, default 30%; Critical 5%–25% left, default 15%), **Android Companion** (opt-in loopback bridge on `127.0.0.1:18736` with per-account sharing, Tailscale Serve HTTPS URL detection/setup, 5-minute pairing codes with ephemeral QR code and device revocation) and mini widget style. Privacy hides labels in Overview,
 tray favorites, the tray summary and notification titles. Accounts still shows them for management.

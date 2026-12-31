@@ -3530,6 +3530,48 @@ public static class UiChecks
         {
             PresentationTheme.ClientAreaAnimationReader = originalAnimationReader;
         }
+
+        // History tab navigation, on-demand loading isolation, privacy masking, and height measurement.
+        var historyStore = new AccountStore(Path.Combine(directory, "history-ui"));
+        var openRouterAcc = new Account(Guid.NewGuid(), ProviderKind.OpenRouter, "Secret Router Key", new Credential("sk-or-ui"));
+        var claudeAcc = new Account(Guid.NewGuid(), ProviderKind.Claude, "Secret Claude", new Credential("sk-claude-ui"));
+        historyStore.Add(openRouterAcc);
+        historyStore.Add(claudeAcc);
+        historyStore.Edit(s => { s.Display.Language = AppLanguage.En; s.Display.HideAccountNames = true; });
+        var historyShell = new ShellView(historyStore, false);
+        var loadedAccounts = new List<Guid>();
+        var sampleHistory = new ProviderHistorySnapshot(
+            ProviderKind.OpenRouter,
+            new DateOnly(2026, 12, 1),
+            new DateOnly(2026, 12, 30),
+            HistoryPrimaryMetric.SpendUsd,
+            [new HistoryDay(new DateOnly(2026, 12, 1), 1.25, 4, 500, 200, null, 700), new HistoryDay(new DateOnly(2026, 12, 30), 2.50, 8, 1000, 400, null, 1400)],
+            [new HistoryModelBreakdown("anthropic/claude-sonnet-4", 3.75, 12, 2100)],
+            3.75,
+            12,
+            2100,
+            false,
+            DateTimeOffset.UtcNow);
+        historyShell.HistoryLoadRequested = (account, _, _) =>
+        {
+            loadedAccounts.Add(account.Id);
+            return Task.FromResult(new HistoryViewState(HistoryLoadState.Loaded, sampleHistory));
+        };
+        historyShell.Render(new Dictionary<Guid, AccountStatus>(), false, "Idle");
+        Check(loadedAccounts.Count == 0, "Rendering Overview must never trigger History requests");
+        historyShell.Navigate("History");
+        historyShell.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+        Check(loadedAccounts.Count == 1 && loadedAccounts[0] == openRouterAcc.Id, "Navigating to History must load only the selected account on demand");
+        Render(historyShell, 440, historyShell.MeasureContentHeight(440), null);
+        Check(historyShell.MeasureContentHeight(440) > 220, "History tab MeasureContentHeight must measure rendered HistoryView content");
+        var historyTexts = Descendants(historyShell).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
+        Check(historyTexts.Any(t => t.Contains("2026-12-01 – 2026-12-30 UTC", StringComparison.Ordinal)), "History tab must display reported UTC date range");
+        Check(historyTexts.Any(t => t == "anthropic/claude-sonnet-4"), "History tab must display model breakdown");
+        Check(!historyTexts.Any(t => t.Contains("Secret Router Key", StringComparison.Ordinal)), "History tab must mask account labels when HideAccountNames is enabled");
+        historyShell.History.SelectAccount(claudeAcc.Id);
+        historyShell.Render(new Dictionary<Guid, AccountStatus>(), false, "Idle");
+        var unsupportedTexts = Descendants(historyShell).OfType<C.TextBlock>().Select(t => t.Text).ToArray();
+        Check(unsupportedTexts.Contains("History Not Available") && loadedAccounts.Count == 1, "Unsupported provider must render unsupported state without extra history requests");
     }
 
     private static void Render(FrameworkElement element, double width, double height, string? path)

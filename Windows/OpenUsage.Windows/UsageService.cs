@@ -30,6 +30,7 @@ public sealed class UsageService(Api api, Func<DateTimeOffset>? clock = null, Ti
     private readonly ConcurrentDictionary<string, DateTimeOffset> claudeBackoff = new();
     private readonly ConcurrentDictionary<string, GrantsEntry> claudeGrants = new();
     private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<string, byte>> claudeAccountKeys = new();
+    public ProviderHistoryService History { get; } = new(api, clock);
     private DateTimeOffset Now() => clock?.Invoke() ?? DateTimeOffset.UtcNow;
     private static readonly Dictionary<string, string> ClaudeHeaders = new()
     {
@@ -673,6 +674,7 @@ public sealed class UsageService(Api api, Func<DateTimeOffset>? clock = null, Ti
     // Cache entries are keyed by account id, so a re-sign-in (possibly into a different provider account) must drop them.
     public void ForgetAccount(Guid accountId)
     {
+        History.ForgetAccount(accountId);
         var id = accountId.ToString("N");
         var suffix = ":acct:" + id;
         foreach (var key in secondary.Keys)

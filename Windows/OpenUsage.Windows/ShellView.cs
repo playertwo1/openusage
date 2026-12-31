@@ -21,6 +21,8 @@ public sealed partial class ShellView : WpfUserControl
 {
     public DashboardView Dashboard { get; } = new();
     public DashboardView Accounts { get; } = new(manage: true);
+    public HistoryView History { get; } = new();
+    public Func<Account, bool, CancellationToken, Task<HistoryViewState>>? HistoryLoadRequested { get; set; }
     public event Action? ContentChanged;
     public event Action? AddRequested;
     public event Action? RefreshRequested;
@@ -73,8 +75,12 @@ public sealed partial class ShellView : WpfUserControl
     private Action? syncSettingsDisplayState;
     private Action? syncSettingsShortcutState;
     private Action? unloadSettingsPage;
+    private readonly Dictionary<Guid, HistoryViewState> historyStates = [];
+    private CancellationTokenSource? historyCts;
+    private int historyRequestVersion;
 
     internal SettingsTab CurrentSettingsTab => currentSettingsTab;
+    internal string CurrentPage => currentPage;
 
     public void SetGlobalShortcutConflict(bool conflict)
     {
@@ -91,6 +97,10 @@ public sealed partial class ShellView : WpfUserControl
         {
             settingsHost.Measure(new System.Windows.Size(width, double.PositiveInfinity));
             content = settingsHost.DesiredSize.Height;
+        }
+        else if (currentPage == "History")
+        {
+            content = History.MeasureContentHeight(width);
         }
         else content = (currentPage == "Accounts" ? Accounts : Dashboard).MeasureContentHeight(width) + (currentPage == "Overview" ? 46 : 0);
         double bannerHeight = 0;
@@ -119,7 +129,7 @@ public sealed partial class ShellView : WpfUserControl
         header.ColumnDefinitions.Add(new ColumnDefinition());
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var nav = new StackPanel { Orientation = WpfOrientation.Horizontal };
-        foreach (var page in new[] { "Overview", "Accounts" })
+        foreach (var page in new[] { "Overview", "Accounts", "History" })
         {
             var button = Button(page, "SegmentButton", () => Navigate(page));
             navigation.Add(page, button); nav.Children.Add(button);
@@ -150,6 +160,9 @@ public sealed partial class ShellView : WpfUserControl
         Grid.SetRow(footer, 3); root.Children.Add(footer);
         Dashboard.ShowAllRequested += () => EditDisplay(d => d.FavoritesOnly = false);
         Dashboard.ManageRequested += () => Navigate("Accounts");
+        History.AccountSelected += account => _ = LoadHistoryForAccountAsync(account, force: false);
+        History.RefreshRequested += account => _ = LoadHistoryForAccountAsync(account, force: true);
+        Unloaded += (_, _) => CancelHistoryLoad();
         Content = root;
         ApplyLocalizedChrome();
         Navigate("Overview");
@@ -165,6 +178,7 @@ public sealed partial class ShellView : WpfUserControl
         localizedChromeSignature = null;
         Dashboard.InvalidateSignature();
         Accounts.InvalidateSignature();
+        History.InvalidateSignature();
     }
 
     public void Render(IReadOnlyDictionary<Guid, AccountStatus> statuses, bool refreshing, string statusText, TimeSpan? effectiveInterval = null)
@@ -180,6 +194,14 @@ public sealed partial class ShellView : WpfUserControl
         var viewChanged = false;
         if (currentPage == "Overview") viewChanged = Dashboard.Render(store, statuses, lastEffectiveInterval);
         else if (currentPage == "Accounts") viewChanged = Accounts.Render(store, statuses, lastEffectiveInterval);
+        else if (currentPage == "History")
+        {
+            var previousSelected = History.SelectedAccountId;
+            var selected = History.SyncSelection(store);
+            viewChanged = RenderHistoryView();
+            if (selected is not null && selected.Id != previousSelected)
+                _ = LoadHistoryForAccountAsync(selected, force: false);
+        }
         UpdateQuickSelection();
         if (viewChanged || layoutChanged) ContentChanged?.Invoke();
     }
@@ -205,7 +227,20 @@ public sealed partial class ShellView : WpfUserControl
             button.Tag = name == page ? "selected" : null;
             AutomationProperties.SetItemStatus(button, name == page ? "Selected" : "");
         }
+        if (previousPage == "History" && page != "History") CancelHistoryLoad();
         if (page == "Settings") SetSettingsPage(preserveScroll: preserveSettingsScroll);
+        else if (page == "History")
+        {
+            unloadSettingsPage?.Invoke();
+            settingsScroll = null;
+            syncSettingsDisplayState = null;
+            syncSettingsShortcutState = null;
+            syncSettingsUpdateState = null;
+            pageHost.Content = History;
+            var selected = History.SyncSelection(store);
+            RenderHistoryView();
+            if (selected is not null) _ = LoadHistoryForAccountAsync(selected, force: false);
+        }
         else if (page == "Accounts")
         {
             unloadSettingsPage?.Invoke();
@@ -331,6 +366,12 @@ public sealed partial class ShellView : WpfUserControl
             accountsButton.Content = label;
             AutomationProperties.SetName(accountsButton, label);
         }
+        if (navigation.TryGetValue("History", out var historyButton))
+        {
+            var label = AppStrings.Get("Nav.History", display);
+            historyButton.Content = label;
+            AutomationProperties.SetName(historyButton, label);
+        }
         var hideLabel = AppStrings.Get("Header.HideApp", display);
         AutomationProperties.SetName(hideButton, hideLabel);
         hideButton.ToolTip = hideLabel;
@@ -358,7 +399,9 @@ public sealed partial class ShellView : WpfUserControl
             {
                 var changed = currentPage == "Overview"
                     ? Dashboard.Render(store, statuses, lastEffectiveInterval)
-                    : currentPage == "Accounts" && Accounts.Render(store, statuses, lastEffectiveInterval);
+                    : currentPage == "Accounts"
+                        ? Accounts.Render(store, statuses, lastEffectiveInterval)
+                        : currentPage == "History" && RenderHistoryView();
                 if (changed || pendingLayoutFit)
                 {
                     pendingLayoutFit = false;
@@ -376,6 +419,85 @@ public sealed partial class ShellView : WpfUserControl
         {
             HandleSettingsError("SaveDisplay", error, currentPage);
         }
+    }
+
+    public void ForgetHistoryAccount(Guid accountId, bool reloadIfActive = false)
+    {
+        historyStates.Remove(accountId);
+        if (currentPage != "History") return;
+        var selected = History.SyncSelection(store);
+        RenderHistoryView();
+        ContentChanged?.Invoke();
+        if (reloadIfActive && selected is not null && selected.Id == accountId)
+            _ = LoadHistoryForAccountAsync(selected, force: true);
+    }
+
+    private bool RenderHistoryView()
+    {
+        var selected = History.SyncSelection(store);
+        var state = selected is null
+            ? new HistoryViewState(HistoryLoadState.Idle)
+            : !ProviderHistoryService.SupportsHistory(selected.Kind)
+                ? new HistoryViewState(HistoryLoadState.Unsupported)
+                : historyStates.TryGetValue(selected.Id, out var existing)
+                    ? existing
+                    : new HistoryViewState(HistoryLoadState.Idle);
+        return History.Render(store, state);
+    }
+
+    private void CancelHistoryLoad()
+    {
+        historyRequestVersion++;
+        var previous = historyCts;
+        historyCts = null;
+        if (previous is null) return;
+        try { previous.Cancel(); }
+        catch (ObjectDisposedException) { }
+        previous.Dispose();
+    }
+
+    private async Task LoadHistoryForAccountAsync(Account account, bool force)
+    {
+        if (!ProviderHistoryService.SupportsHistory(account.Kind))
+        {
+            CancelHistoryLoad();
+            historyStates[account.Id] = new HistoryViewState(HistoryLoadState.Unsupported);
+            if (currentPage == "History" && RenderHistoryView()) ContentChanged?.Invoke();
+            return;
+        }
+        if (HistoryLoadRequested is null) return;
+
+        CancelHistoryLoad();
+        var version = historyRequestVersion;
+        var cts = new CancellationTokenSource();
+        historyCts = cts;
+        var token = cts.Token;
+
+        if (force || !historyStates.TryGetValue(account.Id, out var existing) || existing.State != HistoryLoadState.Loaded)
+        {
+            historyStates[account.Id] = new HistoryViewState(HistoryLoadState.Loading);
+            if (currentPage == "History" && RenderHistoryView()) ContentChanged?.Invoke();
+        }
+
+        HistoryViewState result;
+        try
+        {
+            result = await HistoryLoadRequested(account, force, token);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception error)
+        {
+            AppLog.Error("History", error, account.Id);
+            result = new HistoryViewState(HistoryLoadState.Error, Message: AppLog.Friendly(error, store.State.Display));
+        }
+
+        if (version != historyRequestVersion || token.IsCancellationRequested) return;
+        historyStates[account.Id] = result;
+        if (currentPage == "History" && History.SelectedAccountId == account.Id && RenderHistoryView())
+            ContentChanged?.Invoke();
     }
 
     private void HandleSettingsError(string context, Exception error, string page)

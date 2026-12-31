@@ -749,6 +749,7 @@ try
     }
 
     UsageChecks.Run();
+    HistoryChecks.Run();
     CursorUnifiedChecks.Run();
     OpenCodeChecks.Run();
     ResetClaimChecks.Run();
