@@ -357,17 +357,18 @@ private fun QuotaLine(
     val used = metric.percent ?: return
     val expected = expectedPacePercent(metric, now)
     val resetSpan = resetSpanText(metric.resetsAtMillis, now)
+    val severity = metricSeverity(used)
     val dotFillColor =
-        when {
-            used >= 90 -> palette.danger
-            used >= 80 -> palette.warning
-            else -> accentColor
+        when (severity) {
+            AccountSeverity.CRITICAL -> palette.danger
+            AccountSeverity.WARNING -> palette.warning
+            AccountSeverity.HEALTHY -> accentColor
         }
     val valueColor =
-        when {
-            used >= 90 -> palette.danger
-            used >= 80 -> palette.warning
-            else -> palette.textPrimary
+        when (severity) {
+            AccountSeverity.CRITICAL -> palette.danger
+            AccountSeverity.WARNING -> palette.warning
+            AccountSeverity.HEALTHY -> palette.textPrimary
         }
     val fontScale = LocalDensity.current.fontScale
     BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(end = 12.dp)) {
@@ -517,17 +518,18 @@ private fun MetricDetail(
     }
 
     val expected = expectedPacePercent(metric, now)
+    val severity = metricSeverity(percent)
     val barColor =
-        when {
-            percent >= 90 -> palette.danger
-            percent >= 80 -> palette.warning
-            else -> accentColor
+        when (severity) {
+            AccountSeverity.CRITICAL -> palette.danger
+            AccountSeverity.WARNING -> palette.warning
+            AccountSeverity.HEALTHY -> accentColor
         }
     val valueColor =
-        when {
-            percent >= 90 -> palette.danger
-            percent >= 80 -> palette.warning
-            else -> palette.textPrimary
+        when (severity) {
+            AccountSeverity.CRITICAL -> palette.danger
+            AccountSeverity.WARNING -> palette.warning
+            AccountSeverity.HEALTHY -> palette.textPrimary
         }
 
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {

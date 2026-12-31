@@ -144,13 +144,20 @@ class RedesignComponentsTest {
                         onAddAccount = {},
                         onOpenSettings = {},
                         syncLabel = "Atualizado há 1 min",
+                        severity =
+                            com.openusage.mobile.ui
+                                .dashboardSeverity(multiAccounts, hasLoadError = false),
                     )
-                    HealthSummaryStrip(accounts = multiAccounts)
+                    HealthSummaryStrip(
+                        accounts = multiAccounts,
+                        onToggleAttention = {},
+                    )
                     ProviderFilterRow(
                         providers = providers,
                         accounts = multiAccounts,
                         selectedProvider = selectedProvider,
                         onSelect = { selectedProvider = it },
+                        onToggleAttention = {},
                     )
                     visible.forEach { provider ->
                         val group = multiAccounts.filter { it.provider == provider }
@@ -199,6 +206,180 @@ class RedesignComponentsTest {
         compose.waitForIdle()
         compose.onAllNodesWithText("trabalho@claude.ai").assertCountEquals(0)
         compose.onNodeWithText("studio@gmail.com").assertIsDisplayed()
+    }
+
+    @Test
+    fun summaryStripShowsAllWindowPeakSingularProviderAndTogglesAttentionFilter() {
+        var attentionOnly by mutableStateOf(false)
+        val weeklyOnlyAccounts =
+            listOf(
+                Account(
+                    id = "claude-weekly",
+                    provider = Provider.CLAUDE,
+                    label = "weekly@claude.ai",
+                    credential = Credential("demo"),
+                    lastSnapshot =
+                        UsageSnapshot(
+                            "Max",
+                            listOf(
+                                Metric("Weekly", 86.0, resetsAtMillis = now + 2 * day),
+                            ),
+                        ),
+                    lastUpdatedMillis = now - 60_000,
+                ),
+                Account(
+                    id = "claude-ok",
+                    provider = Provider.CLAUDE,
+                    label = "ok@claude.ai",
+                    credential = Credential("demo"),
+                    lastSnapshot =
+                        UsageSnapshot(
+                            "Pro",
+                            listOf(
+                                Metric("Session", 25.0, resetsAtMillis = now + 2 * hour),
+                            ),
+                        ),
+                    lastUpdatedMillis = now - 60_000,
+                ),
+            )
+
+        compose.setContent {
+            MobileTheme(mode = MobileThemeMode.OLED) {
+                val visibleAccounts =
+                    if (attentionOnly) {
+                        weeklyOnlyAccounts.filter {
+                            com.openusage.mobile.ui
+                                .accountNeedsAttention(it)
+                        }
+                    } else {
+                        weeklyOnlyAccounts
+                    }
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    HealthSummaryStrip(
+                        accounts = weeklyOnlyAccounts,
+                        attentionOnly = attentionOnly,
+                        onToggleAttention = { attentionOnly = !attentionOnly },
+                    )
+                    ProviderFilterRow(
+                        providers = listOf(Provider.CLAUDE),
+                        accounts = weeklyOnlyAccounts,
+                        selectedProvider = null,
+                        onSelect = { if (it == null) attentionOnly = false },
+                        attentionOnly = attentionOnly,
+                        onToggleAttention = { attentionOnly = !attentionOnly },
+                    )
+                    visibleAccounts.forEach { acc ->
+                        AccountCard(account = acc, now = now, onRefresh = {}, onRemove = {})
+                    }
+                }
+            }
+        }
+
+        // Single provider uses singular "1 provedor" and MAIOR USO captures weekly 86%.
+        compose.onNodeWithText("1 provedor").assertIsDisplayed()
+        compose.onNodeWithText("MAIOR USO").assertIsDisplayed()
+        compose.onAllNodesWithText("86%")[0].assertIsDisplayed()
+        compose.onNodeWithText("Claude · Semanal").assertIsDisplayed()
+        compose.onNodeWithText("Atenção").assertIsDisplayed()
+        compose.onNodeWithText("weekly@claude.ai").assertIsDisplayed()
+        compose.onNodeWithText("ok@claude.ai").assertIsDisplayed()
+
+        // Tapping ATENÇÃO summary card isolates the warning account.
+        compose.onNodeWithText("ATENÇÃO").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("weekly@claude.ai").assertIsDisplayed()
+        compose.onAllNodesWithText("ok@claude.ai").assertCountEquals(0)
+
+        // Tapping "Todas" clears attention filter and restores all accounts.
+        compose.onNodeWithText("Todas").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("ok@claude.ai").assertIsDisplayed()
+    }
+
+    @Test
+    fun headerStatusDotColorReflectsRefreshingErrorCriticalWarningEmptyAndHealthyStates() {
+        var palette: com.openusage.mobile.ui.MobilePalette? = null
+        compose.setContent {
+            MobileTheme(mode = MobileThemeMode.OLED) {
+                palette = LocalMobilePalette.current
+                MainHeader(
+                    refreshing = false,
+                    hasAccounts = false,
+                    onRefreshAll = {},
+                    onAddAccount = {},
+                    onOpenSettings = {},
+                    severity = com.openusage.mobile.ui.AccountSeverity.CRITICAL,
+                    hasLoadError = true,
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        // Load error with no accounts shows error subtitle and hides "+ Conta" pill.
+        compose.onNodeWithText("Erro ao carregar contas").assertIsDisplayed()
+        compose.onAllNodesWithText("Conta").assertCountEquals(0)
+
+        val p = palette!!
+        assertEquals(
+            p.accent,
+            com.openusage.mobile.ui.resolveHeaderStatusColor(
+                palette = p,
+                refreshing = true,
+                hasAccounts = true,
+                hasLoadError = false,
+                severity = com.openusage.mobile.ui.AccountSeverity.CRITICAL,
+            ),
+        )
+        assertEquals(
+            p.danger,
+            com.openusage.mobile.ui.resolveHeaderStatusColor(
+                palette = p,
+                refreshing = false,
+                hasAccounts = false,
+                hasLoadError = true,
+                severity = com.openusage.mobile.ui.AccountSeverity.HEALTHY,
+            ),
+        )
+        assertEquals(
+            p.danger,
+            com.openusage.mobile.ui.resolveHeaderStatusColor(
+                palette = p,
+                refreshing = false,
+                hasAccounts = true,
+                hasLoadError = false,
+                severity = com.openusage.mobile.ui.AccountSeverity.CRITICAL,
+            ),
+        )
+        assertEquals(
+            p.warning,
+            com.openusage.mobile.ui.resolveHeaderStatusColor(
+                palette = p,
+                refreshing = false,
+                hasAccounts = true,
+                hasLoadError = false,
+                severity = com.openusage.mobile.ui.AccountSeverity.WARNING,
+            ),
+        )
+        assertEquals(
+            p.textSecondary,
+            com.openusage.mobile.ui.resolveHeaderStatusColor(
+                palette = p,
+                refreshing = false,
+                hasAccounts = false,
+                hasLoadError = false,
+                severity = com.openusage.mobile.ui.AccountSeverity.HEALTHY,
+            ),
+        )
+        assertEquals(
+            p.success,
+            com.openusage.mobile.ui.resolveHeaderStatusColor(
+                palette = p,
+                refreshing = false,
+                hasAccounts = true,
+                hasLoadError = false,
+                severity = com.openusage.mobile.ui.AccountSeverity.HEALTHY,
+            ),
+        )
     }
 
     @Test

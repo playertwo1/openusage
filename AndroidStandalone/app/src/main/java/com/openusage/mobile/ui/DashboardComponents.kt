@@ -49,6 +49,64 @@ import com.openusage.ui.GroupedCard
 import com.openusage.ui.resolveProviderVisual
 import kotlin.math.roundToInt
 
+internal enum class AccountSeverity {
+    HEALTHY,
+    WARNING,
+    CRITICAL,
+}
+
+private const val WARNING_THRESHOLD_PERCENT = 80.0
+private const val CRITICAL_THRESHOLD_PERCENT = 90.0
+
+internal fun metricSeverity(percent: Double): AccountSeverity =
+    when {
+        percent >= CRITICAL_THRESHOLD_PERCENT -> AccountSeverity.CRITICAL
+        percent >= WARNING_THRESHOLD_PERCENT -> AccountSeverity.WARNING
+        else -> AccountSeverity.HEALTHY
+    }
+
+internal fun accountSeverity(account: Account): AccountSeverity {
+    val metrics = account.lastSnapshot?.metrics.orEmpty()
+    val hasCriticalMetric =
+        metrics.any { metric ->
+            metric.percent?.let { metricSeverity(it) == AccountSeverity.CRITICAL } == true
+        }
+    if (account.needsReauth || hasCriticalMetric) return AccountSeverity.CRITICAL
+    val hasWarningMetric =
+        metrics.any { metric ->
+            metric.percent?.let { metricSeverity(it) == AccountSeverity.WARNING } == true
+        }
+    if (account.lastError != null || hasWarningMetric) return AccountSeverity.WARNING
+    return AccountSeverity.HEALTHY
+}
+
+internal fun accountNeedsAttention(account: Account): Boolean = accountSeverity(account) != AccountSeverity.HEALTHY
+
+internal fun dashboardSeverity(
+    accounts: List<Account>,
+    hasLoadError: Boolean,
+): AccountSeverity =
+    when {
+        hasLoadError || accounts.any { accountSeverity(it) == AccountSeverity.CRITICAL } -> AccountSeverity.CRITICAL
+        accounts.any { accountSeverity(it) == AccountSeverity.WARNING } -> AccountSeverity.WARNING
+        else -> AccountSeverity.HEALTHY
+    }
+
+internal fun resolveHeaderStatusColor(
+    palette: MobilePalette,
+    refreshing: Boolean,
+    hasAccounts: Boolean,
+    hasLoadError: Boolean,
+    severity: AccountSeverity,
+): Color =
+    when {
+        refreshing -> palette.accent
+        hasLoadError || severity == AccountSeverity.CRITICAL -> palette.danger
+        severity == AccountSeverity.WARNING -> palette.warning
+        !hasAccounts -> palette.textSecondary
+        else -> palette.success
+    }
+
 @Composable
 internal fun MainHeader(
     refreshing: Boolean,
@@ -57,15 +115,26 @@ internal fun MainHeader(
     onAddAccount: () -> Unit,
     onOpenSettings: () -> Unit,
     syncLabel: String? = null,
+    severity: AccountSeverity = AccountSeverity.HEALTHY,
+    hasLoadError: Boolean = false,
 ) {
     val palette = LocalMobilePalette.current
     val subtitleText =
         when {
             refreshing -> "Atualizando…"
+            hasLoadError && !hasAccounts -> "Erro ao carregar contas"
             syncLabel != null -> syncLabel
             hasAccounts -> "Limites ativos"
             else -> "Conecte suas contas"
         }
+    val statusDotColor =
+        resolveHeaderStatusColor(
+            palette = palette,
+            refreshing = refreshing,
+            hasAccounts = hasAccounts,
+            hasLoadError = hasLoadError,
+            severity = severity,
+        )
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -89,7 +158,8 @@ internal fun MainHeader(
                         Modifier
                             .size(7.dp)
                             .clip(CircleShape)
-                            .background(if (refreshing) palette.accent else palette.success),
+                            .background(statusDotColor)
+                            .semantics { testTag = "main-header-status-dot" },
                 )
                 Text(
                     text = subtitleText,
@@ -122,26 +192,28 @@ internal fun MainHeader(
                 HeaderActionButton("Atualizar", Icons.Filled.Refresh, onRefreshAll)
             }
             HeaderActionButton("Configurações", Icons.Filled.Settings, onOpenSettings)
-            Surface(
-                onClick = onAddAccount,
-                shape = CircleShape,
-                color = palette.accent,
-                contentColor = palette.onAccent,
-                modifier = Modifier.defaultMinSize(minWidth = CompanionTokens.MinTouchTarget, minHeight = 40.dp),
-            ) {
-                Row(
-                    modifier =
-                        Modifier
-                            .semantics { contentDescription = "Adicionar" }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+            if (hasAccounts) {
+                Surface(
+                    onClick = onAddAccount,
+                    shape = CircleShape,
+                    color = palette.accent,
+                    contentColor = palette.onAccent,
+                    modifier = Modifier.defaultMinSize(minWidth = CompanionTokens.MinTouchTarget, minHeight = 40.dp),
                 ) {
-                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Text(
-                        text = "Conta",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    )
+                    Row(
+                        modifier =
+                            Modifier
+                                .semantics { contentDescription = "Adicionar" }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Text(
+                            text = "Conta",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        )
+                    }
                 }
             }
         }
@@ -178,35 +250,35 @@ private fun HeaderActionButton(
 internal fun HealthSummaryStrip(
     accounts: List<Account>,
     modifier: Modifier = Modifier,
+    attentionOnly: Boolean = false,
+    onToggleAttention: (() -> Unit)? = null,
 ) {
     val palette = LocalMobilePalette.current
     val providerCount = accounts.map { it.provider }.distinct().size
     val peakEntry =
         accounts
-            .mapNotNull { account ->
-                val sessionPercent =
-                    account.lastSnapshot
-                        ?.metrics
-                        ?.firstOrNull { it.percent != null && !WeeklyRenewals.isWeekly(it.label) }
-                        ?.percent
-                sessionPercent?.let { account to it }
-            }.maxByOrNull { it.second }
-    val peakValue = peakEntry?.second?.roundToInt()?.let { "$it%" } ?: "—"
-    val peakProvider = peakEntry?.first?.provider?.let { resolveProviderVisual(it.name).displayName } ?: "5h"
-    val peakColor =
-        when {
-            (peakEntry?.second ?: 0.0) >= 90.0 -> palette.danger
-            (peakEntry?.second ?: 0.0) >= 80.0 -> palette.warning
-            else -> palette.textPrimary
-        }
-    val attentionCount =
-        accounts.count { account ->
-            val highMetric =
+            .flatMap { account ->
                 account.lastSnapshot
                     ?.metrics
-                    ?.any { (it.percent ?: 0.0) >= 80.0 } == true
-            account.lastError != null || account.needsReauth || highMetric
+                    .orEmpty()
+                    .mapNotNull { metric ->
+                        metric.percent?.let { pct -> Triple(account, metric, pct) }
+                    }
+            }.maxByOrNull { it.third }
+    val peakValue = peakEntry?.third?.roundToInt()?.let { "$it%" } ?: "—"
+    val peakCaption =
+        peakEntry?.let { (account, metric, _) ->
+            val providerName = resolveProviderVisual(account.provider.name).displayName
+            val windowLabel = if (WeeklyRenewals.isWeekly(metric.label)) "Semanal" else "5h"
+            "$providerName · $windowLabel"
+        } ?: "Uso"
+    val peakColor =
+        when (peakEntry?.third?.let(::metricSeverity)) {
+            AccountSeverity.CRITICAL -> palette.danger
+            AccountSeverity.WARNING -> palette.warning
+            else -> palette.textPrimary
         }
+    val attentionCount = accounts.count(::accountNeedsAttention)
 
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -215,15 +287,15 @@ internal fun HealthSummaryStrip(
         SummaryStatCard(
             title = "CONTAS",
             value = "${accounts.size}",
-            caption = "$providerCount ${if (providerCount == 1) "prov." else "prov."}",
+            caption = if (providerCount == 1) "1 provedor" else "$providerCount prov.",
             valueColor = palette.textPrimary,
             captionColor = palette.success,
             modifier = Modifier.weight(1f),
         )
         SummaryStatCard(
-            title = "PICO 5H",
+            title = "MAIOR USO",
             value = peakValue,
-            caption = peakProvider,
+            caption = peakCaption,
             valueColor = peakColor,
             captionColor = palette.textSecondary,
             modifier = Modifier.weight(1f),
@@ -234,6 +306,8 @@ internal fun HealthSummaryStrip(
             caption = if (attentionCount == 1) "aviso" else "avisos",
             valueColor = if (attentionCount > 0) palette.warning else palette.success,
             captionColor = palette.textSecondary,
+            selected = attentionOnly && attentionCount > 0,
+            onClick = if (attentionCount > 0) onToggleAttention else null,
             modifier = Modifier.weight(1f),
         )
     }
@@ -247,14 +321,13 @@ private fun SummaryStatCard(
     valueColor: Color,
     captionColor: Color,
     modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    onClick: (() -> Unit)? = null,
 ) {
     val palette = LocalMobilePalette.current
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
-        color = palette.card,
-        border = BorderStroke(1.dp, palette.border),
-    ) {
+    val cardContainer = if (selected) palette.warning.copy(alpha = 0.14f) else palette.card
+    val cardBorder = BorderStroke(1.dp, if (selected) palette.warning.copy(alpha = 0.55f) else palette.border)
+    val cardContent: @Composable () -> Unit = {
         Column(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -262,30 +335,42 @@ private fun SummaryStatCard(
             Text(
                 text = title,
                 style = MaterialTheme.typography.labelMedium.copy(fontSize = 10.sp, letterSpacing = 0.6.sp),
-                color = palette.textSecondary,
+                color = if (selected) palette.warning else palette.textSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Row(
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    text = value,
-                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
-                    color = valueColor,
-                    maxLines = 1,
-                )
-                Text(
-                    text = caption,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = captionColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(bottom = 1.dp),
-                )
-            }
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
+                color = valueColor,
+                maxLines = 1,
+            )
+            Text(
+                text = caption,
+                style = MaterialTheme.typography.labelSmall,
+                color = captionColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
+    }
+    if (onClick != null) {
+        Surface(
+            onClick = onClick,
+            modifier = modifier.defaultMinSize(minHeight = CompanionTokens.MinTouchTarget),
+            shape = RoundedCornerShape(16.dp),
+            color = cardContainer,
+            border = cardBorder,
+            content = cardContent,
+        )
+    } else {
+        Surface(
+            modifier = modifier,
+            shape = RoundedCornerShape(16.dp),
+            color = cardContainer,
+            border = cardBorder,
+            content = cardContent,
+        )
     }
 }
 
@@ -295,8 +380,11 @@ internal fun ProviderFilterRow(
     accounts: List<Account>,
     selectedProvider: Provider?,
     onSelect: (Provider?) -> Unit,
+    attentionOnly: Boolean = false,
+    onToggleAttention: (() -> Unit)? = null,
 ) {
     val palette = LocalMobilePalette.current
+    val attentionCount = accounts.count(::accountNeedsAttention)
     Row(
         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -306,10 +394,20 @@ internal fun ProviderFilterRow(
             label = "Todas",
             count = accounts.size,
             accent = palette.accent,
-            selected = selectedProvider == null,
+            selected = selectedProvider == null && !attentionOnly,
             provider = null,
             onClick = { onSelect(null) },
         )
+        if (attentionCount > 0 && onToggleAttention != null) {
+            FilterPill(
+                label = "Atenção",
+                count = attentionCount,
+                accent = palette.warning,
+                selected = attentionOnly,
+                provider = null,
+                onClick = onToggleAttention,
+            )
+        }
         providers.forEach { provider ->
             val count = accounts.count { it.provider == provider }
             FilterPill(
@@ -380,17 +478,9 @@ internal fun ProviderGroupHeader(
     val palette = LocalMobilePalette.current
     val visual = resolveProviderVisual(provider.name)
     val accent = palette.providerAccent(provider)
-    val hasDanger =
-        providerAccounts.any { account ->
-            account.needsReauth ||
-                account.lastSnapshot?.metrics?.any { (it.percent ?: 0.0) >= 90.0 } == true
-        }
-    val hasWarning =
-        !hasDanger &&
-            providerAccounts.any { account ->
-                account.lastError != null ||
-                    account.lastSnapshot?.metrics?.any { (it.percent ?: 0.0) >= 80.0 } == true
-            }
+    val groupSeverity = dashboardSeverity(providerAccounts, hasLoadError = false)
+    val hasDanger = groupSeverity == AccountSeverity.CRITICAL
+    val hasWarning = groupSeverity == AccountSeverity.WARNING
     val countLabel =
         if (providerAccounts.size == 1) {
             "1 conta"

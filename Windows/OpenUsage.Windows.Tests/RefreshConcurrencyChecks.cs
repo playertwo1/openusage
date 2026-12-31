@@ -99,6 +99,7 @@ public static class RefreshConcurrencyChecks
         await SecondaryRefreshCacheGuardAndOffloadCheck(Path.Combine(directory, "secondary-cache-guard"));
         await RenderCoalescingCheck(Path.Combine(directory, "render-coalesce"));
         await CredentialExpiryCallbackChecks(Path.Combine(directory, "credential-expiry-callback"));
+        await ResetClaimSharedRenewalAndLockCleanupCheck(Path.Combine(directory, "reset-claim-shared-renewal"));
         await BenchmarkChecks(Path.Combine(directory, "benchmark"));
         await ConcurrentAppLogChecks(Path.Combine(directory, "applog"));
     }
@@ -2345,6 +2346,90 @@ public static class RefreshConcurrencyChecks
             Check(authErrorCalls == 4 && emitted.Count == 2 && statuses[account.Id].NeedsReauth,
                 "Secondary refresh 401 must invoke onAuthError on UI context and emit alert for new episode");
         });
+    }
+
+    private static async Task ResetClaimSharedRenewalAndLockCleanupCheck(string dir)
+    {
+        Directory.CreateDirectory(dir);
+        var store = new AccountStore(dir);
+        var now = DateTimeOffset.Parse("2026-12-28T12:00:00Z");
+        var account = new Account(Guid.NewGuid(), ProviderKind.Claude, "Shared Renew Claude",
+            new Credential("claude-expired", "claude-refresh-1", now.AddMinutes(-2),
+                new Dictionary<string, string> { ["account_identity"] = "acct-1/org-1" }));
+        store.Add(account);
+
+        var tokenCalls = 0;
+        var tokenStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseToken = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var grantsJson = """{"cedar_ember":{"eligible":true,"next_grant_id":"g_session","grants":[{"id":"g_session","resets_left":1,"ends_at":"2099-01-01T00:00:00Z","usable_now":true,"type":"session"}]}}""";
+
+        using var api = new Api(new AsyncHandler(async (req, ct) =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (path == "/v1/oauth/token")
+            {
+                Interlocked.Increment(ref tokenCalls);
+                tokenStarted.TrySetResult();
+                await releaseToken.Task.WaitAsync(ct);
+                return Ok("""{"access_token":"claude-rotated","refresh_token":"claude-refresh-2","expires_in":3600}""");
+            }
+            if (req.Method == HttpMethod.Post && path.Contains("reset_rate_limits"))
+                return Ok("""{"result":"reset"}""");
+            if (req.RequestUri.PathAndQuery.Contains("cedar_ember"))
+                return Ok(grantsJson);
+            return Ok(ClaudeFixture);
+        }));
+
+        var statuses = new ConcurrentDictionary<Guid, AccountStatus>();
+        var usage = new UsageService(api, () => now);
+        var login = new ProviderLogin(api);
+        var coordinator = new AccountRefreshCoordinator(
+            store, usage, login, statuses, CancellationToken.None, (_, _) => { }, () => { }, clock: () => now);
+        var resetClaims = new ResetClaimService(api, usage, login, store, clock: () => now, renewCredential: coordinator.RenewAsync);
+        var item = new ResetItem("claude:g_session:1", ResetKind.Session, "Session", "Refills", now.AddDays(3), true, GrantId: "g_session");
+
+        // Concurrent coordinator refresh + reset claim must single-flight OAuth renewal to exactly 1 call.
+        var refreshTask = coordinator.RefreshAsync(force: true);
+        await tokenStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var claimTask = resetClaims.ClaimAsync(account, item, "req-shared-1");
+        await Task.Delay(50);
+        releaseToken.TrySetResult();
+        await Task.WhenAll(refreshTask, claimTask);
+        Check(tokenCalls == 1, $"Concurrent refresh + reset claim must single-flight OAuth renewal to 1 call (saw {tokenCalls})");
+        Check(claimTask.Result.Status == ResetClaimStatus.Claimed, $"Expected Claimed outcome, got {claimTask.Result.Status}");
+        Check(coordinator.RenewLockCount == 1, $"Expected 1 tracked renew lock, saw {coordinator.RenewLockCount}");
+
+        // Removing/cancelling an account while a renewal is in flight must remove the entry and dispose safely without ObjectDisposedException.
+        var account2 = new Account(Guid.NewGuid(), ProviderKind.Claude, "Cancel Mid Renew",
+            new Credential("claude-expired-2", "claude-refresh-a", now.AddMinutes(-2)));
+        store.Add(account2);
+        var token2Started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseToken2 = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var api2 = new Api(new AsyncHandler(async (req, ct) =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/v1/oauth/token")
+            {
+                token2Started.TrySetResult();
+                await releaseToken2.Task.WaitAsync(ct);
+                return Ok("""{"access_token":"claude-rotated-2","refresh_token":"claude-refresh-b","expires_in":3600}""");
+            }
+            return Ok(ClaudeFixture);
+        }));
+        var coord2 = new AccountRefreshCoordinator(
+            store, new UsageService(api2, () => now), new ProviderLogin(api2), new ConcurrentDictionary<Guid, AccountStatus>(),
+            CancellationToken.None, (_, _) => { }, () => { }, clock: () => now);
+        var renewTask = coord2.RenewAsync(account2, CancellationToken.None);
+        await token2Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Check(coord2.RenewLockCount == 1, "In-flight renewal must track lock entry");
+        coord2.CancelAccount(account2.Id);
+        Check(coord2.RenewLockCount == 0, "CancelAccount must immediately remove lock entry from map");
+        releaseToken2.TrySetResult();
+        var rotated = await renewTask;
+        Check(rotated.AccessToken == "claude-rotated-2", "In-flight renewal must complete without ObjectDisposedException after CancelAccount");
+
+        // CancelAccount on idle lock entry also removes and disposes cleanly.
+        coordinator.CancelAccount(account.Id);
+        Check(coordinator.RenewLockCount == 0, "CancelAccount on idle entry must leave RenewLockCount == 0");
     }
 
     private static HttpResponseMessage Ok(string json) =>

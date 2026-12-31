@@ -3526,6 +3526,99 @@ public static class UiChecks
                 Check(!thumb.HasAnimatedProperties && thumb.X == 12,
                     "Interactive Switch Toggle On Must Skip Motion And Snap To X=12 When Reduced Motion Is Active");
             }
+
+            // Solution 4: History tab navigation, MeasureContentHeight, and HideAccountNames privacy masking.
+            {
+                var s4Dir = Path.Combine(directory, "sol4-history");
+                var s4Store = new AccountStore(s4Dir);
+                var orAccount = new Account(Guid.NewGuid(), ProviderKind.OpenRouter, "Secret Org Key", new Credential("tok-or"));
+                s4Store.Add(orAccount);
+                s4Store.Edit(s => { s.Display.Language = AppLanguage.En; s.Display.HideAccountNames = true; });
+                var s4Shell = new ShellView(s4Store, launchAtLogin: false);
+                var historyFetchCount = 0;
+                s4Shell.HistoryRequested = (acc, _, _) =>
+                {
+                    historyFetchCount++;
+                    return Task.FromResult(new ProviderUsageHistory(
+                        acc.Kind, UsageHistoryStatus.Supported,
+                        new DateOnly(2026, 3, 17), new DateOnly(2026, 4, 15),
+                        TotalSpendUsd: 4.25, TotalRequests: 12, TotalTokens: 9000,
+                        Days: [new UsageHistoryDay(new DateOnly(2026, 4, 15), 4.25, 12, 6000, 3000, 9000)],
+                        Models: [new UsageHistoryModelBreakdown("claude-3.7-sonnet", 4.25, 12, 9000)]));
+                };
+                // Navigating to Overview must not trigger history fetch.
+                s4Shell.Navigate("Overview");
+                Check(historyFetchCount == 0, "Overview must never trigger history fetch");
+                s4Shell.Navigate("History");
+                Render(s4Shell, 440, 620, null);
+                Check(historyFetchCount == 1, $"History tab must trigger on-demand fetch once (got {historyFetchCount})");
+                Check(s4Shell.MeasureContentHeight(440) > 100, "History page MeasureContentHeight must return positive height");
+                var selectorTexts = Descendants(s4Shell).OfType<C.ComboBox>()
+                    .SelectMany(cb => cb.Items.OfType<C.ComboBoxItem>().Select(i => i.Content?.ToString() ?? ""))
+                    .ToArray();
+                Check(selectorTexts.All(t => !t.Contains("Secret Org Key", StringComparison.Ordinal)),
+                    "History account selector must respect HideAccountNames");
+            }
+
+            // Solution 6: Mini widget/flyout theme sync, BackColor sync, unclipped Portuguese cells, and busy refresh button.
+            {
+                var s6Dir = Path.Combine(directory, "sol6-mini");
+                var s6Store = new AccountStore(s6Dir);
+                var ptAccount = new Account(Guid.NewGuid(), ProviderKind.Claude, "Trabalho", new Credential("tok-pt"));
+                s6Store.Add(ptAccount);
+                s6Store.Edit(s =>
+                {
+                    s.Display.Theme = ColorTheme.Light;
+                    s.Display.Language = AppLanguage.PtBr;
+                    s.Display.MiniCollapsed = false;
+                });
+                var ptStatuses = new Dictionary<Guid, AccountStatus>
+                {
+                    [ptAccount.Id] = new()
+                    {
+                        Snapshot = new("Max", [
+                            new("Session", 0, ResetsAt: DateTimeOffset.UtcNow.AddHours(3)),
+                            new("Weekly", 0, ResetsAt: DateTimeOffset.UtcNow.AddDays(5))
+                        ]),
+                        FetchedAt = DateTimeOffset.UtcNow
+                    }
+                };
+                using var miniForm = new MiniWidgetForm(s6Store);
+                miniForm.Render(ptStatuses, "Atualiza a cada 5 min", refreshing: true);
+                var lightSurface = ((SolidColorBrush)PresentationTheme.Brush(
+                    (FrameworkElement)miniForm.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child, "Surface")).Color;
+                Check(miniForm.BackColor.R == lightSurface.R && miniForm.BackColor.G == lightSurface.G && miniForm.BackColor.B == lightSurface.B,
+                    "MiniWidgetForm BackColor must match Light theme Surface brush");
+
+                var miniView = (MiniWidgetView)miniForm.Controls.OfType<System.Windows.Forms.Integration.ElementHost>().Single().Child;
+                Render(miniView, miniView.DesiredSize.Width, miniView.DesiredSize.Height, null);
+                var semanalBlock = Descendants(miniView).OfType<C.TextBlock>().First(t => t.Text == "Semanal");
+                var hundredBlock = Descendants(miniView).OfType<C.TextBlock>().First(t => t.Text == "100%");
+                Check(semanalBlock.TextTrimming == TextTrimming.None && hundredBlock.TextTrimming == TextTrimming.None,
+                    "Mini widget labels and values must not clip with TextTrimming");
+
+                // Switch to Dark theme and confirm BackColor updates.
+                s6Store.Edit(s => s.Display.Theme = ColorTheme.Dark);
+                miniForm.Render(ptStatuses, "Atualiza a cada 5 min", refreshing: true);
+                var darkSurface = ((SolidColorBrush)PresentationTheme.Brush(miniView, "Surface")).Color;
+                Check(miniForm.BackColor.R == darkSurface.R && miniForm.BackColor.G == darkSurface.G && miniForm.BackColor.B == darkSurface.B,
+                    "MiniWidgetForm BackColor must update when switching to Dark theme");
+
+                // Flyout refresh button must be disabled while refreshing == true and enabled when false.
+                var miniRows = MiniRow.Build(s6Store, ptStatuses);
+                var flyoutView = new MiniFlyoutView();
+                flyoutView.Render(s6Store, miniRows, DateTimeOffset.UtcNow, "Atualizando...", refreshing: true);
+                Render(flyoutView, 320, 260, null);
+                var busyRefreshBtn = Descendants(flyoutView).OfType<C.Button>()
+                    .Single(b => AutomationProperties.GetName(b) == AppStrings.Get("Footer.Refreshing", s6Store.State.Display));
+                Check(!busyRefreshBtn.IsEnabled, "MiniFlyoutView refresh button must be disabled while refreshing");
+
+                flyoutView.Render(s6Store, miniRows, DateTimeOffset.UtcNow, "Atualiza a cada 5 min", refreshing: false);
+                Render(flyoutView, 320, 260, null);
+                var idleRefreshBtn = Descendants(flyoutView).OfType<C.Button>()
+                    .Single(b => AutomationProperties.GetName(b) == AppStrings.Get("Mini.Menu.RefreshNow", s6Store.State.Display));
+                Check(idleRefreshBtn.IsEnabled, "MiniFlyoutView refresh button must be enabled when idle");
+            }
         }
         finally
         {

@@ -87,10 +87,10 @@ public sealed partial class ShellView : WpfUserControl
         var scale = store.State.Display.TextSize / 100d;
         width /= scale;
         double content;
-        if (currentPage == "Settings" && pageHost.Content is FrameworkElement settingsHost)
+        if ((currentPage == "Settings" || currentPage == "History") && pageHost.Content is FrameworkElement customHost)
         {
-            settingsHost.Measure(new System.Windows.Size(width, double.PositiveInfinity));
-            content = settingsHost.DesiredSize.Height;
+            customHost.Measure(new System.Windows.Size(width, double.PositiveInfinity));
+            content = customHost.DesiredSize.Height;
         }
         else content = (currentPage == "Accounts" ? Accounts : Dashboard).MeasureContentHeight(width) + (currentPage == "Overview" ? 46 : 0);
         double bannerHeight = 0;
@@ -119,7 +119,7 @@ public sealed partial class ShellView : WpfUserControl
         header.ColumnDefinitions.Add(new ColumnDefinition());
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var nav = new StackPanel { Orientation = WpfOrientation.Horizontal };
-        foreach (var page in new[] { "Overview", "Accounts" })
+        foreach (var page in new[] { "Overview", "Accounts", "History" })
         {
             var button = Button(page, "SegmentButton", () => Navigate(page));
             navigation.Add(page, button); nav.Children.Add(button);
@@ -205,10 +205,24 @@ public sealed partial class ShellView : WpfUserControl
             button.Tag = name == page ? "selected" : null;
             AutomationProperties.SetItemStatus(button, name == page ? "Selected" : "");
         }
-        if (page == "Settings") SetSettingsPage(preserveScroll: preserveSettingsScroll);
+        if (page == "Settings")
+        {
+            unloadHistoryPage?.Invoke();
+            SetSettingsPage(preserveScroll: preserveSettingsScroll);
+        }
+        else if (page == "History")
+        {
+            unloadSettingsPage?.Invoke();
+            settingsScroll = null;
+            syncSettingsDisplayState = null;
+            syncSettingsShortcutState = null;
+            syncSettingsUpdateState = null;
+            pageHost.Content = BuildHistoryPage();
+        }
         else if (page == "Accounts")
         {
             unloadSettingsPage?.Invoke();
+            unloadHistoryPage?.Invoke();
             settingsScroll = null;
             syncSettingsDisplayState = null;
             syncSettingsShortcutState = null;
@@ -219,6 +233,7 @@ public sealed partial class ShellView : WpfUserControl
         else
         {
             unloadSettingsPage?.Invoke();
+            unloadHistoryPage?.Invoke();
             settingsScroll = null;
             syncSettingsDisplayState = null;
             syncSettingsShortcutState = null;
@@ -302,6 +317,7 @@ public sealed partial class ShellView : WpfUserControl
         ApplyLocalizedChrome();
         UpdateQuickSelection();
         if (currentPage == "Settings") SetSettingsPage(preserveScroll: true);
+        else if (currentPage == "History") pageHost.Content = BuildHistoryPage();
     }
 
     private void SetSettingsPage(bool preserveScroll)
@@ -330,6 +346,12 @@ public sealed partial class ShellView : WpfUserControl
             var label = AppStrings.Get("Nav.Accounts", display);
             accountsButton.Content = label;
             AutomationProperties.SetName(accountsButton, label);
+        }
+        if (navigation.TryGetValue("History", out var historyButton))
+        {
+            var label = AppStrings.Get("Nav.History", display);
+            historyButton.Content = label;
+            AutomationProperties.SetName(historyButton, label);
         }
         var hideLabel = AppStrings.Get("Header.HideApp", display);
         AutomationProperties.SetName(hideButton, hideLabel);

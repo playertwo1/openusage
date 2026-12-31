@@ -8,6 +8,7 @@ public sealed class MainForm : Form
     private readonly AccountStore store;
     private readonly Api api;
     private readonly UsageService usage;
+    private readonly UsageHistoryService historyService;
     private readonly ProviderLogin login;
     private readonly ResetClaimService resetClaims;
     private readonly ConcurrentDictionary<Guid, AccountStatus> statuses = [];
@@ -47,8 +48,13 @@ public sealed class MainForm : Form
     private bool reauthenticating;
     private bool pendingTimerRestart;
     private const int GlobalShortcutHotKeyId = 1;
+    internal static readonly Guid PowerSavingStatusGuid = new("E00958C0-C213-4ACE-AC77-FECCED2EEEA5");
+    internal const uint DeviceNotifyWindowHandle = 0x00000000;
     private bool exiting;
+    private bool disposed;
     private (uint Modifiers, uint Key)? registeredHotkey;
+    private IntPtr powerNotificationHandle;
+    private int pendingPowerStateRefresh;
     private bool hotkeyPaused;
     private bool hotkeyRegistered => registeredHotkey is not null;
     private MiniWidgetForm? mini;
@@ -76,6 +82,8 @@ public sealed class MainForm : Form
     internal ShellView Shell => shell;
     internal bool IsGlobalShortcutRegistered => hotkeyRegistered;
     internal bool IsGlobalShortcutConflict => store.State.Display.GlobalShortcutEnabled && !hotkeyPaused && !hotkeyRegistered;
+    internal bool IsPowerSettingNotificationRegistered => powerNotificationHandle != IntPtr.Zero;
+    internal bool HasPendingPowerStateRefresh => Volatile.Read(ref pendingPowerStateRefresh) != 0;
     internal string CurrentStatusText => statusText;
 
     public MainForm(
@@ -100,10 +108,10 @@ public sealed class MainForm : Form
         activeEffectiveRefreshInterval = CurrentEffectiveRefreshInterval();
         lastCacheAccountState = CaptureCacheAccountState();
         statusText = AppStrings.RefreshStatusText(store.State.Display, activeEffectiveRefreshInterval);
-        usage = new UsageService(api); login = new ProviderLogin(api);
+        usage = new UsageService(api); historyService = new UsageHistoryService(api, this.clock); login = new ProviderLogin(api);
         renderScheduler = new CoalescedRenderScheduler(Render);
         refreshCoordinator = new AccountRefreshCoordinator(store, usage, login, statuses, lifetime.Token, Notify, renderScheduler.RequestRender, clock: this.clock, onCacheWrite: WriteLimitsCache, effectiveRefreshInterval: CurrentEffectiveRefreshInterval, onAuthError: NotifyCredentialExpiry);
-        resetClaims = new ResetClaimService(api, usage, login, store);
+        resetClaims = new ResetClaimService(api, usage, login, store, clock: this.clock, renewCredential: refreshCoordinator.RenewAsync);
         Func<IReadOnlyDictionary<Guid, AccountStatus>> statusSnapshot = () => statuses.ToDictionary(
             kv => kv.Key,
             kv => new AccountStatus { Snapshot = kv.Value.Snapshot, FetchedAt = kv.Value.FetchedAt, Error = kv.Value.Error, NeedsReauth = kv.Value.NeedsReauth, RetryAfter = kv.Value.RetryAfter });
@@ -122,6 +130,7 @@ public sealed class MainForm : Form
         shell = new ShellView(store, WindowsIntegration.LaunchAtLogin);
         Controls.Add(new System.Windows.Forms.Integration.ElementHost { Dock = DockStyle.Fill, Child = shell, BackColor = Color.White });
         shell.ContentChanged += FitContent;
+        shell.HistoryRequested = FetchAccountHistoryAsync;
         shell.AddRequested += AddAccount;
         shell.RefreshRequested += () => _ = RefreshAsync(force: true);
         shell.HideRequested += Hide;
@@ -303,7 +312,11 @@ public sealed class MainForm : Form
             if (!IsDisposed && !lifetime.IsCancellationRequested)
                 SyncRefreshTimers(restart: true);
         }
-        if (credentialUpdated) usage.ForgetAccount(account.Id);
+        if (credentialUpdated)
+        {
+            usage.ForgetAccount(account.Id);
+            historyService.ForgetAccount(account.Id);
+        }
         if (credentialUpdated && !lifetime.IsCancellationRequested && store.State.Accounts.Any(saved => saved.Id == account.Id))
             await RefreshAsync(force: true, onlyAccountId: account.Id);
     }
@@ -368,6 +381,7 @@ public sealed class MainForm : Form
         {
             store.Remove(account.Id);
             usage.ForgetAccount(account.Id);
+            historyService.ForgetAccount(account.Id);
             alertTracker.ForgetAccount(account.Id);
             refreshCoordinator.CancelAccount(account.Id);
             statuses.TryRemove(account.Id, out _);
@@ -633,16 +647,38 @@ public sealed class MainForm : Form
         try { store.Edit(state => change(state.Display)); shell.RefreshPreferences(); Render(); }
         catch (Exception error) { AppLog.Error("MiniWidget", error); ShowError(error); }
     }
+    private async Task<ProviderUsageHistory> FetchAccountHistoryAsync(Account account, bool force, CancellationToken ct)
+    {
+        var current = store.State.Accounts.FirstOrDefault(a => a.Id == account.Id) ?? account;
+        var credential = current.Credential;
+        if (ProviderLogin.NeedsRefresh(current.Kind, credential, clock()))
+        {
+            credential = await refreshCoordinator.RenewAsync(current, ct).ConfigureAwait(false);
+            current = current with { Credential = credential };
+        }
+        try
+        {
+            return await historyService.FetchAsync(current, force, ct).ConfigureAwait(false);
+        }
+        catch (ProviderException error) when (error.StatusCode == 401 && credential.RefreshToken is not null)
+        {
+            var latest = store.State.Accounts.FirstOrDefault(a => a.Id == account.Id);
+            if (latest is null) throw;
+            credential = await refreshCoordinator.RenewAsync(latest, ct).ConfigureAwait(false);
+            return await historyService.FetchAsync(latest with { Credential = credential }, force: true, ct).ConfigureAwait(false);
+        }
+    }
+
     private void SyncMini() => SyncMini(DateTimeOffset.UtcNow);
     private void SyncMini(DateTimeOffset now)
     {
         if (!store.State.Display.MiniWidget) { if (mini is not null) { mini.Dispose(); mini = null; } return; }
-        EnsureMini().Render(statuses, statusText, now);
+        EnsureMini().Render(statuses, statusText, now, refreshing);
     }
     private void SyncMini(AmbientSnapshot projection)
     {
         if (!store.State.Display.MiniWidget) { if (mini is not null) { mini.Dispose(); mini = null; } return; }
-        EnsureMini().Render(projection.Rows, statusText, projection.NewestFetchedAt);
+        EnsureMini().Render(projection.Rows, statusText, projection.NewestFetchedAt, refreshing);
     }
     private MiniWidgetForm EnsureMini()
     {
@@ -751,9 +787,43 @@ public sealed class MainForm : Form
     {
         base.OnHandleCreated(e);
         SyncGlobalShortcut();
+        RegisterPowerSettingNotification();
         WindowsIntegration.RoundWindow(Handle);
         if (Interlocked.Exchange(ref pendingThemeRefresh, 0) != 0)
             ApplySystemThemeRefresh();
+        if (Interlocked.Exchange(ref pendingPowerStateRefresh, 0) != 0)
+            HandlePowerStateChanged();
+    }
+
+    protected override void OnHandleDestroyed(EventArgs e)
+    {
+        UnregisterPowerSettingNotification();
+        base.OnHandleDestroyed(e);
+    }
+
+    private void RegisterPowerSettingNotification()
+    {
+        UnregisterPowerSettingNotification();
+        if (IsDisposed || !IsHandleCreated) return;
+        try
+        {
+            powerNotificationHandle = WindowsIntegration.RegisterPowerSettingNotificationHandler(
+                Handle,
+                PowerSavingStatusGuid,
+                DeviceNotifyWindowHandle);
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or PlatformNotSupportedException)
+        {
+            powerNotificationHandle = IntPtr.Zero;
+        }
+    }
+
+    private void UnregisterPowerSettingNotification()
+    {
+        var handle = Interlocked.Exchange(ref powerNotificationHandle, IntPtr.Zero);
+        if (handle == IntPtr.Zero) return;
+        try { _ = WindowsIntegration.UnregisterPowerSettingNotificationHandler(handle); }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or PlatformNotSupportedException) { }
     }
     private void SyncGlobalShortcut()
     {
@@ -864,17 +934,33 @@ public sealed class MainForm : Form
     }
 
     private void OnPowerModeChanged(object? sender, Microsoft.Win32.PowerModeChangedEventArgs e)
+        => OnPowerModeChanged(e.Mode);
+
+    internal void OnPowerModeChanged(Microsoft.Win32.PowerModes mode)
     {
-        if (IsDisposed || lifetime.IsCancellationRequested) return;
-        if (!IsHandleCreated) { HandlePowerStateChanged(); return; }
-        BeginInvoke(HandlePowerStateChanged);
+        if (disposed || IsDisposed || lifetime.IsCancellationRequested) return;
+        if (!IsHandleCreated)
+        {
+            Volatile.Write(ref pendingPowerStateRefresh, 1);
+            return;
+        }
+        if (mode == Microsoft.Win32.PowerModes.StatusChange) return;
+        try
+        {
+            BeginInvoke(HandlePowerStateChanged);
+        }
+        catch (ObjectDisposedException) { }
+        catch (InvalidOperationException) { }
     }
 
     internal void HandlePowerStateChanged()
     {
-        if (IsDisposed || lifetime.IsCancellationRequested) return;
+        if (disposed || IsDisposed || lifetime.IsCancellationRequested) return;
+        Volatile.Write(ref pendingPowerStateRefresh, 0);
         HandleAdaptiveScheduleChange(triggerRefreshIfStale: false);
     }
+
+    internal void DispatchWndProcForTest(ref Message m) => WndProc(ref m);
 
     private void HandleAdaptiveScheduleChange(bool triggerRefreshIfStale)
     {
@@ -1214,8 +1300,9 @@ public sealed class MainForm : Form
     private void ShowError(Exception error) => MessageBox.Show(this, AppLog.Friendly(error, store.State.Display), "OpenUsage", MessageBoxButtons.OK, MessageBoxIcon.Error);
     protected override void Dispose(bool disposing)
     {
-        if (disposing)
+        if (disposing && !disposed)
         {
+            disposed = true;
             PresentationTheme.SystemThemeChanged -= OnSystemThemeChanged;
             Microsoft.Win32.SystemEvents.PowerModeChanged -= OnPowerModeChanged;
             renderScheduler.Dispose();
@@ -1231,6 +1318,7 @@ public sealed class MainForm : Form
                 WindowsIntegration.UnregisterHotKeyHandler(Handle, GlobalShortcutHotKeyId);
                 registeredHotkey = null;
             }
+            UnregisterPowerSettingNotification();
             mini?.Dispose();
             tray.Visible = false; tray.Dispose(); dynamicTrayIcon?.Dispose(); dynamicTrayIcon = null; trayMenu.Dispose(); lifetime.Dispose();
         }

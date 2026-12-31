@@ -861,6 +861,7 @@ try
     }
 
     UsageChecks.Run();
+    HistoryChecks.Run(directory);
     CursorUnifiedChecks.Run();
     OpenCodeChecks.Run();
     ResetClaimChecks.Run();
