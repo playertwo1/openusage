@@ -1,7 +1,9 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Reflection;
 using System.Text;
 using System.Text.Json.Nodes;
+using Microsoft.Win32;
 
 namespace OpenUsage.Windows;
 
@@ -19,6 +21,7 @@ public static class AdaptiveRefreshChecks
         RunTrackerChecks();
         RunStalenessAndDownstreamTtlChecks();
         RunCoordinatorAdaptiveAndBackoffChecks(Path.Combine(directory, "adaptive-coordinator")).GetAwaiter().GetResult();
+        RunPowerNotificationAndMarshalingChecks(Path.Combine(directory, "power-marshaling"));
     }
 
     private static void RunPolicyTierBoundaryChecks()
@@ -232,6 +235,198 @@ public static class AdaptiveRefreshChecks
         tracker.RecordInteraction();
         await coordinator.RefreshAsync(force: false);
         Check(fetchCount == 4, $"Adaptive acceleration must respect provider RetryAfter backoff (saw {fetchCount})");
+    }
+
+    private static void RunPowerNotificationAndMarshalingChecks(string dir)
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try { RunPowerNotificationAndMarshalingChecksSta(dir); }
+            catch (Exception error) { failure = error; }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failure is not null) throw new Exception("AdaptiveRefresh power notification checks failed", failure);
+    }
+
+    private static void RunPowerNotificationAndMarshalingChecksSta(string dir)
+    {
+        var originalPowerRegister = WindowsIntegration.RegisterPowerSettingNotificationHandler;
+        var originalPowerUnregister = WindowsIntegration.UnregisterPowerSettingNotificationHandler;
+        var originalHotKeyRegister = WindowsIntegration.RegisterHotKeyHandler;
+        var originalHotKeyUnregister = WindowsIntegration.UnregisterHotKeyHandler;
+
+        try
+        {
+            WindowsIntegration.RegisterHotKeyHandler = (_, _, _, _) => true;
+            WindowsIntegration.UnregisterHotKeyHandler = (_, _) => true;
+
+            var registeredCalls = new List<(IntPtr Hwnd, Guid SettingGuid, uint Flags)>();
+            var unregisteredCalls = new List<IntPtr>();
+            nint nextHandle = 0x1000;
+            var returnZeroHandle = false;
+
+            WindowsIntegration.RegisterPowerSettingNotificationHandler = (hwnd, guid, flags) =>
+            {
+                registeredCalls.Add((hwnd, guid, flags));
+                if (returnZeroHandle) return IntPtr.Zero;
+                nextHandle++;
+                return nextHandle;
+            };
+            WindowsIntegration.UnregisterPowerSettingNotificationHandler = handle =>
+            {
+                unregisteredCalls.Add(handle);
+                return true;
+            };
+
+            var now = DateTimeOffset.Parse("2026-12-28T12:00:00Z");
+            var power = AdaptiveRefreshPolicy.PowerState.Normal;
+            using var api = new Api(new AdaptiveStubHandler(() => new HttpResponseMessage(HttpStatusCode.OK)));
+
+            // 1. Handle lifecycle: register once on OnHandleCreated, unregister+re-register on recreate, unregister once on Dispose.
+            {
+                var lifecycleDir = Path.Combine(dir, "lifecycle");
+                Directory.CreateDirectory(lifecycleDir);
+                var store = new AccountStore(lifecycleDir);
+                using var form = new MainForm(store, api, background: false, clock: () => now, powerStateProvider: () => power);
+                Check(!form.IsHandleCreated && !form.IsPowerSettingNotificationRegistered && registeredCalls.Count == 0,
+                    "Constructing MainForm without a handle must not register power setting notifications yet");
+
+                var firstHwnd = form.Handle;
+                Check(form.IsHandleCreated && form.IsPowerSettingNotificationRegistered,
+                    "Creating MainForm handle must register power setting notification");
+                Check(registeredCalls.Count == 1
+                    && registeredCalls[0] == (firstHwnd, WindowsIntegration.GuidPowerSavingStatus, WindowsIntegration.DeviceNotifyWindowHandle)
+                    && unregisteredCalls.Count == 0,
+                    "OnHandleCreated must register GUID_POWER_SAVING_STATUS with DEVICE_NOTIFY_WINDOW_HANDLE once");
+
+                var recreateHandle = typeof(Control).GetMethod("RecreateHandle", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                recreateHandle.Invoke(form, null);
+                Check(unregisteredCalls.Count == 1 && unregisteredCalls[0] == (IntPtr)0x1001,
+                    "Recreating handle must unregister the prior power notification handle once");
+                Check(registeredCalls.Count == 2
+                    && registeredCalls[1].SettingGuid == WindowsIntegration.GuidPowerSavingStatus
+                    && registeredCalls[1].Flags == WindowsIntegration.DeviceNotifyWindowHandle
+                    && form.IsPowerSettingNotificationRegistered,
+                    "Recreating handle must register GUID_POWER_SAVING_STATUS on the new handle");
+
+                form.Dispose();
+                Check(!form.IsPowerSettingNotificationRegistered,
+                    "Disposing MainForm must clear the stored power notification handle");
+                Check(unregisteredCalls.Count == 2 && unregisteredCalls[1] == (IntPtr)0x1002,
+                    "Disposing MainForm must unregister the active power notification handle exactly once");
+            }
+
+            // 2. Failed registration returning IntPtr.Zero must not attempt to unregister IntPtr.Zero.
+            {
+                returnZeroHandle = true;
+                var unregisteredBefore = unregisteredCalls.Count;
+                var zeroDir = Path.Combine(dir, "zero-handle");
+                Directory.CreateDirectory(zeroDir);
+                var store = new AccountStore(zeroDir);
+                using var form = new MainForm(store, api, background: false, clock: () => now, powerStateProvider: () => power);
+                _ = form.Handle;
+                Check(!form.IsPowerSettingNotificationRegistered,
+                    "IntPtr.Zero registration result must leave power notification unregistered");
+                form.Dispose();
+                Check(unregisteredCalls.Count == unregisteredBefore,
+                    "Disposing after IntPtr.Zero registration must not call UnregisterPowerSettingNotification");
+                returnZeroHandle = false;
+            }
+
+            // 3. Pre-handle deferred refresh, PBT_POWERSETTINGCHANGE (0x8013), 0x000A deduplication, Resume marshaling, and disposal guards.
+            {
+                power = AdaptiveRefreshPolicy.PowerState.Normal;
+                var marshalingDir = Path.Combine(dir, "marshaling");
+                Directory.CreateDirectory(marshalingDir);
+                var store = new AccountStore(marshalingDir);
+                using var form = new MainForm(store, api, background: false, clock: () => now, powerStateProvider: () => power);
+
+                var initialInterval = form.PrimaryTimerInterval;
+                var initialEnabled = form.PrimaryTimerEnabled;
+                var initialTrayRebuilds = form.TrayMenuRebuildCount;
+                Check(!form.IsHandleCreated && form.PowerStateEvaluationCount == 0,
+                    "Fresh MainForm must start without handle or power state evaluations");
+
+                // Pre-handle event must defer without touching timers or calling Render().
+                power = new AdaptiveRefreshPolicy.PowerState(IsBatterySaver: true, IsLowBattery: false);
+                form.OnPowerModeChanged(null, new PowerModeChangedEventArgs(PowerModes.StatusChange));
+                Check(form.PowerStateEvaluationCount == 0,
+                    "OnPowerModeChanged before handle creation must not evaluate power state off the UI thread");
+                Check(form.PrimaryTimerInterval == initialInterval && form.PrimaryTimerEnabled == initialEnabled,
+                    "OnPowerModeChanged before handle creation must not mutate WinForms timers");
+                Check(form.TrayMenuRebuildCount == initialTrayRebuilds,
+                    "OnPowerModeChanged before handle creation must not call Render()");
+
+                // Creating handle flushes pendingPowerStateRefresh once and applies 30m throttling.
+                var hwnd = form.Handle;
+                Check(form.PowerStateEvaluationCount == 1,
+                    $"OnHandleCreated must flush deferred power refresh once (saw {form.PowerStateEvaluationCount})");
+                Check(form.PrimaryTimerInterval == (int)TimeSpan.FromMinutes(30).TotalMilliseconds
+                    && form.SecondaryTimerInterval == (int)TimeSpan.FromMinutes(15).TotalMilliseconds,
+                    "Deferred Battery Saver refresh on OnHandleCreated must update adaptive timers to 30m/15m");
+
+                // WM_POWERBROADCAST (0x0218) with PBT_POWERSETTINGCHANGE (0x8013) restores 2m when Battery Saver turns off,
+                // then immediately switches back to 30m when Battery Saver turns on.
+                power = AdaptiveRefreshPolicy.PowerState.Normal;
+                _ = WindowsIntegration.SendMessage(hwnd, 0x0218, (IntPtr)0x8013, IntPtr.Zero);
+                Check(form.PrimaryTimerInterval == (int)TimeSpan.FromMinutes(2).TotalMilliseconds
+                    && form.SecondaryTimerInterval == (int)TimeSpan.FromMinutes(1).TotalMilliseconds,
+                    "PBT_POWERSETTINGCHANGE (0x8013) with Battery Saver off must restore 2m/1m adaptive timers");
+
+                power = new AdaptiveRefreshPolicy.PowerState(IsBatterySaver: true, IsLowBattery: false);
+                _ = WindowsIntegration.SendMessage(hwnd, 0x0218, (IntPtr)0x8013, IntPtr.Zero);
+                Check(form.PrimaryTimerInterval == (int)TimeSpan.FromMinutes(30).TotalMilliseconds
+                    && form.SecondaryTimerInterval == (int)TimeSpan.FromMinutes(15).TotalMilliseconds,
+                    "PBT_POWERSETTINGCHANGE (0x8013) with Battery Saver on must throttle adaptive timers to 30m/15m");
+
+                // Deduplicate PBT_APMPOWERSTATUSCHANGE (0x000A): WndProc handles 0x000A, OnPowerModeChanged skips StatusChange when handle exists.
+                var evalsBeforeStatusChange = form.PowerStateEvaluationCount;
+                power = AdaptiveRefreshPolicy.PowerState.Normal;
+                _ = WindowsIntegration.SendMessage(hwnd, 0x0218, (IntPtr)0x000A, IntPtr.Zero);
+                form.OnPowerModeChanged(null, new PowerModeChangedEventArgs(PowerModes.StatusChange));
+                System.Windows.Forms.Application.DoEvents();
+                Check(form.PowerStateEvaluationCount == evalsBeforeStatusChange + 1,
+                    $"Power status change with handle created must evaluate once rather than twice (delta={form.PowerStateEvaluationCount - evalsBeforeStatusChange})");
+                Check(form.PrimaryTimerInterval == (int)TimeSpan.FromMinutes(2).TotalMilliseconds,
+                    "0x000A status change must update adaptive timers to 2m");
+
+                // Resume event while handle exists must still marshal asynchronously via BeginInvoke.
+                var evalsBeforeResume = form.PowerStateEvaluationCount;
+                power = new AdaptiveRefreshPolicy.PowerState(IsBatterySaver: true, IsLowBattery: false);
+                form.OnPowerModeChanged(null, new PowerModeChangedEventArgs(PowerModes.Resume));
+                System.Windows.Forms.Application.DoEvents();
+                Check(form.PowerStateEvaluationCount == evalsBeforeResume + 1,
+                    $"PowerModes.Resume must still marshal HandlePowerStateChanged once (delta={form.PowerStateEvaluationCount - evalsBeforeResume})");
+                Check(form.PrimaryTimerInterval == (int)TimeSpan.FromMinutes(30).TotalMilliseconds,
+                    "PowerModes.Resume must apply updated power state timers");
+
+                // Disposal-safe marshaling: catch ObjectDisposedException and InvalidOperationException from BeginInvoke.
+                form.PowerModeMarshalInvoker = _ => throw new ObjectDisposedException(nameof(MainForm));
+                form.OnPowerModeChanged(null, new PowerModeChangedEventArgs(PowerModes.Resume));
+                form.PowerModeMarshalInvoker = _ => throw new InvalidOperationException("Window handle destroyed");
+                form.OnPowerModeChanged(null, new PowerModeChangedEventArgs(PowerModes.Resume));
+                form.PowerModeMarshalInvoker = null;
+
+                // Handle destruction and form disposal must not throw on subsequent OnPowerModeChanged calls.
+                var destroyHandle = typeof(Control).GetMethod("DestroyHandle", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                destroyHandle.Invoke(form, null);
+                Check(!form.IsHandleCreated, "DestroyHandle must clear IsHandleCreated");
+                form.OnPowerModeChanged(null, new PowerModeChangedEventArgs(PowerModes.Resume));
+
+                form.Dispose();
+                form.OnPowerModeChanged(null, new PowerModeChangedEventArgs(PowerModes.Resume));
+            }
+        }
+        finally
+        {
+            WindowsIntegration.RegisterPowerSettingNotificationHandler = originalPowerRegister;
+            WindowsIntegration.UnregisterPowerSettingNotificationHandler = originalPowerUnregister;
+            WindowsIntegration.RegisterHotKeyHandler = originalHotKeyRegister;
+            WindowsIntegration.UnregisterHotKeyHandler = originalHotKeyUnregister;
+        }
     }
 
     private sealed class AdaptiveStubHandler(Func<HttpResponseMessage> respond) : HttpMessageHandler

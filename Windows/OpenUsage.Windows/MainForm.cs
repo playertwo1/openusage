@@ -49,6 +49,7 @@ public sealed class MainForm : Form
     private const int GlobalShortcutHotKeyId = 1;
     private bool exiting;
     private (uint Modifiers, uint Key)? registeredHotkey;
+    private IntPtr powerSettingNotificationHandle;
     private bool hotkeyPaused;
     private bool hotkeyRegistered => registeredHotkey is not null;
     private MiniWidgetForm? mini;
@@ -75,6 +76,10 @@ public sealed class MainForm : Form
     internal UpdateUiState UpdateUiState => updateUiState;
     internal ShellView Shell => shell;
     internal bool IsGlobalShortcutRegistered => hotkeyRegistered;
+    internal bool IsPowerSettingNotificationRegistered => powerSettingNotificationHandle != IntPtr.Zero;
+    internal int PowerStateEvaluationCount { get; private set; }
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal Action<Action>? PowerModeMarshalInvoker { get; set; }
     internal bool IsGlobalShortcutConflict => store.State.Display.GlobalShortcutEnabled && !hotkeyPaused && !hotkeyRegistered;
     internal string CurrentStatusText => statusText;
 
@@ -751,9 +756,32 @@ public sealed class MainForm : Form
     {
         base.OnHandleCreated(e);
         SyncGlobalShortcut();
+        RegisterPowerSettingNotification();
         WindowsIntegration.RoundWindow(Handle);
         if (Interlocked.Exchange(ref pendingThemeRefresh, 0) != 0)
             ApplySystemThemeRefresh();
+        if (Interlocked.Exchange(ref pendingPowerStateRefresh, 0) != 0)
+            HandlePowerStateChanged();
+    }
+    protected override void OnHandleDestroyed(EventArgs e)
+    {
+        UnregisterPowerSettingNotification();
+        base.OnHandleDestroyed(e);
+    }
+    private void RegisterPowerSettingNotification()
+    {
+        if (IsDisposed || !IsHandleCreated) return;
+        UnregisterPowerSettingNotification();
+        powerSettingNotificationHandle = WindowsIntegration.RegisterPowerSettingNotificationHandler(
+            Handle,
+            WindowsIntegration.GuidPowerSavingStatus,
+            WindowsIntegration.DeviceNotifyWindowHandle);
+    }
+    private void UnregisterPowerSettingNotification()
+    {
+        var handle = Interlocked.Exchange(ref powerSettingNotificationHandle, IntPtr.Zero);
+        if (handle != IntPtr.Zero)
+            _ = WindowsIntegration.UnregisterPowerSettingNotificationHandler(handle);
     }
     private void SyncGlobalShortcut()
     {
@@ -863,16 +891,33 @@ public sealed class MainForm : Form
         HandleAdaptiveScheduleChange(triggerRefreshIfStale);
     }
 
-    private void OnPowerModeChanged(object? sender, Microsoft.Win32.PowerModeChangedEventArgs e)
+    private int pendingPowerStateRefresh;
+
+    internal void OnPowerModeChanged(object? sender, Microsoft.Win32.PowerModeChangedEventArgs e)
     {
         if (IsDisposed || lifetime.IsCancellationRequested) return;
-        if (!IsHandleCreated) { HandlePowerStateChanged(); return; }
-        BeginInvoke(HandlePowerStateChanged);
+        if (!IsHandleCreated)
+        {
+            Volatile.Write(ref pendingPowerStateRefresh, 1);
+            return;
+        }
+        if (e.Mode == Microsoft.Win32.PowerModes.StatusChange) return;
+        try
+        {
+            if (PowerModeMarshalInvoker is { } invoker)
+                invoker(HandlePowerStateChanged);
+            else
+                BeginInvoke(HandlePowerStateChanged);
+        }
+        catch (ObjectDisposedException) { }
+        catch (InvalidOperationException) { }
     }
 
     internal void HandlePowerStateChanged()
     {
         if (IsDisposed || lifetime.IsCancellationRequested) return;
+        Volatile.Write(ref pendingPowerStateRefresh, 0);
+        PowerStateEvaluationCount++;
         HandleAdaptiveScheduleChange(triggerRefreshIfStale: false);
     }
 
@@ -1231,6 +1276,7 @@ public sealed class MainForm : Form
                 WindowsIntegration.UnregisterHotKeyHandler(Handle, GlobalShortcutHotKeyId);
                 registeredHotkey = null;
             }
+            UnregisterPowerSettingNotification();
             mini?.Dispose();
             tray.Visible = false; tray.Dispose(); dynamicTrayIcon?.Dispose(); dynamicTrayIcon = null; trayMenu.Dispose(); lifetime.Dispose();
         }
