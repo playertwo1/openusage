@@ -232,6 +232,58 @@ public static class ResetClaimChecks
             Check(server.TokenCalls == 1, "the stale Account never triggers a second refresh with the used refresh token");
             Check(server.PostAuth[1] == "new-1", "the second claim uses the credential from the store");
         }
+        // A4: ResetClaimService delegates token renewal to the optional renewCredential callback when expired,
+        // skips it when fresh, and preserves concurrently re-authenticated credentials in standalone mode.
+        {
+            var (service, account, server, api, store, usage) = SetupFull(ProviderKind.Claude, expired: true);
+            using var _a = api;
+            var callbackCalls = 0;
+            var coordinated = new ResetClaimService(api, usage, new ProviderLogin(api), store, () => Now, (acc, _) =>
+            {
+                callbackCalls++;
+                var renewed = acc.Credential with { AccessToken = "via-callback", RefreshToken = "refresh-cb", ExpiresAt = Now.AddHours(8) };
+                store.UpdateCredential(acc.Id, acc.Kind, renewed);
+                return Task.FromResult(renewed);
+            });
+            var outcome = await coordinated.ClaimAsync(account, Item("g_session"), "req-cb-1");
+            Check(outcome.Status == ResetClaimStatus.Claimed && callbackCalls == 1 && server.TokenCalls == 0,
+                "optional renewCredential callback handles expired renewal without direct login.RefreshAsync");
+            Check(server.PostAuth[0] == "via-callback", "claim uses token returned by renewCredential callback");
+            var second = await coordinated.ClaimAsync(account, Item("g_session"), "req-cb-2");
+            Check(second.Status == ResetClaimStatus.Claimed && callbackCalls == 1,
+                "fresh credential skips renewCredential callback");
+        }
+        {
+            var directory = Path.Combine(Path.GetTempPath(), "openusage-reset-reauth-" + Guid.NewGuid().ToString("N"));
+            lock (TempDirectories) TempDirectories.Add(directory);
+            var store = new AccountStore(directory);
+            var extras = new Dictionary<string, string> { ["account_identity"] = "acct-1/org-1" };
+            var account = new Account(Guid.NewGuid(), ProviderKind.Claude, "test", new Credential("stale", "r-stale", Now.AddMinutes(-1), extras));
+            store.Add(account);
+            var postAuth = "";
+            using var api = new Api(new Reply((request, _) =>
+            {
+                if (request.RequestUri!.AbsolutePath == "/v1/oauth/token")
+                {
+                    store.UpdateCredential(account.Id, ProviderKind.Claude, new Credential("reauthed", "r-reauthed", Now.AddHours(8), extras));
+                    return Task.FromResult(Json(HttpStatusCode.OK, "{\"access_token\":\"from-stale\",\"refresh_token\":\"r-stale-2\",\"expires_in\":3600}"));
+                }
+                if (request.Method == HttpMethod.Post)
+                {
+                    postAuth = request.Headers.Authorization?.Parameter ?? "";
+                    return Task.FromResult(Json(HttpStatusCode.OK, "{\"result\":\"reset\"}"));
+                }
+                return Task.FromResult(Json(HttpStatusCode.OK, Grants(Grant("g_session", 1, 3, "\"type\":\"session\""))));
+            }));
+            var usage = new UsageService(api, () => Now);
+            var service = new ResetClaimService(api, usage, new ProviderLogin(api), store, () => Now);
+            var outcome = await service.ClaimAsync(account, Item("g_session"), "req-reauth-standalone");
+            Check(outcome.Status == ResetClaimStatus.Claimed && postAuth == "reauthed",
+                "standalone ResetClaimService uses concurrently re-authenticated credential");
+            var persisted = store.State.Accounts.Single(a => a.Id == account.Id).Credential;
+            Check(persisted.AccessToken == "reauthed" && persisted.RefreshToken == "r-reauthed",
+                "standalone ResetClaimService does not overwrite concurrently re-authenticated credential");
+        }
         // M5: HTTP 200 with an unknown result or a body that isn't an object is Ambiguous and keeps the request id.
         var odd = new (string Name, string Body)[] { ("unknown result", "{\"result\":\"brand_new_state\"}"), ("body that isn't JSON", "ok"), ("JSON string body", "\"ok\"") };
         foreach (var (name, body) in odd)

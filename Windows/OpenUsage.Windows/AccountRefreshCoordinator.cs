@@ -9,7 +9,7 @@ internal sealed class AccountRefreshCoordinator
     private readonly ProviderLogin login;
     private readonly ConcurrentDictionary<Guid, AccountStatus> statuses;
     private readonly ConcurrentDictionary<Guid, CancellationTokenSource> activeRequests = new();
-    private readonly ConcurrentDictionary<Guid, SemaphoreSlim> renewLocks = new();
+    private readonly ConcurrentDictionary<Guid, RenewGate> renewLocks = new();
     private readonly CancellationToken lifetimeToken;
     private readonly Action<Account, UsageSnapshot> onNotify;
     private readonly Action<Account>? onAuthError;
@@ -74,7 +74,14 @@ internal sealed class AccountRefreshCoordinator
             try { active.Cancel(); }
             catch (ObjectDisposedException) { }
         }
+        if (renewLocks.TryRemove(accountId, out var gate))
+            gate.ReleaseRef();
     }
+
+    internal bool HasRenewLock(Guid accountId) => renewLocks.ContainsKey(accountId);
+
+    internal SemaphoreSlim? GetRenewSemaphoreForTest(Guid accountId)
+        => renewLocks.TryGetValue(accountId, out var gate) ? gate.Semaphore : null;
 
     public Task RefreshAsync(bool force = false, Guid? onlyAccountId = null)
         => RefreshAsync(force, onlyAccountId is { } id ? new HashSet<Guid> { id } : null);
@@ -354,28 +361,95 @@ internal sealed class AccountRefreshCoordinator
         }
     }
 
-    private async Task<Credential> RenewAsync(Account account, CancellationToken ct)
+    internal async Task<Credential> RenewAsync(Account account, CancellationToken ct)
     {
-        var gate = renewLocks.GetOrAdd(account.Id, static _ => new SemaphoreSlim(1, 1));
-        await gate.WaitAsync(ct).ConfigureAwait(false);
+        var gate = AcquireRenewGate(account.Id);
         try
         {
-            var current = store.State.Accounts.FirstOrDefault(a => a.Id == account.Id);
-            if (current is null) return account.Credential;
-            if (!CredentialsMatch(current.Credential, account.Credential)) return current.Credential;
+            await gate.WaitAsync(ct).ConfigureAwait(false);
+            try
+            {
+                var current = store.State.Accounts.FirstOrDefault(a => a.Id == account.Id);
+                if (current is null) return account.Credential;
+                if (!CredentialsMatch(current.Credential, account.Credential)) return current.Credential;
 
-            var credential = await login.RefreshAsync(current.Kind, current.Credential, ct).ConfigureAwait(false);
+                var credential = await login.RefreshAsync(current.Kind, current.Credential, ct).ConfigureAwait(false);
 
-            var latest = store.State.Accounts.FirstOrDefault(a => a.Id == account.Id);
-            if (latest is null) return credential;
-            if (!CredentialsMatch(latest.Credential, current.Credential)) return latest.Credential;
+                var latest = store.State.Accounts.FirstOrDefault(a => a.Id == account.Id);
+                if (latest is null) return credential;
+                if (!CredentialsMatch(latest.Credential, current.Credential)) return latest.Credential;
 
-            store.UpdateCredential(account.Id, current.Kind, credential);
-            return credential;
+                try { store.UpdateCredential(account.Id, current.Kind, credential); }
+                catch (InvalidOperationException) when (!store.State.Accounts.Any(a => a.Id == account.Id)) { }
+                return credential;
+            }
+            finally
+            {
+                gate.Release();
+            }
         }
         finally
         {
-            gate.Release();
+            gate.ReleaseRef();
+        }
+    }
+
+    private RenewGate AcquireRenewGate(Guid accountId)
+    {
+        while (true)
+        {
+            if (renewLocks.TryGetValue(accountId, out var existing))
+            {
+                if (existing.TryAddRef()) return existing;
+                renewLocks.TryRemove(new KeyValuePair<Guid, RenewGate>(accountId, existing));
+                continue;
+            }
+
+            var created = new RenewGate();
+            if (renewLocks.TryAdd(accountId, created))
+            {
+                if (created.TryAddRef()) return created;
+                renewLocks.TryRemove(new KeyValuePair<Guid, RenewGate>(accountId, created));
+                continue;
+            }
+
+            created.ReleaseRef();
+        }
+    }
+
+    private sealed class RenewGate : IDisposable
+    {
+        private readonly SemaphoreSlim semaphore = new(1, 1);
+        private int refCount = 1;
+        private int disposed;
+
+        public SemaphoreSlim Semaphore => semaphore;
+
+        public bool TryAddRef()
+        {
+            while (true)
+            {
+                var current = Volatile.Read(ref refCount);
+                if (current <= 0) return false;
+                if (Interlocked.CompareExchange(ref refCount, current + 1, current) == current)
+                    return true;
+            }
+        }
+
+        public void ReleaseRef()
+        {
+            if (Interlocked.Decrement(ref refCount) == 0)
+                Dispose();
+        }
+
+        public Task WaitAsync(CancellationToken ct) => semaphore.WaitAsync(ct);
+
+        public void Release() => semaphore.Release();
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref disposed, 1) == 0)
+                semaphore.Dispose();
         }
     }
 
