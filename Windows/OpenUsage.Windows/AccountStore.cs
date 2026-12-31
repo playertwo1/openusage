@@ -14,6 +14,7 @@ public sealed class AppState
     public Dictionary<Guid, List<string>> MetricOrder { get; set; } = [];
     public Dictionary<Guid, DateTimeOffset> RetryAfter { get; set; } = [];
     public bool Notifications { get; set; }
+    public NotificationPreferences NotificationPreferences { get; set; } = new();
     public bool ResetNotifications { get; set; }
     public bool UnusedQuotaAlerts { get; set; }
     public bool CredentialExpiryAlerts { get; set; }
@@ -21,6 +22,33 @@ public sealed class AppState
     public Dictionary<Guid, List<WeekSample>> History { get; set; } = [];
     public CompanionSettings Companion { get; set; } = new();
     public UpdatePreferences Updates { get; set; } = new();
+}
+
+public sealed class NotificationPreferences
+{
+    public static readonly int[] DefaultBuiltInThresholds = [10, 20, 30, 40, 50];
+
+    public bool SessionWindow { get; set; } = true;
+    public bool WeeklyWindow { get; set; } = true;
+    public List<int> BuiltInThresholds { get; set; } = [.. DefaultBuiltInThresholds];
+    public List<int> CustomThresholds { get; set; } = [];
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool HasDefaultThresholds =>
+        BuiltInThresholds is not null
+        && CustomThresholds is not null
+        && CustomThresholds.Count == 0
+        && BuiltInThresholds.Count == DefaultBuiltInThresholds.Length
+        && DefaultBuiltInThresholds.All(BuiltInThresholds.Contains);
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsValid =>
+        BuiltInThresholds is not null
+        && CustomThresholds is not null
+        && BuiltInThresholds.All(t => DefaultBuiltInThresholds.Contains(t))
+        && BuiltInThresholds.Distinct().Count() == BuiltInThresholds.Count
+        && CustomThresholds.All(t => t is >= 1 and <= 99)
+        && CustomThresholds.Distinct().Count() == CustomThresholds.Count;
 }
 
 public sealed class UpdatePreferences
@@ -64,6 +92,7 @@ public sealed class AccountStore
     {
         if (state.Schema != 1 || state.Accounts is null || state.Pins is null || state.Hidden is null || state.Disabled is null || state.MetricOrder is null || state.RetryAfter is null
             || state.History is null || state.Display is null || !state.Display.IsValid
+            || state.NotificationPreferences is null || !state.NotificationPreferences.IsValid
             || state.Companion is null || !state.Companion.IsValid
             || state.Updates is null || !state.Updates.IsValid
             || state.Accounts.Select(a => a.Id).Distinct().Count() != state.Accounts.Count
