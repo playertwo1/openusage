@@ -11,6 +11,7 @@ public sealed class MiniWidgetForm : Form
     private readonly AccountStore store;
     private readonly Func<TimeSpan?>? effectiveRefreshInterval;
     private readonly MiniWidgetView view = new();
+    private readonly ElementHost host;
     private readonly FlyoutForm flyout;
     private readonly AlertForm alert = new();
     private const int MaxQueuedAlerts = 10;
@@ -21,8 +22,9 @@ public sealed class MiniWidgetForm : Form
     private IReadOnlyList<MiniRow> rows = [];
     private DateTimeOffset? updated;
     private string status;
+    private bool refreshing;
     private DateTime suppressHoverUntil;
-    private (AppLanguage Language, bool MiniOnTop, bool MiniCollapsed, bool MiniLocked, bool MiniVertical, bool HighContrast, int TextSize, int ThemeVersion)? menuSignature;
+    private (AppLanguage Language, ColorTheme Theme, bool MiniOnTop, bool MiniCollapsed, bool MiniLocked, bool MiniVertical, bool HighContrast, int TextSize, int ThemeVersion)? menuSignature;
     private string? contentSignature;
     private (string? Monitor, double X, double Y, bool Collapsed, bool Enabled, int Dpi, string? ScreenName, Rectangle WorkArea)? placementSignature;
     private (int Width, int Height, int Radius, bool MiniCollapsed, MiniDockEdges DockedEdges)? regionSignature;
@@ -37,6 +39,8 @@ public sealed class MiniWidgetForm : Form
     internal bool IsHoverTimerEnabled => hover.Enabled;
     internal Rectangle FlyoutBounds => flyout.Bounds;
     internal MiniFlyoutView FlyoutView => flyout.View;
+    internal Color FlyoutBackColor => flyout.BackColor;
+    internal Color AlertBackColor => alert.BackColor;
     internal int WidgetCreateParamsExStyle => CreateParams.ExStyle;
     internal int FlyoutCreateParamsExStyle => flyout.CreateParamsExStyle;
     internal int AlertCreateParamsExStyle => alert.CreateParamsExStyle;
@@ -60,8 +64,10 @@ public sealed class MiniWidgetForm : Form
         this.effectiveRefreshInterval = effectiveRefreshInterval;
         status = AppStrings.RefreshStatusText(store.State.Display, effectiveRefreshInterval?.Invoke());
         FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; AutoScaleMode = AutoScaleMode.Dpi;
-        BackColor = Color.FromArgb(0x10, 0x11, 0x16);
-        Controls.Add(new ElementHost { Dock = DockStyle.Fill, Child = view, BackColor = BackColor });
+        PresentationTheme.Apply(view, store.State.Display);
+        host = new ElementHost { Dock = DockStyle.Fill, Child = view };
+        SyncHostSurface(this, host, view);
+        Controls.Add(host);
         flyout = new FlyoutForm(store, WidgetWorkingArea);
         alert.Clicked += () => { ClearAlertQueue(); alert.Hide(); OpenRequested?.Invoke(); };
         alert.Expired += OnAlertExpired;
@@ -125,10 +131,10 @@ public sealed class MiniWidgetForm : Form
         InvalidateSignatures();
     }
 
-    public void Render(IReadOnlyDictionary<Guid, AccountStatus> statuses, string statusText)
-        => Render(statuses, statusText, DateTimeOffset.UtcNow);
+    public void Render(IReadOnlyDictionary<Guid, AccountStatus> statuses, string statusText, bool refreshing = false)
+        => Render(statuses, statusText, DateTimeOffset.UtcNow, refreshing);
 
-    internal void Render(IReadOnlyDictionary<Guid, AccountStatus> statuses, string statusText, DateTimeOffset now)
+    internal void Render(IReadOnlyDictionary<Guid, AccountStatus> statuses, string statusText, DateTimeOffset now, bool refreshing = false)
     {
         var builtRows = AmbientProjection.BuildRows(store, statuses, now, effectiveRefreshInterval?.Invoke());
         var newestFetchedAt = builtRows
@@ -136,10 +142,10 @@ public sealed class MiniWidgetForm : Form
             .Where(t => t.HasValue)
             .DefaultIfEmpty(null)
             .Max();
-        Render(builtRows, statusText, newestFetchedAt);
+        Render(builtRows, statusText, newestFetchedAt, refreshing);
     }
 
-    internal void Render(IReadOnlyList<MiniRow> prebuiltRows, string statusText, DateTimeOffset? newestFetchedAt)
+    internal void Render(IReadOnlyList<MiniRow> prebuiltRows, string statusText, DateTimeOffset? newestFetchedAt, bool refreshing = false)
     {
         var display = store.State.Display;
         var opacity = display.SoftTransparency && !System.Windows.SystemParameters.HighContrast ? .90 : 1;
@@ -147,6 +153,7 @@ public sealed class MiniWidgetForm : Form
         rows = prebuiltRows;
         updated = newestFetchedAt;
         status = statusText;
+        this.refreshing = refreshing;
         var screen = SavedScreen();
         var dockedEdges = display.MiniCollapsed && screen is not null
             ? SavedDockEdges(display, screen.WorkingArea, Size, DeviceDpi / 96d)
@@ -164,6 +171,7 @@ public sealed class MiniWidgetForm : Form
         {
             contentSignature = nextContentSignature;
             view.Render(rows, display, dockedEdges);
+            SyncHostSurface(this, host, view);
             Fit(dockedEdges);
             placementSignature = nextPlacementSignature;
         }
@@ -175,7 +183,7 @@ public sealed class MiniWidgetForm : Form
         if (flyout.Visible)
         {
             var area = WidgetWorkingArea();
-            flyout.Render(rows, updated, status, area);
+            flyout.Render(rows, updated, status, area, this.refreshing);
             PositionFlyout(area);
         }
     }
@@ -212,8 +220,23 @@ public sealed class MiniWidgetForm : Form
         previous?.Dispose();
     }
 
-    private static (AppLanguage Language, bool MiniOnTop, bool MiniCollapsed, bool MiniLocked, bool MiniVertical, bool HighContrast, int TextSize, int ThemeVersion) MenuSignature(DisplayPreferences display) =>
-        (display.Language, display.MiniOnTop, display.MiniCollapsed, display.MiniLocked, display.MiniVertical, System.Windows.SystemParameters.HighContrast, display.TextSize, PresentationTheme.SystemThemeVersion);
+    private static Color SurfaceBackColor(System.Windows.FrameworkElement element)
+    {
+        var brush = PresentationTheme.Brush(element, "Surface") as System.Windows.Media.SolidColorBrush;
+        return brush is not null
+            ? Color.FromArgb(brush.Color.R, brush.Color.G, brush.Color.B)
+            : Color.FromArgb(0x10, 0x11, 0x16);
+    }
+
+    private static void SyncHostSurface(Form form, ElementHost host, System.Windows.FrameworkElement element)
+    {
+        var color = SurfaceBackColor(element);
+        if (form.BackColor != color) form.BackColor = color;
+        if (host.BackColor != color) host.BackColor = color;
+    }
+
+    private static (AppLanguage Language, ColorTheme Theme, bool MiniOnTop, bool MiniCollapsed, bool MiniLocked, bool MiniVertical, bool HighContrast, int TextSize, int ThemeVersion) MenuSignature(DisplayPreferences display) =>
+        (display.Language, display.Theme, display.MiniOnTop, display.MiniCollapsed, display.MiniLocked, display.MiniVertical, System.Windows.SystemParameters.HighContrast, display.TextSize, PresentationTheme.SystemThemeVersion);
 
     private static (string? Monitor, double X, double Y, bool Collapsed, bool Enabled, int Dpi, string? ScreenName, Rectangle WorkArea) PlacementSignature(
         DisplayPreferences display, Screen? screen, int dpi) =>
@@ -226,6 +249,7 @@ public sealed class MiniWidgetForm : Form
         var culture = AppStrings.CultureFor(display);
         var sb = new StringBuilder(256);
         sb.Append(AppStrings.ResolveLanguage(display.Language)).Append(field)
+          .Append((int)display.Theme).Append(field)
           .Append((int)display.Usage).Append(field)
           .Append(display.TextSize).Append(field)
           .Append(display.MiniCollapsed ? '1' : '0').Append(field)
@@ -446,7 +470,7 @@ public sealed class MiniWidgetForm : Form
                 ? r with { IsStale = r.IsStale || display.IsStale(fetched, now, effectiveInterval) }
                 : r).ToList();
         var area = WidgetWorkingArea();
-        flyout.Render(currentRows, updated, status, area);
+        flyout.Render(currentRows, updated, status, area, refreshing);
         PositionFlyout(area);
         if (focus)
         {
@@ -594,8 +618,9 @@ public sealed class MiniWidgetForm : Form
             this.store = store;
             this.workingAreaProvider = workingAreaProvider;
             FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; AutoScaleMode = AutoScaleMode.Dpi;
-            BackColor = Color.FromArgb(0x10, 0x11, 0x16);
-            host = new ElementHost { Dock = DockStyle.Fill, Child = content, BackColor = BackColor };
+            PresentationTheme.Apply(content, store.State.Display);
+            host = new ElementHost { Dock = DockStyle.Fill, Child = content };
+            SyncHostSurface(this, host, content);
             Controls.Add(host);
             content.OpenRequested += () => OpenRequested?.Invoke();
             content.SignInAgainRequested += account => SignInAgainRequested?.Invoke(account);
@@ -638,9 +663,10 @@ public sealed class MiniWidgetForm : Form
             keyboardFocusActive = false;
             if (Visible && wasFocused) Hide();
         }
-        public void Render(IReadOnlyList<MiniRow> rows, DateTimeOffset? updated, string status, Rectangle? workingArea = null)
+        public void Render(IReadOnlyList<MiniRow> rows, DateTimeOffset? updated, string status, Rectangle? workingArea = null, bool refreshing = false)
         {
-            content.Render(store, rows, updated, status);
+            content.Render(store, rows, updated, status, refreshing);
+            SyncHostSurface(this, host, content);
             FitContent(workingArea ?? workingAreaProvider());
         }
         private void FitContent(Rectangle workingArea)
@@ -689,6 +715,7 @@ public sealed class MiniWidgetForm : Form
         public void Present(ProviderKind kind, string title, string text, UsageAlertSeverity severity, DisplayPreferences display)
         {
             var view = new System.Windows.Controls.UserControl(); MiniParts.Apply(view, display);
+            SyncHostSurface(this, host, view);
             var accent = new System.Windows.Controls.Border { Width = 3, CornerRadius = new System.Windows.CornerRadius(2), Margin = new System.Windows.Thickness(0, 1, 10, 1) };
             var accentBrush = severity switch
             {
