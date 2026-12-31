@@ -135,8 +135,15 @@ public sealed class UsageHistoryService
 
     private async Task<ProviderUsageHistory> FetchOllamaAsync(Credential credential, CancellationToken ct)
     {
-        var body = await api.GetAsync("https://ollama.com/api/usage/history", credential.AccessToken, ct: ct).ConfigureAwait(false);
-        return MapOllamaHistory(body);
+        try
+        {
+            var body = await api.GetAsync("https://ollama.com/api/usage/history", credential.AccessToken, ct: ct).ConfigureAwait(false);
+            return MapOllamaHistory(body);
+        }
+        catch (ProviderException ex) when (ex.StatusCode is 404 or 405 or 501)
+        {
+            return ProviderUsageHistory.Unsupported(ProviderKind.Ollama);
+        }
     }
 
     public static ProviderUsageHistory MapOpenRouterHistory(JsonNode body)
@@ -181,7 +188,7 @@ public sealed class UsageHistoryService
     {
         if (body is not JsonObject obj)
             throw Json.Invalid();
-        var rows = (obj["data"] ?? obj["days"] ?? obj["daily_usage"] ?? obj["breakdown"]) as JsonArray;
+        var rows = (obj["data"] ?? obj["days"] ?? obj["daily_usage"] ?? obj["daily_breakdown"] ?? obj["breakdown"]) as JsonArray;
         if (rows is null)
             throw Json.Invalid();
         if (rows.Count == 0)
@@ -203,7 +210,7 @@ public sealed class UsageHistoryService
             var total = AsLong(row["total_tokens"])
                 ?? (input.HasValue || output.HasValue ? (input ?? 0) + (output ?? 0) : null);
 
-            if (!total.HasValue && !requests.HasValue && !spend.HasValue)
+            if (!total.HasValue || !requests.HasValue || !spend.HasValue)
                 isPartial = true;
 
             AccumulateDay(dayBuckets, date, spend, requests, input, output, total);
@@ -234,7 +241,7 @@ public sealed class UsageHistoryService
     {
         if (body is not JsonObject obj)
             throw Json.Invalid();
-        var rows = (obj["usageEventsDisplay"] ?? obj["events"] ?? obj["data"]) as JsonArray;
+        var rows = (obj["usageEventsDisplay"] ?? obj["usageEvents"] ?? obj["events"] ?? obj["data"]) as JsonArray;
         if (rows is null)
             throw Json.Invalid();
         if (rows.Count == 0)
@@ -256,7 +263,7 @@ public sealed class UsageHistoryService
                 ?? (input.HasValue || output.HasValue ? (input ?? 0) + (output ?? 0) : null);
 
             double? spend = row["costUsd"].Number() ?? row["usageUsd"].Number();
-            if (!spend.HasValue && (tokenUsage?["totalCents"].Number() ?? row["totalCents"].Number()) is double cents)
+            if (!spend.HasValue && (tokenUsage?["totalCents"].Number() ?? row["totalCents"].Number() ?? row["costCents"].Number()) is double cents)
                 spend = cents / 100d;
 
             var requests = AsLong(row["requests"] ?? row["requestCount"]) ?? 1L;

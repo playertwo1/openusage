@@ -100,7 +100,9 @@ public static class HistoryChecks
                 """));
             }));
             var service = new UsageHistoryService(api, () => now);
-            var account = new Account(Guid.NewGuid(), ProviderKind.Cursor, "Cursor", new Credential("cur-tok"));
+            var cursorJwt = "e30." + Convert.ToBase64String(Encoding.UTF8.GetBytes("""{"sub":"auth0|user_history"}"""))
+                .TrimEnd('=').Replace('+', '-').Replace('/', '_') + ".sig";
+            var account = new Account(Guid.NewGuid(), ProviderKind.Cursor, "Cursor", new Credential(cursorJwt));
             var result = await service.FetchAsync(account, force: true, CancellationToken.None);
             Check(result.Status == UsageHistoryStatus.Supported, $"Expected Supported for Cursor, got {result.Status}");
             Check(result.TotalSpendUsd is { } spend && Math.Abs(spend - 2.0) < 0.0001, $"Expected $2.00 Cursor spend, got {result.TotalSpendUsd}");

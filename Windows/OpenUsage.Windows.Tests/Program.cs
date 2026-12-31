@@ -760,6 +760,7 @@ try
         notifStore.Add(notifAcct);
         notifStore.Edit(s =>
         {
+            s.Display.Language = AppLanguage.En;
             s.Notifications = true;
             s.NotificationPreferences.SessionWindow = false;
             s.NotificationPreferences.WeeklyWindow = true;
@@ -768,7 +769,7 @@ try
         });
         var reloadedNotif = new AccountStore(notifDir).State.NotificationPreferences;
         Check(!reloadedNotif.SessionWindow && reloadedNotif.WeeklyWindow
-            && reloadedNotif.EffectiveThresholds().SequenceEqual([50, 35, 20, 15]),
+            && reloadedNotif.EffectiveThresholds().SequenceEqual([15, 20, 35, 50]),
             "Custom NotificationPreferences Must Persist Across Restarts");
 
         var notifTracker = new UsageAlertTracker();

@@ -3535,13 +3535,13 @@ public static class UiChecks
                 s3Shell.Navigate("Settings");
                 Render(s3Shell, 440, 900, null);
                 var sessionCb = Descendants(s3Shell).OfType<C.CheckBox>()
-                    .Single(cb => AutomationProperties.GetName(cb) == AppStrings.Get("Settings.Alerts.SessionWindow", s3Store.State.Display));
+                    .Single(cb => AutomationProperties.GetName(cb) == AppStrings.Get("Settings.AlertWindows.Session", s3Store.State.Display));
                 Check(!sessionCb.IsEnabled, "Dependent alert window checkboxes must be disabled when Low Usage Alerts is off");
                 s3Store.Edit(s => s.Notifications = true);
                 s3Shell.RefreshPreferences();
                 Render(s3Shell, 440, 900, null);
                 var sessionCbOn = Descendants(s3Shell).OfType<C.CheckBox>()
-                    .Single(cb => AutomationProperties.GetName(cb) == AppStrings.Get("Settings.Alerts.SessionWindow", s3Store.State.Display));
+                    .Single(cb => AutomationProperties.GetName(cb) == AppStrings.Get("Settings.AlertWindows.Session", s3Store.State.Display));
                 Check(sessionCbOn.IsEnabled, "Dependent alert window checkboxes must enable when Low Usage Alerts is on");
             }
 
@@ -3634,7 +3634,7 @@ public static class UiChecks
                 flyoutView.Render(s6Store, miniRows, DateTimeOffset.UtcNow, "Atualiza a cada 5 min", refreshing: false);
                 Render(flyoutView, 320, 260, null);
                 var idleRefreshBtn = Descendants(flyoutView).OfType<C.Button>()
-                    .Single(b => AutomationProperties.GetName(b) == AppStrings.Get("Footer.RefreshNow", s6Store.State.Display));
+                    .Single(b => AutomationProperties.GetName(b) == AppStrings.Get("Mini.Menu.RefreshNow", s6Store.State.Display));
                 Check(idleRefreshBtn.IsEnabled, "MiniFlyoutView refresh button must be enabled when idle");
             }
         }
