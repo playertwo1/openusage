@@ -59,9 +59,49 @@ internal static partial class WindowsIntegration
     }
     /// <summary>No entry means enabled; otherwise an odd first byte (03, 07) means the user disabled it.</summary>
     public static bool IsStartupApproved(byte[]? value) => value is not { Length: > 0 } || (value[0] & 1) == 0;
+    internal static readonly Guid GuidPowerSavingStatus = new("E00958C0-C213-4ACE-AC77-FECCED2EEEA5");
+    internal const uint DeviceNotifyWindowHandle = 0x00000000;
     internal static Action<string> ClipboardTextWriter { get; set; } = System.Windows.Clipboard.SetText;
     internal static Func<IntPtr, int, uint, uint, bool> RegisterHotKeyHandler { get; set; } = RegisterHotKey;
     internal static Func<IntPtr, int, bool> UnregisterHotKeyHandler { get; set; } = UnregisterHotKey;
+    internal static Func<IntPtr, Guid, uint, IntPtr> RegisterPowerSettingNotificationHandler { get; set; } = RegisterPowerSettingNotificationSafe;
+    internal static Func<IntPtr, bool> UnregisterPowerSettingNotificationHandler { get; set; } = UnregisterPowerSettingNotificationSafe;
+
+    private static IntPtr RegisterPowerSettingNotificationSafe(IntPtr recipient, Guid powerSettingGuid, uint flags)
+    {
+        if (!OperatingSystem.IsWindows() || recipient == IntPtr.Zero)
+            return IntPtr.Zero;
+        try
+        {
+            return RegisterPowerSettingNotification(recipient, in powerSettingGuid, flags);
+        }
+        catch (DllNotFoundException)
+        {
+            return IntPtr.Zero;
+        }
+        catch (EntryPointNotFoundException)
+        {
+            return IntPtr.Zero;
+        }
+    }
+
+    private static bool UnregisterPowerSettingNotificationSafe(IntPtr handle)
+    {
+        if (!OperatingSystem.IsWindows() || handle == IntPtr.Zero)
+            return false;
+        try
+        {
+            return UnregisterPowerSettingNotification(handle);
+        }
+        catch (DllNotFoundException)
+        {
+            return false;
+        }
+        catch (EntryPointNotFoundException)
+        {
+            return false;
+        }
+    }
 
     internal static bool TryCopyToClipboard(string text, string operation, out Exception? error)
     {
@@ -131,4 +171,9 @@ internal static partial class WindowsIntegration
     internal static partial bool DestroyIcon(IntPtr handle);
     [LibraryImport("user32.dll", SetLastError = true)]
     internal static partial IntPtr SetFocus(IntPtr window);
+    [LibraryImport("user32.dll", SetLastError = true)]
+    internal static partial IntPtr RegisterPowerSettingNotification(IntPtr hRecipient, in Guid powerSettingGuid, uint flags);
+    [LibraryImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool UnregisterPowerSettingNotification(IntPtr handle);
 }
