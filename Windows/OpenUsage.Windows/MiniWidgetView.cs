@@ -96,9 +96,9 @@ internal static class MiniParts
     public static void Dark(W.FrameworkElement root) => PresentationTheme.Apply(root, new DisplayPreferences { Theme = ColorTheme.Dark });
     public static void Apply(W.FrameworkElement root, DisplayPreferences display)
     {
-        var signature = $"{display.TextSize}:{W.SystemParameters.HighContrast}:{PresentationTheme.SystemThemeVersion}";
+        var signature = $"{display.Theme}:{PresentationTheme.IsDark(display)}:{display.TextSize}:{W.SystemParameters.HighContrast}:{PresentationTheme.SystemThemeVersion}";
         if (AppliedSignatures.TryGetValue(root, out var previous) && previous == signature) return;
-        Dark(root);
+        PresentationTheme.Apply(root, display);
         var scale = display.TextSize / 100d;
         root.LayoutTransform = new System.Windows.Media.ScaleTransform(scale, scale);
         AppliedSignatures.AddOrUpdate(root, signature);
@@ -439,8 +439,9 @@ public sealed class MiniWidgetView : C.UserControl
 
     private static W.UIElement Cell(MiniRow row, DisplayPreferences display, bool vertical)
     {
-        var cell = new C.Grid { Width = 140, Margin = new W.Thickness(0) };
+        var cell = new C.Grid { MinWidth = 140, Margin = new W.Thickness(0) };
         var stack = new C.StackPanel();
+        C.Grid.SetIsSharedSizeScope(stack, true);
         var ordinal = row.IsUnified ? "" : new string(row.Short.Where(char.IsDigit).ToArray());
         var titleText = row.IsUnified
             ? AppStrings.Format("Mini.Flyout.UnifiedRowName", display, row.Account.Kind.Name(), row.Unified!.Count)
@@ -517,14 +518,19 @@ public sealed class MiniWidgetView : C.UserControl
     private static W.UIElement Window(Metric? metric, DisplayPreferences display, string caption, string tone, string severity, bool dimmed = false, WeeklyPace? pace = null)
     {
         var row = new C.Grid { Margin = new W.Thickness(0, 3, 0, 0), Opacity = dimmed ? 0.58 : 1 };
-        row.ColumnDefinitions.Add(new() { Width = new W.GridLength(37) });
-        row.ColumnDefinitions.Add(new() { Width = new W.GridLength(1, W.GridUnitType.Star) });
-        row.ColumnDefinitions.Add(new() { Width = new W.GridLength(34) });
+        row.ColumnDefinitions.Add(new() { Width = W.GridLength.Auto, SharedSizeGroup = "MiniWindowCaption" });
+        row.ColumnDefinitions.Add(new() { Width = new W.GridLength(1, W.GridUnitType.Star), MinWidth = 48 });
+        row.ColumnDefinitions.Add(new() { Width = W.GridLength.Auto, SharedSizeGroup = "MiniWindowValue" });
         var fill = metric is null ? null : MetricPresentation.Fill(metric, display);
-        row.Children.Add(MiniParts.Text(caption, 9, "Muted"));
+        var captionText = MiniParts.Text(caption, 9, "Muted");
+        captionText.TextTrimming = W.TextTrimming.None;
+        captionText.Margin = new W.Thickness(0, 0, 6, 0);
+        row.Children.Add(captionText);
         var bar = Bar(fill, tone, pace, display); C.Grid.SetColumn(bar, 1); row.Children.Add(bar);
         var alerted = fill is not null && severity is "Danger" or "Warning";
         var value = MiniParts.Text(fill is double percent ? $"{percent:0.#}%" : "—", 10, alerted ? severity : "Foreground", alerted);
+        value.TextTrimming = W.TextTrimming.None;
+        value.Margin = new W.Thickness(6, 0, 0, 0);
         value.HorizontalAlignment = W.HorizontalAlignment.Right; C.Grid.SetColumn(value, 2); row.Children.Add(value); return row;
     }
 
@@ -543,6 +549,7 @@ public sealed class MiniFlyoutView : C.UserControl
     public event Action? ManageRequested;
     public event Action? CloseRequested;
     private Guid? expanded;
+    private bool isRefreshing;
 
     public MiniFlyoutView()
     {
@@ -562,8 +569,9 @@ public sealed class MiniFlyoutView : C.UserControl
             Focus();
     }
 
-    public void Render(AccountStore store, IReadOnlyList<MiniRow> rows, DateTimeOffset? updated, string status)
+    public void Render(AccountStore store, IReadOnlyList<MiniRow> rows, DateTimeOffset? updated, string status, bool refreshing = false)
     {
+        isRefreshing = refreshing;
         var display = store.State.Display;
         MiniParts.Apply(this, display);
         var panel = new C.StackPanel { Width = 400, Margin = new W.Thickness(0, 8, 0, 8) };
@@ -586,7 +594,7 @@ public sealed class MiniFlyoutView : C.UserControl
             foreach (var row in rows) panel.Children.Add(Row(store, row, display, () =>
             {
                 expanded = expanded == row.Account.Id ? null : row.Account.Id;
-                Render(store, rows, updated, status); ContentChanged?.Invoke();
+                Render(store, rows, updated, status, isRefreshing); ContentChanged?.Invoke();
             }));
         }
         var foot = new C.Grid { Margin = new W.Thickness(14, 9, 14, 3) };
@@ -594,19 +602,23 @@ public sealed class MiniFlyoutView : C.UserControl
         foot.ColumnDefinitions.Add(new() { Width = W.GridLength.Auto });
         foot.ColumnDefinitions.Add(new() { Width = W.GridLength.Auto });
         foot.Children.Add(MiniParts.Text(status, 10, "Muted"));
+        var refreshIcon = PresentationTheme.Icon("Refresh", 12);
+        refreshIcon.Opacity = refreshing ? 0.45 : 1.0;
         var refreshBtn = new C.Button
         {
-            Content = PresentationTheme.Icon("Refresh", 12),
+            Content = refreshIcon,
             Width = 24,
             Height = 24,
             MinHeight = 0,
             Padding = new W.Thickness(0),
             Margin = new W.Thickness(0, 0, 6, 0),
             VerticalAlignment = W.VerticalAlignment.Center,
+            IsEnabled = !refreshing
         };
         refreshBtn.SetResourceReference(StyleProperty, "IconButton");
-        A.AutomationProperties.SetName(refreshBtn, AppStrings.Get("Mini.Menu.RefreshNow", display));
-        refreshBtn.ToolTip = AppStrings.Get("Mini.Menu.RefreshNow", display);
+        var refreshTooltip = AppStrings.Get(refreshing ? "Footer.Refreshing" : "Mini.Menu.RefreshNow", display);
+        A.AutomationProperties.SetName(refreshBtn, refreshTooltip);
+        refreshBtn.ToolTip = refreshTooltip;
         refreshBtn.Click += (_, _) => RefreshRequested?.Invoke();
         C.Grid.SetColumn(refreshBtn, 1);
         foot.Children.Add(refreshBtn);

@@ -748,7 +748,64 @@ try
         store.Edit(s => s.Display.ResetGlobalShortcut());
     }
 
+    // Configurable alert thresholds and window toggles (Solution 3): defaults, per-window filtering, custom thresholds,
+    // empty milestone sets, invalid threshold rejection, persistence, and legacy accounts.dat upgrade.
+    {
+        var notifDir = Path.Combine(directory, "notif-prefs");
+        var notifStore = new AccountStore(notifDir);
+        var defaultPrefs = notifStore.State.NotificationPreferences;
+        Check(defaultPrefs.SessionWindow && defaultPrefs.WeeklyWindow && defaultPrefs.UsesDefaultThresholds && defaultPrefs.IsValid,
+            "NotificationPreferences Must Default To Both Windows And Standard 50/40/30/20/10 Thresholds");
+        var notifAcct = new Account(Guid.NewGuid(), ProviderKind.Claude, "Notif Claude", new Credential("tok-notif"));
+        notifStore.Add(notifAcct);
+        notifStore.Edit(s =>
+        {
+            s.Notifications = true;
+            s.NotificationPreferences.SessionWindow = false;
+            s.NotificationPreferences.WeeklyWindow = true;
+            s.NotificationPreferences.BuiltInThresholds = [50, 20];
+            s.NotificationPreferences.CustomThresholds = [35, 15];
+        });
+        var reloadedNotif = new AccountStore(notifDir).State.NotificationPreferences;
+        Check(!reloadedNotif.SessionWindow && reloadedNotif.WeeklyWindow
+            && reloadedNotif.EffectiveThresholds().SequenceEqual([50, 35, 20, 15]),
+            "Custom NotificationPreferences Must Persist Across Restarts");
+
+        var notifTracker = new UsageAlertTracker();
+        var notifNow = DateTimeOffset.Parse("2026-04-10T12:00:00Z");
+        var customAlerts = notifTracker.Evaluate(notifStore, notifAcct,
+            new UsageSnapshot("Max", [new("Session", 80, ResetsAt: notifNow.AddHours(2)), new("Weekly", 66, ResetsAt: notifNow.AddDays(3))]),
+            notifNow);
+        Check(customAlerts.Count == 1 && customAlerts[0].Body.Contains("Weekly", StringComparison.OrdinalIgnoreCase)
+            && !customAlerts[0].Body.Contains("Session", StringComparison.OrdinalIgnoreCase),
+            "Disabled SessionWindow Must Suppress Session Alerts While Firing Custom Weekly Threshold At 34% Left");
+
+        // Empty milestone set must never throw and AlertLevel must return 100.
+        var emptyPrefs = new NotificationPreferences { BuiltInThresholds = [], CustomThresholds = [] };
+        Check(emptyPrefs.IsValid && emptyPrefs.EffectiveThresholds().Length == 0, "Empty Threshold Set Must Be Valid");
+        Check(UsageAlertTracker.AlertLevel(5, new DisplayPreferences(), emptyPrefs) == 100,
+            "Empty Threshold Set Must Return 100 From AlertLevel Without Throwing");
+
+        // Invalid custom thresholds must be rejected by IsValid.
+        Check(!new NotificationPreferences { CustomThresholds = [0] }.IsValid, "0% Custom Threshold Must Be Rejected");
+        Check(!new NotificationPreferences { CustomThresholds = [100] }.IsValid, "100% Custom Threshold Must Be Rejected");
+        Check(!new NotificationPreferences { CustomThresholds = [-5] }.IsValid, "Negative Custom Threshold Must Be Rejected");
+
+        // Legacy accounts.dat without NotificationPreferences must upgrade cleanly with defaults.
+        var legacyNotifDir = Path.Combine(directory, "notif-prefs-legacy");
+        Directory.CreateDirectory(legacyNotifDir);
+        var notifProtected = File.ReadAllBytes(Path.Combine(notifDir, "accounts.dat"));
+        var notifNode = JsonNode.Parse(ProtectedData.Unprotect(notifProtected, null, DataProtectionScope.CurrentUser))!.AsObject();
+        notifNode.Remove("NotificationPreferences");
+        File.WriteAllBytes(Path.Combine(legacyNotifDir, "accounts.dat"),
+            ProtectedData.Protect(Encoding.UTF8.GetBytes(notifNode.ToJsonString()), null, DataProtectionScope.CurrentUser));
+        var upgradedNotif = new AccountStore(legacyNotifDir).State.NotificationPreferences;
+        Check(upgradedNotif.SessionWindow && upgradedNotif.WeeklyWindow && upgradedNotif.UsesDefaultThresholds,
+            "Legacy accounts.dat Without NotificationPreferences Must Upgrade With Defaults");
+    }
+
     UsageChecks.Run();
+    HistoryChecks.Run(directory);
     CursorUnifiedChecks.Run();
     OpenCodeChecks.Run();
     ResetClaimChecks.Run();

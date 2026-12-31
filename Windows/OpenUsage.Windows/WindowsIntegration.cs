@@ -62,6 +62,8 @@ internal static partial class WindowsIntegration
     internal static Action<string> ClipboardTextWriter { get; set; } = System.Windows.Clipboard.SetText;
     internal static Func<IntPtr, int, uint, uint, bool> RegisterHotKeyHandler { get; set; } = RegisterHotKey;
     internal static Func<IntPtr, int, bool> UnregisterHotKeyHandler { get; set; } = UnregisterHotKey;
+    internal static Func<IntPtr, Guid, uint, IntPtr> RegisterPowerSettingNotificationHandler { get; set; } = static (window, guid, flags) => RegisterPowerSettingNotification(window, ref guid, flags);
+    internal static Func<IntPtr, bool> UnregisterPowerSettingNotificationHandler { get; set; } = UnregisterPowerSettingNotification;
 
     internal static bool TryCopyToClipboard(string text, string operation, out Exception? error)
     {
@@ -131,4 +133,9 @@ internal static partial class WindowsIntegration
     internal static partial bool DestroyIcon(IntPtr handle);
     [LibraryImport("user32.dll", SetLastError = true)]
     internal static partial IntPtr SetFocus(IntPtr window);
+    [LibraryImport("user32.dll", SetLastError = true)]
+    internal static partial IntPtr RegisterPowerSettingNotification(IntPtr hRecipient, ref Guid powerSettingGuid, uint flags);
+    [LibraryImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool UnregisterPowerSettingNotification(IntPtr handle);
 }

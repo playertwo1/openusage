@@ -4,12 +4,22 @@ namespace OpenUsage.Windows;
 
 internal sealed class AccountRefreshCoordinator
 {
+    private sealed class RenewLockEntry
+    {
+        public SemaphoreSlim Semaphore { get; } = new(1, 1);
+        public Lock Gate { get; } = new();
+        public int ActiveUsers;
+        public bool Removed;
+        public bool Disposed;
+    }
+
     private readonly AccountStore store;
     private readonly UsageService usage;
     private readonly ProviderLogin login;
     private readonly ConcurrentDictionary<Guid, AccountStatus> statuses;
     private readonly ConcurrentDictionary<Guid, CancellationTokenSource> activeRequests = new();
-    private readonly ConcurrentDictionary<Guid, SemaphoreSlim> renewLocks = new();
+    private readonly ConcurrentDictionary<Guid, RenewLockEntry> renewLocks = new();
+    internal int RenewLockCount => renewLocks.Count;
     private readonly CancellationToken lifetimeToken;
     private readonly Action<Account, UsageSnapshot> onNotify;
     private readonly Action<Account>? onAuthError;
@@ -73,6 +83,18 @@ internal sealed class AccountRefreshCoordinator
         {
             try { active.Cancel(); }
             catch (ObjectDisposedException) { }
+        }
+        if (renewLocks.TryRemove(accountId, out var entry))
+        {
+            lock (entry.Gate)
+            {
+                entry.Removed = true;
+                if (entry.ActiveUsers == 0 && !entry.Disposed)
+                {
+                    entry.Disposed = true;
+                    entry.Semaphore.Dispose();
+                }
+            }
         }
     }
 
@@ -354,12 +376,44 @@ internal sealed class AccountRefreshCoordinator
         }
     }
 
-    private async Task<Credential> RenewAsync(Account account, CancellationToken ct)
+    private RenewLockEntry AcquireRenewLockEntry(Guid accountId)
     {
-        var gate = renewLocks.GetOrAdd(account.Id, static _ => new SemaphoreSlim(1, 1));
-        await gate.WaitAsync(ct).ConfigureAwait(false);
+        while (true)
+        {
+            var entry = renewLocks.GetOrAdd(accountId, static _ => new RenewLockEntry());
+            lock (entry.Gate)
+            {
+                if (!entry.Removed && !entry.Disposed)
+                {
+                    entry.ActiveUsers++;
+                    return entry;
+                }
+            }
+            renewLocks.TryRemove(new KeyValuePair<Guid, RenewLockEntry>(accountId, entry));
+        }
+    }
+
+    private static void ReleaseRenewLockEntry(RenewLockEntry entry)
+    {
+        lock (entry.Gate)
+        {
+            entry.ActiveUsers--;
+            if (entry.Removed && entry.ActiveUsers == 0 && !entry.Disposed)
+            {
+                entry.Disposed = true;
+                entry.Semaphore.Dispose();
+            }
+        }
+    }
+
+    internal async Task<Credential> RenewAsync(Account account, CancellationToken ct)
+    {
+        var entry = AcquireRenewLockEntry(account.Id);
+        var entered = false;
         try
         {
+            await entry.Semaphore.WaitAsync(ct).ConfigureAwait(false);
+            entered = true;
             var current = store.State.Accounts.FirstOrDefault(a => a.Id == account.Id);
             if (current is null) return account.Credential;
             if (!CredentialsMatch(current.Credential, account.Credential)) return current.Credential;
@@ -370,12 +424,14 @@ internal sealed class AccountRefreshCoordinator
             if (latest is null) return credential;
             if (!CredentialsMatch(latest.Credential, current.Credential)) return latest.Credential;
 
-            store.UpdateCredential(account.Id, current.Kind, credential);
+            try { store.UpdateCredential(account.Id, current.Kind, credential); }
+            catch (InvalidOperationException) { /* account removed concurrently; return renewed token */ }
             return credential;
         }
         finally
         {
-            gate.Release();
+            if (entered) entry.Semaphore.Release();
+            ReleaseRenewLockEntry(entry);
         }
     }
 

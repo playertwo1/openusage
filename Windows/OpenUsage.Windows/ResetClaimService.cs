@@ -10,7 +10,13 @@ namespace OpenUsage.Windows;
 /// by this class: a POST whose answer never arrived may have landed, so the outcome is <see cref="ResetClaimStatus.Ambiguous"/>,
 /// the caller refreshes, and the user confirms again (under the same request id, so the provider can answer "already used").
 /// </summary>
-public sealed partial class ResetClaimService(Api api, UsageService usage, ProviderLogin login, AccountStore store, Func<DateTimeOffset>? clock = null)
+public sealed partial class ResetClaimService(
+    Api api,
+    UsageService usage,
+    ProviderLogin login,
+    AccountStore store,
+    Func<DateTimeOffset>? clock = null,
+    Func<Account, CancellationToken, Task<Credential>>? renewCredential = null)
 {
     private static readonly Dictionary<string, string> ClaudeHeaders = new()
     {
@@ -91,6 +97,7 @@ public sealed partial class ResetClaimService(Api api, UsageService usage, Provi
     {
         var credential = account.Credential;
         if (!ProviderLogin.NeedsRefresh(account.Kind, credential, Now())) return credential;
+        if (renewCredential is not null) return await renewCredential(account, ct);
         credential = await login.RefreshAsync(account.Kind, credential, ct);
         try { store.UpdateCredential(account.Id, account.Kind, credential); }
         catch (InvalidOperationException) { /* the account was removed meanwhile; this claim still runs with the renewed token */ }

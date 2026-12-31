@@ -179,4 +179,85 @@ class MainScreenLoadingTest {
             executor.shutdownNow()
         }
     }
+
+    @Test
+    fun emptyStateHidesDuplicateHeaderAddButtonAndShowsSinglePrimaryAction() {
+        val store = MemorySecretStore()
+        val executor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "test-screen-empty") }
+        try {
+            val ioDispatcher = executor.asCoroutineDispatcher()
+            val api = ProviderApi { HttpResponse(200, "{}") }
+            val login = ProviderLogin(api)
+            val repository = AccountRepository(store, login, UsageService(api), ioDispatcher = ioDispatcher)
+            val viewModel = MainViewModel(repository, login, MemorySecretStore(), ioDispatcher = ioDispatcher)
+
+            compose.setContent {
+                MobileTheme {
+                    MainScreen(viewModel = viewModel)
+                }
+            }
+            compose.waitUntil(timeoutMillis = 5_000L) {
+                shadowOf(Looper.getMainLooper()).idle()
+                viewModel.isLoaded.value
+            }
+            compose.waitForIdle()
+
+            compose.onNodeWithText("Nenhuma conta ainda").assertIsDisplayed()
+            compose.onNodeWithText("Adicionar conta").assertIsDisplayed()
+            compose.onAllNodesWithText("Conta").assertCountEquals(0)
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun filtersPersistAcrossStateRestoration() {
+        val storedJson =
+            """{"version":1,"accounts":[""" +
+                """{"id":"c1","provider":"CLAUDE","label":"alert@claude.ai","credential":{"accessToken":"t1"},"lastError":"Sessão expirada","needsReauth":true},""" +
+                """{"id":"g1","provider":"CODEX","label":"ok@openai.com","credential":{"accessToken":"t2"}}]}"""
+        val store =
+            object : SecretStore {
+                override fun read(): String = storedJson
+
+                override fun write(text: String) = Unit
+            }
+        val executor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "test-screen-restore") }
+        try {
+            val ioDispatcher = executor.asCoroutineDispatcher()
+            val api = ProviderApi { HttpResponse(200, "{}") }
+            val login = ProviderLogin(api)
+            val repository = AccountRepository(store, login, UsageService(api), ioDispatcher = ioDispatcher)
+            val viewModel = MainViewModel(repository, login, MemorySecretStore(), ioDispatcher = ioDispatcher)
+            val restorationTester =
+                androidx.compose.ui.test.junit4
+                    .StateRestorationTester(compose)
+
+            restorationTester.setContent {
+                MobileTheme {
+                    MainScreen(viewModel = viewModel)
+                }
+            }
+            compose.waitUntil(timeoutMillis = 5_000L) {
+                shadowOf(Looper.getMainLooper()).idle()
+                viewModel.accounts.value.size == 2
+            }
+            compose.waitForIdle()
+
+            // Activate attention filter, then simulate activity recreation via StateRestorationTester.
+            compose.onNodeWithText("Atenção").performClick()
+            compose.waitForIdle()
+            compose.onNodeWithText("alert@claude.ai").assertIsDisplayed()
+            compose.onAllNodesWithText("ok@openai.com").assertCountEquals(0)
+
+            restorationTester.emulateSavedInstanceStateRestore()
+            compose.waitForIdle()
+
+            // Attention filter must survive state restoration.
+            compose.onNodeWithText("alert@claude.ai").assertIsDisplayed()
+            compose.onAllNodesWithText("ok@openai.com").assertCountEquals(0)
+        } finally {
+            executor.shutdownNow()
+        }
+    }
 }

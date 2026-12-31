@@ -19,6 +19,7 @@ public static class AdaptiveRefreshChecks
         RunTrackerChecks();
         RunStalenessAndDownstreamTtlChecks();
         RunCoordinatorAdaptiveAndBackoffChecks(Path.Combine(directory, "adaptive-coordinator")).GetAwaiter().GetResult();
+        RunMainFormPowerHookChecks(Path.Combine(directory, "mainform-power-hook"));
     }
 
     private static void RunPolicyTierBoundaryChecks()
@@ -232,6 +233,99 @@ public static class AdaptiveRefreshChecks
         tracker.RecordInteraction();
         await coordinator.RefreshAsync(force: false);
         Check(fetchCount == 4, $"Adaptive acceleration must respect provider RetryAfter backoff (saw {fetchCount})");
+    }
+
+    private static void RunMainFormPowerHookChecks(string dir)
+    {
+        Exception? staError = null;
+        var sta = new Thread(() =>
+        {
+            var prevRegister = WindowsIntegration.RegisterPowerSettingNotificationHandler;
+            var prevUnregister = WindowsIntegration.UnregisterPowerSettingNotificationHandler;
+            try
+            {
+                Directory.CreateDirectory(dir);
+                var store = new AccountStore(dir);
+                store.Edit(s => s.Display.RefreshInterval = RefreshInterval.Adaptive);
+                var registerCalls = 0;
+                var unregisterCalls = 0;
+                Guid? registeredGuid = null;
+                uint? registeredFlags = null;
+                var fakePowerHandle = new IntPtr(0x1234);
+
+                WindowsIntegration.RegisterPowerSettingNotificationHandler = (hwnd, guid, flags) =>
+                {
+                    registerCalls++;
+                    registeredGuid = guid;
+                    registeredFlags = flags;
+                    return hwnd == IntPtr.Zero ? IntPtr.Zero : fakePowerHandle;
+                };
+                WindowsIntegration.UnregisterPowerSettingNotificationHandler = handle =>
+                {
+                    if (handle == fakePowerHandle) unregisterCalls++;
+                    return true;
+                };
+
+                var now = DateTimeOffset.Parse("2026-12-28T12:00:00Z");
+                var power = AdaptiveRefreshPolicy.PowerState.Normal;
+                using var api = new Api(new AdaptiveStubHandler(() => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}") }));
+                using (var form = new MainForm(store, api, background: false, clock: () => now, powerStateProvider: () => power))
+                {
+                    Check(!form.IsHandleCreated && registerCalls == 0, "Power setting notification must wait until HWND is created");
+
+                    // Pre-handle power mode change must defer instead of throwing.
+                    power = new AdaptiveRefreshPolicy.PowerState(IsBatterySaver: true, IsLowBattery: false);
+                    form.OnPowerModeChanged(Microsoft.Win32.PowerModes.StatusChange);
+                    Check(form.HasPendingPowerStateRefresh, "Pre-handle OnPowerModeChanged must set pendingPowerStateRefresh");
+
+                    // Creating the handle registers Battery Saver hook and flushes deferred power state refresh.
+                    _ = form.Handle;
+                    Check(form.IsHandleCreated && form.IsPowerSettingNotificationRegistered && registerCalls == 1,
+                        "OnHandleCreated must register power setting notification once");
+                    Check(registeredGuid == MainForm.PowerSavingStatusGuid && registeredFlags == MainForm.DeviceNotifyWindowHandle,
+                        "Must register GUID_POWER_SAVING_STATUS with DEVICE_NOTIFY_WINDOW_HANDLE");
+                    Check(!form.HasPendingPowerStateRefresh, "OnHandleCreated must flush pendingPowerStateRefresh");
+                    Check(form.PrimaryTimerInterval == 30 * 60 * 1000,
+                        $"Deferred Battery Saver must throttle primary timer to 30m (got {form.PrimaryTimerInterval})");
+
+                    // Exiting Battery Saver via WM_POWERBROADCAST (0x0218) + PBT_POWERSETTINGCHANGE (0x8013) restores 2m active cadence.
+                    power = AdaptiveRefreshPolicy.PowerState.Normal;
+                    var msg = System.Windows.Forms.Message.Create(form.Handle, 0x0218, new IntPtr(0x8013), IntPtr.Zero);
+                    form.DispatchWndProcForTest(ref msg);
+                    Check(form.PrimaryTimerInterval == 2 * 60 * 1000,
+                        $"PBT_POWERSETTINGCHANGE exiting Battery Saver must restore 2m timer (got {form.PrimaryTimerInterval})");
+
+                    // Entering Battery Saver via WM_POWERBROADCAST + 0x8013 throttles immediately to 30m.
+                    power = new AdaptiveRefreshPolicy.PowerState(IsBatterySaver: true, IsLowBattery: false);
+                    form.DispatchWndProcForTest(ref msg);
+                    Check(form.PrimaryTimerInterval == 30 * 60 * 1000,
+                        $"PBT_POWERSETTINGCHANGE entering Battery Saver must throttle to 30m (got {form.PrimaryTimerInterval})");
+
+                    // StatusChange while handle is created is deduplicated (no-op; WndProc owns 0x000A).
+                    power = AdaptiveRefreshPolicy.PowerState.Normal;
+                    form.OnPowerModeChanged(Microsoft.Win32.PowerModes.StatusChange);
+                    System.Windows.Forms.Application.DoEvents();
+                    Check(form.PrimaryTimerInterval == 30 * 60 * 1000,
+                        "PowerModes.StatusChange while handle exists must be deduplicated with WndProc");
+                }
+                Check(unregisterCalls == 1, $"Disposing MainForm must unregister power notification exactly once (got {unregisterCalls})");
+
+                // Calling OnPowerModeChanged after disposal must be a safe no-op.
+                using var disposedForm = new MainForm(store, api, background: true, clock: () => now, powerStateProvider: () => power);
+                disposedForm.Dispose();
+                disposedForm.OnPowerModeChanged(Microsoft.Win32.PowerModes.Resume);
+            }
+            catch (Exception ex) { staError = ex; }
+            finally
+            {
+                WindowsIntegration.RegisterPowerSettingNotificationHandler = prevRegister;
+                WindowsIntegration.UnregisterPowerSettingNotificationHandler = prevUnregister;
+            }
+        });
+        if (OperatingSystem.IsWindows()) sta.SetApartmentState(ApartmentState.STA);
+        sta.Start();
+        sta.Join();
+        if (staError is not null) throw staError;
     }
 
     private sealed class AdaptiveStubHandler(Func<HttpResponseMessage> respond) : HttpMessageHandler
