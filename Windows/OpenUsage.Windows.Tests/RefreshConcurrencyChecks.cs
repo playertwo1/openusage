@@ -2249,6 +2249,232 @@ public static class RefreshConcurrencyChecks
                     $"Refresh must use the newer reauthenticated token, saw {usageBearer}");
             });
         }
+
+        // Concurrent AccountRefreshCoordinator.RefreshAsync and ResetClaimService.ClaimAsync on an expiring account
+        // must serialize through the shared per-account lock, hit the token endpoint once, and both use the renewed token.
+        {
+            var subDir = Path.Combine(dir, "reset-claim-single-flight");
+            Directory.CreateDirectory(subDir);
+            var store = new AccountStore(subDir);
+            var now = DateTimeOffset.Parse("2026-12-28T12:00:00Z");
+            var extras = new Dictionary<string, string> { ["account_identity"] = "acct-1/org-1" };
+            var account = new Account(Guid.NewGuid(), ProviderKind.Claude, "Claude Reset SingleFlight",
+                new Credential("claude-initial", "claude-refresh-1", now.AddMinutes(1), extras));
+            store.Add(account);
+
+            var refreshCalls = 0;
+            var usageBearer = "";
+            var claimBearer = "";
+            var firstRefreshStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseRefresh = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            const string claimableGrants = """
+                {"cedar_ember":{"eligible":true,"next_grant_id":"g_session","grants":[{"id":"g_session","resets_left":1,"ends_at":"2099-01-01T00:00:00Z","usable_now":true,"type":"session"}]}}
+                """;
+            using var api = new Api(new AsyncHandler(async (req, ct) =>
+            {
+                var host = req.RequestUri!.Host;
+                var path = req.RequestUri.AbsolutePath;
+                var pq = req.RequestUri.PathAndQuery;
+                if (host == "platform.claude.com" && path == "/v1/oauth/token")
+                {
+                    if (Interlocked.Increment(ref refreshCalls) == 1)
+                    {
+                        firstRefreshStarted.TrySetResult();
+                        await releaseRefresh.Task.WaitAsync(ct);
+                    }
+                    return Ok("""{"access_token":"claude-renewed","refresh_token":"claude-refresh-2","expires_in":3600}""");
+                }
+                if (req.Method == HttpMethod.Post && path.EndsWith("/reset_rate_limits", StringComparison.Ordinal))
+                {
+                    claimBearer = req.Headers.Authorization?.Parameter ?? "";
+                    return Ok("""{"result":"reset"}""");
+                }
+                if (pq.Contains("cedar_ember")) return Ok(claimableGrants);
+                usageBearer = req.Headers.Authorization?.Parameter ?? "";
+                return Ok(ClaudeFixture);
+            }));
+
+            await SingleThreadedContext.RunAsync(async _ =>
+            {
+                var statuses = new ConcurrentDictionary<Guid, AccountStatus>();
+                var usage = new UsageService(api, () => now);
+                var login = new ProviderLogin(api);
+                var coordinator = new AccountRefreshCoordinator(
+                    store, usage, login, statuses, CancellationToken.None,
+                    (_, _) => { }, () => { }, clock: () => now);
+                var resetClaims = new ResetClaimService(api, usage, login, store, () => now, coordinator.RenewAsync);
+                var resetItem = new ResetItem("claude:g_session:1", ResetKind.Session, "Session", "Refills", now.AddDays(3), true, GrantId: "g_session");
+
+                var refreshTask = coordinator.RefreshAsync(force: true);
+                var claimTask = resetClaims.ClaimAsync(account, resetItem, "req-concurrent");
+                await firstRefreshStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                await Task.Delay(50);
+                releaseRefresh.TrySetResult();
+                await Task.WhenAll(refreshTask, claimTask);
+                var outcome = await claimTask;
+
+                Check(refreshCalls == 1, $"Concurrent background refresh + reset claim must hit token endpoint once, saw {refreshCalls}");
+                Check(outcome.Status == ResetClaimStatus.Claimed, $"Reset claim must succeed, saw {outcome.Status}: {outcome.Message}");
+                Check(usageBearer == "claude-renewed" && claimBearer == "claude-renewed",
+                    $"Both background refresh and reset claim must use renewed token (usage={usageBearer}, claim={claimBearer})");
+                var persisted = store.State.Accounts.Single(a => a.Id == account.Id).Credential;
+                Check(persisted.AccessToken == "claude-renewed" && persisted.RefreshToken == "claude-refresh-2",
+                    "AccountStore must persist the single renewed credential pair");
+            });
+        }
+
+        // Concurrent re-authentication during a reset claim refresh must not be overwritten by the stale refresh response.
+        {
+            var subDir = Path.Combine(dir, "reset-claim-concurrent-reauth");
+            Directory.CreateDirectory(subDir);
+            var store = new AccountStore(subDir);
+            var now = DateTimeOffset.Parse("2026-12-28T12:00:00Z");
+            var extras = new Dictionary<string, string> { ["account_identity"] = "acct-1/org-1" };
+            var account = new Account(Guid.NewGuid(), ProviderKind.Claude, "Claude Reset Reauth Race",
+                new Credential("claude-stale", "claude-refresh-stale", now.AddMinutes(1), extras));
+            store.Add(account);
+
+            var claimBearer = "";
+            const string claimableGrants = """
+                {"cedar_ember":{"eligible":true,"next_grant_id":"g_session","grants":[{"id":"g_session","resets_left":1,"ends_at":"2099-01-01T00:00:00Z","usable_now":true,"type":"session"}]}}
+                """;
+            using var api = new Api(new AsyncHandler((req, _) =>
+            {
+                var path = req.RequestUri!.AbsolutePath;
+                var pq = req.RequestUri.PathAndQuery;
+                if (req.RequestUri.Host == "platform.claude.com" && path == "/v1/oauth/token")
+                {
+                    store.UpdateCredential(account.Id, ProviderKind.Claude,
+                        new Credential("claude-reauthed", "claude-refresh-reauthed", now.AddHours(1), extras));
+                    return Task.FromResult(Ok("""{"access_token":"claude-from-stale-refresh","refresh_token":"claude-refresh-stale-2","expires_in":3600}"""));
+                }
+                if (req.Method == HttpMethod.Post && path.EndsWith("/reset_rate_limits", StringComparison.Ordinal))
+                {
+                    claimBearer = req.Headers.Authorization?.Parameter ?? "";
+                    return Task.FromResult(Ok("""{"result":"reset"}"""));
+                }
+                if (pq.Contains("cedar_ember")) return Task.FromResult(Ok(claimableGrants));
+                return Task.FromResult(Ok(ClaudeFixture));
+            }));
+
+            await SingleThreadedContext.RunAsync(async _ =>
+            {
+                var statuses = new ConcurrentDictionary<Guid, AccountStatus>();
+                var usage = new UsageService(api, () => now);
+                var login = new ProviderLogin(api);
+                var coordinator = new AccountRefreshCoordinator(
+                    store, usage, login, statuses, CancellationToken.None,
+                    (_, _) => { }, () => { }, clock: () => now);
+                var resetClaims = new ResetClaimService(api, usage, login, store, () => now, coordinator.RenewAsync);
+                var resetItem = new ResetItem("claude:g_session:1", ResetKind.Session, "Session", "Refills", now.AddDays(3), true, GrantId: "g_session");
+
+                var outcome = await resetClaims.ClaimAsync(account, resetItem, "req-reauth");
+                Check(outcome.Status == ResetClaimStatus.Claimed, $"Reset claim must succeed after concurrent reauth, saw {outcome.Status}: {outcome.Message}");
+                var persisted = store.State.Accounts.Single(a => a.Id == account.Id).Credential;
+                Check(persisted.AccessToken == "claude-reauthed" && persisted.RefreshToken == "claude-refresh-reauthed",
+                    "Reset claim refresh must not overwrite a concurrently re-authenticated credential");
+                Check(claimBearer == "claude-reauthed",
+                    $"Reset claim must use the newer re-authenticated token, saw {claimBearer}");
+            });
+        }
+
+        // CancelAccount must remove the renewLocks entry and dispose its SemaphoreSlim safely:
+        // immediately when idle, and after all in-flight holders/waiters exit without ObjectDisposedException.
+        {
+            var subDir = Path.Combine(dir, "cancel-account-renew-lock-disposal");
+            Directory.CreateDirectory(subDir);
+            var store = new AccountStore(subDir);
+            var now = DateTimeOffset.Parse("2026-12-28T12:00:00Z");
+
+            // Case 1: Idle lock is removed and disposed immediately on CancelAccount.
+            var idleAccount = new Account(Guid.NewGuid(), ProviderKind.Claude, "Claude Idle Cancel",
+                new Credential("claude-idle-1", "claude-idle-r1", now.AddMinutes(1)));
+            store.Add(idleAccount);
+
+            using (var idleApi = new Api(new AsyncHandler((req, _) =>
+            {
+                if (req.RequestUri!.Host == "platform.claude.com" && req.RequestUri.AbsolutePath == "/v1/oauth/token")
+                    return Task.FromResult(Ok("""{"access_token":"claude-idle-2","refresh_token":"claude-idle-r2","expires_in":3600}"""));
+                if (req.RequestUri.PathAndQuery.Contains("cedar_ember")) return Task.FromResult(Ok(ClaudeGrantsFixture));
+                return Task.FromResult(Ok(ClaudeFixture));
+            })))
+            {
+                var statuses = new ConcurrentDictionary<Guid, AccountStatus>();
+                var coordinator = new AccountRefreshCoordinator(
+                    store, new UsageService(idleApi, () => now), new ProviderLogin(idleApi), statuses, CancellationToken.None,
+                    (_, _) => { }, () => { }, clock: () => now);
+
+                await coordinator.RefreshAsync(force: true);
+                Check(coordinator.HasRenewLock(idleAccount.Id), "RenewAsync must populate renewLocks for the account");
+                var idleSem = coordinator.GetRenewSemaphoreForTest(idleAccount.Id);
+                Check(idleSem is not null, "Expected SemaphoreSlim for renewed account");
+
+                store.Remove(idleAccount.Id);
+                coordinator.CancelAccount(idleAccount.Id);
+                Check(!coordinator.HasRenewLock(idleAccount.Id), "CancelAccount must remove idle account from renewLocks");
+                var disposed = false;
+                try { idleSem!.Wait(0); }
+                catch (ObjectDisposedException) { disposed = true; }
+                Check(disposed, "CancelAccount must dispose idle account's SemaphoreSlim");
+            }
+
+            // Case 2: In-flight holder + waiting caller complete/cancel without ObjectDisposedException,
+            // and the SemaphoreSlim is disposed once the last caller exits.
+            var activeAccount = new Account(Guid.NewGuid(), ProviderKind.Claude, "Claude Active Cancel",
+                new Credential("claude-active-1", "claude-active-r1", now.AddMinutes(1)));
+            store.Add(activeAccount);
+
+            var tokenStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseToken = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var activeApi = new Api(new AsyncHandler(async (req, _) =>
+            {
+                if (req.RequestUri!.Host == "platform.claude.com" && req.RequestUri.AbsolutePath == "/v1/oauth/token")
+                {
+                    tokenStarted.TrySetResult();
+                    await releaseToken.Task;
+                    return Ok("""{"access_token":"claude-active-2","refresh_token":"claude-active-r2","expires_in":3600}""");
+                }
+                if (req.RequestUri.PathAndQuery.Contains("cedar_ember")) return Ok(ClaudeGrantsFixture);
+                return Ok(ClaudeFixture);
+            }));
+
+            var activeStatuses = new ConcurrentDictionary<Guid, AccountStatus>();
+            var activeCoordinator = new AccountRefreshCoordinator(
+                store, new UsageService(activeApi, () => now), new ProviderLogin(activeApi), activeStatuses, CancellationToken.None,
+                (_, _) => { }, () => { }, clock: () => now);
+
+            var holderTask = activeCoordinator.RenewAsync(activeAccount, CancellationToken.None);
+            await tokenStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var waiterTask = activeCoordinator.RenewAsync(activeAccount, CancellationToken.None);
+            using var canceledWaiterCts = new CancellationTokenSource();
+            var canceledWaiterTask = activeCoordinator.RenewAsync(activeAccount, canceledWaiterCts.Token);
+            await Task.Delay(50);
+
+            var activeSem = activeCoordinator.GetRenewSemaphoreForTest(activeAccount.Id);
+            Check(activeSem is not null, "Expected active SemaphoreSlim while RenewAsync is in flight");
+
+            store.Remove(activeAccount.Id);
+            activeCoordinator.CancelAccount(activeAccount.Id);
+            Check(!activeCoordinator.HasRenewLock(activeAccount.Id), "CancelAccount must remove active account from renewLocks immediately");
+
+            // Must NOT be disposed while holder and waiters are still active.
+            Check(activeSem!.CurrentCount == 0, "SemaphoreSlim must stay alive while in-flight callers remain");
+
+            canceledWaiterCts.Cancel();
+            var waiterCanceled = false;
+            try { await canceledWaiterTask; }
+            catch (OperationCanceledException) { waiterCanceled = true; }
+            Check(waiterCanceled, "Canceled waiter must throw OperationCanceledException without ObjectDisposedException");
+            Check(activeSem.CurrentCount == 0, "SemaphoreSlim must remain alive while holder and second waiter remain");
+
+            releaseToken.TrySetResult();
+            await Task.WhenAll(holderTask, waiterTask);
+
+            var activeDisposed = false;
+            try { activeSem.Wait(0); }
+            catch (ObjectDisposedException) { activeDisposed = true; }
+            Check(activeDisposed, "SemaphoreSlim must be disposed after the last in-flight RenewAsync caller exits");
+        }
     }
 
     private static async Task CredentialExpiryCallbackChecks(string directory)
