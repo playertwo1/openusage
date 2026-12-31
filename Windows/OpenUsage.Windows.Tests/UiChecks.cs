@@ -452,6 +452,8 @@ public static class UiChecks
         CheckAmbientHealthAndFlyoutRecovery(directory);
         CheckMiniWidgetKeyboardErrorsAndSizing(directory, renderPath);
         CheckSecretFieldCopyableCodesAndSettingsGuards(directory, renderPath);
+        CheckSwitchAndPaceAnimationGating(directory);
+        CheckCompanionInPlaceSyncAndUnifiedRevoke(directory, renderPath);
     }
 
     private static void CheckReauthenticationAndInlineRecovery(string directory, string? renderPath)
@@ -2042,7 +2044,7 @@ public static class UiChecks
             "Expanded Mini Normal And Missing Percentages Must Keep Foreground Brush And Normal Weight");
 
         var barFills = Descendants(expanded).OfType<C.Grid>()
-            .Where(g => g.Height == 4 && g.Children.Count >= 2)
+            .Where(g => g.Height == 5 && g.Children.Count >= 2)
             .Select(g => (C.Border)g.Children[1])
             .ToArray();
         Check(barFills.Count(b => ReferenceEquals(b.Background, expanded.TryFindResource("S5h"))) == 3
@@ -2148,6 +2150,12 @@ public static class UiChecks
         Check(dangerPillName.StartsWith("Expand Mini Widget") && dangerPillName.EndsWith(". Critical")
             && Equals(dangerPill.ToolTip, dangerPillName),
             "Critical Collapsed Mini Pill Must Keep Expand Prefix And Matching Critical Name And ToolTip");
+
+        var calmRings = Descendants(dangerPill).OfType<System.Windows.Shapes.Path>().Where(p => Equals(p.Tag, "CalmMicroRing")).ToArray();
+        Check(calmRings.Length == 2
+            && calmRings.All(p => !ReferenceEquals(p.Stroke, collapsed.TryFindResource("Danger"))
+                && !ReferenceEquals(p.Stroke, collapsed.TryFindResource("Warning"))),
+            "Collapsed Mini Pill Must Render Calm Provider Micro-Rings Without Alarm Danger Or Warning Brushes");
 
         collapsed.Resources["Danger"] = hcDanger;
         Check(ReferenceEquals(dangerPill.BorderBrush, collapsed.TryFindResource("Border"))
@@ -2957,6 +2965,571 @@ public static class UiChecks
         btShell.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
         Check(contentChangedAfterUnload == 0 && btToggle.IsEnabled && btHint.Visibility == Visibility.Collapsed,
             "Unloading Settings Before BluetoothAvailabilityRequested Resolves Must Not Mutate Controls Or Fire ContentChanged");
+
+        CheckGlobalShortcutUi(directory, renderPath);
+    }
+
+    private sealed class TestPresentationSource : PresentationSource
+    {
+        protected override CompositionTarget GetCompositionTargetCore() => null!;
+        public override Visual RootVisual { get; set; } = null!;
+        public override bool IsDisposed => false;
+    }
+
+    private static void PressShortcutKey(UIElement target, System.Windows.Input.Key key)
+    {
+        var source = PresentationSource.FromVisual(target) ?? new TestPresentationSource { RootVisual = target };
+        var args = new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice, source, 0, key)
+        {
+            RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent
+        };
+        target.RaiseEvent(args);
+    }
+
+    private static void CheckGlobalShortcutUi(string directory, string? renderPath)
+    {
+        // 1. Standalone ShellView interactive recorder: default keycaps, modifier-only, bare key rejection, Escape cancel,
+        //    custom recording, inline conflict notice, Disable, Reset, and leaving Settings while recording.
+        var shortcutDir = Path.Combine(directory, "global-shortcut-ui");
+        var shortcutStore = new AccountStore(shortcutDir);
+        shortcutStore.Edit(s => s.Display.Language = AppLanguage.En);
+        var recordingEvents = new List<bool>();
+        var currentModifiers = System.Windows.Input.ModifierKeys.None;
+        var shell = new ShellView(shortcutStore, false)
+        {
+            KeyboardModifiersReader = () => currentModifiers
+        };
+        shell.ShortcutRecordingChanged += recording => recordingEvents.Add(recording);
+        shell.Navigate("Settings", SettingsTab.General);
+        Render(shell, 440, 760, Variant(renderPath, "settings-global-shortcut"));
+
+        var display = shortcutStore.State.Display;
+        var recordButton = Descendants(shell).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == AppStrings.Format("Settings.GlobalShortcut.CurrentA11y", display, "Ctrl Alt U"));
+        var disableButton = Descendants(shell).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == AppStrings.Get("Settings.GlobalShortcut.DisableA11y", display));
+        var resetButton = Descendants(shell).OfType<C.Button>()
+            .Single(b => AutomationProperties.GetName(b) == AppStrings.Get("Settings.GlobalShortcut.ResetA11y", display));
+        Check(disableButton.IsEnabled && !resetButton.IsEnabled,
+            "Default Global Shortcut Must Enable Disable Button And Disable Reset Button");
+        Check(Descendants(recordButton).OfType<C.TextBlock>().Select(t => t.Text).SequenceEqual(["Ctrl", "Alt", "U"]),
+            "Default Global Shortcut Recorder Must Render Ctrl Alt U Keycaps");
+
+        // Click to record -> modifier-only ignored -> bare key rejected with inline notice -> Escape cancels.
+        Click(recordButton);
+        Check(recordingEvents.SequenceEqual([true]), "Clicking Recorder Button Must Emit ShortcutRecordingChanged(true)");
+        Check(AutomationProperties.GetName(recordButton) == AppStrings.Get("Settings.GlobalShortcut.RecordingA11y", display),
+            "Active Recorder Must Expose Recording Accessible Name");
+
+        currentModifiers = System.Windows.Input.ModifierKeys.Control;
+        PressShortcutKey(recordButton, System.Windows.Input.Key.LeftCtrl);
+        Check(recordingEvents.SequenceEqual([true]) && shortcutStore.State.Display.IsDefaultGlobalShortcut,
+            "Modifier-Only Key Press Must Stay In Recording Mode Without Mutating Shortcut");
+
+        currentModifiers = System.Windows.Input.ModifierKeys.None;
+        PressShortcutKey(recordButton, System.Windows.Input.Key.K);
+        Check(recordingEvents.SequenceEqual([true]) && shortcutStore.State.Display.IsDefaultGlobalShortcut,
+            "Bare Key Press Must Be Rejected While Recording");
+        Check(Descendants(shell).OfType<C.TextBlock>().Any(t => t.Visibility == Visibility.Visible && t.Text == AppStrings.Get("Settings.GlobalShortcut.Invalid", display)),
+            "Bare Key Press Must Display Inline Validation Notice");
+
+        PressShortcutKey(recordButton, System.Windows.Input.Key.Tab);
+        Check(recordingEvents.SequenceEqual([true]) && shortcutStore.State.Display.IsDefaultGlobalShortcut,
+            "Bare Tab Must Be Rejected While Recording");
+
+        PressShortcutKey(recordButton, System.Windows.Input.Key.Escape);
+        Check(recordingEvents.SequenceEqual([true, false]), "Bare Escape Must Cancel Recording And Emit ShortcutRecordingChanged(false)");
+        Check(shortcutStore.State.Display.IsDefaultGlobalShortcut, "Cancelling Recording Must Preserve Previous Shortcut");
+        Check(!Descendants(shell).OfType<C.TextBlock>().Any(t => t.Visibility == Visibility.Visible && t.Text == AppStrings.Get("Settings.GlobalShortcut.Invalid", display)),
+            "Cancelling Recording Must Clear Inline Validation Notice");
+
+        // Record Ctrl+Shift+K.
+        Click(recordButton);
+        currentModifiers = System.Windows.Input.ModifierKeys.Control | System.Windows.Input.ModifierKeys.Shift;
+        PressShortcutKey(recordButton, System.Windows.Input.Key.K);
+        Check(shortcutStore.State.Display.GlobalShortcutEnabled
+            && shortcutStore.State.Display.GlobalShortcutModifiers == (GlobalShortcut.ModControl | GlobalShortcut.ModShift)
+            && shortcutStore.State.Display.GlobalShortcutKey == (uint)Keys.K,
+            "Recording Ctrl+Shift+K Must Persist Custom Shortcut");
+        shell.UpdateLayout();
+        Check(Descendants(recordButton).OfType<C.TextBlock>().Select(t => t.Text).SequenceEqual(["Ctrl", "Shift", "K"]),
+            "Recorder Button Must Render Updated Ctrl Shift K Keycaps");
+        Check(resetButton.IsEnabled && disableButton.IsEnabled, "Custom Shortcut Must Enable Both Disable And Reset Buttons");
+
+        // Conflict notice appears when MainForm reports conflict, and clears when disabled.
+        shell.SetGlobalShortcutConflict(true);
+        var expectedConflict = AppStrings.Format("Settings.GlobalShortcut.Conflict", shortcutStore.State.Display, "Ctrl+Shift+K");
+        Check(Descendants(shell).OfType<C.TextBlock>().Any(t => t.Visibility == Visibility.Visible && t.Text == expectedConflict),
+            "Shortcut Conflict State Must Render Inline Warning With Current Combination");
+
+        Click(disableButton);
+        Check(!shortcutStore.State.Display.GlobalShortcutEnabled && !disableButton.IsEnabled && resetButton.IsEnabled,
+            "Clicking Disable Must Disable Global Shortcut And Update Button States");
+        Check(!Descendants(shell).OfType<C.TextBlock>().Any(t => t.Visibility == Visibility.Visible && t.Text == expectedConflict),
+            "Disabling Global Shortcut Must Hide Inline Conflict Warning");
+
+        Click(resetButton);
+        Check(shortcutStore.State.Display.IsDefaultGlobalShortcut && !resetButton.IsEnabled && disableButton.IsEnabled,
+            "Clicking Reset Must Restore Default Ctrl+Alt+U Shortcut");
+
+        // Leaving Settings while recording must cancel recording and restore the hotkey.
+        recordingEvents.Clear();
+        Click(recordButton);
+        Check(recordingEvents.SequenceEqual([true]), "Starting Second Recording Must Emit True");
+        shell.Navigate("Overview");
+        Check(recordingEvents.SequenceEqual([true, false]), "Navigating Away From Settings Must Cancel Recording And Emit False");
+
+        // 2. MainForm Win32 hotkey integration: initial registration, conflict status, recording pause/restore,
+        //    live re-registration on change, and disable mode without conflict status.
+        var originalRegister = WindowsIntegration.RegisterHotKeyHandler;
+        var originalUnregister = WindowsIntegration.UnregisterHotKeyHandler;
+        try
+        {
+            var registeredCalls = new List<(int Id, uint Modifiers, uint Key)>();
+            var unregisteredCalls = new List<int>();
+            var shouldSucceed = true;
+            WindowsIntegration.RegisterHotKeyHandler = (_, id, modifiers, key) =>
+            {
+                registeredCalls.Add((id, modifiers, key));
+                return shouldSucceed;
+            };
+            WindowsIntegration.UnregisterHotKeyHandler = (_, id) =>
+            {
+                unregisteredCalls.Add(id);
+                return true;
+            };
+
+            var formStore = new AccountStore(Path.Combine(directory, "global-shortcut-form"));
+            formStore.Edit(s => s.Display.Language = AppLanguage.En);
+            using var api = new Api();
+            using var form = new MainForm(formStore, api);
+            form.Show();
+            form.Shell.KeyboardModifiersReader = () => currentModifiers;
+            Check(form.IsGlobalShortcutRegistered && !form.IsGlobalShortcutConflict,
+                "MainForm Must Register Default Global Shortcut On Handle Creation");
+            Check(registeredCalls.Count == 1
+                && registeredCalls[0] == (1, GlobalShortcut.DefaultModifiers | GlobalShortcut.ModNoRepeat, GlobalShortcut.DefaultKey),
+                "Initial Registration Must Use Hotkey ID 1 With MOD_NOREPEAT And Ctrl+Alt+U");
+            Check(form.CurrentStatusText != AppStrings.Get("Status.ShortcutInUse", formStore.State.Display),
+                "Successful Registration Must Not Show ShortcutInUse Status");
+
+            // Open Settings -> start recording -> pauses hotkey without conflict -> Escape restores it.
+            form.Shell.Navigate("Settings", SettingsTab.General);
+            Render(form.Shell, 440, 760, null);
+            var formRecord = Descendants(form.Shell).OfType<C.Button>()
+                .Single(b => AutomationProperties.GetName(b) == AppStrings.Format("Settings.GlobalShortcut.CurrentA11y", formStore.State.Display, "Ctrl Alt U"));
+            var formDisable = Descendants(form.Shell).OfType<C.Button>()
+                .Single(b => AutomationProperties.GetName(b) == AppStrings.Get("Settings.GlobalShortcut.DisableA11y", formStore.State.Display));
+            var formReset = Descendants(form.Shell).OfType<C.Button>()
+                .Single(b => AutomationProperties.GetName(b) == AppStrings.Get("Settings.GlobalShortcut.ResetA11y", formStore.State.Display));
+
+            Click(formRecord);
+            Check(!form.IsGlobalShortcutRegistered && !form.IsGlobalShortcutConflict && unregisteredCalls.Count == 1,
+                "Recording Must Pause Active Hotkey Without Triggering Conflict Status");
+            currentModifiers = System.Windows.Input.ModifierKeys.None;
+            PressShortcutKey(formRecord, System.Windows.Input.Key.Escape);
+            Check(form.IsGlobalShortcutRegistered && registeredCalls.Count == 2
+                && registeredCalls[^1] == (1, GlobalShortcut.DefaultModifiers | GlobalShortcut.ModNoRepeat, GlobalShortcut.DefaultKey),
+                "Cancelling Recording Must Restore Previous Hotkey Registration");
+
+            // Record Ctrl+Shift+K with conflict -> sets ShortcutInUse status and inline Settings warning.
+            shouldSucceed = false;
+            Click(formRecord);
+            currentModifiers = System.Windows.Input.ModifierKeys.Control | System.Windows.Input.ModifierKeys.Shift;
+            PressShortcutKey(formRecord, System.Windows.Input.Key.K);
+            Check(!form.IsGlobalShortcutRegistered && form.IsGlobalShortcutConflict,
+                "Failed RegisterHotKey Must Flag Global Shortcut Conflict");
+            Check(registeredCalls[^1] == (1, GlobalShortcut.ModControl | GlobalShortcut.ModShift | GlobalShortcut.ModNoRepeat, (uint)Keys.K),
+                "Live Re-Registration Must Attempt New Shortcut With MOD_NOREPEAT");
+            Check(form.CurrentStatusText == AppStrings.Get("Status.ShortcutInUse", formStore.State.Display),
+                "Conflict Must Show Status.ShortcutInUse In Footer");
+            var formConflictText = AppStrings.Format("Settings.GlobalShortcut.Conflict", formStore.State.Display, "Ctrl+Shift+K");
+            Check(Descendants(form.Shell).OfType<C.TextBlock>().Any(t => t.Visibility == Visibility.Visible && t.Text == formConflictText),
+                "MainForm Conflict Must Propagate Inline Warning To Settings");
+
+            // Disabling clears conflict status and does not attempt registration.
+            var registerCountBeforeDisable = registeredCalls.Count;
+            Click(formDisable);
+            Check(!formStore.State.Display.GlobalShortcutEnabled
+                && !form.IsGlobalShortcutRegistered
+                && !form.IsGlobalShortcutConflict
+                && registeredCalls.Count == registerCountBeforeDisable,
+                "Disabling Global Shortcut Must Not Attempt Registration Or Show Conflict");
+            Check(form.CurrentStatusText != AppStrings.Get("Status.ShortcutInUse", formStore.State.Display),
+                "Disabled Global Shortcut Must Show Normal Refresh Status Instead Of ShortcutInUse");
+
+            // Resetting with registration succeeding re-registers default Ctrl+Alt+U.
+            shouldSucceed = true;
+            Click(formReset);
+            Check(form.IsGlobalShortcutRegistered && !form.IsGlobalShortcutConflict
+                && registeredCalls[^1] == (1, GlobalShortcut.DefaultModifiers | GlobalShortcut.ModNoRepeat, GlobalShortcut.DefaultKey),
+                "Resetting Global Shortcut Must Re-Register Default Ctrl+Alt+U");
+        }
+        finally
+        {
+            WindowsIntegration.RegisterHotKeyHandler = originalRegister;
+            WindowsIntegration.UnregisterHotKeyHandler = originalUnregister;
+        }
+    }
+
+    private static void CheckCompanionInPlaceSyncAndUnifiedRevoke(string directory, string? renderPath)
+    {
+        var fixedExpires = new DateTimeOffset(2026, 12, 30, 14, 35, 0, TimeSpan.Zero);
+
+        static void WaitUntil(System.Windows.Threading.Dispatcher dispatcher, Func<bool> condition, string failureMessage)
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(3);
+            while (DateTime.UtcNow < deadline)
+            {
+                var frame = new System.Windows.Threading.DispatcherFrame();
+                dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, new Action(() => frame.Continue = false));
+                System.Windows.Threading.Dispatcher.PushFrame(frame);
+                if (condition()) return;
+                Thread.Sleep(10);
+            }
+            Check(condition(), failureMessage);
+        }
+
+        static bool IsEffectivelyVisible(DependencyObject node, DependencyObject root)
+        {
+            for (var current = node; current is not null; current = VisualTreeHelper.GetParent(current))
+            {
+                if (current is UIElement ui && ui.Visibility != Visibility.Visible) return false;
+                if (ReferenceEquals(current, root)) break;
+            }
+            return true;
+        }
+
+        // 1. Lazy Serve discovery, in-place toggles preserving Tailscale code/QR/Serve URL/Advanced details/HostId/focus, and no SetSettingsPage or pageCts cancel.
+        var syncStore = new AccountStore(Path.Combine(directory, "companion-inplace-sync"));
+        syncStore.Add(new Account(Guid.NewGuid(), ProviderKind.Claude, "Work", new Credential("fixture-only")));
+        syncStore.Edit(s =>
+        {
+            s.Display.Language = AppLanguage.En;
+            s.Display.Theme = ColorTheme.Dark;
+            s.Companion.Enabled = false;
+            s.Companion.BluetoothEnabled = false;
+            s.Companion.LanEnabled = false;
+            s.Companion.HostId = "";
+            s.Companion.PairedDevices.Clear();
+            s.Companion.PairedDevices.Add(new CompanionDevice("dev-ts-1", "hash-ts-1", DateTimeOffset.UtcNow, "https", "Pixel 9"));
+            s.Companion.PairedDevices.Add(new CompanionDevice("dev-bt-1", "hash-bt-1", DateTimeOffset.UtcNow, "bluetooth", "Galaxy S24"));
+        });
+
+        var serveStatusCalls = 0;
+        CancellationToken? capturedPageToken = null;
+        var syncShell = new ShellView(syncStore, false)
+        {
+            FindServeHttpsUrlAsync = (_, ct) =>
+            {
+                serveStatusCalls++;
+                capturedPageToken = ct;
+                return Task.FromResult<string?>("https://workstation-01.tailnet.ts.net:8443");
+            },
+            CompanionPairRequested = () => ("482916", fixedExpires),
+            BluetoothPairRequested = () => ("739104", fixedExpires),
+            CompanionRevokeRequested = () => syncStore.Edit(s => s.Companion.PairedDevices.Clear()),
+            CompanionRevokeDeviceRequested = id => syncStore.Edit(s => s.Companion.PairedDevices.RemoveAll(d => d.Id == id)),
+            ConfirmRequested = (_, _) => true,
+        };
+
+        syncShell.Navigate("Settings", SettingsTab.Companion);
+        Render(syncShell, 540, 900, null);
+        var initialBuildCount = syncShell.SettingsPageBuildCount;
+        var initialScroll = Descendants(syncShell).OfType<C.ScrollViewer>().First();
+        Check(serveStatusCalls == 0, "Opening Companion Tab With Local Bridge Off Must Not Start Tailscale Serve Check");
+
+        var localBridgeToggle = Descendants(syncShell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Remote Sync via Tailscale");
+        var bluetoothToggle = Descendants(syncShell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Share via Bluetooth");
+        var lanToggle = Descendants(syncShell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Share on Same Wi-Fi");
+        var advancedToggle = Descendants(syncShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Advanced details");
+
+        // Expand Advanced details while HostId is still pending.
+        Click(advancedToggle);
+        Render(syncShell, 540, 900, null);
+        Check(AutomationProperties.GetItemStatus(advancedToggle) == "Expanded", "Advanced Details Must Expand Before Channel Toggles");
+        Check(Descendants(syncShell).OfType<C.TextBlock>().Any(t => IsEffectivelyVisible(t, syncShell) && t.Text.Contains(AppStrings.Get("Settings.Companion.Advanced.HostIdPending", syncStore.State.Display), StringComparison.Ordinal)),
+            "Expanded Advanced Details Must Show Pending Host ID Before Enabling Pairing");
+
+        // Enable Local Bridge: triggers lazy Serve check, refreshes HostId in place, keeps Advanced expanded, and does not rebuild Settings page.
+        localBridgeToggle.IsChecked = true;
+        Render(syncShell, 540, 900, null);
+        Check(syncShell.SettingsPageBuildCount == initialBuildCount, "Enabling Local Bridge Must Not Invoke SetSettingsPage");
+        Check(ReferenceEquals(initialScroll, Descendants(syncShell).OfType<C.ScrollViewer>().First()), "Enabling Local Bridge Must Preserve ScrollViewer Instance");
+        Check(serveStatusCalls == 1 && capturedPageToken is { IsCancellationRequested: false }, "Enabling Local Bridge Must Start Lazy Serve Status Check Without Cancelling Page Token");
+        WaitUntil(syncShell.Dispatcher,
+            () => Descendants(syncShell).OfType<C.TextBlock>().Any(t => IsEffectivelyVisible(t, syncShell) && t.Text == "https://workstation-01.tailnet.ts.net:8443"),
+            "Lazy Serve Status Discovery Must Populate Tailscale Remote Address");
+        Check(AutomationProperties.GetItemStatus(advancedToggle) == "Expanded", "Enabling Local Bridge Must Keep Advanced Details Expanded");
+        Check(!string.IsNullOrWhiteSpace(syncStore.State.Companion.HostId)
+            && Descendants(syncShell).OfType<C.TextBlock>().Any(t => IsEffectivelyVisible(t, syncShell) && t.Text.Contains(syncStore.State.Companion.HostId!, StringComparison.Ordinal)),
+            "Enabling Local Bridge Must Refresh Host ID Line In Place While Advanced Details Is Expanded");
+
+        // Generate Tailscale code + QR, then toggle Bluetooth: Tailscale code, QR, Serve URL, and Advanced details stay intact without restarting Serve check.
+        Click(Descendants(syncShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Generate Code"));
+        Render(syncShell, 540, 900, null);
+        var pairCodeBox = Descendants(syncShell).OfType<C.TextBox>().Single(t => AutomationProperties.GetName(t) == "Android Pairing Code");
+        var qrImage = Descendants(syncShell).OfType<C.Image>().Single(i => AutomationProperties.GetName(i) == "Android pairing QR code");
+        var qrCard = (C.Border)qrImage.Parent;
+        Check(pairCodeBox.Text == "482916" && IsEffectivelyVisible(pairCodeBox, syncShell) && qrCard.Visibility == Visibility.Visible && qrImage.Source is not null,
+            "Generate Code Must Show Tailscale Pairing Code And QR Card");
+
+        bluetoothToggle.IsChecked = true;
+        Render(syncShell, 540, 900, null);
+        Check(syncShell.SettingsPageBuildCount == initialBuildCount, "Toggling Bluetooth Must Not Invoke SetSettingsPage");
+        Check(capturedPageToken is { IsCancellationRequested: false }, "Toggling Bluetooth Must Not Cancel Page CancellationToken");
+        Check(serveStatusCalls == 1, "Toggling Bluetooth Must Not Restart Tailscale Serve Check");
+        Check(pairCodeBox.Text == "482916" && IsEffectivelyVisible(pairCodeBox, syncShell) && qrCard.Visibility == Visibility.Visible && qrImage.Source is not null,
+            "Toggling Bluetooth Must Keep Active Tailscale Code And QR Card Visible");
+        Check(AutomationProperties.GetItemStatus(advancedToggle) == "Expanded", "Toggling Bluetooth Must Keep Advanced Details Expanded");
+
+        // Generate Bluetooth code, then toggle LAN: both codes and Advanced details remain intact.
+        Click(Descendants(syncShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Generate Bluetooth Code"));
+        Render(syncShell, 540, 900, Variant(renderPath, "companion-inplace-sync"));
+        var bleCodeBox = Descendants(syncShell).OfType<C.TextBox>().Single(t => AutomationProperties.GetName(t) == "Bluetooth Pairing Code");
+        Check(bleCodeBox.Text == "739104" && IsEffectivelyVisible(bleCodeBox, syncShell), "Generate Bluetooth Code Must Show Active Bluetooth Code");
+
+        lanToggle.IsChecked = true;
+        Render(syncShell, 540, 900, null);
+        Check(syncShell.SettingsPageBuildCount == initialBuildCount && capturedPageToken is { IsCancellationRequested: false },
+            "Toggling LAN Must Not Invoke SetSettingsPage Or Cancel Page Token");
+        Check(serveStatusCalls == 1, "Toggling LAN Must Not Restart Tailscale Serve Check");
+        Check(bleCodeBox.Text == "739104" && IsEffectivelyVisible(bleCodeBox, syncShell) && pairCodeBox.Text == "482916" && qrCard.Visibility == Visibility.Visible,
+            "Toggling LAN Must Preserve Active Bluetooth Code, Tailscale Code, And QR Card");
+
+        // Disabling Local Bridge clears only Tailscale code/QR while preserving Bluetooth code; re-enabling uses cached Serve URL without restarting check.
+        localBridgeToggle.IsChecked = false;
+        Render(syncShell, 540, 900, null);
+        Check(pairCodeBox.Visibility == Visibility.Collapsed && qrCard.Visibility == Visibility.Collapsed && qrImage.Source is null,
+            "Disabling Local Bridge Must Clear Tailscale Pairing Code And QR Card");
+        Check(bleCodeBox.Text == "739104" && IsEffectivelyVisible(bleCodeBox, syncShell),
+            "Disabling Local Bridge Must Keep Active Bluetooth Code Visible");
+        localBridgeToggle.IsChecked = true;
+        Render(syncShell, 540, 900, null);
+        Check(serveStatusCalls == 1, "Re-Enabling Local Bridge With Cached Serve URL Must Not Restart Serve Check");
+
+        // 2. Bluetooth-only setup with two paired devices: unified bulk Revoke (2) -> Revoke (1), Bluetooth code & Advanced details preserved, last device disables LAN in place.
+        var btOnlyStore = new AccountStore(Path.Combine(directory, "companion-bt-only-revoke"));
+        btOnlyStore.Edit(s =>
+        {
+            s.Display.Language = AppLanguage.En;
+            s.Display.Theme = ColorTheme.Dark;
+            s.Companion.Enabled = false;
+            s.Companion.BluetoothEnabled = true;
+            s.Companion.LanEnabled = true;
+            s.Companion.PairedDevices.Clear();
+            s.Companion.PairedDevices.Add(new CompanionDevice("bt-1", "hash-bt-1", DateTimeOffset.UtcNow, "bluetooth", "Pixel 9"));
+            s.Companion.PairedDevices.Add(new CompanionDevice("bt-2", "hash-bt-2", DateTimeOffset.UtcNow, "bluetooth", "Galaxy S24"));
+        });
+        var btOnlyShell = new ShellView(btOnlyStore, false)
+        {
+            BluetoothPairRequested = () => ("551209", fixedExpires),
+            CompanionRevokeRequested = () => btOnlyStore.Edit(s => s.Companion.PairedDevices.Clear()),
+            CompanionRevokeDeviceRequested = id => btOnlyStore.Edit(s => s.Companion.PairedDevices.RemoveAll(d => d.Id == id)),
+            ConfirmRequested = (_, _) => true,
+        };
+        btOnlyShell.Navigate("Settings", SettingsTab.Companion);
+        Render(btOnlyShell, 540, 900, null);
+        var btOnlyBuildCount = btOnlyShell.SettingsPageBuildCount;
+
+        var btOnlyAdvanced = Descendants(btOnlyShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Advanced details");
+        Click(btOnlyAdvanced);
+        Click(Descendants(btOnlyShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Generate Bluetooth Code"));
+        Render(btOnlyShell, 540, 900, null);
+
+        var btOnlyBulkRevoke = Descendants(btOnlyShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Revoke (2)");
+        Check(IsEffectivelyVisible(btOnlyBulkRevoke, btOnlyShell) && btOnlyBulkRevoke.IsEnabled,
+            "Bluetooth-Only Setup With Two Paired Devices Must Show Enabled Bulk Revoke (2) Button");
+        var btOnlyLanToggle = Descendants(btOnlyShell).OfType<C.CheckBox>().Single(c => AutomationProperties.GetName(c) == "Share on Same Wi-Fi");
+        Check(btOnlyLanToggle.IsEnabled, "Share On Same Wi-Fi Toggle Must Start Enabled When Paired Devices Exist");
+
+        // Revoke first device: updates in place to Revoke (1), keeps Bluetooth code & Advanced details expanded.
+        var firstRevokeBtn = Descendants(btOnlyShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Revoke Pixel 9 (bt-1)");
+        Click(firstRevokeBtn);
+        Render(btOnlyShell, 540, 900, null);
+        Check(btOnlyShell.SettingsPageBuildCount == btOnlyBuildCount, "Single-Device Revoke Must Not Invoke SetSettingsPage");
+        Check(AutomationProperties.GetName(btOnlyBulkRevoke) == "Revoke (1)" && Equals(btOnlyBulkRevoke.Content, "Revoke (1)") && btOnlyBulkRevoke.IsEnabled,
+            "Revoking One Device Must Update Bulk Revoke Count To Revoke (1) In Place");
+        var btOnlyCodeBox = Descendants(btOnlyShell).OfType<C.TextBox>().Single(t => AutomationProperties.GetName(t) == "Bluetooth Pairing Code");
+        Check(btOnlyCodeBox.Text == "551209" && IsEffectivelyVisible(btOnlyCodeBox, btOnlyShell),
+            "Single-Device Revoke Must Keep Active Bluetooth Code Visible");
+        Check(AutomationProperties.GetItemStatus(btOnlyAdvanced) == "Expanded",
+            "Single-Device Revoke Must Keep Advanced Details Expanded");
+
+        // Revoke last device: disables Share on Same Wi-Fi and switches hint to needs-pairing message in place.
+        var secondRevokeBtn = Descendants(btOnlyShell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == "Revoke Galaxy S24 (bt-2)");
+        Click(secondRevokeBtn);
+        Render(btOnlyShell, 540, 900, null);
+        Check(btOnlyShell.SettingsPageBuildCount == btOnlyBuildCount, "Revoking Last Device Must Not Invoke SetSettingsPage");
+        Check(!btOnlyLanToggle.IsEnabled, "Revoking Last Paired Device Must Disable Share On Same Wi-Fi Toggle In Place");
+        Check(Descendants(btOnlyShell).OfType<C.TextBlock>().Any(t => IsEffectivelyVisible(t, btOnlyShell)
+            && t.Text == AppStrings.Get("Settings.Companion.Lan.NeedsPairingHint", btOnlyStore.State.Display)),
+            "Revoking Last Paired Device Must Switch Share On Same Wi-Fi Hint To Needs-Pairing Message In Place");
+        Check(!btOnlyBulkRevoke.IsEnabled && AutomationProperties.GetName(btOnlyBulkRevoke) == "Revoke (0)",
+            "Revoking Last Paired Device Must Disable Bulk Revoke And Reset Count To Revoke (0)");
+    }
+
+    private static void CheckSwitchAndPaceAnimationGating(string directory)
+    {
+        var originalAnimationReader = PresentationTheme.ClientAreaAnimationReader;
+        try
+        {
+            var animDir = Path.Combine(directory, "animation-gating");
+            var animStore = new AccountStore(animDir);
+            var codex = new Account(Guid.NewGuid(), ProviderKind.Codex, "Personal", new Credential("fixture-only"));
+            animStore.Add(codex);
+            animStore.Edit(s =>
+            {
+                s.Display.Theme = ColorTheme.Light;
+                s.Display.Usage = UsageDisplay.Used;
+                s.Display.Language = AppLanguage.En;
+            });
+            var baseNow = new DateTimeOffset(2026, 12, 26, 12, 0, 0, TimeSpan.Zero);
+            var currentNow = baseNow;
+            var snapshot = new UsageSnapshot("Pro", [
+                new("Session", 23, ResetsAt: baseNow.AddHours(3)),
+                new("Weekly", 64, ResetsAt: baseNow.AddDays(4))
+            ]);
+            var statuses = new Dictionary<Guid, AccountStatus>
+            {
+                [codex.Id] = new() { Snapshot = snapshot, FetchedAt = baseNow }
+            };
+            animStore.Edit(s => s.History[codex.Id] = [
+                new(baseNow.AddDays(-3), 10),
+                new(baseNow.AddDays(-2), 28),
+                new(baseNow.AddDays(-1), 46),
+                new(baseNow.AddHours(-1), 64)
+            ]);
+
+            static TranslateTransform SwitchThumb(C.CheckBox toggle)
+            {
+                toggle.ApplyTemplate();
+                var shift = toggle.Template?.FindName("thumbShift", toggle) as TranslateTransform;
+                Check(shift is not null, "Switch Template Must Expose thumbShift TranslateTransform");
+                return shift!;
+            }
+
+            static C.Grid FindWeeklyPacePanel(DashboardView dashboard)
+                => Descendants(dashboard).OfType<C.Grid>().Single(g =>
+                    g.Children.OfType<C.StackPanel>().Any(sp =>
+                        sp.Children.OfType<C.TextBlock>().Any(t => t.Text == "Weekly Pace")));
+
+            // 1. Newly built and minute-tick rebuilt checked switches rest at X=12 immediately without animating.
+            PresentationTheme.ClientAreaAnimationReader = () => true;
+            var shell = new ShellView(animStore, false);
+            shell.Dashboard.LayoutChanged += () => shell.Dashboard.Render(animStore, statuses, currentNow);
+            using (var source = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("Switch And Pace Animation Fixture") { Width = 440, Height = 700 })
+            {
+                RootVisual = shell
+            })
+            {
+                shell.Navigate("Accounts");
+                shell.Accounts.Render(animStore, statuses, currentNow);
+                Render(shell, 440, 700, null);
+                shell.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Loaded);
+                Check(shell.IsLoaded && shell.Accounts.IsLoaded, "Hosted ShellView And Accounts View Must Be Loaded");
+
+                var initialSwitch = Descendants(shell.Accounts).OfType<C.CheckBox>()
+                    .First(c => AutomationProperties.GetName(c).EndsWith(" On Dashboard"));
+                var initialThumb = SwitchThumb(initialSwitch);
+                Check(initialSwitch.IsChecked == true && initialThumb.X == 12 && !initialThumb.HasAnimatedProperties,
+                    "Newly Built Checked Switch Must Rest At X=12 Immediately Without Animating");
+
+                currentNow = baseNow.AddMinutes(1);
+                var accountsRebuilt = shell.Accounts.Render(animStore, statuses, currentNow);
+                Check(accountsRebuilt, "Minute Tick Must Rebuild Accounts View");
+                Render(shell, 440, 700, null);
+                var rebuiltSwitch = Descendants(shell.Accounts).OfType<C.CheckBox>()
+                    .First(c => AutomationProperties.GetName(c).EndsWith(" On Dashboard"));
+                var rebuiltThumb = SwitchThumb(rebuiltSwitch);
+                Check(rebuiltSwitch.IsChecked == true && rebuiltThumb.X == 12 && !rebuiltThumb.HasAnimatedProperties,
+                    "Minute-Tick Rebuilt Checked Switch Must Stay At X=12 Without Replaying Motion");
+
+                // 2. Weekly Pace Details animates only on user expansion when ClientAreaAnimation is enabled, never on initial load or minute-tick rebuilds.
+                shell.Navigate("Overview");
+                shell.Dashboard.Render(animStore, statuses, currentNow);
+                Render(shell, 440, 700, null);
+                shell.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Loaded);
+                Check(shell.Dashboard.IsLoaded, "Hosted Overview Dashboard Must Be Loaded");
+
+                var initialDetails = FindWeeklyPacePanel(shell.Dashboard);
+                Check(!initialDetails.HasAnimatedProperties && initialDetails.RenderTransform is not TranslateTransform,
+                    "Initial Auto-Expanded Weekly Pace Panel Must Not Animate");
+
+                var header = Descendants(shell.Dashboard).OfType<C.Button>()
+                    .Single(b => AutomationProperties.GetName(b) == "ChatGPT Personal");
+                Click(header);
+                shell.UpdateLayout();
+                Check(!Descendants(shell.Dashboard).OfType<C.TextBlock>().Any(t => t.Text == "Weekly Pace"),
+                    "Clicking Expanded Overview Row Must Collapse Weekly Pace Panel");
+
+                header = Descendants(shell.Dashboard).OfType<C.Button>()
+                    .Single(b => AutomationProperties.GetName(b) == "ChatGPT Personal");
+                Click(header);
+                shell.UpdateLayout();
+                var expandedDetails = FindWeeklyPacePanel(shell.Dashboard);
+                Check(expandedDetails.HasAnimatedProperties
+                    && expandedDetails.RenderTransform is TranslateTransform expandShift
+                    && expandShift.HasAnimatedProperties,
+                    "User Expansion Must Animate Weekly Pace Panel When ClientAreaAnimation Is Enabled");
+
+                currentNow = baseNow.AddMinutes(2);
+                var overviewRebuilt = shell.Dashboard.Render(animStore, statuses, currentNow);
+                Check(overviewRebuilt, "Minute Tick Must Rebuild Overview Dashboard");
+                shell.UpdateLayout();
+                var rebuiltDetails = FindWeeklyPacePanel(shell.Dashboard);
+                Check(!rebuiltDetails.HasAnimatedProperties && rebuiltDetails.RenderTransform is not TranslateTransform,
+                    "Minute-Tick Rebuild Must Not Replay Weekly Pace Entrance Animation");
+
+                PresentationTheme.ClientAreaAnimationReader = () => false;
+                header = Descendants(shell.Dashboard).OfType<C.Button>()
+                    .Single(b => AutomationProperties.GetName(b) == "ChatGPT Personal");
+                Click(header);
+                shell.UpdateLayout();
+                header = Descendants(shell.Dashboard).OfType<C.Button>()
+                    .Single(b => AutomationProperties.GetName(b) == "ChatGPT Personal");
+                Click(header);
+                shell.UpdateLayout();
+                var reducedMotionDetails = FindWeeklyPacePanel(shell.Dashboard);
+                Check(!reducedMotionDetails.HasAnimatedProperties && reducedMotionDetails.RenderTransform is not TranslateTransform,
+                    "User Expansion Must Skip Weekly Pace Animation When Reduced Motion Is Active");
+            }
+
+            // 3. Interactive loaded Switch toggles animate when enabled and skip motion when reduced motion is active.
+            var switchHost = new C.StackPanel();
+            PresentationTheme.Apply(switchHost, animStore.State.Display);
+            var interactiveSwitch = new C.CheckBox { IsChecked = false };
+            interactiveSwitch.SetResourceReference(FrameworkElement.StyleProperty, "Switch");
+            switchHost.Children.Add(interactiveSwitch);
+            using (var switchSource = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("Interactive Switch Fixture") { Width = 120, Height = 60 })
+            {
+                RootVisual = switchHost
+            })
+            {
+                Render(switchHost, 120, 60, null);
+                switchHost.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Loaded);
+                Check(interactiveSwitch.IsLoaded, "Hosted Switch Must Be Loaded Before Interactive Toggle Checks");
+                var thumb = SwitchThumb(interactiveSwitch);
+                Check(thumb.X == 0 && !thumb.HasAnimatedProperties, "Unchecked Switch Must Start At X=0 Without Animating");
+
+                PresentationTheme.ClientAreaAnimationReader = () => true;
+                interactiveSwitch.IsChecked = true;
+                Check(thumb.HasAnimatedProperties, "Interactive Switch Toggle Must Animate When ClientAreaAnimation Is Enabled");
+
+                PresentationTheme.ClientAreaAnimationReader = () => false;
+                interactiveSwitch.IsChecked = false;
+                Check(!thumb.HasAnimatedProperties && thumb.X == 0,
+                    "Interactive Switch Toggle Off Must Skip Motion And Snap To X=0 When Reduced Motion Is Active");
+
+                interactiveSwitch.IsChecked = true;
+                Check(!thumb.HasAnimatedProperties && thumb.X == 12,
+                    "Interactive Switch Toggle On Must Skip Motion And Snap To X=12 When Reduced Motion Is Active");
+            }
+        }
+        finally
+        {
+            PresentationTheme.ClientAreaAnimationReader = originalAnimationReader;
+        }
     }
 
     private static void Render(FrameworkElement element, double width, double height, string? path)

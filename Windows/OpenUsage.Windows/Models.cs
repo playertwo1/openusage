@@ -74,9 +74,37 @@ public sealed record ResetItem(string Id, ResetKind Kind, string Title, string R
 public enum ResetClaimStatus { Claimed, Refused, Ambiguous, Failed }
 public sealed record ResetClaimOutcome(ResetClaimStatus Status, string Message, bool ShouldRefresh);
 public sealed record LoginResult(string Label, Credential Credential);
-public sealed record LoginPrompt(string Message, string? Url = null, string? Code = null, bool AcceptsPastedCode = false);
+public sealed record LoginPrompt(
+    string Message,
+    string? Url = null,
+    string? Code = null,
+    bool AcceptsPastedCode = false,
+    string? MessageKey = null,
+    object[]? MessageArgs = null)
+{
+    internal static LoginPrompt Localized(
+        string messageKey,
+        string? url = null,
+        string? code = null,
+        bool acceptsPastedCode = false,
+        object[]? messageArgs = null)
+        => new(
+            messageArgs is { Length: > 0 } ? AppStrings.Format(messageKey, AppLanguage.En, null, messageArgs) : AppStrings.Get(messageKey, AppLanguage.En),
+            url,
+            code,
+            acceptsPastedCode,
+            messageKey,
+            messageArgs);
+}
 
-public sealed class ProviderException(string message, int? statusCode = null, DateTimeOffset? retryAfter = null, bool requiresReauth = false, TimeSpan? retryAfterDelay = null) : Exception(message)
+public sealed class ProviderException(
+    string message,
+    int? statusCode = null,
+    DateTimeOffset? retryAfter = null,
+    bool requiresReauth = false,
+    TimeSpan? retryAfterDelay = null,
+    string? messageKey = null,
+    object[]? messageArgs = null) : Exception(message)
 {
     /// <summary>Raw HTTP error body when the provider sent one; used to tell an OpenCode EntitlementError from a rejected key.</summary>
     public string? ResponseBody { get; init; }
@@ -85,4 +113,26 @@ public sealed class ProviderException(string message, int? statusCode = null, Da
     /// <summary>Atraso relativo do cabeçalho Retry-After; o coordenador o aplica sobre o relógio atual.</summary>
     public TimeSpan? RetryAfterDelay { get; } = retryAfterDelay;
     public bool RequiresReauth { get; } = requiresReauth || statusCode == 401;
+    public string? MessageKey { get; init; } = messageKey;
+    public object[]? MessageArgs { get; init; } = messageArgs;
+
+    internal static ProviderException Localized(
+        string messageKey,
+        int? statusCode = null,
+        DateTimeOffset? retryAfter = null,
+        bool requiresReauth = false,
+        TimeSpan? retryAfterDelay = null,
+        string? responseBody = null,
+        object[]? messageArgs = null)
+        => new(
+            messageArgs is { Length: > 0 } ? AppStrings.Format(messageKey, AppLanguage.En, null, messageArgs) : AppStrings.Get(messageKey, AppLanguage.En),
+            statusCode,
+            retryAfter,
+            requiresReauth,
+            retryAfterDelay,
+            messageKey,
+            messageArgs)
+        {
+            ResponseBody = responseBody
+        };
 }

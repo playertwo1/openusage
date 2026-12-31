@@ -1,11 +1,17 @@
 using Microsoft.Win32;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using System.Windows.Documents;
 using System.Windows.Markup;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
+using Binding = System.Windows.Data.Binding;
 using Brush = System.Windows.Media.Brush;
 using Brushes = System.Windows.Media.Brushes;
+using CheckBox = System.Windows.Controls.CheckBox;
 using Color = System.Windows.Media.Color;
 using Control = System.Windows.Controls.Control;
 using FontFamily = System.Windows.Media.FontFamily;
@@ -27,23 +33,32 @@ public static partial class PresentationTheme
     private static readonly FontFamily DefaultFont = new("Segoe UI Variable, Segoe UI");
     private static readonly (string Key, string Hex)[] DarkColors =
     [
-        ("Background", "#000000"), ("Surface", "#000000"), ("Raised", "#141414"),
-        ("Foreground", "#F4F4F6"), ("Muted", "#A9ABB5"), ("Border", "#242424"),
+        ("Background", "#0B0C10"), ("Surface", "#101116"), ("Raised", "#181A22"),
+        ("Foreground", "#F4F5F8"), ("Muted", "#9FA4B2"), ("Border", "#2A2D38"),
+        ("MiniDivider", "#232630"), ("MiniRingTrack", "#2B2E3A"),
         ("Accent", "#9A78FF"), ("OnAccent", "#1B0A26"), ("AccentSoft", "#2A1E3B"), ("Warning", "#FF985A"),
-        ("Danger", "#FF453A"), ("Success", "#30D158"), ("Track", "#242424"),
-        ("S5h", "#9A78FF"), ("Swk", "#36D98B"), ("PaceTick", "#F4F4F6")
+        ("Danger", "#FF453A"), ("Success", "#30D158"), ("Track", "#262934"),
+        ("S5h", "#9A78FF"), ("Swk", "#36D98B"), ("PaceTick", "#F4F5F8"),
+        ("CalmRingClaude", "#E5A98F"), ("CalmRingCodex", "#82B8F8"),
+        ("CalmRingAntigravity", "#B39DF3"), ("CalmRingGrok", "#6ED6C9"),
+        ("CalmRingNeutral", "#CBD5E1"), ("CalmStatus", "#93C5FD")
     ];
     private static readonly (string Key, string Hex)[] LightColors =
     [
         ("Background", "#FCFCFD"), ("Surface", "#F2F2F5"), ("Raised", "#FFFFFF"),
         ("Foreground", "#202127"), ("Muted", "#64656D"), ("Border", "#E0E1E6"),
+        ("MiniDivider", "#E2E4EC"), ("MiniRingTrack", "#D8DCE6"),
         ("Accent", "#9B30D0"), ("OnAccent", "#FFFFFF"), ("AccentSoft", "#F3E8FB"), ("Warning", "#945700"),
         ("Danger", "#C73A33"), ("Success", "#1C7842"), ("Track", "#DDE0E5"),
-        ("S5h", "#9B30D0"), ("Swk", "#087F48"), ("PaceTick", "#202127")
+        ("S5h", "#9B30D0"), ("Swk", "#087F48"), ("PaceTick", "#202127"),
+        ("CalmRingClaude", "#C76B45"), ("CalmRingCodex", "#2E74C9"),
+        ("CalmRingAntigravity", "#6F4AD8"), ("CalmRingGrok", "#158F82"),
+        ("CalmRingNeutral", "#526072"), ("CalmStatus", "#2563EB")
     ];
     private static bool? cachedSystemDark;
 
     internal static Func<bool> SystemDarkReader { get; set; } = ReadSystemDarkFromRegistry;
+    internal static Func<bool> ClientAreaAnimationReader { get; set; } = () => SystemParameters.ClientAreaAnimation;
     internal static int RegistryReadCount { get; private set; }
     internal static int XamlParseCount { get; private set; }
     internal static int SystemThemeVersion { get; private set; }
@@ -130,8 +145,8 @@ public static partial class PresentationTheme
         if (mode == ThemeMode.HighContrast)
         {
             foreach (var key in new[] { "Background", "Surface", "Raised", "AccentSoft" }) resources[key] = SystemColors.WindowBrush;
-            foreach (var key in new[] { "Foreground", "Muted", "Border", "Track", "PaceTick" }) resources[key] = SystemColors.WindowTextBrush;
-            foreach (var key in new[] { "Accent", "Success", "Warning", "Danger", "S5h", "Swk" }) resources[key] = SystemColors.HighlightBrush;
+            foreach (var key in new[] { "Foreground", "Muted", "Border", "MiniDivider", "MiniRingTrack", "Track", "PaceTick" }) resources[key] = SystemColors.WindowTextBrush;
+            foreach (var key in new[] { "Accent", "Success", "Warning", "Danger", "S5h", "Swk", "CalmRingClaude", "CalmRingCodex", "CalmRingAntigravity", "CalmRingGrok", "CalmRingNeutral", "CalmStatus" }) resources[key] = SystemColors.HighlightBrush;
             resources["OnAccent"] = SystemColors.HighlightTextBrush;
         }
         else
@@ -144,9 +159,35 @@ public static partial class PresentationTheme
                 resources[key] = brush;
             }
         }
+        if (resources["Switch"] is Style switchStyle)
+        {
+            switchStyle.Setters.Add(new EventSetter(ToggleButton.CheckedEvent, new RoutedEventHandler(OnSwitchToggled)));
+            switchStyle.Setters.Add(new EventSetter(ToggleButton.UncheckedEvent, new RoutedEventHandler(OnSwitchToggled)));
+        }
         foreach (var value in resources.Values)
             if (value is Style style) style.Seal();
         return resources;
+    }
+
+    private static void OnSwitchToggled(object sender, RoutedEventArgs e)
+    {
+        if (sender is not CheckBox toggle || !toggle.IsLoaded) return;
+        if (toggle.Template?.FindName("thumbShift", toggle) is not TranslateTransform thumbShift) return;
+        if (!ClientAreaAnimationReader())
+        {
+            if (thumbShift.HasAnimatedProperties)
+                thumbShift.BeginAnimation(TranslateTransform.XProperty, null);
+            return;
+        }
+        var isChecked = toggle.IsChecked == true;
+        var from = thumbShift.HasAnimatedProperties ? thumbShift.X : isChecked ? 0d : 12d;
+        var to = isChecked ? 12d : 0d;
+        var animation = new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(130))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            FillBehavior = FillBehavior.Stop
+        };
+        thumbShift.BeginAnimation(TranslateTransform.XProperty, animation);
     }
 
     public static void Apply(FrameworkElement root, DisplayPreferences display)
@@ -169,7 +210,9 @@ public static partial class PresentationTheme
 
     private const string Styles = """
         <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                            xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+                            xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                            xmlns:local="clr-namespace:OpenUsage.Windows;assembly=OpenUsage">
+          <local:SwitchThumbOffsetConverter x:Key="SwitchThumbOffset" />
           <Style TargetType="TextBlock">
             <Setter Property="TextOptions.TextFormattingMode" Value="Display" />
           </Style>
@@ -247,7 +290,7 @@ public static partial class PresentationTheme
             <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
               <Border x:Name="chrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
                       BorderThickness="{TemplateBinding BorderThickness}"
-                      CornerRadius="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}, TargetNullValue=14, FallbackValue=14}"
+                      CornerRadius="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}, TargetNullValue=16, FallbackValue=16}"
                       Padding="{TemplateBinding Padding}">
                 <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                   VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
@@ -314,7 +357,7 @@ public static partial class PresentationTheme
                 <Border x:Name="track" Grid.Column="1" Width="28" Height="16" CornerRadius="8" Background="{DynamicResource Track}" VerticalAlignment="Center">
                   <Ellipse x:Name="thumb" Width="12" Height="12" Fill="White" HorizontalAlignment="Left" Margin="2,0,0,0">
                     <Ellipse.RenderTransform>
-                      <TranslateTransform x:Name="thumbShift" X="0" />
+                      <TranslateTransform x:Name="thumbShift" X="{Binding IsChecked, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource SwitchThumbOffset}}" />
                     </Ellipse.RenderTransform>
                   </Ellipse>
                 </Border>
@@ -323,20 +366,6 @@ public static partial class PresentationTheme
                 <Trigger Property="HasContent" Value="False"><Setter TargetName="content" Property="Visibility" Value="Collapsed" /></Trigger>
                 <Trigger Property="IsChecked" Value="True">
                   <Setter TargetName="track" Property="Background" Value="{DynamicResource Accent}" />
-                  <Trigger.EnterActions>
-                    <BeginStoryboard><Storyboard>
-                      <DoubleAnimation Storyboard.TargetName="thumbShift" Storyboard.TargetProperty="X" To="12" Duration="0:0:0.13">
-                        <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                      </DoubleAnimation>
-                    </Storyboard></BeginStoryboard>
-                  </Trigger.EnterActions>
-                  <Trigger.ExitActions>
-                    <BeginStoryboard><Storyboard>
-                      <DoubleAnimation Storyboard.TargetName="thumbShift" Storyboard.TargetProperty="X" To="0" Duration="0:0:0.13">
-                        <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut" /></DoubleAnimation.EasingFunction>
-                      </DoubleAnimation>
-                    </Storyboard></BeginStoryboard>
-                  </Trigger.ExitActions>
                 </Trigger>
                 <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="track" Property="Opacity" Value="0.86" /></Trigger>
                 <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45" /></Trigger>
@@ -426,4 +455,13 @@ public static partial class PresentationTheme
           </Style>
         </ResourceDictionary>
         """;
+}
+
+public sealed class SwitchThumbOffsetConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+        => value is true ? 12d : 0d;
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
+        => Binding.DoNothing;
 }

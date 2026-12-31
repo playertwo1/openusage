@@ -60,7 +60,7 @@ public sealed class MiniWidgetForm : Form
         this.effectiveRefreshInterval = effectiveRefreshInterval;
         status = AppStrings.RefreshStatusText(store.State.Display, effectiveRefreshInterval?.Invoke());
         FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; AutoScaleMode = AutoScaleMode.Dpi;
-        BackColor = Color.FromArgb(0, 0, 0);
+        BackColor = Color.FromArgb(0x10, 0x11, 0x16);
         Controls.Add(new ElementHost { Dock = DockStyle.Fill, Child = view, BackColor = BackColor });
         flyout = new FlyoutForm(store, WidgetWorkingArea);
         alert.Clicked += () => { ClearAlertQueue(); alert.Hide(); OpenRequested?.Invoke(); };
@@ -191,7 +191,7 @@ public sealed class MiniWidgetForm : Form
         var wasVisible = Visible;
         var targetSize = new Size((int)Math.Ceiling(size.Width * scale), (int)Math.Ceiling(size.Height * scale));
         if (ClientSize != targetSize) ClientSize = targetSize;
-        var radius = (int)Math.Round(14 * scale * textScale);
+        var radius = (int)Math.Round(16 * scale * textScale);
         var nextRegion = (Width, Height, radius, store.State.Display.MiniCollapsed, dockedEdges);
         if (regionSignature != nextRegion)
         {
@@ -580,7 +580,7 @@ public sealed class MiniWidgetForm : Form
         private readonly ElementHost host;
         private bool keyboardFocusActive;
         public MiniFlyoutView View => content;
-        public bool HasKeyboardFocus => ContainsFocus || keyboardFocusActive;
+        public bool HasKeyboardFocus => Visible && (ContainsFocus || keyboardFocusActive);
         public int CreateParamsExStyle => CreateParams.ExStyle;
         public event Action? OpenRequested;
         public event Action? RefreshRequested;
@@ -594,7 +594,7 @@ public sealed class MiniWidgetForm : Form
             this.store = store;
             this.workingAreaProvider = workingAreaProvider;
             FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; AutoScaleMode = AutoScaleMode.Dpi;
-            BackColor = Color.FromArgb(0x20, 0x20, 0x20);
+            BackColor = Color.FromArgb(0x10, 0x11, 0x16);
             host = new ElementHost { Dock = DockStyle.Fill, Child = content, BackColor = BackColor };
             Controls.Add(host);
             content.OpenRequested += () => OpenRequested?.Invoke();
@@ -657,11 +657,11 @@ public sealed class MiniWidgetForm : Form
             var width = Math.Min(maxPixelWidth, (int)Math.Ceiling(content.DesiredSize.Width * dpiScale));
             var height = Math.Min(maxPixelHeight, (int)Math.Ceiling(content.DesiredSize.Height * dpiScale));
             ClientSize = new Size(Math.Max(1, width), Math.Max(1, height));
-            using var path = RoundedPath(new Rectangle(0, 0, Width, Height), (int)Math.Round(8 * dpiScale * textScale)); ReplaceRegion(this, path);
+            using var path = RoundedPath(new Rectangle(0, 0, Width, Height), (int)Math.Round(14 * dpiScale * textScale)); ReplaceRegion(this, path);
         }
     }
 
-    // The alert bubble: same black pill, border and type as the widget, with a Success, Warning, or Danger accent. Never takes focus.
+    // The alert bubble: same dark pill, hairline border and type as the widget, with a Success, Warning, or Danger accent. Never takes focus.
     private sealed class AlertForm : Form
     {
         private readonly ElementHost host = new() { Dock = DockStyle.Fill };
@@ -671,7 +671,7 @@ public sealed class MiniWidgetForm : Form
         public AlertForm()
         {
             FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; StartPosition = FormStartPosition.Manual; AutoScaleMode = AutoScaleMode.Dpi;
-            BackColor = Color.Black; host.BackColor = BackColor; Controls.Add(host);
+            BackColor = Color.FromArgb(0x10, 0x11, 0x16); host.BackColor = BackColor; Controls.Add(host);
             timer.Tick += (_, _) => TriggerTimeout();
             VisibleChanged += (_, _) => { timer.Stop(); if (Visible) timer.Start(); };
             _ = Handle; // DeviceDpi is only correct once the window exists, and Present sizes from it
@@ -689,7 +689,7 @@ public sealed class MiniWidgetForm : Form
         public void Present(ProviderKind kind, string title, string text, UsageAlertSeverity severity, DisplayPreferences display)
         {
             var view = new System.Windows.Controls.UserControl(); MiniParts.Apply(view, display);
-            var accent = new System.Windows.Controls.Border { Width = 3, CornerRadius = new System.Windows.CornerRadius(2), Margin = new System.Windows.Thickness(0, 0, 10, 0) };
+            var accent = new System.Windows.Controls.Border { Width = 3, CornerRadius = new System.Windows.CornerRadius(2), Margin = new System.Windows.Thickness(0, 1, 10, 1) };
             var accentBrush = severity switch
             {
                 UsageAlertSeverity.Critical => "Danger",
@@ -697,13 +697,32 @@ public sealed class MiniWidgetForm : Form
                 _ => "Warning"
             };
             accent.SetResourceReference(System.Windows.Controls.Border.BackgroundProperty, accentBrush);
+            var iconBadge = new System.Windows.Controls.Border
+            {
+                Width = 24,
+                Height = 24,
+                CornerRadius = new System.Windows.CornerRadius(7),
+                BorderThickness = new System.Windows.Thickness(1),
+                Margin = new System.Windows.Thickness(0, 0, 8, 0),
+                VerticalAlignment = System.Windows.VerticalAlignment.Top,
+                Child = PresentationTheme.ProviderIcon(kind, 14)
+            };
+            iconBadge.SetResourceReference(System.Windows.Controls.Border.BackgroundProperty, "Raised");
+            iconBadge.SetResourceReference(System.Windows.Controls.Border.BorderBrushProperty, "MiniDivider");
             var heading = new System.Windows.Controls.StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
-            var icon = PresentationTheme.ProviderIcon(kind, 14); icon.Margin = new System.Windows.Thickness(0, 0, 6, 0); heading.Children.Add(icon);
-            heading.Children.Add(MiniParts.Text(title, 11, "Foreground", true));
-            var body = MiniParts.Text(text, 10, "Muted"); body.TextTrimming = System.Windows.TextTrimming.None; body.TextWrapping = System.Windows.TextWrapping.Wrap; body.MaxWidth = 240; body.VerticalAlignment = System.Windows.VerticalAlignment.Top; body.Margin = new System.Windows.Thickness(0, 4, 0, 0);
+            heading.Children.Add(MiniParts.Text(title, 11.5, "Foreground", true));
+            var body = MiniParts.Text(text, 10.5, "Muted"); body.TextTrimming = System.Windows.TextTrimming.None; body.TextWrapping = System.Windows.TextWrapping.Wrap; body.MaxWidth = 240; body.VerticalAlignment = System.Windows.VerticalAlignment.Top; body.Margin = new System.Windows.Thickness(0, 3, 0, 0);
             var stack = new System.Windows.Controls.StackPanel(); stack.Children.Add(heading); stack.Children.Add(body);
-            var row = new System.Windows.Controls.Grid(); row.ColumnDefinitions.Add(new() { Width = System.Windows.GridLength.Auto }); row.ColumnDefinitions.Add(new() { Width = System.Windows.GridLength.Auto }); System.Windows.Controls.Grid.SetColumn(stack, 1); row.Children.Add(accent); row.Children.Add(stack);
-            var pill = new System.Windows.Controls.Border { CornerRadius = new System.Windows.CornerRadius(8), BorderThickness = new System.Windows.Thickness(1), Padding = new System.Windows.Thickness(10), Child = row, Cursor = System.Windows.Input.Cursors.Hand };
+            var row = new System.Windows.Controls.Grid();
+            row.ColumnDefinitions.Add(new() { Width = System.Windows.GridLength.Auto });
+            row.ColumnDefinitions.Add(new() { Width = System.Windows.GridLength.Auto });
+            row.ColumnDefinitions.Add(new() { Width = System.Windows.GridLength.Auto });
+            System.Windows.Controls.Grid.SetColumn(iconBadge, 1);
+            System.Windows.Controls.Grid.SetColumn(stack, 2);
+            row.Children.Add(accent);
+            row.Children.Add(iconBadge);
+            row.Children.Add(stack);
+            var pill = new System.Windows.Controls.Border { CornerRadius = new System.Windows.CornerRadius(12), BorderThickness = new System.Windows.Thickness(1), Padding = new System.Windows.Thickness(12, 10, 12, 10), Child = row, Cursor = System.Windows.Input.Cursors.Hand };
             pill.SetResourceReference(System.Windows.Controls.Border.BackgroundProperty, "Surface");
             pill.SetResourceReference(System.Windows.Controls.Border.BorderBrushProperty, "Border");
             pill.MouseLeftButtonDown += (_, _) => Clicked?.Invoke();
@@ -715,7 +734,7 @@ public sealed class MiniWidgetForm : Form
             view.InvalidateMeasure();
             view.Measure(new System.Windows.Size(double.PositiveInfinity, double.PositiveInfinity));
             ClientSize = new Size((int)Math.Ceiling(view.DesiredSize.Width * dpiScale), (int)Math.Ceiling(view.DesiredSize.Height * dpiScale));
-            using var path = RoundedPath(new Rectangle(0, 0, Width, Height), (int)Math.Round(8 * dpiScale * textScale)); ReplaceRegion(this, path);
+            using var path = RoundedPath(new Rectangle(0, 0, Width, Height), (int)Math.Round(12 * dpiScale * textScale)); ReplaceRegion(this, path);
             timer.Stop(); if (Visible) timer.Start();
         }
         protected override void Dispose(bool disposing) { if (disposing) timer.Dispose(); base.Dispose(disposing); }

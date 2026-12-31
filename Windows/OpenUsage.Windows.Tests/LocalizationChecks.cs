@@ -28,6 +28,16 @@ public static class LocalizationChecks
             Check(!string.IsNullOrWhiteSpace(AppStrings.Get(key, AppLanguage.PtBr)), $"Empty pt-BR value for {key}");
         }
 
+        // 1b. English error, loopback, and confirmation strings use sentence case.
+        Check(AppStrings.Get("Error.HttpRequest", AppLanguage.En) == "Could not reach the provider. Check your internet connection and try again.", "Error.HttpRequest must use sentence case");
+        Check(AppStrings.Get("Error.Timeout", AppLanguage.En) == "The request timed out or was cancelled. Try again.", "Error.Timeout must use sentence case");
+        Check(AppStrings.Get("Error.Storage", AppLanguage.En) == "Could not save your accounts. Check disk space and folder permissions.", "Error.Storage must use sentence case");
+        Check(AppStrings.Get("Error.Crypto", AppLanguage.En) == "Windows could not unlock this app's credentials. Use the Windows account that added them.", "Error.Crypto must use sentence case");
+        Check(AppStrings.Get("Error.Generic", AppLanguage.En) == "The operation failed. See the app's error log for the error type.", "Error.Generic must use sentence case");
+        Check(AppStrings.Get("Main.Remove.Confirm", AppLanguage.En) == "Remove {0} and its saved credential?", "Main.Remove.Confirm must use sentence case");
+        Check(AppStrings.Get("Main.RateLimitWaiting", AppLanguage.En) == "The provider is rate limiting this account. Waiting until {0}.", "Main.RateLimitWaiting must use sentence case");
+        Check(AppStrings.Get("Loopback.Complete", AppLanguage.En) == "Sign-in complete. You may close this page.", "Loopback.Complete must use sentence case");
+
         // 2. Auto culture resolution and fallback.
         Check(AppStrings.ResolveLanguage(AppLanguage.Auto, CultureInfo.GetCultureInfo("pt-BR")) == AppStrings.PtBrCode, "Auto must resolve pt-BR for pt-BR culture");
         Check(AppStrings.ResolveLanguage(AppLanguage.Auto, CultureInfo.GetCultureInfo("pt-PT")) == AppStrings.PtBrCode, "Auto must resolve pt-BR for Portuguese culture");
@@ -102,6 +112,27 @@ public static class LocalizationChecks
         Check(AppStrings.MetricWindowLabel("Monthly", new DisplayPreferences { Language = AppLanguage.En }) == "Monthly", "English Monthly window label mismatch");
         Check(AppStrings.MetricWindowLabel("Monthly", ptDisplay) == "Mensal", "Portuguese Monthly window label mismatch");
 
+        // 5a0. Credential expiry alert copy in EN and pt-BR (privacy-safe: provider name only).
+        alertStore.Edit(s => { s.UnusedQuotaAlerts = false; s.CredentialExpiryAlerts = true; s.Display.Language = AppLanguage.PtBr; });
+        var ptExpiryAlert = new UsageAlertTracker().EvaluateCredentialExpiry(alertStore, acc);
+        Check(ptExpiryAlert is not null && ptExpiryAlert.Title == "Claude"
+            && ptExpiryAlert.Body == "Seu login expirou. Entre novamente no OpenUsage."
+            && !ptExpiryAlert.Title.Contains("Trabalho", StringComparison.Ordinal),
+            $"pt-BR OAuth credential expiry alert mismatch: {ptExpiryAlert?.Title} | {ptExpiryAlert?.Body}");
+        var apiAcc = new Account(Guid.NewGuid(), ProviderKind.OpenRouter, "Chave Privada", new Credential("sk-or-fixture"));
+        alertStore.Add(apiAcc);
+        var ptApiExpiryAlert = new UsageAlertTracker().EvaluateCredentialExpiry(alertStore, apiAcc);
+        Check(ptApiExpiryAlert is not null && ptApiExpiryAlert.Title == "OpenRouter"
+            && ptApiExpiryAlert.Body == "Sua chave de API foi rejeitada. Atualize sua chave de API no OpenUsage."
+            && !ptApiExpiryAlert.Title.Contains("Chave Privada", StringComparison.Ordinal),
+            $"pt-BR API key credential expiry alert mismatch: {ptApiExpiryAlert?.Title} | {ptApiExpiryAlert?.Body}");
+        alertStore.Edit(s => s.Display.Language = AppLanguage.En);
+        var enExpiryAlert = new UsageAlertTracker().EvaluateCredentialExpiry(alertStore, acc);
+        Check(enExpiryAlert is not null && enExpiryAlert.Title == "Claude"
+            && enExpiryAlert.Body == "Your sign-in has expired. Sign in again in OpenUsage.",
+            $"EN OAuth credential expiry alert mismatch: {enExpiryAlert?.Title} | {enExpiryAlert?.Body}");
+        alertStore.Edit(s => { s.CredentialExpiryAlerts = false; s.Display.Language = AppLanguage.PtBr; });
+
         // 5a. Paused-account empty state, badge, and inline Resume strings in EN and pt-BR.
         var enPausedDisplay = new DisplayPreferences { Language = AppLanguage.En };
         Check(AppStrings.Get("Dashboard.Empty.TitlePaused", enPausedDisplay) == "All Accounts Are Paused", "English all-paused title mismatch");
@@ -161,7 +192,16 @@ public static class LocalizationChecks
             "Settings.Orientation.Hint",
             "Settings.AlwaysOnTop.Hint",
             "Settings.LockPosition.Hint",
-            "Settings.Companion.PairingQrA11y"
+            "Settings.Companion.PairingQrA11y",
+            "Settings.GlobalShortcut.Disabled",
+            "Settings.GlobalShortcut.DisabledA11y",
+            "Settings.GlobalShortcut.Recording",
+            "Settings.GlobalShortcut.RecordingA11y",
+            "Settings.GlobalShortcut.Disable",
+            "Settings.GlobalShortcut.DisableA11y",
+            "Settings.GlobalShortcut.Reset",
+            "Settings.GlobalShortcut.ResetA11y",
+            "Settings.GlobalShortcut.Invalid"
         })
         {
             var enValue = AppStrings.Get(key, enDisplay);
@@ -169,6 +209,14 @@ public static class LocalizationChecks
             Check(!string.IsNullOrWhiteSpace(enValue) && !string.IsNullOrWhiteSpace(ptValue) && enValue != ptValue,
                 $"{key} must have distinct non-empty en and pt-BR translations");
         }
+        Check(AppStrings.Format("Settings.GlobalShortcut.CurrentA11y", enDisplay, "Ctrl Shift K") == "Global Shortcut Ctrl Shift K",
+            "English global shortcut accessible label must format key combination");
+        Check(AppStrings.Format("Settings.GlobalShortcut.CurrentA11y", ptDisplay, "Ctrl Shift K") == "Atalho global Ctrl Shift K",
+            "Portuguese global shortcut accessible label must format key combination");
+        Check(AppStrings.Format("Settings.GlobalShortcut.Conflict", enDisplay, "Ctrl+Alt+U").Contains("Ctrl+Alt+U", StringComparison.Ordinal),
+            "English global shortcut conflict notice must include formatted shortcut");
+        Check(AppStrings.Format("Settings.GlobalShortcut.Conflict", ptDisplay, "Ctrl+Alt+U").Contains("Ctrl+Alt+U", StringComparison.Ordinal),
+            "Portuguese global shortcut conflict notice must include formatted shortcut");
         Check(AppStrings.Format("Settings.Companion.RevokeDeviceA11y", enDisplay, "Pixel 9") == "Revoke Pixel 9",
             "English paired-device Revoke accessible name must include device label");
         Check(AppStrings.Format("Settings.Companion.RevokeDeviceA11y", ptDisplay, "Pixel 9") == "Revogar Pixel 9",
@@ -180,6 +228,22 @@ public static class LocalizationChecks
         Check(AppStrings.Get("Settings.Companion.BluetoothInstruction", enDisplay).Contains("Add via Bluetooth", StringComparison.Ordinal)
             && !AppStrings.Get("Settings.Companion.BluetoothInstruction", enDisplay).Contains("Adicionar por Bluetooth", StringComparison.Ordinal),
             "English Bluetooth pairing instruction must not leak Portuguese text");
+
+        // 5e. Companion paired-devices and credential expiry strings.
+        foreach (var key in new[]
+        {
+            "Settings.Companion.PairedDevices",
+            "Settings.CredentialExpiryAlerts",
+            "Settings.CredentialExpiryAlerts.Hint",
+            "Alert.CredentialExpiryOAuthBody",
+            "Alert.CredentialExpiryApiKeyBody"
+        })
+        {
+            var enVal = AppStrings.Get(key, enDisplay);
+            var ptVal = AppStrings.Get(key, ptDisplay);
+            Check(!string.IsNullOrWhiteSpace(enVal) && !string.IsNullOrWhiteSpace(ptVal) && enVal != ptVal,
+                $"{key} must have distinct non-empty en and pt-BR translations");
+        }
 
         // 6. UI Settings check on STA thread: language options, pt-BR copy, and LaunchAtSignIn untouched.
         Exception? failure = null;

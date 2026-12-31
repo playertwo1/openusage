@@ -18,7 +18,13 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
         UNUserNotificationCenter.current().delegate = self
     }
 
-    func post(idPrefix: String, title: String, subtitle: String, body: String) async -> Bool {
+    func post(
+        idPrefix: String,
+        identifier: String? = nil,
+        title: String,
+        subtitle: String,
+        body: String
+    ) async -> Bool {
         guard !Self.isRunningUnderTests else { return false }
         guard await requestAuthorization().value else {
             AppLog.debug(.notifications, "skip \(idPrefix): not authorized")
@@ -30,7 +36,7 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
         content.body = body
         content.threadIdentifier = "openusage"
         content.sound = .default
-        let id = "openusage-\(idPrefix)-\(UUID().uuidString)"
+        let id = identifier ?? "openusage-\(idPrefix)-\(UUID().uuidString)"
         let request = UNNotificationRequest(identifier: id, content: content, trigger: nil)
         do {
             try await UNUserNotificationCenter.current().add(request)
@@ -40,6 +46,14 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate {
             AppLog.error(.notifications, "post \(idPrefix) failed: \(error.localizedDescription)")
             return false
         }
+    }
+
+    func withdraw(identifiers: [String]) {
+        guard !Self.isRunningUnderTests, !identifiers.isEmpty else { return }
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: identifiers)
+        center.removeDeliveredNotifications(withIdentifiers: identifiers)
+        AppLog.info(.notifications, "withdrew \(identifiers.count) notification(s)")
     }
 
     @discardableResult

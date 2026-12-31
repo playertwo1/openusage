@@ -8,7 +8,10 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -18,9 +21,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -32,6 +36,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,12 +47,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.app.ActivityCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -55,6 +63,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.openusage.mobile.MobileApp
 import com.openusage.mobile.core.ProviderOrder
 import com.openusage.mobile.core.QuotaAlerts
+import com.openusage.mobile.data.MobileThemeMode
 import com.openusage.mobile.data.TestNotificationResult
 import com.openusage.ui.CompanionTokens
 import com.openusage.ui.GroupItemDivider
@@ -65,10 +74,12 @@ import com.openusage.ui.resolveProviderVisual
 @Composable
 fun SettingsScreen(onBack: () -> Unit) {
     BackHandler(onBack = onBack)
+    val palette = LocalMobilePalette.current
     val context = LocalContext.current
     val app = context.applicationContext as MobileApp
     val store = app.notificationSettings
     val settings by store.settings.collectAsStateWithLifecycle()
+    val themeMode by app.themePreference.mode.collectAsStateWithLifecycle()
     val accounts by app.repository.accounts.collectAsStateWithLifecycle()
     val savedOrder by app.providerOrder.order.collectAsStateWithLifecycle()
     val shownProviders = ProviderOrder.apply(accounts.map { it.provider }, savedOrder)
@@ -119,7 +130,7 @@ fun SettingsScreen(onBack: () -> Unit) {
         }
     }
 
-    Scaffold { padding ->
+    Scaffold(containerColor = palette.background) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding =
@@ -129,19 +140,62 @@ fun SettingsScreen(onBack: () -> Unit) {
                     top = padding.calculateTopPadding() + 8.dp,
                     bottom = padding.calculateBottomPadding() + 28.dp,
                 ),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item(key = "header") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Voltar", tint = CompanionTokens.ActionAccent)
+                        Surface(
+                            shape = CircleShape,
+                            color = palette.card,
+                            border = BorderStroke(1.dp, palette.border),
+                            modifier = Modifier.size(38.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Voltar",
+                                    tint = palette.accent,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
                     }
-                    Text("Configurações", style = MaterialTheme.typography.displaySmall, color = CompanionTokens.TextPrimary)
+                    Text(
+                        "Configurações",
+                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 22.sp),
+                        color = palette.textPrimary,
+                    )
+                }
+            }
+
+            item(key = "appearance") {
+                SectionTitle("APARÊNCIA")
+                GroupedCard(
+                    containerColor = palette.card,
+                    cornerRadius = CompanionTokens.GroupCornerRadiusLarge,
+                    border = BorderStroke(1.dp, palette.border),
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Tema do app", style = MaterialTheme.typography.bodyLarge, color = palette.textPrimary)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            MobileThemeMode.entries.forEach { option ->
+                                FilterChip(
+                                    selected = themeMode == option,
+                                    onClick = { app.themePreference.setMode(option) },
+                                    label = { Text(option.label) },
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
             item(key = "permission") {
-                SectionTitle("Permissão")
+                SectionTitle("PERMISSÃO")
                 NotificationPermissionCard(
                     allowed = allowed,
                     testResult = testResult,
@@ -155,20 +209,24 @@ fun SettingsScreen(onBack: () -> Unit) {
             }
 
             item(key = "quota") {
-                SectionTitle("Alertas de Cota")
-                GroupedCard {
+                SectionTitle("ALERTAS DE COTA")
+                GroupedCard(
+                    containerColor = palette.card,
+                    cornerRadius = CompanionTokens.GroupCornerRadiusLarge,
+                    border = BorderStroke(1.dp, palette.border),
+                ) {
                     SwitchRow("Notificações", "Liga ou desliga todos os alertas.", settings.enabled) { on ->
                         store.update { it.copy(enabled = on) }
                     }
-                    GroupItemDivider()
+                    GroupItemDivider(color = palette.divider, horizontalInset = 16.dp, endInset = 16.dp)
                     SwitchRow("Sessão de 5 horas", null, settings.fiveHour, settings.enabled) { on ->
                         store.update { it.copy(fiveHour = on) }
                     }
-                    GroupItemDivider()
+                    GroupItemDivider(color = palette.divider, horizontalInset = 16.dp, endInset = 16.dp)
                     SwitchRow("Semanal", null, settings.weekly, settings.enabled) { on ->
                         store.update { it.copy(weekly = on) }
                     }
-                    GroupItemDivider()
+                    GroupItemDivider(color = palette.divider, horizontalInset = 16.dp, endInset = 16.dp)
                     val anyWindowEnabled = settings.fiveHour || settings.weekly
                     val alertWarning =
                         when {
@@ -178,7 +236,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                             else -> null
                         }
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Avisar quando restar", style = MaterialTheme.typography.bodyLarge, color = CompanionTokens.TextPrimary)
+                        Text("Avisar quando restar", style = MaterialTheme.typography.bodyLarge, color = palette.textPrimary)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             QuotaAlerts.thresholds.forEach { threshold ->
                                 val selected = threshold in settings.thresholds
@@ -198,7 +256,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                             Text(
                                 text = warning,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = CompanionTokens.WarningAccent,
+                                color = palette.warning,
                                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                             )
                         }
@@ -207,12 +265,16 @@ fun SettingsScreen(onBack: () -> Unit) {
             }
 
             item(key = "renewal") {
-                SectionTitle("Renovação Semanal")
-                GroupedCard {
+                SectionTitle("RENOVAÇÃO SEMANAL")
+                GroupedCard(
+                    containerColor = palette.card,
+                    cornerRadius = CompanionTokens.GroupCornerRadiusLarge,
+                    border = BorderStroke(1.dp, palette.border),
+                ) {
                     SwitchRow("2 dias antes", null, settings.renewal48h, settings.enabled) { on ->
                         store.update { it.copy(renewal48h = on) }
                     }
-                    GroupItemDivider()
+                    GroupItemDivider(color = palette.divider, horizontalInset = 16.dp, endInset = 16.dp)
                     SwitchRow("1 dia antes", null, settings.renewal24h, settings.enabled) { on ->
                         store.update { it.copy(renewal24h = on) }
                     }
@@ -221,25 +283,50 @@ fun SettingsScreen(onBack: () -> Unit) {
 
             if (shownProviders.size > 1) {
                 item(key = "order") {
-                    SectionTitle("Ordem dos Provedores")
-                    GroupedCard {
+                    SectionTitle("ORDEM DOS PROVEDORES")
+                    GroupedCard(
+                        containerColor = palette.card,
+                        cornerRadius = CompanionTokens.GroupCornerRadiusLarge,
+                        border = BorderStroke(1.dp, palette.border),
+                    ) {
                         shownProviders.forEachIndexed { index, provider ->
-                            if (index > 0) GroupItemDivider()
+                            if (index > 0) {
+                                GroupItemDivider(color = palette.divider, horizontalInset = 16.dp, endInset = 16.dp)
+                            }
                             val visual = resolveProviderVisual(provider.name)
+                            val accent = palette.providerAccent(provider)
                             Row(
                                 modifier =
                                     Modifier
                                         .fillMaxWidth()
                                         .heightIn(min = CompanionTokens.MinTouchTarget)
-                                        .padding(start = 16.dp, end = 4.dp),
+                                        .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                Text("${index + 1}", style = MaterialTheme.typography.bodyLarge, color = CompanionTokens.TextSecondary, modifier = Modifier.width(24.dp))
-                                Text(visual.displayName, style = MaterialTheme.typography.bodyLarge, color = visual.accentColor, modifier = Modifier.weight(1f))
-                                IconButton(onClick = { app.providerOrder.save(ProviderOrder.move(shownProviders, provider, -1, savedOrder)) }, enabled = index > 0) {
+                                ProviderBadgeIcon(
+                                    provider = provider,
+                                    accent = accent,
+                                    size = 28.dp,
+                                    cornerRadius = 8.dp,
+                                    iconPadding = 5.dp,
+                                )
+                                Text(
+                                    text = visual.displayName,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = palette.textPrimary,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(
+                                    onClick = { app.providerOrder.save(ProviderOrder.move(shownProviders, provider, -1, savedOrder)) },
+                                    enabled = index > 0,
+                                ) {
                                     Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Subir ${visual.displayName}")
                                 }
-                                IconButton(onClick = { app.providerOrder.save(ProviderOrder.move(shownProviders, provider, 1, savedOrder)) }, enabled = index < shownProviders.lastIndex) {
+                                IconButton(
+                                    onClick = { app.providerOrder.save(ProviderOrder.move(shownProviders, provider, 1, savedOrder)) },
+                                    enabled = index < shownProviders.lastIndex,
+                                ) {
                                     Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Descer ${visual.displayName}")
                                 }
                             }
@@ -252,7 +339,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 Text(
                     "O app confere as cotas a cada 30 minutos, mesmo fechado. Os avisos valem para cada conta separadamente.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = CompanionTokens.TextSecondary,
+                    color = palette.textSecondary,
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
             }
@@ -268,13 +355,30 @@ internal fun NotificationPermissionCard(
     onRequestPermission: () -> Unit,
     onOpenSystemSettings: () -> Unit,
 ) {
-    GroupedCard {
+    val palette = LocalMobilePalette.current
+    GroupedCard(
+        containerColor = palette.card,
+        cornerRadius = CompanionTokens.GroupCornerRadiusLarge,
+        border = BorderStroke(1.dp, palette.border),
+    ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(
-                if (allowed) "Notificações permitidas" else "Notificações bloqueadas",
-                style = MaterialTheme.typography.titleMedium,
-                color = if (allowed) CompanionTokens.ConnectedAccent else CompanionTokens.WarningAccent,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier =
+                        Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(if (allowed) palette.success else palette.warning),
+                )
+                Text(
+                    if (allowed) "Notificações permitidas" else "Notificações bloqueadas",
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp),
+                    color = if (allowed) palette.success else palette.warning,
+                )
+            }
             Text(
                 if (allowed) {
                     "O Android deixa o OpenUsage avisar sobre as suas cotas."
@@ -282,7 +386,7 @@ internal fun NotificationPermissionCard(
                     "Sem essa permissão o OpenUsage não consegue mostrar nenhum alerta."
                 },
                 style = MaterialTheme.typography.bodyMedium,
-                color = CompanionTokens.TextSecondary,
+                color = palette.textSecondary,
             )
             if (allowed) {
                 OutlinedButton(onClick = onSendTest) { Text("Enviar Notificação de Teste") }
@@ -294,7 +398,7 @@ internal fun NotificationPermissionCard(
                     Text(
                         "Notificação de teste enviada. Se o aviso não aparecer, verifique o modo Não Perturbe ou o volume de notificações.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = CompanionTokens.ConnectedAccent,
+                        color = palette.success,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }
@@ -302,7 +406,7 @@ internal fun NotificationPermissionCard(
                     Text(
                         "O Android bloqueou o envio da notificação de teste. Verifique se as notificações e o canal de alertas estão ativados.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = CompanionTokens.WarningAccent,
+                        color = palette.warning,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
                     TextButton(onClick = onOpenSystemSettings) {
@@ -313,7 +417,7 @@ internal fun NotificationPermissionCard(
                     Text(
                         "Não foi possível enviar a notificação de teste porque o Android negou a permissão. Abra as configurações para liberar os alertas.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = CompanionTokens.DestructiveAccent,
+                        color = palette.danger,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
                     TextButton(onClick = onOpenSystemSettings) {
@@ -328,11 +432,12 @@ internal fun NotificationPermissionCard(
 
 @Composable
 private fun SectionTitle(text: String) {
+    val palette = LocalMobilePalette.current
     Text(
-        text,
-        style = MaterialTheme.typography.titleMedium,
-        color = CompanionTokens.TextSecondary,
-        modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),
+        text = text,
+        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp),
+        color = palette.textSecondary,
+        modifier = Modifier.padding(start = 6.dp, bottom = 8.dp),
     )
 }
 
@@ -344,6 +449,7 @@ internal fun SwitchRow(
     enabled: Boolean = true,
     onChange: (Boolean) -> Unit,
 ) {
+    val palette = LocalMobilePalette.current
     Row(
         modifier =
             Modifier
@@ -362,9 +468,9 @@ internal fun SwitchRow(
             Text(
                 title,
                 style = MaterialTheme.typography.bodyLarge,
-                color = if (enabled) CompanionTokens.TextPrimary else CompanionTokens.TextSecondary,
+                color = if (enabled) palette.textPrimary else palette.textSecondary,
             )
-            subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = CompanionTokens.TextSecondary) }
+            subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = palette.textSecondary) }
         }
         Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }

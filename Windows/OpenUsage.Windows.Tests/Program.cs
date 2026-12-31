@@ -109,6 +109,64 @@ try
     }
     store.Edit(s => s.Display.RefreshInterval = RefreshInterval.FiveMinutes);
 
+    // Global shortcut preferences: defaults, validation, formatting, WPF key mapping, persistence, and legacy upgrade.
+    var defaultShortcut = new DisplayPreferences();
+    Check(defaultShortcut.GlobalShortcutEnabled
+        && defaultShortcut.GlobalShortcutModifiers == GlobalShortcut.DefaultModifiers
+        && defaultShortcut.GlobalShortcutKey == GlobalShortcut.DefaultKey
+        && defaultShortcut.IsDefaultGlobalShortcut
+        && defaultShortcut.IsValid,
+        "Global Shortcut Must Default To Enabled Ctrl+Alt+U");
+    Check(GlobalShortcut.FormatKeycaps(GlobalShortcut.DefaultModifiers, GlobalShortcut.DefaultKey).SequenceEqual(["Ctrl", "Alt", "U"]),
+        "Default Global Shortcut Keycaps Must Be Ctrl Alt U");
+    Check(GlobalShortcut.FormatDisplay(GlobalShortcut.ModControl | GlobalShortcut.ModShift, (uint)Keys.K) == "Ctrl+Shift+K",
+        "FormatDisplay Must Join Keycaps With Plus");
+    Check(GlobalShortcut.FormatAccessible(GlobalShortcut.ModWin, (uint)Keys.D5) == "Win 5",
+        "FormatAccessible Must Format Digit Keys Cleanly");
+    Check(GlobalShortcut.IsValid(GlobalShortcut.ModControl | GlobalShortcut.ModShift, (uint)Keys.F9),
+        "Modifier Plus Function Key Must Be Valid");
+    Check(!GlobalShortcut.IsValid(GlobalShortcut.ModShift, (uint)Keys.K), "Shift Plus Letter Must Be Rejected So Typing Is Not Captured");
+    Check(!GlobalShortcut.IsValid(0, (uint)Keys.U), "Bare Key Without Modifier Must Be Rejected");
+    Check(!GlobalShortcut.IsValid(0x100, (uint)Keys.U), "Unknown Modifier Bits Must Be Rejected");
+    Check(!GlobalShortcut.IsValid(GlobalShortcut.ModControl, (uint)Keys.ControlKey), "Modifier-Only Virtual Key Must Be Rejected");
+    Check(!GlobalShortcut.IsValid(GlobalShortcut.ModAlt, (uint)Keys.Menu), "Alt Virtual Key Must Be Rejected");
+    Check(!GlobalShortcut.IsValid(GlobalShortcut.ModControl, (uint)Keys.Escape), "Escape Must Be Rejected As Hotkey");
+    Check(!GlobalShortcut.IsValid(GlobalShortcut.ModAlt, (uint)Keys.Tab), "Tab Must Be Rejected As Hotkey");
+    Check(!GlobalShortcut.IsValid(GlobalShortcut.ModControl | GlobalShortcut.ModAlt, (uint)Keys.Delete), "Ctrl+Alt+Delete Must Be Rejected");
+    Check(!GlobalShortcut.IsValid(GlobalShortcut.ModAlt, (uint)Keys.F4), "Alt+F4 Must Be Rejected");
+    Check(!GlobalShortcut.IsValid(GlobalShortcut.ModWin, (uint)Keys.L), "Win+L Must Be Rejected");
+    Check(!new DisplayPreferences { GlobalShortcutEnabled = true, GlobalShortcutModifiers = 0, GlobalShortcutKey = (uint)Keys.U }.IsValid,
+        "DisplayPreferences Must Reject Enabled Shortcut Without Modifiers");
+    Check(!new DisplayPreferences { GlobalShortcutEnabled = true, GlobalShortcutModifiers = GlobalShortcut.ModControl, GlobalShortcutKey = (uint)Keys.ControlKey }.IsValid,
+        "DisplayPreferences Must Reject Enabled Modifier-Only Shortcut");
+    Check(new DisplayPreferences { GlobalShortcutEnabled = false, GlobalShortcutModifiers = 0, GlobalShortcutKey = 0 }.IsValid,
+        "DisplayPreferences Must Allow Disabled Shortcut Regardless Of Key Fields");
+    Check(GlobalShortcut.TryFromWpfKey(System.Windows.Input.Key.K, System.Windows.Input.ModifierKeys.Control | System.Windows.Input.ModifierKeys.Shift, out var wpfMods, out var wpfKey)
+        && wpfMods == (GlobalShortcut.ModControl | GlobalShortcut.ModShift) && wpfKey == (uint)Keys.K,
+        "TryFromWpfKey Must Convert Valid WPF Key And Modifiers");
+    Check(!GlobalShortcut.TryFromWpfKey(System.Windows.Input.Key.K, System.Windows.Input.ModifierKeys.None, out _, out _),
+        "TryFromWpfKey Must Reject Bare Key");
+    Check(!GlobalShortcut.TryFromWpfKey(System.Windows.Input.Key.F4, System.Windows.Input.ModifierKeys.Alt, out _, out _),
+        "TryFromWpfKey Must Reject Reserved Alt+F4");
+    store.Edit(s =>
+    {
+        s.Display.GlobalShortcutEnabled = true;
+        s.Display.GlobalShortcutModifiers = GlobalShortcut.ModControl | GlobalShortcut.ModShift;
+        s.Display.GlobalShortcutKey = (uint)Keys.K;
+    });
+    var reloadedShortcut = new AccountStore(directory).State.Display;
+    Check(reloadedShortcut.GlobalShortcutEnabled
+        && reloadedShortcut.GlobalShortcutModifiers == (GlobalShortcut.ModControl | GlobalShortcut.ModShift)
+        && reloadedShortcut.GlobalShortcutKey == (uint)Keys.K
+        && !reloadedShortcut.IsDefaultGlobalShortcut,
+        "Custom Global Shortcut Must Persist Across Restarts");
+    store.Edit(s => s.Display.GlobalShortcutEnabled = false);
+    Check(!new AccountStore(directory).State.Display.GlobalShortcutEnabled,
+        "Disabled Global Shortcut Must Persist Across Restarts");
+    store.Edit(s => s.Display.ResetGlobalShortcut());
+    Check(new AccountStore(directory).State.Display.IsDefaultGlobalShortcut,
+        "ResetGlobalShortcut Must Restore Default Ctrl+Alt+U Across Restarts");
+
     // Work schedule preferences: defaults, clamping, validation, and persistence.
     var sched = new DisplayPreferences();
     Check(!sched.WorkScheduleEnabled && sched.ExcludeWeekends && sched.WorkStartHour == 9 && sched.WorkEndHour == 17 && sched.IsValid,
@@ -399,6 +457,61 @@ try
     unusedStore.Edit(s => s.UnusedQuotaAlerts = false);
     Check(suppressTracker.Evaluate(unusedStore, unusedProfile, new UsageSnapshot("Max", [new("Monthly", 10, ResetsAt: suppressReset)]), suppressReset.AddMinutes(-20)).Count == 0,
         "Disabled UnusedQuotaAlerts Must Suppress Unused Quota Alert");
+
+    // Credential-expiry alerts: opt-in default, persistence, legacy accounts.dat compatibility, privacy-safe copy
+    // (OAuth and API key), deduplication, recovery reset on fresh snapshot, and ForgetAccount reset.
+    var expiryStoreDir = Path.Combine(directory, "credential-expiry-alerts");
+    var expiryStore = new AccountStore(expiryStoreDir);
+    Check(!expiryStore.State.CredentialExpiryAlerts, "CredentialExpiryAlerts Must Default To False");
+    var oauthAccount = new Account(Guid.NewGuid(), ProviderKind.Claude, "alice@secret-corp.example", new Credential("sk-secret-oauth-token"));
+    var apiKeyAccount = new Account(Guid.NewGuid(), ProviderKind.OpenRouter, "billing@secret-corp.example", new Credential("sk-or-secret-api-key"));
+    expiryStore.Add(oauthAccount);
+    expiryStore.Add(apiKeyAccount);
+    var expiryTracker = new UsageAlertTracker();
+    Check(expiryTracker.EvaluateCredentialExpiry(expiryStore, oauthAccount) is null,
+        "Disabled CredentialExpiryAlerts Must Suppress Alert Without Consuming Episode");
+    expiryStore.Edit(s => { s.CredentialExpiryAlerts = true; s.Display.Language = AppLanguage.En; });
+    Check(new AccountStore(expiryStoreDir).State.CredentialExpiryAlerts, "CredentialExpiryAlerts Must Persist Across Restarts");
+
+    var legacyExpiryDir = Path.Combine(directory, "credential-expiry-legacy");
+    Directory.CreateDirectory(legacyExpiryDir);
+    var expiryProtectedBytes = File.ReadAllBytes(Path.Combine(expiryStoreDir, "accounts.dat"));
+    var legacyExpiryNode = JsonNode.Parse(ProtectedData.Unprotect(expiryProtectedBytes, null, DataProtectionScope.CurrentUser))!.AsObject();
+    legacyExpiryNode.Remove("CredentialExpiryAlerts");
+    File.WriteAllBytes(Path.Combine(legacyExpiryDir, "accounts.dat"),
+        ProtectedData.Protect(Encoding.UTF8.GetBytes(legacyExpiryNode.ToJsonString()), null, DataProtectionScope.CurrentUser));
+    Check(!new AccountStore(legacyExpiryDir).State.CredentialExpiryAlerts,
+        "Legacy accounts.dat Without CredentialExpiryAlerts Must Upgrade With Default False");
+
+    var oauthAlert = expiryTracker.EvaluateCredentialExpiry(expiryStore, oauthAccount);
+    Check(oauthAlert is not null && oauthAlert.Severity == UsageAlertSeverity.Warning && !oauthAlert.Critical
+        && oauthAlert.Title == "Claude"
+        && oauthAlert.Body == "Your sign-in has expired. Sign in again in OpenUsage."
+        && !oauthAlert.Title.Contains("alice", StringComparison.OrdinalIgnoreCase)
+        && !oauthAlert.Body.Contains("alice", StringComparison.OrdinalIgnoreCase)
+        && !oauthAlert.Body.Contains("sk-secret", StringComparison.OrdinalIgnoreCase),
+        $"OAuth Credential Expiry Alert Must Be Privacy-Safe, Got: {oauthAlert?.Title} | {oauthAlert?.Body}");
+    Check(expiryTracker.EvaluateCredentialExpiry(expiryStore, oauthAccount) is null,
+        "Repeated Credential Expiry Failure In Same Episode Must Deduplicate");
+
+    var apiKeyAlert = expiryTracker.EvaluateCredentialExpiry(expiryStore, apiKeyAccount);
+    Check(apiKeyAlert is not null && apiKeyAlert.Severity == UsageAlertSeverity.Warning
+        && apiKeyAlert.Title == "OpenRouter"
+        && apiKeyAlert.Body == "Your API key was rejected. Update your API key in OpenUsage."
+        && !apiKeyAlert.Title.Contains("billing", StringComparison.OrdinalIgnoreCase)
+        && !apiKeyAlert.Body.Contains("sk-or", StringComparison.OrdinalIgnoreCase),
+        $"API Key Credential Expiry Alert Must Be Privacy-Safe, Got: {apiKeyAlert?.Title} | {apiKeyAlert?.Body}");
+    Check(expiryTracker.EvaluateCredentialExpiry(expiryStore, apiKeyAccount) is null,
+        "Repeated API Key Expiry Failure In Same Episode Must Deduplicate");
+
+    // Fresh snapshot clears the episode so a subsequent failure alerts again.
+    _ = expiryTracker.Evaluate(expiryStore, oauthAccount, new UsageSnapshot("Max", [new("Session", 10, ResetsAt: DateTimeOffset.UtcNow.AddHours(4))]), DateTimeOffset.UtcNow);
+    Check(expiryTracker.EvaluateCredentialExpiry(expiryStore, oauthAccount) is not null,
+        "Fresh Snapshot Must Clear Credential Expiry Episode");
+    // ForgetAccount clears episode state on removal.
+    expiryTracker.ForgetAccount(apiKeyAccount.Id);
+    Check(expiryTracker.EvaluateCredentialExpiry(expiryStore, apiKeyAccount) is not null,
+        "ForgetAccount Must Clear Credential Expiry Episode");
     store.Edit(s => s.Hidden.Add(AccountStore.MetricKey(a.Id, "Weekly")));
     store.Remove(a.Id);
     Check(!store.State.Hidden.Any(), "Removing An Account Must Clear Its Layout Settings");
@@ -454,7 +567,7 @@ try
     });
     File.WriteAllBytes(Path.Combine(directory, "accounts.dat"), ProtectedData.Protect(legacyWithDisplay, null, DataProtectionScope.CurrentUser));
     var upgradedDisplay = new AccountStore(directory);
-    Check(upgradedDisplay.State.Display.IsValid && upgradedDisplay.State.Display.RefreshInterval == RefreshInterval.Adaptive && upgradedDisplay.State.Display.Theme == ColorTheme.Dark, "Existing Account Files Without RefreshInterval Must Default To Adaptive");
+    Check(upgradedDisplay.State.Display.IsValid && upgradedDisplay.State.Display.RefreshInterval == RefreshInterval.Adaptive && upgradedDisplay.State.Display.Theme == ColorTheme.Dark && upgradedDisplay.State.Display.IsDefaultGlobalShortcut, "Existing Account Files Without RefreshInterval Or GlobalShortcut Must Acquire Defaults");
     var legacyWithFixedInterval = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
     {
         Schema = 1,
@@ -607,6 +720,32 @@ try
         coord.RefreshAsync(force: true).GetAwaiter().GetResult();
         Check(attempts == 2 && statusesMap[offlineAcct.Id].Snapshot is not null && statusesMap[offlineAcct.Id].Error is null,
             "Transient Offline Error Must Retry And Succeed Without Setting Account Error");
+    }
+
+    // Global shortcut preferences: defaults, validation, tokens, reset, and persistence.
+    {
+        var shortcutPrefs = new DisplayPreferences();
+        Check(shortcutPrefs.GlobalShortcutEnabled && shortcutPrefs.IsDefaultGlobalShortcut && shortcutPrefs.IsValid,
+            "Global Shortcut Must Default To Enabled Ctrl+Alt+U");
+        Check(GlobalShortcut.FormatKeycaps(shortcutPrefs.GlobalShortcutModifiers, shortcutPrefs.GlobalShortcutKey).SequenceEqual(["Ctrl", "Alt", "U"]),
+            "Default Global Shortcut Tokens Must Be Ctrl, Alt, U");
+        Check(!GlobalShortcut.IsValid(0, 0x55), "Bare Key Without Modifier Must Be Rejected");
+        Check(!GlobalShortcut.IsValid(0x0002, 0x11), "Bare Modifier Key Must Be Rejected");
+        Check(GlobalShortcut.IsValid(0x0002 | 0x0004, 0x70)
+            && GlobalShortcut.FormatKeycaps(0x0002 | 0x0004, 0x70).SequenceEqual(["Ctrl", "Shift", "F1"]),
+            "Ctrl+Shift+F1 Must Be Valid And Tokenized");
+        store.Edit(s =>
+        {
+            s.Display.GlobalShortcutEnabled = true;
+            s.Display.GlobalShortcutModifiers = 0x0002 | 0x0004;
+            s.Display.GlobalShortcutKey = 0x4F; // O
+        });
+        var reloadedCustomShortcut = new AccountStore(directory).State.Display;
+        Check(reloadedCustomShortcut.GlobalShortcutEnabled && reloadedCustomShortcut.GlobalShortcutModifiers == (0x0002 | 0x0004) && reloadedCustomShortcut.GlobalShortcutKey == 0x4F && !reloadedCustomShortcut.IsDefaultGlobalShortcut,
+            "Custom Global Shortcut Must Persist Across Restarts");
+        reloadedCustomShortcut.ResetGlobalShortcut();
+        Check(reloadedCustomShortcut.IsDefaultGlobalShortcut && reloadedCustomShortcut.GlobalShortcutEnabled, "ResetGlobalShortcut Must Restore Default Ctrl+Alt+U");
+        store.Edit(s => s.Display.ResetGlobalShortcut());
     }
 
     UsageChecks.Run();

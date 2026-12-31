@@ -36,6 +36,7 @@ struct RefreshFailure: Error, Hashable, Sendable {
     enum Kind: Hashable, Sendable {
         case rateLimited(retryAfter: TimeInterval?)
         case unreachable
+        case authExpired
         case refused
     }
 
@@ -48,6 +49,7 @@ extension RefreshFailure {
         let kind: Kind =
             switch error {
             case ProviderError.rateLimited(let retryAfter): .rateLimited(retryAfter: retryAfter)
+            case ProviderError.signInExpired: .authExpired
             case is URLError, ProviderError.connectionFailed: .unreachable
             default: .refused
             }

@@ -37,11 +37,11 @@ Its maximum height is the monitor's work area; excess content remains reachable 
 Settings → Appearance → Soft Transparency switches between slight whole-window transparency
 and an opaque panel. High contrast always uses an opaque panel. This effect does not blur the desktop.
 The expanded mini widget uses provider marks and names (numbered for multiple accounts of the same
-provider), with labelled 5h and Week rows, percentages and bars. Hover for account details.
+provider), with labelled 5h and Week rows, percentages, bars, and reset countdowns. Hover for account details and an inline refresh button.
 Dragging the widget within 32 logical pixels of a work-area edge attracts it to that edge with a
 6-pixel margin. Corners attract on both axes, and the saved position is restored per monitor.
 New preferences start with the expanded panel. Choose **Expanded panel** or **Provider icons** in
-Settings → General → Mini Widget Style. The compact pill shows one icon for each provider with
+Settings → General → Mini Widget Style. The compact pill shows one icon with a calm micro-ring (and account pips for multiple accounts) for each provider with
 visible usage. It attaches flush to the top or bottom edge horizontally and to a side edge vertically;
 corners attach on both edges while the pill stays fully visible. Click the pill to expand the mini;
 use the minus button or right-click menu to return to icons. The choice is saved.
@@ -97,13 +97,13 @@ cancels its active refresh and discards late responses.
 
 ## Windows Integration And Storage
 
-Closing the window leaves the tray icon running. Click it or press **Ctrl+Alt+U** to toggle the panel.
+Closing the window leaves the tray icon running. Click it or press your global shortcut (defaults to **Ctrl+Alt+U**, customizable or disabled in **Settings → General**) to toggle the panel.
 Click the header's OpenUsage mark to hide only the panel. The executable, taskbar and
 desktop shortcut use the embedded OpenUsage icon. Use **Exit OpenUsage** to end the process.
-Right-click the icon and choose **Exit** to quit. If the shortcut is in use by another app, use the
-tray icon. **Settings → General → Launch At Sign-In** starts OpenUsage hidden in the tray when you
+Right-click the icon and choose **Exit** to quit. If the shortcut is in use by another app, open
+**Settings → General** to record a different shortcut or disable it, or use the tray icon. **Settings → General → Launch At Sign-In** starts OpenUsage hidden in the tray when you
 sign in to Windows. It shows as off when the entry is disabled in Windows Settings → Apps → Startup
-(or Task Manager), and turning it on clears that disabled state. Settings also controls low-usage alerts: one each time the 5h or weekly window falls to 50%, 40%, 30%, 20% and 10% remaining, with the weekly alert saying whether you are on pace to last the week. The alert appears as a bubble beside the mini widget (a tray notification if the widget is off) and disappears after eight seconds; click it to open the panel.
+(or Task Manager), and turning it on clears that disabled state. Settings also controls opt-in desktop alerts: low-usage alerts (50%, 40%, 30%, 20% and 10% remaining in 5h and weekly windows, with weekly pace status), quota reset alerts, unused-quota alerts, and privacy-safe credential-expiry alerts (sent once per expiry episode naming only the provider and cleared after a successful refresh). Alerts appear as a bubble beside the mini widget (a tray notification if the widget is off) and disappear after eight seconds; click to open the panel.
 
 Metadata, preferences and credentials are encrypted together with Windows DPAPI for the current
 Windows user, under `%LOCALAPPDATA%\OpenUsage.Windows\accounts.dat`. Removing an account deletes its

@@ -20,7 +20,7 @@ internal sealed class ReauthenticateForm : Form
     public (ProviderKind Kind, Credential Credential)? Result { get; private set; }
 
     public ReauthenticateForm(AccountStore store, Api api, Account account)
-        : this(store, account, new ProviderLogin(api).SignInAsync,
+        : this(store, account, (kind, prompt, ct) => new ProviderLogin(api).SignInAsync(kind, prompt, ct, store.State.Display),
             account.Kind == ProviderKind.Capy ? (key, ct) => UsageMappers.CapyBalanceBodyAsync(api, new Credential(key), ct)
                 : account.Kind.OffersConsoleSignIn() ? (key, ct) => new UsageService(api).FetchAsync(account.Kind, new Credential(key), ct) : null)
     { }

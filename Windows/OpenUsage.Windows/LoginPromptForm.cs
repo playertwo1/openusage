@@ -12,6 +12,14 @@ internal sealed class LoginPromptForm : Form
     private readonly C.TextBlock copyStatus = DialogSurface.Text("", 11, true);
     private readonly Dictionary<C.Button, int> copyGenerations = [];
     public Task<string?> Result => result.Task;
+
+    internal static string ResolveMessage(LoginPrompt prompt, DisplayPreferences? display)
+        => !string.IsNullOrEmpty(prompt.MessageKey)
+            ? (prompt.MessageArgs is { Length: > 0 } args
+                ? AppStrings.Format(prompt.MessageKey, display, args)
+                : AppStrings.Get(prompt.MessageKey, display))
+            : prompt.Message;
+
     public LoginPromptForm(LoginPrompt prompt, CancellationToken ct, DisplayPreferences? display = null)
     {
         this.display = display ?? new();
@@ -21,7 +29,7 @@ internal sealed class LoginPromptForm : Form
         MaximizeBox = false; MinimizeBox = false; StartPosition = FormStartPosition.CenterParent;
         var content = new C.StackPanel { Margin = new W.Thickness(24) };
         var title = DialogSurface.Text(S("LoginPrompt.Heading"), 20); title.FontWeight = W.FontWeights.SemiBold; content.Children.Add(title);
-        content.Children.Add(DialogSurface.Text(prompt.Message, 12, true));
+        content.Children.Add(DialogSurface.Text(ResolveMessage(prompt, this.display), 12, true));
         if (prompt.Code is not null)
         {
             var code = new C.TextBox { Text = prompt.Code, IsReadOnly = true, FontSize = 24, FontWeight = W.FontWeights.SemiBold, Margin = new W.Thickness(0, 8, 0, 10) };

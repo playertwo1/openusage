@@ -18,6 +18,7 @@ import com.openusage.mobile.data.NotificationSettingsStore
 import com.openusage.mobile.data.ProviderOrderStore
 import com.openusage.mobile.data.QuotaNotifier
 import com.openusage.mobile.data.RefreshWorker
+import com.openusage.mobile.data.ThemePreferenceStore
 import com.openusage.mobile.data.WeeklyRenewalWorker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,6 +40,8 @@ class MobileApp : Application() {
         private set
     lateinit var providerOrder: ProviderOrderStore
         private set
+    lateinit var themePreference: ThemePreferenceStore
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -48,6 +51,7 @@ class MobileApp : Application() {
         // Never logs credentials or response bodies: core only passes provider names and status codes here.
         notificationSettings = NotificationSettingsStore(this)
         providerOrder = ProviderOrderStore(this)
+        themePreference = ThemePreferenceStore(this)
         notifier = QuotaNotifier(this, notificationSettings)
         repository =
             AccountRepository(

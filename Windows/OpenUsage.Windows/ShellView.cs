@@ -45,6 +45,8 @@ public sealed partial class ShellView : WpfUserControl
     public event Action? ExitRequested;
     public event Action? OpenDataRequested;
     public event Action<bool>? LaunchAtLoginChanged;
+    public event Action<bool>? ShortcutRecordingChanged;
+    internal Func<System.Windows.Input.ModifierKeys> KeyboardModifiersReader { get; set; } = () => System.Windows.Input.Keyboard.Modifiers;
 
     private readonly AccountStore store;
     private bool launchAtLogin;
@@ -67,10 +69,18 @@ public sealed partial class ShellView : WpfUserControl
     private string? appearance;
     private string? localizedChromeSignature;
     private bool pendingLayoutFit;
+    private bool globalShortcutConflict;
     private Action? syncSettingsDisplayState;
+    private Action? syncSettingsShortcutState;
     private Action? unloadSettingsPage;
 
     internal SettingsTab CurrentSettingsTab => currentSettingsTab;
+
+    public void SetGlobalShortcutConflict(bool conflict)
+    {
+        globalShortcutConflict = conflict;
+        if (currentPage == "Settings") syncSettingsShortcutState?.Invoke();
+    }
 
     public double MeasureContentHeight(double width)
     {
@@ -147,6 +157,7 @@ public sealed partial class ShellView : WpfUserControl
 
     internal int RenderCount { get; private set; }
     internal int LocalizedChromeUpdateCount { get; private set; }
+    internal int SettingsPageBuildCount { get; private set; }
 
     internal void InvalidateSignatures()
     {
@@ -200,6 +211,7 @@ public sealed partial class ShellView : WpfUserControl
             unloadSettingsPage?.Invoke();
             settingsScroll = null;
             syncSettingsDisplayState = null;
+            syncSettingsShortcutState = null;
             syncSettingsUpdateState = null;
             pageHost.Content = Accounts;
             Accounts.Render(store, statuses, lastEffectiveInterval);
@@ -209,6 +221,7 @@ public sealed partial class ShellView : WpfUserControl
             unloadSettingsPage?.Invoke();
             settingsScroll = null;
             syncSettingsDisplayState = null;
+            syncSettingsShortcutState = null;
             syncSettingsUpdateState = null;
             if (overviewPage is null)
             {
@@ -293,6 +306,7 @@ public sealed partial class ShellView : WpfUserControl
 
     private void SetSettingsPage(bool preserveScroll)
     {
+        SettingsPageBuildCount++;
         var offset = preserveScroll && settingsScroll is not null ? settingsScroll.VerticalOffset : 0;
         unloadSettingsPage?.Invoke();
         pageHost.Content = SettingsPage(offset);
@@ -351,7 +365,11 @@ public sealed partial class ShellView : WpfUserControl
                     ContentChanged?.Invoke();
                 }
             }
-            if (currentPage == "Settings") syncSettingsDisplayState?.Invoke();
+            if (currentPage == "Settings")
+            {
+                syncSettingsDisplayState?.Invoke();
+                syncSettingsShortcutState?.Invoke();
+            }
             UpdateQuickSelection();
         }
         catch (Exception error)
