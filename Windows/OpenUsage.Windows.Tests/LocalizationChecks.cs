@@ -332,6 +332,10 @@ public static class LocalizationChecks
             var button = Descendants(shell).OfType<C.Button>().Single(b => AutomationProperties.GetName(b) == expectedEnTip);
             Check(Equals(button.ToolTip, expectedEnTip), $"Header button '{expectedEnTip}' must update ToolTip to English");
         }
+        Check(AppStrings.Get("Nav.History", AppLanguage.En) == "History" && AppStrings.Get("Nav.History", AppLanguage.PtBr) == "Histórico",
+            "Nav.History must be localized in en and pt-BR");
+        Check(AppStrings.Get("History.Unavailable", AppLanguage.En) == "Unavailable" && AppStrings.Get("History.Unavailable", AppLanguage.PtBr) == "Indisponível",
+            "History.Unavailable must be localized in en and pt-BR");
     }
 
     private static void Layout(FrameworkElement element)

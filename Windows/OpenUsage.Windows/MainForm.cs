@@ -100,7 +100,7 @@ public sealed class MainForm : Form
         activeEffectiveRefreshInterval = CurrentEffectiveRefreshInterval();
         lastCacheAccountState = CaptureCacheAccountState();
         statusText = AppStrings.RefreshStatusText(store.State.Display, activeEffectiveRefreshInterval);
-        usage = new UsageService(api); login = new ProviderLogin(api);
+        usage = new UsageService(api, clock: this.clock); login = new ProviderLogin(api);
         renderScheduler = new CoalescedRenderScheduler(Render);
         refreshCoordinator = new AccountRefreshCoordinator(store, usage, login, statuses, lifetime.Token, Notify, renderScheduler.RequestRender, clock: this.clock, onCacheWrite: WriteLimitsCache, effectiveRefreshInterval: CurrentEffectiveRefreshInterval, onAuthError: NotifyCredentialExpiry);
         resetClaims = new ResetClaimService(api, usage, login, store);
@@ -174,6 +174,8 @@ public sealed class MainForm : Form
         shell.AutoCheckUpdatesChanged += _ => SyncUpdateTimer();
         shell.SetUpdateState(updateUiState);
         shell.DragRequested += () => { WindowsIntegration.ReleaseCapture(); WindowsIntegration.SendMessage(Handle, 0x00A1, 2, 0); };
+        shell.HistoryLoadRequested = LoadHistoryAsync;
+        shell.History.SignInAgainRequested += SignInAgain;
         ApplyAppearance(resize: true);
         tray = new NotifyIcon { Icon = Icon, Text = "OpenUsage", Visible = true, ContextMenuStrip = trayMenu };
         tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) Toggle(); };
@@ -303,7 +305,11 @@ public sealed class MainForm : Form
             if (!IsDisposed && !lifetime.IsCancellationRequested)
                 SyncRefreshTimers(restart: true);
         }
-        if (credentialUpdated) usage.ForgetAccount(account.Id);
+        if (credentialUpdated)
+        {
+            usage.ForgetAccount(account.Id);
+            shell.ForgetHistoryAccount(account.Id, reloadIfActive: true);
+        }
         if (credentialUpdated && !lifetime.IsCancellationRequested && store.State.Accounts.Any(saved => saved.Id == account.Id))
             await RefreshAsync(force: true, onlyAccountId: account.Id);
     }
@@ -368,6 +374,7 @@ public sealed class MainForm : Form
         {
             store.Remove(account.Id);
             usage.ForgetAccount(account.Id);
+            shell.ForgetHistoryAccount(account.Id);
             alertTracker.ForgetAccount(account.Id);
             refreshCoordinator.CancelAccount(account.Id);
             statuses.TryRemove(account.Id, out _);
@@ -466,6 +473,82 @@ public sealed class MainForm : Form
                 finally { _ = RefreshAsync(force: true, onlyAccountId: current.Id); }
             });
         dialog.ShowDialog(this);
+    }
+
+    private async Task<HistoryViewState> LoadHistoryAsync(Account original, bool force, CancellationToken ct)
+    {
+        var display = store.State.Display;
+        var account = store.State.Accounts.FirstOrDefault(a => a.Id == original.Id);
+        if (account is null || !store.IsEnabled(account.Id))
+            return new HistoryViewState(HistoryLoadState.Idle);
+        if (!ProviderHistoryService.SupportsHistory(account.Kind))
+            return new HistoryViewState(HistoryLoadState.Unsupported);
+
+        if (!force && usage.History.GetCached(account.Id) is { } cached)
+        {
+            var cachedState = cached.Days.Count == 0 && cached.Models.Count == 0 ? HistoryLoadState.Empty : HistoryLoadState.Loaded;
+            return new HistoryViewState(cachedState, cached, FromCache: true);
+        }
+
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, ct);
+        var token = linked.Token;
+        try
+        {
+            var credential = account.Credential;
+            if (ProviderLogin.NeedsRefresh(account.Kind, credential, clock()) && credential.RefreshToken is not null)
+            {
+                try
+                {
+                    credential = await login.RefreshAsync(account.Kind, credential, token);
+                    store.UpdateCredential(account.Id, account.Kind, credential);
+                    account = account with { Credential = credential };
+                }
+                catch (Exception ex) when (!token.IsCancellationRequested && ex is ProviderException or HttpRequestException or TaskCanceledException)
+                {
+                    AppLog.Error("HistoryTokenRenewal", ex, account.Id);
+                }
+            }
+
+            (ProviderHistorySnapshot Snapshot, bool FromCache) fetched;
+            try
+            {
+                fetched = await usage.History.FetchAsync(account, force, token);
+            }
+            catch (ProviderException ex) when (ex.StatusCode == 401 && account.Credential.RefreshToken is not null)
+            {
+                var latest = store.State.Accounts.FirstOrDefault(a => a.Id == account.Id);
+                if (latest is null) return new HistoryViewState(HistoryLoadState.Idle);
+                var renewed = await login.RefreshAsync(latest.Kind, latest.Credential, token);
+                store.UpdateCredential(latest.Id, latest.Kind, renewed);
+                fetched = await usage.History.FetchAsync(latest with { Credential = renewed }, force: true, token);
+            }
+
+            var loadState = fetched.Snapshot.Days.Count == 0 && fetched.Snapshot.Models.Count == 0
+                ? HistoryLoadState.Empty
+                : HistoryLoadState.Loaded;
+            return new HistoryViewState(loadState, fetched.Snapshot, FromCache: fetched.FromCache);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (ProviderException ex) when (ex.RequiresReauth)
+        {
+            return new HistoryViewState(HistoryLoadState.AuthRequired, Message: ErrorMessage(account, ex, display));
+        }
+        catch (ProviderException ex) when (ex.StatusCode == 429)
+        {
+            var retryAfter = ex.RetryAfter ?? (ex.RetryAfterDelay is TimeSpan delay && delay > TimeSpan.Zero ? clock().Add(delay) : null);
+            var msg = retryAfter is DateTimeOffset until
+                ? AppStrings.Format("History.RateLimitedUntil", display, until.ToLocalTime().ToString("HH:mm", AppStrings.CultureFor(display)))
+                : AppStrings.Get("History.RateLimited", display);
+            return new HistoryViewState(HistoryLoadState.RateLimited, Message: msg, RetryAfter: retryAfter);
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("History", ex, account.Id);
+            return new HistoryViewState(HistoryLoadState.Error, Message: AppLog.Friendly(ex, display));
+        }
     }
 
     internal static bool IsReauthError(Exception error) => error is ProviderException { RequiresReauth: true };
